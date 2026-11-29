@@ -11,8 +11,9 @@ Clean Architecture: dependencies point INWARDS only.
                            (the composition root); never import infrastructure/ or query the database.
     config/container.py    the only place that wires adapters to ports.
 
-Apps not migrated yet keep the old N-tier folders (business -> data_access -> database) and their old
-rules; they may call the new layers. MIGRATED lists the apps that must have NO legacy folder left.
+Every app lives in these four layers; the old N-tier folders (business / data_access / database) are gone
+and must not come back. Apps whose code is Django / SSH / OS work throughout (backups, commandlog, radius,
+scheduling, monitoring) keep that code in infrastructure/<app>/ and their pure rules in domain/<app>/.
 core/ is the shared kernel (it must not use presentation). Maintenance commands, admin.py, migrations and
 tests are not checked.  Run:  python manage.py check_architecture   (or core.architecture.check(root))
 """
@@ -22,8 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 CLEAN = ("domain", "application", "infrastructure")
-LEGACY = {"presentation": 1, "business": 2, "data_access": 3, "database": 4}
-MIGRATED = ("devices", "accounts")               # apps fully moved to domain / application / infrastructure
+OUTER = ("presentation",)
+OLD_TIERS = ("business", "data_access", "database")     # the removed N-tier folders
 DB_PATTERNS = (".objects.", "transaction.atomic", "connection.cursor")
 STDLIB = set(sys.stdlib_module_names) | {"__future__"}
 ALLOWED = {                            # layer -> top-level packages it may import (besides the stdlib)
@@ -64,12 +65,11 @@ def check(root=None):
         root = settings.BASE_DIR
     root = Path(root)
     found = []
-    for app in MIGRATED:
-        for tier in ("business", "data_access", "database"):
-            if any((root / tier / app).glob("*.py")):
-                found.append(Violation(f"{tier}/{app}", 0, f"{app} is migrated: move this code to "
-                                                             f"domain / application / infrastructure"))
-    for top in (*CLEAN, *LEGACY, "core"):
+    for tier in OLD_TIERS:
+        if any((root / tier).rglob("*.py")):
+            found.append(Violation(tier, 0, "the old N-tier folders are gone: put this code in "
+                                            "domain / application / infrastructure"))
+    for top in (*CLEAN, *OUTER, "core", "config"):
         for path in sorted((root / top).rglob("*.py")):
             parts = path.relative_to(root).parts
             if _skipped(parts, path):
@@ -87,8 +87,8 @@ def check(root=None):
 
 
 def _rules(layer, module):
-    if module is None:
-        return ["use absolute imports (from <layer>.<app> import <file>)"]
+    if module is None:                                     # config/settings: "from .base import *" is Django's way
+        return [] if layer == "config" else ["use absolute imports (from <layer>.<app> import <file>)"]
     target = module.split(".")[0]
     if layer in ALLOWED:                                   # the inner circle: pure Python
         if target in STDLIB or target in ALLOWED[layer]:
@@ -99,13 +99,12 @@ def _rules(layer, module):
         return [f"infrastructure must not import {target} ({module})"] if target == "presentation" else []
     if layer == "core":
         return [f"core must not import presentation ({module})"] if target == "presentation" else []
+    if target in OLD_TIERS:
+        return [f"{target} no longer exists ({module}): use domain / application / infrastructure"]
     if layer == "presentation":
         if target == "infrastructure":
             return [f"presentation must not import adapters ({module}): use config.container"]
-        if target == "database":
-            return [f"presentation must not import models ({module}): use a use case or data_access"]
         return []
-    # legacy tiers: business -> data_access -> database, downwards only
-    if target in LEGACY and LEGACY[target] < LEGACY[layer]:
-        return [f"{layer} must not import {target} ({module}): tiers point downwards only"]
+    if layer == "config":
+        return [f"config must not import presentation ({module})"] if target == "presentation" else []
     return []

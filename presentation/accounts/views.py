@@ -13,8 +13,9 @@ from django.views.decorators.http import require_POST
 from config import container
 from core.api import ApiError, actor_of, api
 from core.utils import parse_json
-from data_access.backups.audit_log import record_audit
 from domain.accounts.rules import LOCK_SECONDS
+
+record_audit = container.audit_log().record_audit
 
 
 # Notices above the sign-in form, chosen by /login?reason=... (set by the app when it signs you out).

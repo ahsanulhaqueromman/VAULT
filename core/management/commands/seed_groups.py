@@ -1,6 +1,6 @@
 from django.core.management.base import BaseCommand
 
-from business.radius.services import seed_groups
+from infrastructure.radius.services import seed_groups
 
 
 class Command(BaseCommand):

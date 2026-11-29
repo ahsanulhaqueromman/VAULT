@@ -109,8 +109,8 @@ If you only changed templates, static files or Python code and don't want the fu
 
 ```bash
 cd ~/BdREN-VAULT && git pull
-sudo cp -r presentation business data_access database core config /opt/vault/
-sudo chown -R vault:vault /opt/vault/presentation /opt/vault/business /opt/vault/data_access /opt/vault/database /opt/vault/core /opt/vault/config
+sudo cp -r domain application infrastructure presentation core config /opt/vault/
+sudo chown -R vault:vault /opt/vault/domain /opt/vault/application /opt/vault/infrastructure /opt/vault/presentation /opt/vault/core /opt/vault/config
 sudo systemctl restart vault
 ```
 
