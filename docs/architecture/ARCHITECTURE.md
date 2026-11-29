@@ -19,7 +19,7 @@ How the VAULT is put together. For "which file does what", see
 The project has two halves: `backend/` holds all the Python code and `frontend/` what the browser gets (HTML
 templates in `frontend/templates/`, CSS / JS / images in `frontend/public/`). The backend is split into four
 layers, one folder each inside `backend/`, with one folder per app inside every layer
-(`accounts`, `devices`, `backups`, `scheduling`, `monitoring`, `radius`, `commandlog`). Dependencies point
+(`accounts`, `audit`, `devices`, `backups`, `scheduling`, `monitoring`, `radius`, `commandlog`). Dependencies point
 **inwards only**: an outer layer may use an inner one, never the other way round.
 
 ```
@@ -58,7 +58,7 @@ the migration history are the same.
 
 | Step | Layer | File | What happens |
 |---|---|---|---|
-| 1 | Presentation | `presentation/backups/views.py` | `start_backup()` checks the Operator role; `audit_log.py` records who pressed it and from where |
+| 1 | Presentation | `presentation/backups/views.py` | `start_backup()` checks the Operator role; `record_audit()` (`presentation/shared/audit.py` -> the `audit` feature) records who pressed it and from where |
 | 2 | Infrastructure | `infrastructure/backups/services.py` (via `container.backup_services()`) | `start_manual_backup()` picks the devices and starts one job |
 | 3 | Infrastructure | `infrastructure/backups/backup_jobs.py` | `run_job()` pings every device, then backs up many devices in parallel |
 | 4 | Infrastructure | `infrastructure/backups/ssh_client.py` | `fetch_config()` logs in over SSH and runs the vendor command from `domain/devices/vendors.py` (read only) |
@@ -70,8 +70,9 @@ the migration history are the same.
 | App | presentation: views.py | domain | infrastructure |
 |---|---|---|---|
 | `accounts` | sign-in pages, `/api/me`, `/api/users` | password rules, lockout (`rules.py`), ports | users, sign-in history, Django sessions (`adapters.py`, `queries.py`) |
+| `audit` | `presentation/shared/audit.py` (`record_audit()` for every view) | entry rules, sign-in actions (`rules.py`), the `AuditStore` port; use cases in `application/audit/` | the audit table (`repositories.py`) |
 | `devices` | `/api/devices`, `/api/credentials` | validation, saved logins, vendors, custom-command policy | inventory, saved login profiles (`repositories.py`, `queries.py`) |
-| `backups` | `/api/backup`, `/api/jobs`, `/api/logs`, `/api/backups` | secret masking, folder ownership | jobs, logs, versions, reports, alerts; `ssh_client.py`, `repositories.py`, `audit_log.py`, `backup_jobs.py`, `change_reports.py` |
+| `backups` | `/api/backup`, `/api/jobs`, `/api/logs`, `/api/backups` | secret masking, folder ownership | jobs, logs, versions, reports, alerts; `ssh_client.py`, `repositories.py`, `backup_jobs.py`, `change_reports.py`, `summary_report.py` |
 | `monitoring` | `/api/ping`, `/api/dashboard` | | ping, background monitor, Dashboard numbers, server health |
 | `scheduling` | `/api/settings` | | settings, the backup timer, retry queue, next run |
 | `radius` | `/api/radius/*` | | RADIUS users, levels, NAS, logins, limit violations, FreeRADIUS restart; `repositories.py` (second database) |

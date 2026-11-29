@@ -11,11 +11,11 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from config import container
+from presentation.shared.audit import record_audit
 from core.api import ApiError, actor_of, api
 from core.utils import parse_json
 from domain.accounts.rules import LOCK_SECONDS
 
-record_audit = container.audit_log().record_audit
 
 
 # Notices above the sign-in form, chosen by /login?reason=... (set by the app when it signs you out).
