@@ -19,7 +19,7 @@ in `/opt/vault`.
 | `/opt/vault` | **The running app** — built by `install.sh`. Don't clone here. | `vault:vault` |
 | `/opt/vault/.venv` | Python virtual environment (packages) | `vault` |
 | `/opt/vault/.env` | Settings & passwords (DB, host). **Never in Git.** | `vault` |
-| `/opt/vault/data/` | Encryption key, session key, known_hosts | `vault` |
+| `/opt/vault/data/` | Encryption key, session key, SSH host keys (`hostkeys/`) | `vault` |
 | `/opt/vault/data/backups/` | **Saved device configs** (`.txt` files) | `vault` |
 | `/etc/systemd/system/vault.service` | The service that runs the app | root |
 | PostgreSQL `dbms` database | Users, devices, logs, settings | — |

@@ -55,7 +55,7 @@ function renderDevices(){
    <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div>${d.name?`<span class="dn">${esc(d.name)}</span>`:'<span class="none">Awaiting first backup</span>'}<span class="sub">${vBadge(d.device_type,d)}</span></div></div></td>
    <td class="m ip">${esc(d.ip)}<span class="port">:${d.port}</span></td><td class="ping pg" data-id="${d.id}" data-morph-skip></td>
    <td class="usr" data-l="User">${esc(d.username||"-")}</td>
-   <td class="added-by" data-l="Added by" title="${esc(d.created_at||"")}">${esc(d.created_by||"Legacy / unknown")}</td>
+   <td class="added-by" data-l="Added by" title="${esc(d.created_at||"")}">${esc(d.created_by||"Unknown")}</td>
    <td class="st">${pill(d.last_status)}</td><td class="when" data-l="Last backup" title="${esc(d.last_run||"")}">${fmtWhen(d.last_run)}</td>
    <td class="acts"><button type="button" class="menu-btn op" data-id="${d.id}" aria-haspopup="menu" aria-label="Actions for ${esc(d.ip)}">Action <i aria-hidden="true">&#9662;</i></button></td></tr>`).join("")+`</tbody></table></div>`+bar
   :`<div class="empty"><b>${devs.length?"No matching devices":"No devices yet"}</b>${devs.length?"Try a different search or filter.":"Add a device: one IP adds one device, several IPs separated by commas add them all."}${devs.length?"":emptyAct("Add device","#addBtn")}</div>`);

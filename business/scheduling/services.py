@@ -197,24 +197,20 @@ def scheduler_tick():
 
     # Missed-run recovery: retry ONLY the devices whose scheduled backup failed.
     # Never re-run the entire device inventory for recovery. Device IDs remain stable
-    # if an IP address is edited. Legacy pending IPs are accepted for existing installs.
+    # if an IP address is edited.
     pending_ids = get_json_list("pending_backup_device_ids")
-    pending_ips = get_json_list("pending_backup_ips")
     try:
         retry_after = float(get_setting("pending_retry_after") or 0)
     except (TypeError, ValueError):
         retry_after = 0
-    if (pending_ids or pending_ips) and time.time() >= retry_after:
+    if pending_ids and time.time() >= retry_after:
         from business.monitoring.services import ping_many
-        if pending_ids:
-            candidates = devices.devices_with_pks(pending_ids)
-            gone = {int(i) for i in pending_ids if str(i).isdigit()} - {int(d.pk) for d in candidates}
-            if gone:                                    # deleted devices leave the queue
-                info = {k: v for k, v in retry_info().items() if int(k) not in gone}
-                put_settings({"pending_backup_device_ids": json.dumps(sorted({int(d.pk) for d in candidates})),
-                              RETRY_INFO_KEY: json.dumps(info)})
-        else:
-            candidates = devices.devices_with_ips(pending_ips)
+        candidates = devices.devices_with_pks(pending_ids)
+        gone = {int(i) for i in pending_ids if str(i).isdigit()} - {int(d.pk) for d in candidates}
+        if gone:                                        # deleted devices leave the queue
+            info = {k: v for k, v in retry_info().items() if int(k) not in gone}
+            put_settings({"pending_backup_device_ids": json.dumps(sorted({int(d.pk) for d in candidates})),
+                          RETRY_INFO_KEY: json.dumps(info)})
         # Only devices whose back-off has passed (offline ones: every RECONNECT_RETRY_SECONDS).
         info, now = retry_info(), time.time()
         candidates = [d for d in candidates if float((info.get(str(d.pk)) or {}).get("next", 0)) <= now]
@@ -238,7 +234,7 @@ def scheduler_tick():
     # Run their first backup after all currently reachable failed devices had priority.
     queued_ids = get_json_list("queued_backup_device_ids")
     # Give pending failures their full retry window before releasing new-device jobs.
-    if queued_ids and (not (pending_ids or pending_ips) or time.time() >= retry_after):
+    if queued_ids and (not pending_ids or time.time() >= retry_after):
         queued_devices = devices.devices_with_pks(queued_ids)
         if queued_devices and start_job(queued_devices, reason="device-added-queue"):
             put_settings({"queued_backup_device_ids": "[]"})

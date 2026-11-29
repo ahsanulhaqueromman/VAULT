@@ -14,7 +14,7 @@ def device_json(device):
             "has_password": device.has_password, "has_secret": device.has_secret,
             "schedule_override": device.schedule_override, "schedule_days": device.schedule_days,
             "schedule_time": device.schedule_time, "created_at": fmt_dt(device.created_at),
-            "created_by": device.created_by_name or "Legacy / unknown"}
+            "created_by": device.created_by_name or "Unknown"}
 
 
 def credential_group_json(group):

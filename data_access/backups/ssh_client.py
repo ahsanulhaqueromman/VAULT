@@ -313,38 +313,10 @@ def device_known_hosts_path(device, connect_host):
 
 
 def _prepare_device_known_hosts(device, connect_host, target):
-    """Seed a per-device pin file from matching valid legacy entries, never from bad lines."""
+    """Make sure this device's own host-key file exists (empty until the first login pins the key)."""
     target = Path(target)
-    if target.exists():
-        return target
     target.parent.mkdir(parents=True, exist_ok=True)
-    port = int(device.port or 22)
-    expected_names = {str(connect_host), f"[{connect_host}]:{port}"}
-    legacy = Path(settings.SSH_KNOWN_HOSTS)
-    lines = []
-    if legacy.exists():
-        try:
-            for number, raw in enumerate(legacy.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                stripped = raw.strip()
-                if not stripped or stripped.startswith("#"):
-                    continue
-                try:
-                    entry = HostKeyEntry.from_line(stripped, number)
-                    if entry and expected_names.intersection(entry.hostnames or []):
-                        # Normalize the hostname to the endpoint Paramiko will look up.
-                        for name in sorted(expected_names):
-                            if name in (entry.hostnames or []):
-                                lines.append(HostKeyEntry([name], entry.key).to_line())
-                except Exception:
-                    # A malformed legacy row is quarantined by the legacy repair command;
-                    # it is deliberately not allowed to poison this device's isolated file.
-                    continue
-        except OSError as exc:
-            logger.warning("Could not read legacy SSH known_hosts file: %s", exc)
-    if lines:
-        _atomic_write_text(target, "\n".join(dict.fromkeys(lines)) + "\n")
-    else:
-        target.touch(exist_ok=True)
+    target.touch(exist_ok=True)
     return target
 
 
@@ -581,8 +553,7 @@ def explain_failure(exc, device):
                 "the VTY limits and idle timeouts on the device.")
     if "BadHostKeyException" in type(exc).__name__ or "does not match" in text:
         return ("SSH host key CHANGED since first contact (possible man-in-the-middle, or the device was replaced/"
-                "re-keyed). Nothing was saved. If expected, delete this device's file in data/hostkeys/ "
-                "(or its line in data/known_hosts)")
+                "re-keyed). Nothing was saved. If expected, delete this device's file in data/hostkeys/")
     logger.exception("Backup of %s failed", device.ip)
     if re.search(r"(?i)no acceptable (kex|host key|cipher|mac)|incompatible ssh peer", text):
         return f"SSH algorithm mismatch: the device only offers old algorithms. {PARAMIKO_HINT}"
