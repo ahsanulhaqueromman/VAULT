@@ -66,15 +66,6 @@ def backup_folder_name(device, wanted):
     return name
 
 
-def check_compliance(device):
-    """Run the compliance rules and drift check on the configuration just saved. Never fails a backup."""
-    try:
-        from config.container import compliance
-        compliance().check_device(device.pk)
-    except Exception:
-        logger.exception("Compliance check failed for %s", device.ip)
-
-
 def normalize(text):
     return "\n".join(l.rstrip() for l in text.splitlines() if not VOLATILE.match(l))
 
@@ -205,7 +196,6 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
             storage.finalize_backup(staged)
         except Exception:
             logger.exception("Saved %s but could not write its checksum / day metadata", staged.rel)
-        check_compliance(device)
         return _result(device, name, Status.SUCCESS, file=staged.rel)
     except BackupStopped:
         return _stopped_result(device, label)

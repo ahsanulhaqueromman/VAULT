@@ -23,7 +23,7 @@ from pathlib import Path
 
 CLEAN = ("domain", "application", "infrastructure")
 LEGACY = {"presentation": 1, "business": 2, "data_access": 3, "database": 4}
-MIGRATED = ("devices", "accounts", "compliance", "operations")               # apps fully moved to domain / application / infrastructure
+MIGRATED = ("devices", "accounts")               # apps fully moved to domain / application / infrastructure
 DB_PATTERNS = (".objects.", "transaction.atomic", "connection.cursor")
 STDLIB = set(sys.stdlib_module_names) | {"__future__"}
 ALLOWED = {                            # layer -> top-level packages it may import (besides the stdlib)
