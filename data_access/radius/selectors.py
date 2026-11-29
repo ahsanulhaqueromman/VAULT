@@ -274,16 +274,20 @@ def recent_logins(q="", limit=20000, since=None, until=None, result=""):
 
 def accepted_logins(since, nas_ips, username="", limit=20000, until=None):
     """Successful logins (Access-Accept) since `since` (an aware datetime) on the given device addresses,
-    oldest first: [(username, nas_ip, time in UTC)]. Used by Command History to know when a session began.
+    oldest first: [(username, nas_ip, time in UTC, Calling-Station-Id or "")]. Used by the Session Log to know
+    when a session began and where the user came from.
     [] when radpostauth does not record the device (enable_login_log.sh not run) or no address is given."""
     from datetime import timedelta, timezone as dt_tz
     from django.db import connections
     ips = sorted({ip for ip in nas_ips if ip})[:500]
-    if not ips or "nasipaddress" not in _login_columns():
+    cols = _login_columns()
+    if not ips or "nasipaddress" not in cols:
         return []
     shift = timedelta(seconds=_LOGIN_COLS.get("offset", 0))
     cutoff = since.astimezone(dt_tz.utc).replace(tzinfo=None) + shift
-    sql = ("SELECT username, nasipaddress, authdate FROM radpostauth WHERE authdate >= %s AND reply = 'Access-Accept' "
+    calling = "callingstationid" if "callingstationid" in cols else "''"
+    sql = ("SELECT username, nasipaddress, authdate, " + calling + " FROM radpostauth "
+           "WHERE authdate >= %s AND reply = 'Access-Accept' "
            + ("AND authdate < %s " if until is not None else "")
            + "AND nasipaddress IN (" + ",".join(["%s"] * len(ips)) + ")" + (" AND username = %s" if username else "")
            + " ORDER BY authdate DESC LIMIT %s")
@@ -293,55 +297,62 @@ def accepted_logins(since, nas_ips, username="", limit=20000, until=None):
         cur.execute(sql, params)
         rows = cur.fetchall()
     out = []
-    for u, ip, t in reversed(rows):
-        if isinstance(t, str):                      # SQLite gives text
-            from datetime import datetime
-            try:
-                t = datetime.fromisoformat(t)
-            except ValueError:
-                continue
-        if t is not None and t.tzinfo is None:
-            t = (t - shift).replace(tzinfo=dt_tz.utc)
-        out.append((u, ip, t))
+    for u, ip, t, fr in reversed(rows):
+        t = _from_db_clock(t, shift)
+        if t is not None:
+            out.append((u, ip, t, fr or ""))
     return out
 
 
-def accounting_stops(since, nas_ips, username="", limit=20000, until=None):
-    """Logouts reported by RADIUS accounting (Accounting-Stop: radacct.acctstoptime) since `since` on the given
-    device addresses, oldest first: [(username, nas_ip, time in UTC)]. Session Log uses them to close a session
-    when the device does not send a logout message by syslog. [] when no address is given; raises
-    DatabaseError when the radacct table is missing (the caller ignores it)."""
-    from datetime import datetime, timedelta, timezone as dt_tz
+def _from_db_clock(t, shift):
+    """A time read from radpostauth / radacct -> aware UTC (None when it cannot be read)."""
+    from datetime import datetime, timezone as dt_tz
+    if isinstance(t, str):                          # SQLite gives text
+        try:
+            t = datetime.fromisoformat(t)
+        except ValueError:
+            return None
+    if t is not None and t.tzinfo is None:
+        t = (t - shift).replace(tzinfo=dt_tz.utc)
+    return t
+
+
+def accounting_stops(since, nas_ips, username="", limit=20000, until=None, usernames=()):
+    """Logouts reported by RADIUS accounting (Accounting-Stop: radacct.acctstoptime) since `since`, oldest first:
+    [(username, nas_ip, session start in UTC or None, stop time in UTC, Calling-Station-Id or "")].
+    Rows of the given device addresses, plus - for a device behind NAT, whose NAS-IP-Address is its private
+    address and not the one on NAS Clients - the rows of `usernames` on any address (the caller matches those
+    to their login). Session Log uses them to close a session when the device does not send a logout message by
+    syslog. [] when no address is given; raises DatabaseError when the radacct table is missing (the caller
+    ignores it)."""
+    from datetime import timedelta
     from django.db import connections
     ips = sorted({ip for ip in nas_ips if ip and is_single_ip(ip)})[:500]     # radacct.nasipaddress is inet
     if not ips:
         return []
+    names = sorted({u for u in usernames if u and (not username or u == username)})[:500]
     _login_columns()                                # finds the database clock offset (_LOGIN_COLS["offset"])
     shift = timedelta(seconds=_LOGIN_COLS.get("offset", 0))
+    where = "nasipaddress IN (" + ",".join(["%s::inet"] * len(ips)) + ")"
+    if names:
+        where = "(" + where + " OR username IN (" + ",".join(["%s"] * len(names)) + "))"
     # a session that lasted some time: per-command accounting (Juniper interactive-commands, Cisco
     # "aaa accounting commands") writes Stop records of length 0, which are not logouts
-    sql = ("SELECT username, host(nasipaddress), acctstoptime FROM radacct WHERE acctstoptime >= %s "
-           "AND (acctsessiontime > 0 OR acctstoptime > acctstarttime) "
+    sql = ("SELECT username, host(nasipaddress), acctstarttime, acctstoptime, callingstationid FROM radacct "
+           "WHERE acctstoptime >= %s AND (acctsessiontime > 0 OR acctstoptime > acctstarttime) "
            + ("AND acctstoptime < %s " if until is not None else "")
-           + "AND nasipaddress IN (" + ",".join(["%s::inet"] * len(ips)) + ")" + (" AND username = %s" if username else "")
+           + "AND " + where + (" AND username = %s" if username else "")
            + " ORDER BY acctstoptime DESC LIMIT %s")
-    params = ([_db_clock(since)] + ([_db_clock(until)] if until is not None else []) + [*ips]
+    params = ([_db_clock(since)] + ([_db_clock(until)] if until is not None else []) + [*ips, *names]
               + ([username] if username else []) + [max(1, int(limit))])
     with connections[DB].cursor() as cur:
         cur.execute(sql, params)
         rows = cur.fetchall()
     out = []
-    for u, ip, t in reversed(rows):
-        if isinstance(t, str):                      # SQLite gives text
-            try:
-                t = datetime.fromisoformat(t)
-            except ValueError:
-                continue
-        if t is None:
-            continue
-        if t.tzinfo is None:
-            t = (t - shift).replace(tzinfo=dt_tz.utc)
-        out.append((u, ip, t))
+    for u, ip, start, stop, fr in reversed(rows):
+        stop = _from_db_clock(stop, shift)
+        if stop is not None:
+            out.append((u, ip, _from_db_clock(start, shift), stop, fr or ""))
     return out
 
 

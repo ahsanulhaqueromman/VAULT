@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from infrastructure.devices import queries as devices
 from data_access.radius import selectors as radius
+from data_access.commandlog import radius_events
 
 from database.commandlog.models import CommandEvent, ReceiverState, SyslogSource
 
@@ -250,14 +251,19 @@ def sessions(hours=24, q="", user="", device="", with_events=False, limit=500, s
         logger.warning("Command History: NAS Clients could not be read; only devices that sent syslog are shown")
     if device:
         logging_devices &= {device}
-    try:
-        for username, ip, t in radius.accepted_logins(read_from, logging_devices, user, until=until):
-            events.append({"id": 0, "ts": t, "username": username, "device_ip": ip, "kind": "login",
-                           "command": "", "source_ip": "", "result": "", "radius": True})
+    logins = []
+    try:   # Calling-Station-Id, when it is an address, is where the user came from
+        logins = [(u, ip, t, radius_events.user_address(calling))
+                  for u, ip, t, calling in radius.accepted_logins(read_from, logging_devices, user, until=until)]
     except DatabaseError:
         logger.warning("Command History: RADIUS logins could not be read; sessions start at the first command")
+    for username, ip, t, source in logins:
+        events.append({"id": 0, "ts": t, "username": username, "device_ip": ip, "kind": "login",
+                       "command": "", "source_ip": source, "result": "", "radius": True})
     try:   # logouts from RADIUS accounting (Stop), for devices whose syslog logout message does not arrive
-        for username, ip, t in radius.accounting_stops(read_from, logging_devices, user, until=until):
+        stops = radius.accounting_stops(read_from, logging_devices, user, until=until,
+                                        usernames={u for u, *_ in logins})
+        for username, ip, t in radius_events.place_stops(stops, logins, logging_devices):
             events.append({"id": 0, "ts": t, "username": username, "device_ip": ip, "kind": "logout",
                            "command": "", "source_ip": "", "result": "", "radius": True})
     except DatabaseError:
