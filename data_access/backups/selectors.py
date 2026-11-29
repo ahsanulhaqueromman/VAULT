@@ -12,10 +12,11 @@ from django.utils import timezone
 
 from core.exceptions import ApiError
 from core.utils import fmt_dt
-from data_access.devices import selectors as devices
+from infrastructure.devices import queries as devices
 from data_access.scheduling import selectors as scheduling
 
 from data_access.backups import repositories as storage
+from domain.backups import secret_masking
 from database.backups.models import BackupJob, BackupLog
 
 GOOD = ("SUCCESS", "UNCHANGED")
@@ -227,29 +228,33 @@ def version_path(device, filename):
     return storage.resolve(device, filename)
 
 
-def version_text(device, filename):
-    return storage.read_text(storage.resolve(device, filename))
+def version_text(device, filename, masked=False):
+    """The saved configuration; masked=True hides passwords, keys and communities (non-administrators)."""
+    text = storage.read_text(storage.resolve(device, filename))
+    return secret_masking.mask(text) if masked else text
 
 
-def version_diff(device, a, b):
+def version_diff(device, a, b, masked=False):
     """Unified diff of two versions of one device."""
     if not a or not b:
         raise ApiError(400, "Two backup versions are required")
-    lines_a = version_text(device, a).splitlines()
-    lines_b = version_text(device, b).splitlines()
+    lines_a = version_text(device, a, masked).splitlines()
+    lines_b = version_text(device, b, masked).splitlines()
     return "\n".join(difflib.unified_diff(lines_a, lines_b, a, b, lineterm="", n=2)) or "(no differences)"
 
 
-def zip_selected(names, every_version):
+def zip_selected(names, every_version, masked=False):
     """(zip buffer, file count) of the chosen devices: newest file of each, or every version."""
-    buf, count = storage.zip_of(storage.folders_of(names), every_version)
+    buf, count = storage.zip_of(storage.folders_of(names), every_version,
+                                transform=secret_masking.mask if masked else None)
     if not count:
         raise ApiError(404, "No backup files found for the selected devices")
     return buf, count
 
 
-def zip_all_latest():
-    return storage.zip_of([f for f in storage.root().iterdir() if f.is_dir()])
+def zip_all_latest(masked=False):
+    return storage.zip_of([f for f in storage.root().iterdir() if f.is_dir()],
+                          transform=secret_masking.mask if masked else None)
 
 
 # ---------- reports ----------

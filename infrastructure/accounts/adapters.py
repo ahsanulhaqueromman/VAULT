@@ -1,0 +1,180 @@
+"""Accounts - adapters for the ports in domain/accounts/ports.py (Django auth, sessions, cache, transactions)."""
+import re
+import threading
+
+from django.contrib.auth.hashers import check_password as check_hash
+from django.contrib.auth.hashers import make_password
+from django.contrib.auth.password_validation import validate_password
+from django.contrib.sessions.models import Session
+from django.core.cache import cache
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from domain.accounts import rules
+from domain.accounts.entities import ADMIN, UserAccount
+from domain.shared.errors import Conflict, NotFound
+from infrastructure.accounts.models import User
+
+_DUMMY_HASH = make_password("not-a-real-password")      # keeps timing equal for unknown usernames
+_MUTEX = threading.Lock()
+
+
+def to_entity(row):
+    return UserAccount(id=row.pk, username=row.username, role=row.role, is_active=row.is_active,
+                       is_superuser=row.is_superuser, date_joined=row.date_joined, last_login=row.last_login)
+
+
+class DjangoUserRepository:
+    def get(self, user_id):
+        row = User.objects.filter(pk=user_id).first()
+        return to_entity(row) if row else None
+
+    def find(self, username):
+        row = User.objects.filter(username__iexact=username).first() if isinstance(username, str) else None
+        return to_entity(row) if row else None
+
+    def any_exists(self):
+        return User.objects.exists()
+
+    def first_user_id(self):
+        return User.objects.order_by("pk").values_list("pk", flat=True).first()
+
+    def create(self, username, password, role):
+        if User.objects.filter(username__iexact=username).exists():
+            raise Conflict("That username already exists")
+        try:
+            return to_entity(User.objects.create_user(username=username, password=password, role=role))
+        except IntegrityError:
+            raise Conflict("That username already exists")
+
+    def lock(self, user_id):
+        row = User.objects.select_for_update().filter(pk=user_id).first()
+        if row is None:
+            raise NotFound("User not found")
+        return to_entity(row)
+
+    def save(self, user, password=None):
+        row = User.objects.get(pk=user.id)
+        row.role, row.is_active = user.role, user.is_active
+        if password:
+            row.set_password(password)
+        row.save()
+
+    def delete(self, user_id):
+        User.objects.filter(pk=user_id).delete()
+
+    def other_active_admins(self, user_id):
+        return User.objects.filter(role=ADMIN, is_active=True).exclude(pk=user_id).count()
+
+
+class DjangoPasswordChecker:
+    def verify(self, user_id, password):
+        stored = User.objects.filter(pk=user_id).values_list("password", flat=True).first() if user_id else None
+        return bool(check_hash(password, stored or _DUMMY_HASH)) and stored is not None
+
+    def strength_problem(self, password, username):
+        """AUTH_PASSWORD_VALIDATORS: 12+ characters, not common, not all digits, not like the username."""
+        try:
+            validate_password(password, user=User(username=username))
+        except DjangoValidationError as e:
+            return " ".join(e.messages)
+        return ""
+
+
+def _clean_name(username):
+    # the name comes straight from the sign-in form: keep cache keys short and free of odd characters
+    return re.sub(r"[^a-z0-9._@-]", "_", (username or "").lower())[:64]
+
+
+def _bump(fail_key, lock_key, threshold):
+    if cache.add(fail_key, 1, rules.LOCK_SECONDS):
+        count = 1
+    else:
+        try:
+            count = cache.incr(fail_key)
+        except ValueError:
+            cache.set(fail_key, 1, rules.LOCK_SECONDS)
+            count = 1
+    if count >= threshold:
+        cache.set(lock_key, 1, rules.LOCK_SECONDS)
+        cache.delete(fail_key)
+
+
+class CacheLoginThrottle:
+    """Lockout counters in Django's cache (limits from domain.accounts.rules)."""
+
+    def _key(self, ip, username):
+        return f"login-fail:{ip}:{_clean_name(username)}"
+
+    def is_locked(self, ip, username):
+        name = _clean_name(username)
+        return (cache.get(self._key(ip, username) + ":locked") is not None
+                or cache.get(f"login-ip-locked:{ip}") is not None
+                or (bool(name) and cache.get(f"login-acct-locked:{name}") is not None))
+
+    def register_failure(self, ip, username):
+        with _MUTEX:
+            _bump(f"login-ip-fail:{ip}", f"login-ip-locked:{ip}", rules.MAX_FAILS_PER_IP)
+            key = self._key(ip, username)
+            _bump(key, key + ":locked", rules.MAX_FAILS)
+            name = _clean_name(username)
+            if name:
+                _bump(f"login-acct-fail:{name}", f"login-acct-locked:{name}", rules.MAX_FAILS_PER_ACCOUNT)
+
+    def clear(self, ip, username):
+        name = _clean_name(username)
+        keys = [self._key(ip, username), self._key(ip, username) + ":locked"]
+        if name:
+            keys += [f"login-acct-fail:{name}", f"login-acct-locked:{name}"]
+        cache.delete_many(keys)
+
+    def password_change_locked(self, user_id):
+        return cache.get(f"pw-change-locked:{user_id}") is not None
+
+    def register_password_change_failure(self, user_id):
+        fail_key = f"pw-change-fail:{user_id}"
+        with _MUTEX:
+            count = cache.get(fail_key, 0) + 1
+            if count >= rules.MAX_FAILS:
+                cache.set(f"pw-change-locked:{user_id}", 1, rules.LOCK_SECONDS)
+                cache.delete(fail_key)
+            else:
+                cache.set(fail_key, count, rules.LOCK_SECONDS)
+
+    def clear_password_change(self, user_id):
+        cache.delete_many([f"pw-change-fail:{user_id}", f"pw-change-locked:{user_id}"])
+
+
+class DjangoSessionRevoker:
+    def revoke(self, user_id):
+        """Delete every active Django session of this user."""
+        uid, doomed = str(user_id), []
+        for s in Session.objects.filter(expire_date__gt=timezone.now()).iterator(chunk_size=500):
+            try:
+                if str(s.get_decoded().get("_auth_user_id")) == uid:
+                    doomed.append(s.session_key)
+            except Exception:
+                continue
+        if doomed:
+            Session.objects.filter(session_key__in=doomed).delete()
+
+
+class DjangoUnitOfWork:
+    def atomic(self):
+        return transaction.atomic()
+
+
+class WebSessions:
+    """Signs a browser in with Django's session framework (used by the presentation layer)."""
+    BACKEND = "django.contrib.auth.backends.ModelBackend"
+
+    def sign_in(self, request, user_id):
+        from django.contrib.auth import login
+        login(request, User.objects.get(pk=user_id), backend=self.BACKEND)
+
+    def keep_after_password_change(self, request):
+        """Keep this browser signed in after its own password change; every other session ends."""
+        from django.contrib.auth import update_session_auth_hash
+        request.user.refresh_from_db()
+        update_session_auth_hash(request, request.user)

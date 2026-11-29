@@ -1,23 +1,20 @@
 """Accounts - HTTP layer: sign-in / setup pages and the /api/me and /api/users endpoints.
 
-Views read the request, call selectors (reads) or services (rules and changes), record the audit entry and
-answer. They do not query the database themselves.
+Views read the request, call the account use cases (config.container.accounts()), record the audit entry
+and answer. Signing a browser in is done with the WebSessions adapter (config.container.web_sessions()).
 """
-from django.contrib.auth import login, logout, update_session_auth_hash
+from django.contrib.auth import logout
 from django.conf import settings
 from django.http import HttpResponseForbidden, JsonResponse
 from django.shortcuts import redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from data_access.backups.audit_log import record_audit, signin_summary
-from core.api import ApiError, api
+from config import container
+from core.api import ApiError, actor_of, api
 from core.utils import parse_json
-
-from data_access.accounts import selectors
-from business.accounts import services
-
-_BACKEND = "django.contrib.auth.backends.ModelBackend"
+from data_access.backups.audit_log import record_audit
+from domain.accounts.rules import LOCK_SECONDS
 
 
 # Notices above the sign-in form, chosen by /login?reason=... (set by the app when it signs you out).
@@ -70,10 +67,7 @@ def setup(request):
     Security: until the first administrator exists, whoever opens this page owns the system. So it is
     only served to the server PC itself (http://127.0.0.1:8000/setup) unless DBMS_SETUP_FROM_ANYWHERE=1.
     """
-    from django.db import transaction
-    from database.accounts.models import User
-
-    if selectors.any_user_exists():
+    if not container.accounts().needs_setup():
         return redirect("login")
     if not settings.SETUP_FROM_ANYWHERE and not _is_local(request):
         return HttpResponseForbidden("First-time setup is only allowed on the server PC itself. "
@@ -82,15 +76,11 @@ def setup(request):
     if request.method == "POST":
         username = request.POST.get("username", "").strip()
         password = request.POST.get("password", "")
-        error = (services.check_username(username)
-                 or services.check_password(password, user=User(username=username))
-                 or ("Passwords do not match" if password != request.POST.get("confirm", "") else ""))
-        if not error:
-            with transaction.atomic():
-                if User.objects.select_for_update().exists():
-                    return redirect("login")
-                user = services.create_user(username, password, "admin")
-            login(request, user, backend=_BACKEND)
+        user, error = container.accounts().create_first_admin(username, password, request.POST.get("confirm", ""))
+        if user is None and not error:                         # someone finished setup in the meantime
+            return redirect("login")
+        if user is not None:
+            container.web_sessions().sign_in(request, user.id)
             record_audit(request, "setup.first_admin", username, "First administrator created")
             return redirect("/")
     return _auth_page(request, title="Create administrator", setup=True, button="Create account",
@@ -113,7 +103,7 @@ def _browser(request):
 def login_view(request):
     """Page: sign in, with a lockout after 5 wrong passwords."""
     import time
-    if not selectors.any_user_exists():
+    if container.accounts().needs_setup():
         return redirect("setup")
     if request.user.is_authenticated and request.user.is_active:
         return redirect(_safe_next(request) or "/")
@@ -122,21 +112,19 @@ def login_view(request):
         username = request.POST.get("username", "").strip()
         password = request.POST.get("password", "")
         ip = request.META.get("REMOTE_ADDR", "")
-        if services.is_locked(ip, username):
+        if container.accounts().is_locked(ip, username):
             error = (f"Too many failed sign-in attempts. For your security, sign-in is paused for "
-                     f"{services.LOCK_SECONDS // 60} minutes. Try again later.")
+                     f"{LOCK_SECONDS // 60} minutes. Try again later.")
         else:
-            user, ok = services.check_credentials(username, password)
-            if ok and user.is_active:
-                services.clear_failures(ip, username)
-                login(request, user, backend=_BACKEND)
+            user, outcome = container.accounts().sign_in(ip, username, password)
+            if outcome == "ok":
+                container.web_sessions().sign_in(request, user.id)
                 request.session["_created_at"] = int(time.time())
                 # "Keep me signed in": the session survives closing the browser; idle sign-out still applies.
                 request.session.set_expiry(settings.SESSION_MINUTES * 60 if request.POST.get("remember") else 0)
                 record_audit(request, "login.success", user.username, f"Signed in · {_browser(request)}")
                 return redirect(_safe_next(request) or "/")
-            services.register_failure(ip, username)
-            if ok:
+            if outcome == "disabled":
                 record_audit(request, "login.failed", user.username, f"Account is disabled · {_browser(request)}")
             else:
                 record_audit(request, "login.failed", username[:100],
@@ -169,22 +157,22 @@ def me(request):
 def change_my_password(request):
     """Change your own password; the user's other sessions are signed out."""
     data = parse_json(request)
-    services.change_own_password(request.user, data.get("current"), data.get("new"))
+    container.accounts().change_own_password(actor_of(request), data.get("current"), data.get("new"))
     record_audit(request, "password.change", request.user.username, "Own password changed")
-    update_session_auth_hash(request, request.user)      # keep this session, drop all others
+    container.web_sessions().keep_after_password_change(request)      # keep this session, drop all others
     return JsonResponse({"ok": True})
 
 
 @api(GET="admin", POST="admin")
 def users(request):
     if request.method == "GET":
-        return JsonResponse(selectors.user_rows(), safe=False)
+        return JsonResponse(container.accounts().user_rows(), safe=False)
     data = parse_json(request)
     raw_user = data.get("username")
     if not isinstance(raw_user, str):
         raise ApiError(400, "Username must be text")
     username, role = raw_user.strip(), data.get("role", "viewer")
-    services.create_validated_user(username, data.get("password", ""), role)
+    container.accounts().create_user(username, data.get("password", ""), role)
     record_audit(request, "user.create", username, f"role={role}")
     return JsonResponse({"ok": True})
 
@@ -198,8 +186,8 @@ def signins(request):
         limit = min(max(int(request.GET.get("limit", "500")), 1), 2000)
     except ValueError:
         raise ApiError(400, "limit must be a number")
-    rows = selectors.signin_history((request.GET.get("account") or "").strip(), request.GET.get("result") or "",
-                                    (request.GET.get("q") or "").strip()[:100], limit)
+    rows = container.accounts().signin_history((request.GET.get("account") or "").strip(),
+                                               request.GET.get("result") or "", (request.GET.get("q") or "").strip()[:100], limit)
 
     def loopback(a):
         try:
@@ -208,7 +196,7 @@ def signins(request):
             return False
     return JsonResponse({
         "rows": rows,
-        "summary": signin_summary(),
+        "summary": container.accounts().signin_summary(),
         "ip_diag": _ip_diagnosis(request, loopback),       # why addresses may show 127.0.0.1, with the fix
     })
 
@@ -229,14 +217,12 @@ def _ip_diagnosis(request, loopback):
 
 @api(PUT="admin", DELETE="admin")
 def user_detail(request, pk):
-    target = selectors.get_user(pk)
     if request.method == "PUT":
         data = parse_json(request)
-        services.update_user(target, request.user, data)
+        target = container.accounts().update_user(pk, actor_of(request), data)
         record_audit(request, "user.update", target.username,
                      f"role={target.role}; active={target.is_active}; password_changed={bool(data.get('password'))}")
     else:
-        name = target.username
-        services.delete_user(target, request.user)
-        record_audit(request, "user.delete", name, "User deleted")
+        target = container.accounts().delete_user(pk, actor_of(request))
+        record_audit(request, "user.delete", target.username, "User deleted")
     return JsonResponse({"ok": True})

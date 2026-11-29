@@ -176,7 +176,7 @@ def device_namer(hostnames=None):
     `hostnames` ({ip: name}, e.g. the host name a device writes in its syslog messages), then a NAS Clients
     network entry (10.0.0.0/24) containing it - the smallest network wins.
     A NAS short name that is just the address again is skipped in favour of its description."""
-    from data_access.devices import selectors as devices
+    from infrastructure.devices import queries as devices
 
     def label(short, desc, nasname):
         short, desc = (short or "").strip(), (desc or "").strip()
@@ -230,7 +230,7 @@ def recent_logins(q="", limit=20000, since=None, until=None, result=""):
     since / until (aware datetimes) limit it to a period; result "accept" / "reject" keeps only those logins
     (done in the query, so the newest `limit` are of that kind). Returns (rows, device_logging_enabled)."""
     from django.db import connections
-    from data_access.devices import selectors as devices
+    from infrastructure.devices import queries as devices
     cols = _login_columns()
     has_ip, has_id, has_st = "nasipaddress" in cols, "nasidentifier" in cols, "calledstationid" in cols
     has_from = "callingstationid" in cols

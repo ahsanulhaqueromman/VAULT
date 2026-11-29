@@ -1,0 +1,71 @@
+"""Accounts - rules for names, passwords, lockout limits and who may change which account. Pure Python."""
+import re
+
+from domain.accounts.entities import ADMIN, ROLE_LEVEL
+from domain.shared.errors import PermissionDenied, ValidationError
+
+PASSWORD_MAX = 128
+# sign-in lockout (5 minutes): per client + username, per client address, per username across addresses
+MAX_FAILS, LOCK_SECONDS = 5, 300
+MAX_FAILS_PER_IP = 20            # password spraying from one address
+MAX_FAILS_PER_ACCOUNT = 15       # distributed brute force on one account
+
+
+def username_problem(username):
+    """Error text for an invalid username, or '' when it is fine."""
+    if not isinstance(username, str):
+        return "Username must be text"
+    ok = re.fullmatch(r"[A-Za-z0-9._-]{3,32}", username or "")
+    return "" if ok else "Username must be 3-32 characters: letters, numbers, dot, dash or underscore"
+
+
+def basic_password_problem(password):
+    """The checks every password gets before the strength policy (PasswordPolicy port)."""
+    if not isinstance(password, str):
+        return "Password must be text"
+    if not password or not password.strip():
+        return "Password cannot be empty or whitespace"
+    if len(password) > PASSWORD_MAX:
+        return "Password is too long"
+    return ""
+
+
+def require_role(role):
+    if not isinstance(role, str) or role not in ROLE_LEVEL:
+        raise ValidationError("Invalid role")
+
+
+def check_update(target, actor, role, active, password_given, first_id):
+    """May `actor` give `target` this role / active flag (and a new password)? Raises when not."""
+    require_role(role)
+    if not isinstance(active, bool):
+        raise ValidationError("active must be a boolean")
+    if target.is_superuser and not actor.is_superuser:
+        raise PermissionDenied("Only a superuser can modify a superuser account")
+    if target.is_superuser and role != ADMIN:
+        raise ValidationError("A superuser account must keep the Administrator role")
+    changes_access = role != target.role or not active
+    if target.id == actor.id and changes_access:
+        raise ValidationError("You cannot change your own role or disable your own account")
+    if target.id == first_id and changes_access:
+        raise ValidationError("The first account cannot be demoted or disabled")
+    if password_given:
+        if target.id == actor.id:
+            raise ValidationError("Use Change Password in your account menu to change your own password")
+        if target.id == first_id and not actor.is_superuser:
+            raise PermissionDenied("Only a superuser can reset the first account's password")
+
+
+def check_delete(target, actor, first_id):
+    if target.id == actor.id:
+        raise ValidationError("You cannot delete your own account")
+    if target.is_superuser and not actor.is_superuser:
+        raise PermissionDenied("Only a superuser can delete a superuser account")
+    if target.id == first_id:
+        raise ValidationError("The first account cannot be deleted")
+
+
+def keeps_an_admin(current, new_role, new_active, other_active_admins):
+    """Raise when this change would leave no active administrator."""
+    if current.is_active_admin and (new_role != ADMIN or not new_active) and other_active_admins == 0:
+        raise ValidationError("At least one active administrator is required")

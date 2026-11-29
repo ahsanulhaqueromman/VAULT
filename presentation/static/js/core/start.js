@@ -20,6 +20,9 @@ const PAGE_INIT={
   "radius-audit":loadRadAudit,
   "radius-commands":loadCommands,
   "radius-setup":loadRadSetup,
+  health:loadHealth,
+  compliance:loadCompliance,
+  runner:loadRunner,
 };
 /* load (or reload, from a "Try again" button) the data of the open screen */
 function initPage(){const f=PAGE_INIT[PAGE];if(f)Promise.resolve().then(f).catch(e=>console.error(e))}

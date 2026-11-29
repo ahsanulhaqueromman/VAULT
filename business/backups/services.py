@@ -12,6 +12,7 @@ All-or-nothing rule: a backup changes the database and the backup folder ONLY wh
 """
 import logging
 import re
+import threading
 from datetime import datetime
 
 from django.db import transaction
@@ -20,6 +21,7 @@ from django.utils import timezone
 from data_access.backups import ssh_client
 from data_access.backups import repositories as storage
 from database.backups.models import BackupLog, Status
+from domain.backups.folder_ownership import folder_for
 
 logger = logging.getLogger("dbms")
 
@@ -47,6 +49,32 @@ class SaveFailed(Exception):
     """The configuration was read but could not be stored; everything was rolled back."""
 
 
+_CLAIMS, _CLAIMS_LOCK = {}, threading.Lock()     # folder -> address, for devices of one job racing in parallel
+
+
+def backup_folder_name(device, wanted):
+    """The folder this device's backups go into (domain.backups.folder_ownership): the hostname it reports,
+    unless that folder already belongs to another device address."""
+    from infrastructure.devices import queries as devices
+    wanted = storage.safe_name(wanted)
+    with _CLAIMS_LOCK:
+        owner = (BackupLog.objects.filter(name=wanted, status__in=(Status.SUCCESS, Status.UNCHANGED))
+                 .order_by("-id").values_list("ip", flat=True).first()) or _CLAIMS.get(wanted)
+        in_inventory = bool(owner) and owner != device.ip and bool(devices.devices_with_ips([owner]))
+        name = folder_for(wanted, device.ip, owner, in_inventory)
+        _CLAIMS.setdefault(name, device.ip)
+    return name
+
+
+def check_compliance(device):
+    """Run the compliance rules and drift check on the configuration just saved. Never fails a backup."""
+    try:
+        from config.container import compliance
+        compliance().check_device(device.pk)
+    except Exception:
+        logger.exception("Compliance check failed for %s", device.ip)
+
+
 def normalize(text):
     return "\n".join(l.rstrip() for l in text.splitlines() if not VOLATILE.match(l))
 
@@ -59,14 +87,14 @@ def commit_result(device, name, status, message, *, staged=None, abort=None):
     """Record a COMPLETED backup in one transaction: log line + device status/name (+ publish the file).
 
     Raises when anything fails; then nothing of it is kept (database rolled back, file removed)."""
-    from business.devices import services as devices
+    from config.container import devices as device_use_cases
     name = (name or "")[:100]              # BackupLog.name / Device.name are 100 chars; PostgreSQL rejects more
     try:
         with transaction.atomic():
             if _stopped(abort):
                 raise BackupStopped()
             BackupLog.objects.create(ip=device.ip, name=name, status=status, message=message)
-            devices.record_backup_status(device.pk, status, name)
+            device_use_cases().record_backup_status(device.pk, status, name)
             if staged is not None:
                 storage.publish_staged(staged)          # last step: a failed rename rolls the rows back
     except BaseException as exc:
@@ -84,11 +112,11 @@ def commit_result(device, name, status, message, *, staged=None, abort=None):
 def record_failure(device, label, message):
     """Log a backup that did NOT complete. Only the log line and the FAILED status are written:
     the device name and its saved configurations are left untouched. Never raises."""
-    from business.devices import services as devices
+    from config.container import devices as device_use_cases
     try:
         with transaction.atomic():
             BackupLog.objects.create(ip=device.ip, name=(label or "")[:100], status=Status.FAILED, message=message)
-            devices.record_backup_status(device.pk, Status.FAILED)
+            device_use_cases().record_backup_status(device.pk, Status.FAILED)
     except Exception:
         logger.exception("Could not write the failure log for %s", device.ip)
 
@@ -154,7 +182,7 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
         if _stopped(abort):                  # the session answered after Stop backup: discard what it read
             return _stopped_result(device, label)
 
-        name = fetched.hostname or device.name or fetched.prompt or device.ip.replace(".", "_")
+        name = backup_folder_name(device, fetched.hostname or device.name or fetched.prompt or device.ip.replace(".", "_"))
         now = timezone.localtime()
         last = storage.latest_file(storage.device_folder(name))
         if last and normalize(storage.read_text(last)) == normalize(fetched.text):
@@ -177,6 +205,7 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
             storage.finalize_backup(staged)
         except Exception:
             logger.exception("Saved %s but could not write its checksum / day metadata", staged.rel)
+        check_compliance(device)
         return _result(device, name, Status.SUCCESS, file=staged.rel)
     except BackupStopped:
         return _stopped_result(device, label)
@@ -198,7 +227,7 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
 def start_manual_backup(ids, force_ssh, started_by):
     """Start a backup of the selected devices (all when none are selected). Returns (job id, device count).
     Force mode only skips the ping pre-check; SSH host-key and security checks still apply."""
-    from data_access.devices import selectors as devices
+    from infrastructure.devices import queries as devices
     from core.exceptions import ApiError
     from business.backups.backup_jobs import start_job
     targets = devices.devices_with_ids(ids)
