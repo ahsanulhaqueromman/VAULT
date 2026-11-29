@@ -10,7 +10,7 @@ sudo bash /tmp/dbms-new/vault/deploy/install.sh
 ```
 
 It asks for the address people will use, the first administrator, and whether to install FreeRADIUS and HTTPS
-(both default to yes), then installs everything: Python packages, MariaDB and both databases, FreeRADIUS with
+(both default to yes), then installs everything: Python packages, PostgreSQL and both databases, FreeRADIUS with
 the DBMS policies, nginx on HTTPS, the `dbms` service and a final health check. Passwords it generates are
 stored only in `/opt/vault/.env`.
 

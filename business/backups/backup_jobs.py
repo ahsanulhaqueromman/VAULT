@@ -188,7 +188,7 @@ def _backup_task(device, reason, preflight=None, abort=None):
 
 
 def _update_job(job_id, **fields):
-    """Write job progress; survive a dropped MySQL connection (long jobs outlive idle timeouts)."""
+    """Write job progress; survive a dropped database connection (long jobs outlive idle timeouts)."""
     for attempt in range(3):
         try:
             close_old_connections()

@@ -4,7 +4,7 @@ How to make the common changes without breaking anything. Background: [ARCHITECT
 
 ## Run it on your computer
 
-VAULT needs MySQL 8 / MariaDB 10.6+. Create a database as in the README
+VAULT needs PostgreSQL 14+. Create a database as in the README
 ("Database"), put `DBMS_DB_*` in `.env`, then:
 
 ```bash
@@ -15,7 +15,7 @@ python manage.py createsuperuser
 python manage.py serve --port 8000
 ```
 
-Open http://127.0.0.1:8000. RADIUS pages need a FreeRADIUS MySQL database (`RADIUS_DB_*` in `.env`); without
+Open http://127.0.0.1:8000. RADIUS pages need a FreeRADIUS PostgreSQL database (`RADIUS_DB_*` in `.env`); without
 one they show "RADIUS database is not reachable", and everything else works.
 
 ## Add a page

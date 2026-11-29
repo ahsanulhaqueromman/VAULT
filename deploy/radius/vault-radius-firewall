@@ -18,7 +18,8 @@ set -euo pipefail
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 RDB="@RADIUS_DB@"                     # filled in by enable_firewall_sync.sh
-DB_CNF=/etc/vault/radius-firewall.cnf   # database login, root-only (written by enable_firewall_sync.sh)
+DB_CONN=/etc/vault/radius-firewall.conn     # libpq connection (no password), root-only (enable_firewall_sync.sh)
+DB_PASS=/etc/vault/radius-firewall.pgpass   # its password, root-only
 CLIENTS_CONF=/etc/freeradius/3.0/clients.conf
 TAG="dbms-nas"
 PORTS="1812,1813"
@@ -35,8 +36,14 @@ ufw status 2>/dev/null | grep -q "Status: active" || { echo "ufw is not active: 
 
 # ---- addresses that should reach RADIUS -------------------------------------------------------------------
 # Any database error stops here, before a single rule is touched.
-if [ -f "$DB_CNF" ]; then MYSQL=(mysql --defaults-extra-file="$DB_CNF"); else MYSQL=(mysql -u root); fi
-rows="$("${MYSQL[@]}" -N -B -e "SELECT nasname FROM \`$RDB\`.nas")" || { echo "cannot read $RDB.nas" >&2; exit 1; }
+PSQL=(psql -X -q -t -A -v ON_ERROR_STOP=1)
+if [ -f "$DB_CONN" ] && [ -f "$DB_PASS" ]; then
+  rows="$(PGPASSFILE="$DB_PASS" "${PSQL[@]}" -d "$(cat "$DB_CONN")" -c "SELECT nasname FROM nas")" \
+    || { echo "cannot read $RDB.nas" >&2; exit 1; }
+else                                        # local server: the postgres superuser over the Unix socket
+  rows="$(runuser -u postgres -- "${PSQL[@]}" -d "$RDB" -c "SELECT nasname FROM nas")" \
+    || { echo "cannot read $RDB.nas" >&2; exit 1; }
+fi
 conf=""
 if [ -r "$CLIENTS_CONF" ]; then
   conf="$(sed -nE 's/^[[:space:]]*(ipaddr|ipv4addr|ipv6addr)[[:space:]]*=[[:space:]]*([^[:space:]#]+).*/\2/p' "$CLIENTS_CONF")"

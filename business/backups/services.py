@@ -60,7 +60,7 @@ def commit_result(device, name, status, message, *, staged=None, abort=None):
 
     Raises when anything fails; then nothing of it is kept (database rolled back, file removed)."""
     from business.devices import services as devices
-    name = (name or "")[:100]              # BackupLog.name / Device.name are 100 chars; MySQL strict mode rejects more
+    name = (name or "")[:100]              # BackupLog.name / Device.name are 100 chars; PostgreSQL rejects more
     try:
         with transaction.atomic():
             if _stopped(abort):

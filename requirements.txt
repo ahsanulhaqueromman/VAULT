@@ -6,7 +6,7 @@ waitress>=3.0
 whitenoise>=6.7
 # paramiko 4.0.0 keeps the SHA-1 SSH algorithms that old Cisco/Huawei devices still need
 paramiko==4.0.0
-# MySQL / MariaDB driver (pure Python). Needed only when DBMS_DB_ENGINE=mysql
-PyMySQL>=1.1
+# PostgreSQL driver (psycopg 3, binary wheels: no C build tools or libpq-dev needed)
+psycopg[binary]>=3.1,<4
 # Weekly/monthly summary PDF (Change Reports). Pure Python, no system packages needed.
 reportlab>=4.0

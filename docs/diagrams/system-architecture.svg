@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1320" height="780" viewBox="0 0 1320 780" role="img" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
   <title>BdREN VAULT - system architecture</title>
-  <desc>Users reach nginx over HTTPS 443; nginx passes requests to the VAULT application (web portal and API, background tasks). The background tasks read device configuration over SSH and ping devices. Network devices send RADIUS requests to FreeRADIUS and syslog to the VAULT syslog receiver. Data lives in MariaDB dbms, MariaDB radius and the saved configuration files.</desc>
+  <desc>Users reach nginx over HTTPS 443; nginx passes requests to the VAULT application (web portal and API, background tasks). The background tasks read device configuration over SSH and ping devices. Network devices send RADIUS requests to FreeRADIUS and syslog to the VAULT syslog receiver. Data lives in PostgreSQL dbms, PostgreSQL radius and the saved configuration files.</desc>
   <defs>
     <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#344054"/></marker>
     <marker id="ahd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#B54708"/></marker>
@@ -82,12 +82,12 @@
 
   <!-- ===== data ===== -->
   <rect x="620" y="460" width="300" height="86" rx="10" fill="#ECFDF3" stroke="#067647" stroke-width="1.5"/>
-  <text x="770" y="492" font-size="15" font-weight="600" fill="#054F31" text-anchor="middle">MariaDB · radius</text>
+  <text x="770" y="492" font-size="15" font-weight="600" fill="#054F31" text-anchor="middle">PostgreSQL · radius</text>
   <text x="770" y="514" font-size="12" fill="#067647" text-anchor="middle">RADIUS users, levels, NAS clients,</text>
   <text x="770" y="531" font-size="12" fill="#067647" text-anchor="middle">login records</text>
 
   <rect x="1020" y="152" width="242" height="90" rx="10" fill="#ECFDF3" stroke="#067647" stroke-width="1.5"/>
-  <text x="1141" y="184" font-size="15" font-weight="600" fill="#054F31" text-anchor="middle">MariaDB · dbms</text>
+  <text x="1141" y="184" font-size="15" font-weight="600" fill="#054F31" text-anchor="middle">PostgreSQL · dbms</text>
   <text x="1141" y="205" font-size="12" fill="#067647" text-anchor="middle">devices, jobs, logs, users,</text>
   <text x="1141" y="222" font-size="12" fill="#067647" text-anchor="middle">settings, audit, Session Log</text>
 

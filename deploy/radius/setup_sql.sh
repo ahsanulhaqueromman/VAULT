@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Point FreeRADIUS at its MySQL / MariaDB database.
+# Point FreeRADIUS at its PostgreSQL database.
 #
 # It writes the FreeRADIUS "sql" module from the RADIUS_DB_* settings in .env (so the password is filled
 # in automatically), enables it, and - unless the caller handles the restart - restarts FreeRADIUS.
 #
-# Why this file exists: the FreeRADIUS package ships an "sql" module with a mysql TLS block
-# (tls_required = yes) that blocks a plain local connection, so FreeRADIUS cannot reach its database and
-# device logins fail. This writes VAULT's own module (no TLS block, read_clients from the "nas" table).
+# Why this file exists: the packaged "sql" module does not match VAULT's database, so FreeRADIUS cannot
+# reach it and device logins fail. This writes VAULT's own module (rlm_sql_postgresql, read_clients from
+# the "nas" table). Needs the freeradius-postgresql package.
 #
 # deploy/install.sh runs this automatically. You can also run it on its own at any time:
 #     sudo bash /opt/vault/deploy/radius/setup_sql.sh
@@ -29,25 +29,27 @@ RDB="$(envv RADIUS_DB_NAME)";   RDB="${RDB:-radius}"
 RUSER="$(envv RADIUS_DB_USER)"; RUSER="${RUSER:-radius}"
 RPASS="$(envv RADIUS_DB_PASSWORD)"
 RHOST="$(envv RADIUS_DB_HOST)"; RHOST="${RHOST:-localhost}"
-RPORT="$(envv RADIUS_DB_PORT)"; RPORT="${RPORT:-3306}"
+RPORT="$(envv RADIUS_DB_PORT)"; RPORT="${RPORT:-5432}"
+RSSL="$(envv RADIUS_DB_SSLMODE)"; RSSL="${RSSL:-prefer}"
 [ -n "$RPASS" ] && [ "$RPASS" != "change-me" ] || die "RADIUS_DB_PASSWORD is not set in $ENV_FILE"
-case "$RPASS" in *\"*|*\\*) die "RADIUS_DB_PASSWORD has a \" or \\ that a FreeRADIUS config cannot hold; change it";; esac
+# the password goes into a libpq connection string inside a FreeRADIUS quoted string
+case "$RPASS" in *\"*|*\\*|*\'*|*" "*) die "RADIUS_DB_PASSWORD has a quote, backslash or space that the FreeRADIUS config cannot hold; change it";; esac
+[[ "$RDB$RUSER$RHOST$RPORT" =~ ^[A-Za-z0-9_.:@-]+$ ]] || die "RADIUS_DB_NAME/USER/HOST/PORT in $ENV_FILE have unexpected characters"
+case "$RSSL" in disable|allow|prefer|require|verify-ca|verify-full) ;; *) die "RADIUS_DB_SSLMODE must be disable, allow, prefer, require, verify-ca or verify-full";; esac
+[ -f "$R/mods-config/sql/main/postgresql/queries.conf" ] || die "FreeRADIUS PostgreSQL support is missing (apt install freeradius-postgresql)"
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 [ -f "$R/mods-available/sql" ] && cp -p "$R/mods-available/sql" "$R/mods-available/sql.bak-$STAMP"
 cat > "$R/mods-available/sql" <<CONF
 # Written by VAULT deploy/radius/setup_sql.sh ($STAMP)
 sql {
-	dialect = "mysql"
-	driver = "rlm_sql_mysql"
-	mysql {
-		warnings = auto
+	dialect = "postgresql"
+	driver = "rlm_sql_postgresql"
+	postgresql {
+		send_application_name = yes
 	}
-	server = "$RHOST"
-	port = $RPORT
-	login = "$RUSER"
-	password = "$RPASS"
-	radius_db = "$RDB"
+	# a full libpq connection string: rlm_sql_postgresql uses radius_db as-is when it contains "="
+	radius_db = "host=$RHOST port=$RPORT dbname=$RDB user=$RUSER password=$RPASS sslmode=$RSSL"
 	acct_table1 = "radacct"
 	acct_table2 = "radacct"
 	postauth_table = "radpostauth"
@@ -78,7 +80,7 @@ CONF
 chown root:freerad "$R/mods-available/sql" 2>/dev/null || true
 chmod 640 "$R/mods-available/sql"
 ln -sf ../mods-available/sql "$R/mods-enabled/sql"
-ok "sql module written for database '$RDB' as '$RUSER' on $RHOST:$RPORT (TLS block removed)"
+ok "sql module written for PostgreSQL database '$RDB' as '$RUSER' on $RHOST:$RPORT (sslmode=$RSSL)"
 
 # The caller (install.sh) restarts FreeRADIUS itself; set SETUP_SQL_NO_RESTART=1 to skip it here.
 if [ "${SETUP_SQL_NO_RESTART:-0}" = 1 ]; then
@@ -90,6 +92,6 @@ if "$CHK" -C >/dev/null 2>&1; then
   ok "FreeRADIUS restarted and connected to its database"
 else
   warn "FreeRADIUS did not accept the configuration. See the details with:  sudo $CHK -XC"
-  warn "Common causes: the radius database or its tables are missing, or RADIUS_DB_PASSWORD in .env does not match the MySQL user."
+  warn "Common causes: the radius database or its tables are missing, or RADIUS_DB_PASSWORD in .env does not match the PostgreSQL role."
   exit 1
 fi
