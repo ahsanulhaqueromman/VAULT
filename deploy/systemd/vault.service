@@ -2,7 +2,7 @@
 # Assumes the project in /opt/vault, a virtualenv in /opt/vault/.venv and a system user "vault".
 [Unit]
 Description=VAULT
-After=network.target mysql.service mariadb.service
+After=network.target postgresql.service
 
 [Service]
 User=vault

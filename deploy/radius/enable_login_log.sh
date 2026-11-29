@@ -28,46 +28,37 @@ die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "Run it with sudo:  sudo bash $0"
 [ -r "$ENV_FILE" ] || die "Cannot read $ENV_FILE (set ENV_FILE=/path/to/.env)"
-command -v mysql >/dev/null || die "The mysql client is not installed (apt install mariadb-client or mysql-client)"
+command -v psql >/dev/null || die "The PostgreSQL client is not installed (apt install postgresql-client)"
 command -v perl  >/dev/null || die "perl is required"
 
-env_get() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- | sed -E -e 's/[[:space:]]+#.*$//' -e 's/^[[:space:]]+|[[:space:]]+$//g' -e 's/^["'\'']//' -e 's/["'\'']$//' || true; }
-DB_NAME="$(env_get RADIUS_DB_NAME)"; DB_NAME="${DB_NAME:-radius}"
-DB_USER="$(env_get RADIUS_DB_USER)"; DB_USER="${DB_USER:-radius}"
-DB_PASS="$(env_get RADIUS_DB_PASSWORD)"
-DB_HOST="$(env_get RADIUS_DB_HOST)"; DB_HOST="${DB_HOST:-127.0.0.1}"
-DB_PORT="$(env_get RADIUS_DB_PORT)"; DB_PORT="${DB_PORT:-3306}"
-[ -n "$DB_PASS" ] || die "RADIUS_DB_PASSWORD is empty in $ENV_FILE"
-
-# password in a private temp file, never on the command line
-MYCNF="$(mktemp)"; chmod 600 "$MYCNF"; trap 'rm -f "$MYCNF"' EXIT
-printf '[client]\nuser=%s\npassword=%s\nhost=%s\nport=%s\n' "$DB_USER" "$DB_PASS" "$DB_HOST" "$DB_PORT" > "$MYCNF"
-sql() { mysql --defaults-extra-file="$MYCNF" -N -B "$DB_NAME" -e "$1"; }
+# RADIUS_DB_* from .env; the password goes into a private temp file, never on the command line
+. "$(cd "$(dirname "$0")" && pwd)/../lib/pg.sh"
+pg_login RADIUS "$ENV_FILE" || exit 1
+DB_NAME="$PG_DB"
+sql() { pg_sql "$1"; }
 
 # ---- 1. database columns ----------------------------------------------------------------------
 say "Checking the radpostauth table in database '$DB_NAME'"
 sql "SELECT 1 FROM radpostauth LIMIT 1" >/dev/null || die "Cannot read radpostauth (wrong database or permissions?)"
-has_col() { [ "$(sql "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='radpostauth' AND column_name='$1'")" = "1" ]; }
-if has_col nasipaddress; then ok "column nasipaddress already exists"
-else sql "ALTER TABLE radpostauth ADD COLUMN nasipaddress VARCHAR(45) NOT NULL DEFAULT ''"; ok "added column nasipaddress"; fi
-if has_col nasidentifier; then ok "column nasidentifier already exists"
-else sql "ALTER TABLE radpostauth ADD COLUMN nasidentifier VARCHAR(64) NOT NULL DEFAULT ''"; ok "added column nasidentifier"; fi
-if has_col calledstationid; then ok "column calledstationid already exists"
-else sql "ALTER TABLE radpostauth ADD COLUMN calledstationid VARCHAR(50) NOT NULL DEFAULT ''"; ok "added column calledstationid"; fi
-if has_col callingstationid; then ok "column callingstationid already exists"
-else sql "ALTER TABLE radpostauth ADD COLUMN callingstationid VARCHAR(50) NOT NULL DEFAULT ''"; ok "added column callingstationid"; fi
-if [ "$(sql "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name='radpostauth' AND index_name='dbms_nasip'")" = "0" ]; then
-  sql "CREATE INDEX dbms_nasip ON radpostauth (nasipaddress)"; ok "added an index for searching by device"
-fi
+# the PostgreSQL schema already has calledstationid / callingstationid (text); IF NOT EXISTS keeps them
+for spec in "nasipaddress VARCHAR(45)" "nasidentifier VARCHAR(64)" "calledstationid VARCHAR(50)" "callingstationid VARCHAR(50)"; do
+  col="${spec%% *}"
+  if [ "$(sql "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'radpostauth' AND column_name = '$col'")" = "1" ]; then
+    ok "column $col already exists"
+  else
+    sql "ALTER TABLE radpostauth ADD COLUMN IF NOT EXISTS $spec NOT NULL DEFAULT ''"; ok "added column $col"
+  fi
+done
+sql "CREATE INDEX IF NOT EXISTS dbms_nasip ON radpostauth (nasipaddress)"; ok "index for searching by device is in place"
 
 # ---- 2. FreeRADIUS post-auth query --------------------------------------------------------------
 QUERIES=""
-for f in /etc/freeradius/3.0/mods-config/sql/main/mysql/queries.conf \
-         /etc/freeradius/mods-config/sql/main/mysql/queries.conf \
-         /etc/raddb/mods-config/sql/main/mysql/queries.conf; do
+for f in /etc/freeradius/3.0/mods-config/sql/main/postgresql/queries.conf \
+         /etc/freeradius/mods-config/sql/main/postgresql/queries.conf \
+         /etc/raddb/mods-config/sql/main/postgresql/queries.conf; do
   [ -f "$f" ] && { QUERIES="$f"; break; }
 done
-[ -n "$QUERIES" ] || die "FreeRADIUS mysql queries.conf not found"
+[ -n "$QUERIES" ] || die "FreeRADIUS postgresql queries.conf not found (apt install freeradius-postgresql)"
 say "FreeRADIUS query file: $QUERIES"
 
 # The TOP-LEVEL post-auth { ... } block (some packages also have post-auth blocks nested inside
@@ -116,7 +107,7 @@ else
 fi
 
 # ---- 2b. remove the passwords older queries wrote into radpostauth.pass --------------------------
-WIPED="$(sql "UPDATE radpostauth SET pass='' WHERE pass<>''; SELECT ROW_COUNT()")" || die "Cannot clear radpostauth.pass"
+WIPED="$(sql "WITH w AS (UPDATE radpostauth SET pass = '' WHERE pass <> '' RETURNING 1) SELECT COUNT(*) FROM w")" || die "Cannot clear radpostauth.pass"
 if [ "${WIPED:-0}" != "0" ]; then ok "removed $WIPED clear-text password(s) from earlier login records"
 else ok "no password is stored in the login records"; fi
 

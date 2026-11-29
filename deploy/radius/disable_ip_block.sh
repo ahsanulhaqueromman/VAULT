@@ -85,17 +85,10 @@ else
 fi
 
 # 6: the table (FreeRADIUS no longer reads it)
-if [ -r "$ENV_FILE" ] && command -v mysql >/dev/null 2>&1; then
-  env_get() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- | sed -E -e 's/[[:space:]]+#.*$//' -e 's/^[[:space:]]+|[[:space:]]+$//g' -e 's/^["'\'']//' -e 's/["'\'']$//' || true; }
-  DB_NAME="$(env_get RADIUS_DB_NAME)"; DB_NAME="${DB_NAME:-radius}"
-  DB_USER="$(env_get RADIUS_DB_USER)"; DB_USER="${DB_USER:-radius}"
-  DB_PASS="$(env_get RADIUS_DB_PASSWORD)"
-  DB_HOST="$(env_get RADIUS_DB_HOST)"; DB_HOST="${DB_HOST:-127.0.0.1}"
-  DB_PORT="$(env_get RADIUS_DB_PORT)"; DB_PORT="${DB_PORT:-3306}"
-  if [ -n "$DB_PASS" ]; then
-    MYCNF="$(mktemp)"; chmod 600 "$MYCNF"; trap 'rm -f "$MYCNF"' EXIT
-    printf '[client]\nuser=%s\npassword=%s\nhost=%s\nport=%s\n' "$DB_USER" "$DB_PASS" "$DB_HOST" "$DB_PORT" > "$MYCNF"
-    if mysql --defaults-extra-file="$MYCNF" -N -B "$DB_NAME" -e "DROP TABLE IF EXISTS dbms_ip_block"; then
+if [ -r "$ENV_FILE" ] && command -v psql >/dev/null 2>&1; then
+  . "$(cd "$(dirname "$0")" && pwd)/../lib/pg.sh"
+  if pg_login RADIUS "$ENV_FILE" 2>/dev/null; then
+    if pg_sql "DROP TABLE IF EXISTS dbms_ip_block"; then
       ok "table dbms_ip_block removed"
     else
       warn "could not remove the dbms_ip_block table (nothing uses it now; it can stay)"

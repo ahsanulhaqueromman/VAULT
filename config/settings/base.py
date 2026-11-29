@@ -132,42 +132,51 @@ TEMPLATES = [{
 }]
 
 # ---------- database ----------
-# MySQL 8 / MariaDB 10.6+ only: every table (devices, jobs, logs, settings, users, sessions) lives there.
+# PostgreSQL 14+ only: every table (devices, jobs, logs, settings, users, sessions) lives there.
 # Passwords are read from .env only, never written in the code.
-DB_ENGINE = os.environ.get("DBMS_DB_ENGINE", "mysql").strip().lower()
-if DB_ENGINE != "mysql":
-    sys.exit('VAULT uses MySQL / MariaDB only. Set DBMS_DB_ENGINE=mysql and the DBMS_DB_* settings in .env.')
+DB_ENGINE = os.environ.get("DBMS_DB_ENGINE", "postgresql").strip().lower()
+if DB_ENGINE not in ("postgresql", "postgres"):
+    sys.exit("VAULT uses PostgreSQL only. Set DBMS_DB_ENGINE=postgresql and the DBMS_DB_* settings in .env.")
+
+
+def _pg_options(prefix):
+    """Connection options; <prefix>_SSLMODE=require/verify-full when the database is on another host."""
+    sslmode = os.environ.get(f"{prefix}_SSLMODE", "").strip()
+    opts = {"connect_timeout": 10, "application_name": "vault"}
+    if sslmode:
+        opts["sslmode"] = sslmode
+    return opts
+
 
 DATABASES = {
     "default": {
-        "ENGINE": "django.db.backends.mysql",
+        "ENGINE": "django.db.backends.postgresql",
         "NAME": os.environ.get("DBMS_DB_NAME", "dbms"),
         "USER": os.environ.get("DBMS_DB_USER", "dbms"),
         "PASSWORD": os.environ.get("DBMS_DB_PASSWORD", ""),
         "HOST": os.environ.get("DBMS_DB_HOST", "127.0.0.1"),
-        "PORT": os.environ.get("DBMS_DB_PORT", "3306"),
+        "PORT": os.environ.get("DBMS_DB_PORT", "5432"),
         "CONN_MAX_AGE": 60,
-        "OPTIONS": {
-            "charset": "utf8mb4",
-            "init_command": "SET sql_mode='STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION'",
-        },
+        "CONN_HEALTH_CHECKS": True,      # long backup jobs outlive idle connections
+        "OPTIONS": _pg_options("DBMS_DB"),
     }
 }
 if not DATABASES["default"]["PASSWORD"]:
     sys.exit("DBMS_DB_PASSWORD is not set. Add it to the .env file.")
 
 # ---------- RADIUS Admin: second database, shared with FreeRADIUS ----------
-# The rad* and nas tables come from the FreeRADIUS schema.sql; data_access/radius/repositories.py sends the
-# RADIUS pages to this database and keeps every other table in "default".
+# The rad* and nas tables come from the FreeRADIUS PostgreSQL schema.sql; data_access/radius/repositories.py
+# sends the RADIUS pages to this database and keeps every other table in "default".
 DATABASES["radius"] = {
-    "ENGINE": "django.db.backends.mysql",
+    "ENGINE": "django.db.backends.postgresql",
     "NAME": os.environ.get("RADIUS_DB_NAME", "radius"),
     "USER": os.environ.get("RADIUS_DB_USER", "radius"),
     "PASSWORD": os.environ.get("RADIUS_DB_PASSWORD", ""),      # set it in .env; never in the code
     "HOST": os.environ.get("RADIUS_DB_HOST", "127.0.0.1"),
-    "PORT": os.environ.get("RADIUS_DB_PORT", "3306"),
+    "PORT": os.environ.get("RADIUS_DB_PORT", "5432"),
     "CONN_MAX_AGE": 60,
-    "OPTIONS": {"charset": "utf8mb4"},
+    "CONN_HEALTH_CHECKS": True,
+    "OPTIONS": _pg_options("RADIUS_DB"),
 }
 DATABASE_ROUTERS = ["data_access.radius.repositories.RadiusRouter"]
 # FreeRADIUS reads the nas table only at start, so it is restarted after a device is added or removed.

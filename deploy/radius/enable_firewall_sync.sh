@@ -32,24 +32,32 @@ RDB="$(envv RADIUS_DB_NAME)";      RDB="${RDB:-radius}"
 RUSER="$(envv RADIUS_DB_USER)";    RUSER="${RUSER:-radius}"
 RPASS="$(envv RADIUS_DB_PASSWORD)"
 RHOST="$(envv RADIUS_DB_HOST)";    RHOST="${RHOST:-localhost}"
-RPORT="$(envv RADIUS_DB_PORT)";    RPORT="${RPORT:-3306}"
+RPORT="$(envv RADIUS_DB_PORT)";    RPORT="${RPORT:-5432}"
+RSSL="$(envv RADIUS_DB_SSLMODE)";  RSSL="${RSSL:-prefer}"
 [[ "$RDB" =~ ^[A-Za-z0-9_]+$ ]]       || die "RADIUS_DB_NAME in $ENV_FILE is not a plain database name"
 [[ "$RUSER" =~ ^[A-Za-z0-9_.@-]+$ ]]  || die "RADIUS_DB_USER in $ENV_FILE has unexpected characters"
 [[ "$RHOST" =~ ^[A-Za-z0-9_.:-]+$ ]]  || die "RADIUS_DB_HOST in $ENV_FILE has unexpected characters"
 [[ "$RPORT" =~ ^[0-9]+$ ]]            || die "RADIUS_DB_PORT in $ENV_FILE is not a number"
-case "$RPASS" in *\"*|*\\*) die "RADIUS_DB_PASSWORD contains \" or \\, which a MySQL option file cannot hold";; esac
+[[ "$RSSL" =~ ^(disable|allow|prefer|require|verify-ca|verify-full)$ ]] || die "RADIUS_DB_SSLMODE in $ENV_FILE is not a libpq sslmode"
+[ -n "$RPASS" ] || die "RADIUS_DB_PASSWORD is empty in $ENV_FILE"
+command -v psql >/dev/null || die "the PostgreSQL client is needed (apt install postgresql-client)"
 
-CNF_DIR=/etc/vault; CNF="$CNF_DIR/radius-firewall.cnf"
+# root-only: the libpq connection (no password) and a .pgpass file with the password
+CNF_DIR=/etc/vault; CONN="$CNF_DIR/radius-firewall.conn"; PASS="$CNF_DIR/radius-firewall.pgpass"
 install -d -m 700 -o root -g root "$CNF_DIR"
+rm -f "$CNF_DIR/radius-firewall.cnf"                        # the old MySQL option file
 tmp="$(mktemp)"; chmod 600 "$tmp"
-printf '[client]\nuser="%s"\npassword="%s"\nhost="%s"\nport=%s\n' "$RUSER" "$RPASS" "$RHOST" "$RPORT" > "$tmp"
-install -m 600 -o root -g root "$tmp" "$CNF"; rm -f "$tmp"
-if mysql --defaults-extra-file="$CNF" -N -B -e "SELECT COUNT(*) FROM \`$RDB\`.nas" >/dev/null 2>&1; then
+printf 'host=%s port=%s dbname=%s user=%s sslmode=%s connect_timeout=10\n' "$RHOST" "$RPORT" "$RDB" "$RUSER" "$RSSL" > "$tmp"
+install -m 600 -o root -g root "$tmp" "$CONN"
+esc="${RPASS//\\/\\\\}"; esc="${esc//:/\\:}"                  # .pgpass escaping
+printf '%s:%s:%s:%s:%s\n' "$RHOST" "$RPORT" "$RDB" "$RUSER" "$esc" > "$tmp"
+install -m 600 -o root -g root "$tmp" "$PASS"; rm -f "$tmp"
+if PGPASSFILE="$PASS" psql -X -q -t -A -d "$(cat "$CONN")" -c "SELECT COUNT(*) FROM nas" >/dev/null 2>&1; then
   ok "the sync can read NAS (database '$RDB' as '$RUSER')"
-elif mysql -u root -N -B -e "SELECT COUNT(*) FROM \`$RDB\`.nas" >/dev/null 2>&1; then
-  rm -f "$CNF"; ok "the sync can read NAS (database '$RDB' as the MariaDB root user)"
+elif runuser -u postgres -- psql -X -q -t -A -d "$RDB" -c "SELECT COUNT(*) FROM nas" >/dev/null 2>&1; then
+  rm -f "$CONN" "$PASS"; ok "the sync can read NAS (database '$RDB' as the postgres superuser)"
 else
-  rm -f "$CNF"
+  rm -f "$CONN" "$PASS"
   die "cannot read the nas table of database '$RDB' with the RADIUS_DB_* settings in $ENV_FILE (nothing was changed)"
 fi
 

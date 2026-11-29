@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Disaster-recovery backup: dumps the "dbms" and "radius" MySQL databases and copies the encryption /
+# Disaster-recovery backup: dumps the "dbms" and "radius" PostgreSQL databases and copies the encryption /
 # session keys into one timestamped set of files, so the whole system can be rebuilt if this server, its
 # disk or its database is ever lost.
 #
@@ -9,8 +9,8 @@
 # only prepares what to copy, and prunes old copies so the local directory does not grow forever.
 #
 # What it saves:
-#   - mysqldump of the "dbms" database (devices, jobs, logs, settings, users, audit trail)
-#   - mysqldump of the "radius" database (RADIUS/AAA users, NAS clients), if RADIUS_DB_PASSWORD is set
+#   - pg_dump of the "dbms" database (devices, jobs, logs, settings, users, audit trail)
+#   - pg_dump of the "radius" database (RADIUS/AAA users, NAS clients), if RADIUS_DB_PASSWORD is set
 #   - secret.key and session.key - WITHOUT secret.key every saved device password becomes permanently
 #     unreadable (it cannot be "reset"; devices would need their passwords re-entered one by one)
 #   - the SSH known_hosts / per-device host-key files, so a restored server does not re-accept every
@@ -46,41 +46,28 @@ die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "Run it with sudo:  sudo bash $0"
 [ -r "$ENV_FILE" ] || die "Cannot read $ENV_FILE (set ENV_FILE=/path/to/.env)"
-command -v mysqldump >/dev/null || die "mysqldump is not installed"
+command -v pg_dump >/dev/null || die "pg_dump is not installed (apt install postgresql-client)"
 
 env_get() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- | sed -E -e 's/[[:space:]]+#.*$//' -e 's/^[[:space:]]+|[[:space:]]+$//g' -e 's/^["'\'']//' -e 's/["'\'']$//' || true; }
-
-DBMS_DB_NAME="$(env_get DBMS_DB_NAME)"; DBMS_DB_NAME="${DBMS_DB_NAME:-dbms}"
-DBMS_DB_USER="$(env_get DBMS_DB_USER)"; DBMS_DB_USER="${DBMS_DB_USER:-dbms}"
-DBMS_DB_PASS="$(env_get DBMS_DB_PASSWORD)"
-DBMS_DB_HOST="$(env_get DBMS_DB_HOST)"; DBMS_DB_HOST="${DBMS_DB_HOST:-127.0.0.1}"
-DBMS_DB_PORT="$(env_get DBMS_DB_PORT)"; DBMS_DB_PORT="${DBMS_DB_PORT:-3306}"
-[ -n "$DBMS_DB_PASS" ] || die "DBMS_DB_PASSWORD is empty in $ENV_FILE"
-
-RAD_DB_NAME="$(env_get RADIUS_DB_NAME)"; RAD_DB_NAME="${RAD_DB_NAME:-radius}"
-RAD_DB_USER="$(env_get RADIUS_DB_USER)"; RAD_DB_USER="${RAD_DB_USER:-radius}"
-RAD_DB_PASS="$(env_get RADIUS_DB_PASSWORD)"
-RAD_DB_HOST="$(env_get RADIUS_DB_HOST)"; RAD_DB_HOST="${RAD_DB_HOST:-127.0.0.1}"
-RAD_DB_PORT="$(env_get RADIUS_DB_PORT)"; RAD_DB_PORT="${RAD_DB_PORT:-3306}"
-
 DATA_DIR="$(env_get DBMS_DATA)"; DATA_DIR="${DATA_DIR:-$APP_DIR/data}"
 
 mkdir -p "$DEST"; chmod 700 "$DEST"
-MYCNF="$(mktemp)"; chmod 600 "$MYCNF"; trap 'rm -f "$MYCNF"' EXIT
+# passwords go into a private temp file (PGPASSFILE), never on the command line
+. "$(cd "$(dirname "$0")" && pwd)/../lib/pg.sh"
 
 say "1. Database dumps"
-printf '[client]\nuser=%s\npassword=%s\nhost=%s\nport=%s\n' "$DBMS_DB_USER" "$DBMS_DB_PASS" "$DBMS_DB_HOST" "$DBMS_DB_PORT" > "$MYCNF"
+pg_login DBMS "$ENV_FILE" || exit 1
 DBMS_SQL="$DEST/dbms-$STAMP.sql.gz"
-mysqldump --defaults-extra-file="$MYCNF" --single-transaction --quick --routines --no-tablespaces "$DBMS_DB_NAME" | gzip > "$DBMS_SQL"
+pg_dump_db "$DBMS_SQL" || die "pg_dump of $PG_DB failed"
 chmod 600 "$DBMS_SQL"
-ok "$DBMS_DB_NAME -> $(basename "$DBMS_SQL") ($(du -h "$DBMS_SQL" | cut -f1))"
+ok "$PG_DB -> $(basename "$DBMS_SQL") ($(du -h "$DBMS_SQL" | cut -f1))"
 
-if [ -n "$RAD_DB_PASS" ]; then
-  printf '[client]\nuser=%s\npassword=%s\nhost=%s\nport=%s\n' "$RAD_DB_USER" "$RAD_DB_PASS" "$RAD_DB_HOST" "$RAD_DB_PORT" > "$MYCNF"
+if [ -n "$(env_get RADIUS_DB_PASSWORD)" ]; then
+  pg_login RADIUS "$ENV_FILE" || exit 1
   RAD_SQL="$DEST/radius-$STAMP.sql.gz"
-  mysqldump --defaults-extra-file="$MYCNF" --single-transaction --quick --no-tablespaces "$RAD_DB_NAME" | gzip > "$RAD_SQL"
+  pg_dump_db "$RAD_SQL" || die "pg_dump of $PG_DB failed"
   chmod 600 "$RAD_SQL"
-  ok "$RAD_DB_NAME -> $(basename "$RAD_SQL") ($(du -h "$RAD_SQL" | cut -f1))"
+  ok "$PG_DB -> $(basename "$RAD_SQL") ($(du -h "$RAD_SQL" | cut -f1))"
 else
   echo "  RADIUS_DB_PASSWORD is empty in $ENV_FILE; skipping the radius database dump."
 fi

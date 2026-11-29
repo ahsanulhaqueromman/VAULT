@@ -24,14 +24,13 @@ CHART_POINTS = 288      # uptime chart: a 640-pixel line needs no more; a 60 s s
 
 
 def database_info():
-    """Size of the application database (MySQL / MariaDB) for the Dashboard card."""
+    """Size of the application database (PostgreSQL) for the Dashboard card."""
     name = str(settings.DATABASES["default"].get("NAME", ""))
     try:
-        if connection.vendor == "mysql":
+        if connection.vendor == "postgresql":
             with connection.cursor() as cur:
-                cur.execute("SELECT COALESCE(SUM(data_length + index_length), 0) "
-                            "FROM information_schema.tables WHERE table_schema = DATABASE()")
-                return {"engine": "MySQL / MariaDB", "name": name, "bytes": int(cur.fetchone()[0] or 0)}
+                cur.execute("SELECT pg_database_size(current_database())")
+                return {"engine": "PostgreSQL", "name": name, "bytes": int(cur.fetchone()[0] or 0)}
     except Exception:
         logging.getLogger("dbms").warning("Could not read the database size", exc_info=True)
     return {"engine": connection.vendor, "name": name, "bytes": None}

@@ -22,8 +22,8 @@ in `/opt/vault`.
 | `/opt/vault/data/` | Encryption key, session key, known_hosts | `vault` |
 | `/opt/vault/data/backups/` | **Saved device configs** (`.txt` files) | `vault` |
 | `/etc/systemd/system/vault.service` | The service that runs the app | root |
-| MySQL/MariaDB `dbms` database | Users, devices, logs, settings | — |
-| MySQL/MariaDB `radius` database | FreeRADIUS users/devices | — |
+| PostgreSQL `dbms` database | Users, devices, logs, settings | — |
+| PostgreSQL `radius` database | FreeRADIUS users/devices | — |
 
 **Two things live OUTSIDE the database** and must be carried separately when you
 migrate a server:
@@ -61,7 +61,7 @@ sudo bash deploy/install.sh
 `install.sh` does **everything** on its own and puts files where they belong:
 - creates the `vault` system user and the `/opt/vault` folder,
 - copies the code into `/opt/vault`, builds the Python **venv**,
-- installs & configures **MariaDB** + the `dbms` and `radius` databases,
+- installs & configures **PostgreSQL** + the `dbms` and `radius` databases,
 - installs **FreeRADIUS**, **nginx (HTTPS)**, the firewall, the `vault` service,
 - runs database migrations and a final health check.
 
@@ -140,40 +140,22 @@ Three pieces move separately. Do all three or the app looks "empty".
 
 ### a) Database (`dbms`)
 
-On the **source** (Windows MySQL), dump it:
-```powershell
-"C:\path\to\mysqldump.exe" -u root -p --single-transaction --routines --triggers dbms > dbms_backup.sql
-```
-
-Copy `dbms_backup.sql` to the server (`scp ... :~/`). If the source is **MySQL 8**
-and the server is **MariaDB**, clean the dump first (removes MySQL-8-only
-functional indexes that MariaDB rejects):
-
+Move it between two VAULT servers with PostgreSQL's own tools. On the **source**:
 ```bash
-cd ~
-python3 - <<'PY'
-import re, pathlib
-p = pathlib.Path('dbms_backup.sql')
-t = p.read_text(encoding='utf-8', errors='replace')
-out = [ln for ln in t.split('\n')
-       if not re.match(r'(?i)^\s*(UNIQUE KEY|KEY|INDEX|FULLTEXT KEY|SPATIAL KEY)\b.*\(\(', ln)]
-t = '\n'.join(out)
-t = re.sub(r',(\s*\n\s*\)\s*ENGINE=)', r'\1', t)
-t = t.replace('utf8mb4_0900_ai_ci', 'utf8mb4_unicode_ci')
-pathlib.Path('dbms_fixed.sql').write_text(t, encoding='utf-8')
-print('OK -> dbms_fixed.sql')
-PY
+sudo -u postgres pg_dump --format=custom dbms > dbms.dump
 ```
 
-Import into a clean `dbms`:
+Copy `dbms.dump` to the new server (`scp ... :~/`), then restore it into the empty `dbms`
+database that `install.sh` created (the same VAULT version on both servers):
 ```bash
 sudo systemctl stop vault
-sudo mysql -e "DROP DATABASE IF EXISTS dbms; CREATE DATABASE dbms CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-sudo mysql dbms < dbms_fixed.sql
+sudo -u postgres pg_restore --clean --if-exists --no-owner --role=dbms -d dbms ~/dbms.dump
 sudo systemctl start vault
 ```
 
-> On Ubuntu, MariaDB root logs in with **`sudo mysql`** (no `-u root -p`).
+> `deploy/maintenance/backup_vault.sh` makes the same dumps (plus the encryption keys) every night if
+> you put it in root's crontab. VAULT uses PostgreSQL only; there is no import from a MySQL / MariaDB
+> installation.
 
 ### b) Saved config files (`data/backups/`)
 
@@ -213,7 +195,7 @@ If you don't have the old key, re-enter each device's password in the app.
 systemctl status vault freeradius nginx --no-pager     # services up?
 sudo journalctl -u vault -n 50 --no-pager              # app log
 find /opt/vault/data/backups -name '*.txt' | wc -l     # how many saved configs
-sudo mysql dbms -e "SELECT COUNT(*) FROM devices_device;"   # devices in DB
+sudo -u postgres psql dbms -c "SELECT COUNT(*) FROM devices_device;"   # devices in DB
 ```
 
 After any change, open the site and press **Ctrl+F5** once.

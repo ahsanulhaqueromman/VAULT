@@ -319,8 +319,8 @@ def alerts():
 # ---------- numbers for the Dashboard (monitoring) ----------
 def results_per_day(days):
     """{"YYYY-MM-DD": {"ok", "same", "bad"}} for these local dates.
-    Grouped in Python, not SQL: `ts__date` makes MySQL call CONVERT_TZ, which returns NULL unless the
-    MySQL time-zone tables were loaded. Comparing plain datetimes works on every database."""
+    Grouped in Python, not SQL: `ts__date` would group by the database session's
+    time zone (UTC), not Bangladesh time. Comparing plain datetimes works on every database."""
     per_day = {d.isoformat(): {"ok": 0, "same": 0, "bad": 0} for d in days}
     key_of = {"SUCCESS": "ok", "UNCHANGED": "same", "FAILED": "bad"}
     tz = timezone.get_current_timezone()
