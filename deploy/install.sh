@@ -66,14 +66,14 @@ env_set() { # env_set KEY VALUE  (replace the line, or append it)
   if grep -qE "^$1=" "$APP_DIR/.env"; then sed -i "s|^$1=.*|$1=$2|" "$APP_DIR/.env"
   else printf '%s=%s\n' "$1" "$2" >> "$APP_DIR/.env"; fi; }
 as_app() { sudo -u "$SVC_USER" -H "$@"; }
-py() { as_app "$APP_DIR/.venv/bin/python" "$APP_DIR/manage.py" "$@"; }
+py() { as_app "$APP_DIR/.venv/bin/python" "$APP_DIR/backend/manage.py" "$@"; }
 
 [ "$(id -u)" -eq 0 ] || { echo "Run it with sudo:  sudo bash $0"; exit 1; }
-[ -f "$SRC/manage.py" ] || die "Run this script from inside the unpacked package (manage.py not found next to deploy/)."
+[ -f "$SRC/backend/manage.py" ] || die "Run this script from inside the unpacked package (backend/manage.py not found next to deploy/)."
 mkdir -p "$(dirname "$LOG")"; : > "$LOG"; chmod 600 "$LOG"
 exec > >(tee -a "$LOG") 2>&1
 
-MODE=install; [ -f "$APP_DIR/manage.py" ] && MODE=update
+MODE=install; [ -f "$APP_DIR/.env" ] && MODE=update        # .env exists = VAULT is installed here
 printf "${c_b}VAULT - %s${c_0}\n" "$([ $MODE = install ] && echo "new installation in $APP_DIR" || echo "update of $APP_DIR")"
 
 # ---- 0. one-command install: ask everything once, up front, then install without stopping ----------
@@ -210,7 +210,7 @@ if [ -d "$APP_DIR/.venv" ]; then
 fi
 [ -x "$APP_DIR/.venv/bin/python" ] || python3 -m venv "$APP_DIR/.venv"
 "$APP_DIR/.venv/bin/pip" install -q --upgrade pip >/dev/null
-"$APP_DIR/.venv/bin/pip" install -q -r "$APP_DIR/requirements.txt" || { rollback; die "Installing the Python packages failed."; }
+"$APP_DIR/.venv/bin/pip" install -q -r "$APP_DIR/backend/requirements.txt" || { rollback; die "Installing the Python packages failed."; }
 ok "packages installed"
 chown -R "$SVC_USER:$SVC_USER" "$APP_DIR"
 # program files unpacked from a zip made on Windows can arrive writable by every account: take that away
@@ -231,7 +231,7 @@ if [ "$(py shell -c 'from django.contrib.auth import get_user_model; print(get_u
     admin="${PRE_ADMIN_USER:-$(ask "Administrator username" "admin")}"; pass="${PRE_ADMIN_PASS:-$(ask_secret "Administrator password (12+ characters)")}"
     DJANGO_SUPERUSER_USERNAME="$admin" DJANGO_SUPERUSER_PASSWORD="$pass" DJANGO_SUPERUSER_EMAIL="$admin@localhost" \
       as_app --preserve-env=DJANGO_SUPERUSER_USERNAME,DJANGO_SUPERUSER_PASSWORD,DJANGO_SUPERUSER_EMAIL \
-      "$APP_DIR/.venv/bin/python" "$APP_DIR/manage.py" createsuperuser --noinput >/dev/null
+      "$APP_DIR/.venv/bin/python" "$APP_DIR/backend/manage.py" createsuperuser --noinput >/dev/null
     ok "administrator '$admin' created"
   fi
 fi
@@ -361,7 +361,7 @@ for unit in /etc/systemd/system/vault.service /etc/systemd/system/dbms.service; 
   [ -f "$unit" ] || continue
   p="$(grep -oE -- '--port[ =]+[0-9]+' "$unit" | grep -oE '[0-9]+' | head -n1 || true)"; PORT="${p:-$PORT}"; break
 done
-sed -e "s|^User=.*|User=$SVC_USER|" -e "s|^Group=.*|Group=$SVC_USER|" -e "s|^WorkingDirectory=.*|WorkingDirectory=$APP_DIR|" \
+sed -e "s|^User=.*|User=$SVC_USER|" -e "s|^Group=.*|Group=$SVC_USER|" -e "s|^WorkingDirectory=.*|WorkingDirectory=$APP_DIR/backend|" \
     -e "s|^ExecStart=.*|ExecStart=$APP_DIR/.venv/bin/python manage.py serve --host 127.0.0.1 --port $PORT|" \
     "$APP_DIR/deploy/systemd/vault.service" > /etc/systemd/system/vault.service
 systemctl daemon-reload

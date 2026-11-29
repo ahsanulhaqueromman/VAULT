@@ -3,8 +3,9 @@
 Packs the project folder as vault/... with forward-slash paths (Linux unzip friendly), leaving out only what
 is created at run time or must never ship:
   - top-level runtime folders: data/, logs/ (an empty logs/README.md is kept), staticfiles/, .venv/, venv/
+  - top-level tool folders: .git/, .idea/, .vscode/, .claude/ (editor and assistant files, may hold keys)
   - anywhere: __pycache__/, *.pyc, tests.py, .env
-Folders with the same name deeper in the project (presentation/templates/logs/, for example) ARE included.
+Folders with the same name deeper in the project (frontend/templates/logs/, for example) ARE included.
 Then checks that every template, static file, Python module and deploy script of the project is in the zip.
 """
 import sys
@@ -12,7 +13,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-TOP_LEVEL_SKIP = {"data", "logs", "staticfiles", ".venv", "venv", ".git", ".idea", ".vscode"}
+TOP_LEVEL_SKIP = {"data", "logs", "staticfiles", ".venv", "venv", ".git", ".idea", ".vscode", ".claude"}
 ANYWHERE_SKIP_DIRS = {"__pycache__"}
 SKIP_FILES = {".env", "tests.py"}
 SKIP_SUFFIXES = {".pyc"}
@@ -45,7 +46,7 @@ def build(out):
         sys.exit(f"Release check FAILED. Writable by other accounts: {loose[:10]}")
     # every source file that matters must be inside
     must = [p for p in ROOT.rglob("*") if p.is_file() and p.relative_to(ROOT).parts[0] in
-            ("presentation", "domain", "application", "infrastructure", "core", "config", "deploy", "docs") and wanted(p.relative_to(ROOT))]
+            ("frontend", "backend", "deploy", "docs") and wanted(p.relative_to(ROOT))]
     missing = [p.relative_to(ROOT).as_posix() for p in must if "vault/" + p.relative_to(ROOT).as_posix() not in names]
     leaked = [n for n in names if n.endswith((".env", ".pyc", "/tests.py")) or "/data/" in n]
     if missing or leaked:

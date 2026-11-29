@@ -34,5 +34,5 @@ sudo bash deploy/install.sh                                                     
 sudo bash /opt/vault/deploy/maintenance/after_os_update.sh                               # 4. check (read-only)
 ```
 
-The FreeRADIUS scripts in `radius/` are described in [docs/DEPLOY.md](../docs/DEPLOY.md) and
-[docs/TROUBLESHOOTING.md](../docs/TROUBLESHOOTING.md).
+The FreeRADIUS scripts in `radius/` are described in [docs/operations/DEPLOY.md](../docs/operations/DEPLOY.md) and
+[docs/operations/TROUBLESHOOTING.md](../docs/operations/TROUBLESHOOTING.md).

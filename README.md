@@ -132,7 +132,7 @@ V-SOL · any other device through generic SSH
 | Browser | Plain JavaScript and CSS, SVG charts | No front-end framework, no build step, no third-party script or font |
 | System | systemd, ufw, fail2ban, fping, unattended-upgrades | Services, firewall, brute-force protection, ping, security updates |
 
-Python packages and their version limits are in [requirements.txt](requirements.txt).
+Python packages and their version limits are in [backend/requirements.txt](backend/requirements.txt).
 
 ---
 
@@ -162,7 +162,7 @@ RADIUS / AAA, User Management and System Settings are for administrators; see [R
 
 ### System architecture
 
-![System architecture](docs/diagrams/system-architecture.svg)
+![System architecture](docs/architecture/diagrams/system-architecture.svg)
 
 **How the parts work together**
 
@@ -194,13 +194,13 @@ folder per layer, one folder per app inside. Dependencies point inwards only: th
 Django, the database or the network, and presentation reaches the rest only through `config/container.py`.
 `python manage.py check_architecture` checks this.
 
-![Clean Architecture](docs/diagrams/clean-architecture.svg)
+![Clean Architecture](docs/architecture/diagrams/clean-architecture.svg)
 
 **One request, file by file.** What happens when an operator presses **Backup now**:
 
-![Backup now: one request through the layers](docs/diagrams/backup-now-flow.svg)
+![Backup now: one request through the layers](docs/architecture/diagrams/backup-now-flow.svg)
 
-More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [Project structure](#project-structure).
+More: [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) and [Project structure](#project-structure).
 
 ---
 
@@ -307,7 +307,7 @@ issued and renewed automatically; the IP address keeps working.
 
 - Create a backup account on each device that can **view the full configuration but not change it**.
   A plain read-only level often returns only part of the configuration; see the per-vendor commands in
-  [docs/DEPLOY.md](docs/DEPLOY.md#backup-account-on-the-devices).
+  [docs/operations/DEPLOY.md](docs/operations/DEPLOY.md#backup-account-on-the-devices).
 - Add the devices under **Device Inventory** (one IP, several IPs separated by commas, or an imported IP list).
 - For RADIUS, add each device under **NAS Clients** and apply the commands from **Device Setup**.
 - **Keep one local administrator account on every device**, so you are never locked out if RADIUS is
@@ -468,7 +468,7 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 | FreeRADIUS capacity check | `sudo bash /opt/vault/deploy/radius/check_capacity.sh` |
 | FreeRADIUS configuration | `sudo freeradius -XC` |
 
-For problems, see **[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)**.
+For problems, see **[docs/operations/TROUBLESHOOTING.md](docs/operations/TROUBLESHOOTING.md)**.
 
 ### Disaster-recovery backup
 
@@ -484,50 +484,62 @@ nightly with cron. Without `secret.key`, saved device passwords cannot be recove
 
 ## Project structure
 
-The code follows **Clean Architecture**: four layers, one top-level folder each, with one folder per app
-inside (`accounts`, `devices`, `backups`, `scheduling`, `monitoring`, `radius`, `commandlog`). Dependencies
-point inwards only; `python manage.py check_architecture` (and the unit tests) enforce it.
+Two halves: **`backend/`** (Python, Django) and **`frontend/`** (what the browser gets). The backend follows
+**Clean Architecture**: four layers, and inside each layer one folder per feature (`accounts`, `devices`,
+`backups`, `scheduling`, `monitoring`, `radius`, `commandlog` = Session Log). Dependencies point inwards only;
+`python manage.py check_architecture` (and the unit tests) enforce it.
 
 ```
 BdREN-VAULT/
-├── domain/                   INNER  Pure rules: no Django, no database, no network
-│   ├── accounts/ devices/    entities, rules, ports (the interfaces the adapters implement)
-│   ├── devices/              vendors.py (Cisco, Huawei, Fortinet ...), command_policy.py (custom commands)
-│   ├── backups/              secret_masking.py, folder_ownership.py
-│   ├── commandlog/           syslog_parsers.py (vendor log formats), radius_events.py (RADIUS sessions)
-│   └── shared/               actor, errors, common ports
-├── application/              Use cases: add a device, sign in, lock a user ... (domain only)
-│   └── accounts/ devices/    use_cases.py
-├── infrastructure/           OUTER  Django, PostgreSQL, FreeRADIUS SQL, SSH, files, the OS
-│   ├── accounts/ devices/    models.py, migrations/, adapters / repositories / queries (implement the ports)
-│   ├── backups/              models.py, selectors.py, services.py, backup_jobs.py, change_reports.py,
-│   │                         ssh_client.py (SSH), repositories.py (backup files), audit_log.py
-│   ├── radius/               models.py, selectors.py, services.py, repositories.py (the FreeRADIUS database)
-│   ├── commandlog/           models.py, selectors.py, services.py, syslog_receiver.py (UDP 514)
-│   ├── monitoring/ scheduling/  models.py, selectors.py, services.py
-│   └── shared/               secret_box.py (Fernet)
-├── presentation/             OUTER  What the user sees and the /api/ addresses
-│   ├── devices/ backups/ ... views.py (request in, response out), urls.py, serializers.py
-│   ├── templates/            HTML pages and shared components
-│   └── static/               css/, js/core/, js/pages/, img/
-├── config/                   container.py (composition root), settings/, urls.py, wsgi.py
-├── core/                     Shared kernel: page registry, api() role check, exceptions, security headers,
-│   │                         background tasks, encryption, architecture check
-│   └── management/commands/  every manage.py command (serve, syslog_receive, verify_backups ...)
-├── tests/unit/               fast tests of the domain rules and use cases (no database)
-├── deploy/                   Server scripts (see deploy/README.md)
-│   ├── install.sh            install or update
-│   ├── uninstall.sh          remove
-│   ├── maintenance/          backup_vault.sh, after_os_update.sh, harden.sh, set-domain.sh, enable_syslog.sh,
-│   │                         check_syslog.sh
-│   ├── systemd/              vault.service, vault-syslog.service
-│   ├── nginx/                HTTPS site
-│   ├── radius/               FreeRADIUS policies and setup scripts
-│   └── build/                release zip and compiled build
-├── docs/                     guides
-├── manage.py
-└── requirements.txt
+├── backend/                      Python code (run manage.py from here)
+│   ├── domain/                   1 INNER  Business rules. Pure Python: no Django, no database, no network
+│   │   └── <feature>/            entities.py, rules.py, ports.py (interfaces), vendors.py, secret_masking.py,
+│   │                             command_policy.py, syslog_parsers.py, radius_events.py ...
+│   ├── application/              2 Use cases: add a device, sign in, lock a user ... (uses domain only)
+│   │   └── <feature>/use_cases.py
+│   ├── infrastructure/           3 OUTER  Talks to the world: PostgreSQL, FreeRADIUS, SSH, files, syslog, the OS
+│   │   └── <feature>/            models.py + migrations/ (tables), selectors.py / queries.py (reads),
+│   │                             repositories.py / adapters.py (implement the ports), services.py (work with I/O),
+│   │                             ssh_client.py, backup_jobs.py, syslog_receiver.py ...
+│   ├── presentation/             4 OUTER  HTTP: the /api/ addresses
+│   │   └── <feature>/            views.py (request in, JSON out), urls.py, serializers.py
+│   ├── config/                   settings/, urls.py, wsgi.py, container.py (composition root: wires it together)
+│   ├── core/                     Shared kernel: page registry, @api role check, errors, middleware, encryption,
+│   │                             background tasks, the architecture check, manage.py commands
+│   ├── tests/unit/               Fast tests of the rules and use cases (no database)
+│   ├── manage.py
+│   └── requirements.txt
+├── frontend/                     Browser side, no Python; talks to the backend only through /api/
+│   ├── templates/                HTML: base.html (frame of every screen), one folder per screen, components/
+│   └── public/                   css/, js/core/ (shared), js/pages/ (one per screen), img/   (served at /static/)
+├── deploy/                       Server scripts: install.sh, uninstall.sh, maintenance/, systemd/, nginx/,
+│                                 radius/ (FreeRADIUS), build/ (release zip)   - see deploy/README.md
+├── docs/                         Guides (index: docs/README.md)
+│   ├── architecture/             ARCHITECTURE, FILE_GUIDE, BACKUP_RELIABILITY, diagrams/
+│   ├── operations/               DEPLOY, GIT-INSTALL, TROUBLESHOOTING, setup guide (PDF)
+│   └── security/                 AUDIT_REPORT
+├── README.md  SECURITY.md  CONTRIBUTING.md
+├── .env.example                  Settings template (the real .env sits here on a server, never in git)
+└── data/  logs/  staticfiles/    Made at run time on the server (backups, keys, logs); not source code
 ```
+
+The usual Clean Architecture names, and where they are in VAULT:
+
+| Clean Architecture | VAULT |
+|---|---|
+| Entities, value objects | `backend/domain/<feature>/entities.py` |
+| Business rules, domain errors | `backend/domain/<feature>/rules.py`, `backend/domain/shared/errors.py` |
+| Repository interfaces (ports) | `backend/domain/<feature>/ports.py` |
+| Use cases (commands and queries) | `backend/application/<feature>/use_cases.py` |
+| Persistence: database, migrations, repositories | `backend/infrastructure/<feature>/models.py`, `migrations/`, `repositories.py`, `selectors.py` |
+| External services: SSH, FreeRADIUS, syslog, ping, files | `backend/infrastructure/<feature>/ssh_client.py`, `services.py`, `syslog_receiver.py` ... |
+| Security: encryption, sign-in | `backend/infrastructure/shared/secret_box.py`, `backend/core/crypto.py`, `backend/infrastructure/accounts/` |
+| Controllers / endpoints | `backend/presentation/<feature>/views.py` + `urls.py` |
+| Middleware | `backend/core/middleware.py` |
+| Composition root (dependency injection) | `backend/config/container.py` |
+| UI: pages, components, styles | `frontend/templates/`, `frontend/public/js/`, `frontend/public/css/` |
+
+Paths in the tables below are inside `backend/` unless they start with `frontend/`.
 
 | Layer | Folder | Main job | May use |
 |---|---|---|---|
@@ -535,8 +547,9 @@ BdREN-VAULT/
 | Application | `application/` | Use cases, working through ports | `domain/` |
 | Infrastructure | `infrastructure/` | Django apps and migrations, SQL, SSH, backup files, FreeRADIUS, the OS | anything but `presentation/` |
 | Presentation | `presentation/` | Receive the request, send the answer; passwords never leave the server | `domain/`, `core/`, the rest via `config/container.py` |
+| Frontend | `frontend/` | HTML templates, CSS and JavaScript; talks to the backend only through `/api/` | the `/api/` addresses only |
 
-**Example: Backup now, file by file** (diagram: [docs/diagrams/backup-now-flow.svg](docs/diagrams/backup-now-flow.svg))
+**Example: Backup now, file by file** (diagram: [docs/architecture/diagrams/backup-now-flow.svg](docs/architecture/diagrams/backup-now-flow.svg))
 
 | Step | Layer | File | What happens |
 |---|---|---|---|
@@ -549,8 +562,8 @@ BdREN-VAULT/
 | 7 | Infrastructure | `infrastructure/backups/models.py` | `BackupLog` records the result in PostgreSQL |
 | 8 | Domain | `domain/backups/secret_masking.py` | hides secrets when a non-administrator opens the file |
 
-More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Server scripts: [deploy/README.md](deploy/README.md).
-A file-by-file guide is in [docs/FILE_GUIDE.md](docs/FILE_GUIDE.md).
+More in [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md). Server scripts: [deploy/README.md](deploy/README.md).
+A file-by-file guide is in [docs/architecture/FILE_GUIDE.md](docs/architecture/FILE_GUIDE.md).
 
 ---
 
@@ -558,15 +571,15 @@ A file-by-file guide is in [docs/FILE_GUIDE.md](docs/FILE_GUIDE.md).
 
 | Document | Contents |
 |---|---|
-| [docs/VAULT-Setup-and-Install-Guide.pdf](docs/VAULT-Setup-and-Install-Guide.pdf) | Step-by-step setup and installation guide |
-| [docs/DEPLOY.md](docs/DEPLOY.md) | Install, update, domain, checks, disaster-recovery backup |
-| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Commands to find and fix common problems |
-| [docs/GIT-INSTALL.md](docs/GIT-INSTALL.md) | Install and update from Git, moving data from an old server |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the parts fit together, the four layers |
-| [docs/diagrams/](docs/diagrams/) | Diagrams: [system architecture](docs/diagrams/system-architecture.svg), [Clean Architecture](docs/diagrams/clean-architecture.svg), [Backup now, file by file](docs/diagrams/backup-now-flow.svg) |
-| [docs/BACKUP_RELIABILITY.md](docs/BACKUP_RELIABILITY.md) | SSH behaviour and the retry queue |
-| [docs/FILE_GUIDE.md](docs/FILE_GUIDE.md) | Which file does what |
-| [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | Running locally, adding a page, API or vendor, release checklist |
+| [docs/operations/VAULT-Setup-and-Install-Guide.pdf](docs/operations/VAULT-Setup-and-Install-Guide.pdf) | Step-by-step setup and installation guide |
+| [docs/operations/DEPLOY.md](docs/operations/DEPLOY.md) | Install, update, domain, checks, disaster-recovery backup |
+| [docs/operations/TROUBLESHOOTING.md](docs/operations/TROUBLESHOOTING.md) | Commands to find and fix common problems |
+| [docs/operations/GIT-INSTALL.md](docs/operations/GIT-INSTALL.md) | Install and update from Git, moving data from an old server |
+| [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) | How the parts fit together, the four layers |
+| [docs/architecture/diagrams/](docs/architecture/diagrams) | Diagrams: [system architecture](docs/architecture/diagrams/system-architecture.svg), [Clean Architecture](docs/architecture/diagrams/clean-architecture.svg), [Backup now, file by file](docs/architecture/diagrams/backup-now-flow.svg) |
+| [docs/architecture/BACKUP_RELIABILITY.md](docs/architecture/BACKUP_RELIABILITY.md) | SSH behaviour and the retry queue |
+| [docs/architecture/FILE_GUIDE.md](docs/architecture/FILE_GUIDE.md) | Which file does what |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Running locally, adding a page, API or vendor, release checklist |
 | [SECURITY.md](SECURITY.md) | Security model and how to report a problem |
 
 ---
