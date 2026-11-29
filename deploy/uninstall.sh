@@ -41,7 +41,7 @@ SELECT format('DROP ROLE IF EXISTS %I', :'u2') \gexec
 SQL
 rm -rf /etc/vault
 
-rm -f /etc/nginx/sites-enabled/dbms /etc/nginx/sites-available/dbms; rm -rf /etc/ssl/dbms
+rm -f /etc/nginx/sites-enabled/dbms /etc/nginx/sites-available/dbms /etc/nginx/conf.d/vault-ratelimit.conf; rm -rf /etc/ssl/dbms
 systemctl reload nginx 2>/dev/null || true; ok "nginx site removed"
 
 # FreeRADIUS: remove the parts VAULT added (FreeRADIUS itself stays installed)
