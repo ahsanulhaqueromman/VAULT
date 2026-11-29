@@ -4,7 +4,6 @@ Reads the FreeRADIUS database (the `radius` connection, see repositories.py). Se
 """
 import ipaddress
 import logging
-import re
 from datetime import timedelta
 
 from core.exceptions import ApiError
@@ -13,12 +12,8 @@ from database.radius.models import NO_DEVICE, ROLE_SUGGESTIONS, AuditLog, Nas, N
 from data_access.radius.repositories import DB
 
 logger = logging.getLogger("dbms")
-PASSWORD_ATTRS = ("Cleartext-Password", "SSHA2-256-Password", "NT-Password")
-# rows that answer MS-CHAP / MS-CHAPv2 (MikroTik management logins); a user with neither needs the password set again
-MSCHAP_ATTRS = ("Cleartext-Password", "NT-Password")
+PASSWORD_ATTRS = ("SSHA2-256-Password", "NT-Password")
 REJECTED_KEEP = timedelta(hours=24)   # rejected logins are shown, and kept, for this long only (accepted ones follow Settings)
-LEGACY_ATTR = "NAS-IP-Address"
-LEGACY_OP = "=~"
 
 
 # ---- Recent device logins (Authentication Audit page) ----------------------------------------------
@@ -26,15 +21,6 @@ LEGACY_OP = "=~"
 # came from. deploy/radius/enable_login_log.sh adds two columns (nasipaddress, nasidentifier) and makes
 # FreeRADIUS fill them. Until it has run, logins are still listed, only without the device.
 _LOGIN_COLS = {"at": 0.0, "cols": set(), "offset": 0}
-
-
-def pattern_devices(value):
-    """The IPv4 addresses inside a legacy "^(10[.]0[.]0[.]1|...)$" radcheck value; anything else gives []."""
-    match = re.fullmatch(r"\^\((.*)\)\$", value or "")
-    if not match:
-        return []
-    ips = [part.replace("[.]", ".") for part in match.group(1).split("|")]
-    return ips if all(is_single_ip(ip) for ip in ips) else []
 
 
 def is_single_ip(value):
@@ -56,9 +42,7 @@ def user_devices():
 
 
 def user_grants():
-    """{username: {"types": [...], "devices": [...]}}: what the administrator chose for each user.
-    Users saved before device types existed have no grant rows; their dbms_user_nas addresses are
-    their device grants (see access_of)."""
+    """{username: {"types": [...], "devices": [...]}}: what the administrator chose for each user."""
     grants = {}
     for name, kind, value in UserGrant.objects.order_by("id").values_list("username", "kind", "value"):
         g = grants.setdefault(name, {"types": [], "devices": []})
@@ -66,13 +50,10 @@ def user_grants():
     return grants
 
 
-def access_of(username, grants=None, limits=None):
+def access_of(username, grants=None):
     """{"types": [...], "devices": [...]} for one user; both empty = every device."""
     grants = user_grants() if grants is None else grants
-    if username in grants:
-        return grants[username]
-    limits = user_devices() if limits is None else limits
-    return {"types": [], "devices": list(limits.get(username, []))}
+    return grants.get(username) or {"types": [], "devices": []}
 
 
 def usernames_with_type_grants():
@@ -100,17 +81,13 @@ def list_users(query=""):
     names = sorted(set(names.values_list("username", flat=True)), key=str.lower)
     groups = dict(RadUserGroup.objects.values_list("username", "groupname"))
     limits, grants = user_devices(), user_grants()
-    legacy = dict(RadCheck.objects.filter(attribute=LEGACY_ATTR, op=LEGACY_OP).values_list("username", "value"))
-    mschap = set(RadCheck.objects.filter(attribute__in=MSCHAP_ATTRS).values_list("username", flat=True))
     out = []
     for n in names:
-        access = access_of(n, grants, limits)
+        access = access_of(n, grants)
         out.append({"username": n, "level": groups.get(n, "-"), "types": access["types"],
-                    "devices": access["devices"] or ([] if access["types"] else pattern_devices(legacy.get(n, ""))),
+                    "devices": access["devices"],
                     # every address the user can log in on right now (types expanded); [] with types = none yet
-                    "effective": limits.get(n, []),
-                    # False = stored before the NT hash was kept: MikroTik logins fail until the password is set again
-                    "mschap": n in mschap})
+                    "effective": limits.get(n, [])})
     return out
 
 

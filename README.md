@@ -412,14 +412,11 @@ Rejected (failed) logins are kept for **24 hours** only. **Forever deletes none 
 **RADIUS**
 - UDP 1812 / 1813 is open only to devices on the NAS Clients list; the firewall is updated by a root-owned
   script that takes no arguments, so the website cannot choose a firewall rule
-- User passwords are stored only as salted SHA-256 (`SSHA2-256-Password`), so the `radius` database and its
-  backups hold no readable password. Each password is kept twice: salted SHA-256 (`SSHA2-256-Password`) for
+- User passwords are never stored in clear text, so the `radius` database and its backups hold no readable
+  password. Each password is kept twice: salted SHA-256 (`SSHA2-256-Password`) for
   PAP logins (SSH / Telnet on Cisco, Huawei, Juniper, FortiGate ...) and the NT hash (`NT-Password`) for
   MS-CHAP / MS-CHAPv2, which MikroTik RouterOS uses for its management logins (SSH, Winbox, web). CHAP does
   not work. The NT hash is unsalted, so keep the `radius` database and its backups private
-- Users whose password was saved before the NT hash was kept are marked **No MikroTik login** on RADIUS Users;
-  setting the password again (it may be the same one) fixes it. The installer converts passwords left in clear
-  text by older versions (`manage.py radius_hash_passwords`) to both forms, keeping the same passwords
 - Shared secrets are 24 random characters per device
 - BlastRADIUS (CVE-2024-3596): the installer sets `require_message_authenticator = auto` and
   `limit_proxy_state = auto` in FreeRADIUS (`deploy/radius/enable_blastradius.sh`); needs FreeRADIUS 3.2.5 or a

@@ -124,9 +124,9 @@ sudo systemctl start freeradius
 | Nothing appears in `freeradius -X` | The packet never arrives: device not in **NAS Clients**, wrong RADIUS server IP on the device, or a firewall in between |
 | `Ignoring request from unknown client` | Add the device under **NAS Clients** (the source IP must match) |
 | `Shared secret is incorrect` | The secret on the device differs from the one in **NAS Clients** |
-| `Access-Reject` for a valid user | Wrong password, the user is not allowed on that device, or the source address is blocked after an unknown-username login (see **Authentication Audit**) |
+| `Access-Reject` for a valid user | Wrong password, or the user is not allowed on that device (see **Authentication Audit**) |
 | Logged in with the wrong level | Run `check_levels.sh`; it names the cause and the fix |
-| `Access-Reject` and `freeradius -X` says `No NT-Password` (MikroTik, MS-CHAPv2) | The password was saved before VAULT kept the NT hash (marked "No MikroTik login" on RADIUS Users). Set the user's password again |
+| `Access-Reject` and `freeradius -X` says `No NT-Password` (MikroTik, MS-CHAPv2) | The user was added to the radius database by hand, not through RADIUS Users. Set the user's password on RADIUS Users |
 | `Access-Reject` and `freeradius -X` mentions CHAP-Password | CHAP needs the clear text, which VAULT never stores. Set the device to PAP or MS-CHAPv2 |
 | A device was fine, then every request is dropped with a Message-Authenticator message | BlastRADIUS protection (`require_message_authenticator = auto`): the device sent Message-Authenticator once and now sends a request without it. Update its firmware or its RADIUS settings so it always sends it |
 
@@ -143,15 +143,11 @@ hostname -I                                            # the server's address
 Passwords stored as hashes, none in clear text:
 
 ```bash
-sudo -u postgres psql radius -c "SELECT attribute, COUNT(*) FROM radcheck WHERE attribute IN ('Cleartext-Password','SSHA2-256-Password') GROUP BY attribute;"
+sudo -u postgres psql radius -c "SELECT attribute, COUNT(*) FROM radcheck WHERE attribute LIKE '%Password' GROUP BY attribute;"
 ```
 
-Only `SSHA2-256-Password` should be listed. If `Cleartext-Password` is there too, run
-`sudo bash /opt/vault/deploy/install.sh`, or convert them by hand (same passwords):
-
-```bash
-sudo -u vault /opt/vault/.venv/bin/python /opt/vault/manage.py radius_hash_passwords
-```
+Only `SSHA2-256-Password` and `NT-Password` should be listed, with the same count. Any other password
+row was added by hand: delete it and set that user's password on RADIUS Users.
 
 BlastRADIUS (CVE-2024-3596) protection:
 

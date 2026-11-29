@@ -46,11 +46,6 @@ def _load_dotenv(path):
 
 _load_dotenv(BASE_DIR / ".env")
 
-# Backward compatibility: older installs used NETBACKUP_* variable names. They still work.
-for _old in [k for k in os.environ if k.startswith("NETBACKUP_")]:
-    os.environ.setdefault("DBMS_" + _old[len("NETBACKUP_"):], os.environ[_old])
-
-
 def env_int(name, default):
     try:
         return int(os.environ.get(name, default))
@@ -188,8 +183,7 @@ RADIUS_DYNAMIC_CLIENTS = env_flag("RADIUS_DYNAMIC_CLIENTS")
 # removed. Set by deploy/radius/enable_firewall_sync.sh (sudo -n /usr/local/sbin/vault-radius-firewall); empty = off
 RADIUS_FIREWALL_CMD = os.environ.get("RADIUS_FIREWALL_CMD", "").strip()
 # RADIUS user passwords are always stored as salted SHA-256 plus the NT hash for MS-CHAPv2 / MikroTik
-# (business/radius/services.py password_rows); the old
-# RADIUS_PASSWORD_MODE setting is no longer read.
+# (business/radius/services.py password_rows).
 
 # ---------- users and sessions ----------
 AUTH_USER_MODEL = "accounts.User"

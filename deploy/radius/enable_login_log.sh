@@ -67,15 +67,10 @@ PA="$(cd "$(dirname "$0")" && pwd)/postauth_query.pl"
 [ -r "$PA" ] || die "$PA is missing (copy the whole deploy/radius folder)"
 postauth_has() { perl "$PA" has "$1" "$QUERIES"; }
 show_postauth() { perl "$PA" show "$1" | head -n 40 | sed 's/^/         | /' >&2; }
-# A marker an older version of this script could leave behind made every later run fail: remove it.
-if grep -q "DBMS_PATCH_INCOMPLETE" "$QUERIES"; then
-  cp -p "$QUERIES" "$QUERIES.dbms-before-cleanup-$(date +%Y%m%d-%H%M%S)"
-  sed -i '/DBMS_PATCH_INCOMPLETE/d' "$QUERIES"; ok "removed a leftover marker from an earlier failed run"
-fi
 # the query must not write the typed password (User-Password / Chap-Password) into radpostauth.pass
 no_password() { ! postauth_has User-Password && ! postauth_has Chap-Password; }
-# the device column must be the address the request came from (older versions wrote NAS-IP-Address,
-# which behind NAT is not the address in NAS Clients, so a correct login looked like a limit violation)
+# the device column must be the address the request came from, not NAS-IP-Address (behind NAT that
+# is not the address in NAS Clients, so a correct login would look like a limit violation)
 up_to_date() { no_password && ! postauth_has NAS-IP-Address; }
 if postauth_has nasipaddress && postauth_has nasidentifier && postauth_has calledstationid && postauth_has callingstationid && up_to_date; then
   ok "post-auth query already records the device and never the password"
@@ -85,8 +80,7 @@ else
   cp -p "$QUERIES" "$BACKUP"; ok "backup saved: $BACKUP"
   # Replace the first query = "..." of the top-level post-auth block with one that also writes the
   # device columns. Rewriting it is more reliable than inserting into the packaged text, whose layout
-  # differs between FreeRADIUS versions, and it also upgrades a query patched by an older version of
-  # this script. Kept from the original query: the authdate format ('%S' on 3.0, '%S.%M' on 3.2) and the
+  # differs between FreeRADIUS versions. Kept from the original query: the authdate format ('%S' on 3.0, '%S.%M' on 3.2) and the
   # optional ${..class...} column. Exit code 3 = no post-auth query found (the file is left as it was).
   set +e
   perl "$PA" patch "$QUERIES"
@@ -106,9 +100,9 @@ else
   CHANGED=1
 fi
 
-# ---- 2b. remove the passwords older queries wrote into radpostauth.pass --------------------------
+# ---- 2b. remove the passwords the packaged query wrote into radpostauth.pass --------------------------
 WIPED="$(sql "WITH w AS (UPDATE radpostauth SET pass = '' WHERE pass <> '' RETURNING 1) SELECT COUNT(*) FROM w")" || die "Cannot clear radpostauth.pass"
-if [ "${WIPED:-0}" != "0" ]; then ok "removed $WIPED clear-text password(s) from earlier login records"
+if [ "${WIPED:-0}" != "0" ]; then ok "removed $WIPED clear-text password(s) from login records written before this patch"
 else ok "no password is stored in the login records"; fi
 
 # ---- 3. check the configuration, then restart ---------------------------------------------------
