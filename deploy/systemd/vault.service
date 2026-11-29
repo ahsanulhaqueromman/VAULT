@@ -7,7 +7,7 @@ After=network.target postgresql.service
 [Service]
 User=vault
 Group=vault
-WorkingDirectory=/opt/vault
+WorkingDirectory=/opt/vault/backend
 # 127.0.0.1 = reachable only through the reverse proxy (deploy/nginx/nginx-dbms.conf). Use 0.0.0.0 for plain LAN access.
 ExecStart=/opt/vault/.venv/bin/python manage.py serve --host 127.0.0.1 --port 8495
 Restart=on-failure
