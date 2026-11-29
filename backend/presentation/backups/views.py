@@ -10,17 +10,16 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.utils import timezone
 
 from config import container
+from presentation.shared.audit import record_audit
 from core.api import ApiError, api
 from core.utils import csv_safe, fmt_dt, fmt_dt_ampm, parse_json
 from domain.backups import secret_masking
 from domain.shared.errors import Unavailable
 
 radius = container.radius_queries()
-audit_log = container.audit_log()
 backup_jobs = container.backup_jobs()
 selectors = container.backup_queries()
 services = container.backup_services()
-record_audit = audit_log.record_audit
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +102,7 @@ def audit_events(request):
     recorded."""
     limit = _limit(request, 200, 1000)
     rows = [{"when": r.ts, "id": f"p{r.id}", "username": r.username, "action": r.action, "target": r.target,
-             "detail": r.detail, "remote_addr": r.remote_addr, "area": "Panel"} for r in audit_log.recent_events(limit)]
+             "detail": r.detail, "remote_addr": r.remote_addr, "area": "Panel"} for r in container.audit().recent(limit)]
     try:
         rows += [{"when": r.created_at, "id": f"r{r.id}", "username": r.actor, "action": "radius." + r.action,
                   "target": r.target, "detail": r.detail, "remote_addr": r.ip, "area": "RADIUS"}

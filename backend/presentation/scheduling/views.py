@@ -1,12 +1,12 @@
 from django.http import JsonResponse
 
 from config import container
+from presentation.shared.audit import record_audit
 from core.api import api
 from core.utils import parse_json
 
 services = container.scheduling_services()
 selectors = container.scheduling_queries()
-record_audit = container.audit_log().record_audit
 
 
 @api(GET="admin", PUT="admin")

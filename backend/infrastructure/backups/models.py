@@ -44,19 +44,3 @@ class BackupJob(models.Model):
     # Small summary written when the job ends (counts, average time, failed devices), so the Backup Jobs
     # page never has to re-read every device result of every job (domain/backups/job_summary.py summarize()).
     summary = models.JSONField(default=dict, blank=True)
-
-
-class AuditEvent(models.Model):
-    """Append-only record of security-relevant operator actions."""
-    ts = models.DateTimeField(default=timezone.now, db_index=True)
-    username = models.CharField(max_length=150, blank=True)
-    action = models.CharField(max_length=80, db_index=True)
-    target = models.CharField(max_length=255, blank=True)
-    detail = models.TextField(blank=True)
-    remote_addr = models.GenericIPAddressField(null=True, blank=True)
-
-    class Meta:
-        ordering = ["-id"]
-
-    def __str__(self):
-        return f"{self.ts:%Y-%m-%d %H:%M} {self.username} {self.action}"

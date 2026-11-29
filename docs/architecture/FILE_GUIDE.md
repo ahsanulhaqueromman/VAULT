@@ -10,7 +10,7 @@ run `manage.py` and the tests from there.
 |---|---|---|---|
 | Domain | `domain/<app>/` | `entities.py`, `rules.py`, `ports.py`, `vendors.py`, `command_policy.py`, `secret_masking.py`, `job_summary.py`, `syslog_parsers.py`, `radius_events.py`, `sessions.py` | The rules, pure Python (no Django, no database), unit-tested |
 | Application | `application/<app>/` | `use_cases.py` | Use cases of `devices` and `accounts`, working through the ports |
-| Infrastructure | `infrastructure/<app>/` | `models.py`, `migrations/`, `apps.py`, `admin.py`, `selectors.py` / `queries.py`, `services.py`, `repositories.py`, `adapters.py` (+ `ssh_client.py`, `audit_log.py`, `backup_jobs.py`, `change_reports.py`, `syslog_receiver.py`, `cache_keys.py`) | Tables, reads, changes, backup files, the FreeRADIUS database, SSH, the OS |
+| Infrastructure | `infrastructure/<app>/` | `models.py`, `migrations/`, `apps.py`, `admin.py`, `selectors.py` / `queries.py`, `services.py`, `repositories.py`, `adapters.py` (+ `ssh_client.py`, `backup_jobs.py`, `change_reports.py`, `syslog_receiver.py`, `cache_keys.py`) | Tables, reads, changes, backup files, the FreeRADIUS database, SSH, the OS |
 | Presentation | `presentation/<app>/` | `views.py`, `urls.py`, `serializers.py` | Receive the request, send the response; passwords never leave the server |
 | Frontend | `frontend/` | `templates/` (HTML), `public/` (CSS, JS, images, served at `/static/`) | What the browser shows; talks to the backend only through `/api/` |
 
@@ -42,6 +42,7 @@ run `manage.py` and the tests from there.
 | Dashboard numbers (Needs attention, recent changes, logins, health) | `infrastructure/monitoring/selectors.py`, `frontend/public/js/pages/dashboard.js` |
 | Settings page, automatic backup timer | `infrastructure/scheduling/services.py` |
 | Web users, roles, sign-in lockout | `application/accounts/use_cases.py`, `domain/accounts/rules.py`, `infrastructure/accounts/models.py` |
+| The audit trail (who did what, sign-in history) | `application/audit/use_cases.py`, `domain/audit/rules.py`, `infrastructure/audit/` |
 | Devices (inventory, credentials, import) | `application/devices/use_cases.py`, `domain/devices/`, `infrastructure/devices/` |
 | Secrets hidden from non-administrators | `domain/backups/secret_masking.py` |
 | RADIUS users, levels, NAS, audit | `infrastructure/radius/services.py`, `presentation/radius/views.py` |
@@ -78,6 +79,7 @@ core/                    Shared kernel, used by the outer layers
 
 domain/                  INNER: pure rules, no Django / database / network
   accounts/ devices/     entities.py, rules.py, ports.py (the interfaces infrastructure implements)
+  audit/                 entities.py (AuditEntry), rules.py (clean one-line values, sign-in actions), ports.py
   devices/vendors.py     Vendor table: login driver, backup command, name parser
   devices/command_policy.py  Which custom backup commands are allowed (read-only, maskable output)
   backups/secret_masking.py  Passwords, keys, communities hidden from non-administrators
@@ -91,6 +93,7 @@ domain/                  INNER: pure rules, no Django / database / network
 application/             Use cases (domain only)
   accounts/use_cases.py  Sign in, lockout, user changes
   devices/use_cases.py   Add / edit / delete devices, saved logins
+  audit/use_cases.py     Record an action; the administrative trail; sign-in history and its numbers
 
 infrastructure/          OUTER: one folder per app; Django apps (models.py, migrations/, apps.py, admin.py)
   accounts/ devices/     adapters.py / repositories.py (implement the ports), queries.py (reads)
@@ -99,7 +102,7 @@ infrastructure/          OUTER: one folder per app; Django apps (models.py, migr
   backups/change_reports.py     Change report (diff of versions per month range)
   backups/repositories.py  Backup files in data/backups/<device>/<YYYY>/<Mon>/<DD>/ (all-or-nothing saves)
   backups/ssh_client.py      SSH login to ONE device and read its configuration
-  backups/audit_log.py       The audit trail: record_audit() and its reads
+  audit/repositories.py      The audit table (AuditStore port); hands out AuditEntry values, never rows
   backups/summary_report.py  The PDF summary report
   radius/                selectors.py, services.py (users, levels, NAS, FreeRADIUS restart)
   radius/repositories.py Sends the FreeRADIUS tables to the second database (`radius`)
@@ -110,6 +113,7 @@ infrastructure/          OUTER: one folder per app; Django apps (models.py, migr
   shared/guarded.py      Database errors -> Unavailable (HTTP 503), lazy queries run here (used by the container)
 
 presentation/            OUTER: one folder per app with views.py (+ urls.py); uses config/container.py
+  shared/audit.py        record_audit(request, ...): who (the signed-in user) and from where (REMOTE_ADDR)
   devices/serializers.py Device -> JSON (passwords replaced by yes/no flags)
 
 tests/unit/              Domain rules and use cases, no database (cd backend; python -m unittest discover -s tests/unit -t .)

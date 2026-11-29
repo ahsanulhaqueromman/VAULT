@@ -1,16 +1,8 @@
-"""Accounts - read models for the Users page (AccountQueries port): online state, last sign-in, history."""
-from infrastructure.backups import audit_log
+"""Accounts - read models for the Users page (AccountQueries port): online state, last sign-in, history.
+Sign-ins come from the audit trail feature (application/audit), handed in by config/container.py."""
 from core.utils import fmt_dt
 
-from infrastructure.accounts.models import Role, User
-
-
-
-
-
-
-
-
+from infrastructure.accounts.models import User
 
 
 def first_user_id():
@@ -43,42 +35,35 @@ def online_user_ids():
     return online
 
 
-def user_row(user, online=None, first=None):
-    """User as sent to the browser (never the password), including last sign-in metadata.
-    `active` = the account is enabled; `online` = signed in right now; `first` = the protected first account."""
-    last_event = audit_log.last_signin(user.username)
-    online = online_user_ids() if online is None else online
-    first = first_user_id() if first is None else first
-    return {"id": user.id, "username": user.username, "role": user.role, "active": user.is_active,
-            "first": user.pk == first,
-            "online": user.is_active and str(user.pk) in online,
-            "created": fmt_dt(user.date_joined), "last_login": fmt_dt(user.last_login),
-            "last_login_ip": last_event.remote_addr if last_event else ""}
-
-
-def user_rows():
-    online, first = online_user_ids(), first_user_id()
-    return [user_row(u, online, first) for u in User.objects.order_by("username")]
-
-
-def signin_history(account="", result="", q="", limit=500):
-    """Rows for the Sign-in history table. result = "Signed in" | "Failed" | "Signed out" | ""."""
-    wanted = {v: k for k, v in audit_log.SIGNIN_ACTIONS.items()}.get(result or "", "")
-    out = []
-    for e in audit_log.signin_events(account, wanted, q, limit):
-        reason, _, browser = (e.detail or "").partition(" · ")
-        out.append({"ts": fmt_dt(e.ts), "account": e.target or e.username, "result": audit_log.SIGNIN_ACTIONS[e.action],
-                    "reason": reason if e.action == "login.failed" else ("Inactivity" if "inactivity" in reason else ""),
-                    "ip": e.remote_addr or "", "browser": browser})
-    return out
-
-
 class DjangoAccountQueries:
-    def user_rows(self):
-        return user_rows()
+    def __init__(self, audit):
+        self.audit = audit          # application.audit.use_cases.AuditUseCases
 
-    def signin_history(self, account, result, q, limit):
-        return signin_history(account, result, q, limit)
+    def user_row(self, user, online=None, first=None):
+        """User as sent to the browser (never the password), including last sign-in metadata.
+        `active` = the account is enabled; `online` = signed in right now; `first` = the protected first account."""
+        last_event = self.audit.last_signin(user.username)
+        online = online_user_ids() if online is None else online
+        first = first_user_id() if first is None else first
+        return {"id": user.id, "username": user.username, "role": user.role, "active": user.is_active,
+                "first": user.pk == first,
+                "online": user.is_active and str(user.pk) in online,
+                "created": fmt_dt(user.date_joined), "last_login": fmt_dt(user.last_login),
+                "last_login_ip": last_event.remote_addr or "" if last_event else ""}
+
+    def user_rows(self):
+        online, first = online_user_ids(), first_user_id()
+        return [self.user_row(u, online, first) for u in User.objects.order_by("username")]
+
+    def signin_history(self, account="", result="", q="", limit=500):
+        """Rows for the Sign-in history table. result = "Signed in" | "Failed" | "Signed out" | ""."""
+        out = []
+        for e, label in self.audit.signin_history(account, result, q, limit):
+            reason, _, browser = (e.detail or "").partition(" · ")
+            out.append({"ts": fmt_dt(e.ts), "account": e.target or e.username, "result": label,
+                        "reason": reason if e.action == "login.failed" else ("Inactivity" if "inactivity" in reason else ""),
+                        "ip": e.remote_addr or "", "browser": browser})
+        return out
 
     def signin_summary(self):
-        return audit_log.signin_summary()
+        return self.audit.signin_summary()
