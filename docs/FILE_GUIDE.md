@@ -36,7 +36,11 @@ Shared code is in `core/`. Each tier folder has a short README.
 | Ping and the background ping monitor | `business/monitoring/services.py` |
 | Dashboard numbers (Needs attention, recent changes, logins, health) | `data_access/monitoring/selectors.py`, `presentation/static/js/pages/dashboard.js` |
 | Settings page, automatic backup timer | `business/scheduling/services.py` |
-| Web users, roles, sign-in lockout | `business/accounts/services.py`, `database/accounts/models.py` |
+| Web users, roles, sign-in lockout | `application/accounts/use_cases.py`, `domain/accounts/rules.py`, `infrastructure/accounts/models.py` |
+| Devices (inventory, credentials, import) | `application/devices/use_cases.py`, `domain/devices/`, `infrastructure/devices/` |
+| Compliance rules, golden baseline, drift | `domain/compliance/rules.py`, `application/compliance/use_cases.py`, `presentation/static/js/pages/compliance.js` |
+| Device Health (CPU, power supplies), Command Runner | `domain/operations/health.py`, `application/operations/use_cases.py`, `presentation/static/js/pages/health.js`, `runner.js` |
+| Secrets hidden from non-administrators | `domain/backups/secret_masking.py` |
 | RADIUS users, levels, NAS, audit | `business/radius/services.py`, `presentation/radius/views.py` |
 | FreeRADIUS policies and setup scripts | `deploy/radius/` |
 | Session Log: syslog receiver, vendor message formats | `business/commandlog/syslog_receiver.py`, `data_access/commandlog/syslog_parsers.py` |

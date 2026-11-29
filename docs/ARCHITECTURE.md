@@ -29,8 +29,13 @@ tiers **below** it.
 | 3 Data access | `data_access/<app>/` | `selectors.py`, `repositories.py` (+ `ssh_client.py`, `audit_log.py`, `syslog_parsers.py`, `vendor_registry.py`, `cache_keys.py`) | Every read; backup files on disk; the FreeRADIUS database; SSH to devices |
 | 4 Database | `database/<app>/` | `models.py`, `migrations/`, `apps.py`, `admin.py` | The tables and their fields |
 
-One feature is always found the same way: `presentation/devices/views.py` → `business/devices/services.py`
-→ `data_access/devices/selectors.py` → `database/devices/models.py`. Each tier folder has its own README.
+Apps not yet migrated are found the same way: `presentation/backups/views.py` → `business/backups/services.py`
+→ `data_access/backups/selectors.py` → `database/backups/models.py`. Each tier folder has its own README.
+
+**Clean Architecture apps** (devices, accounts, compliance, operations) use four layers instead, with dependencies
+pointing inwards only: `presentation/<app>/` → use cases from `config/container.py` → `application/<app>/use_cases.py`
+→ `domain/<app>/` (entities, rules, ports; pure Python). `infrastructure/<app>/` implements the ports (Django models,
+repositories, SSH). `python manage.py check_architecture` enforces this.
 
 ### Example: Backup now, file by file
 
