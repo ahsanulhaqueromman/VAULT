@@ -23,8 +23,7 @@ async function renderDeviceTree(tree, box){
   box.innerHTML='<div class="row">Loading dated folders…</div>';
   try{
     if(!tree.years.length){box.innerHTML='<div class="empty"><b>No backup folders yet</b>Run a backup for this device. Scheduled folders will be created on configured dates.</div>';return}
-    // Normalize legacy/API data into a consistent Year > short Month > Day hierarchy.
-    // This also repairs display when an older cached API shape returns YYYY-MM-DD entries.
+    // Year > short Month > Day hierarchy.
     const monthNames=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
     const normalizedYears=tree.years.map(y=>{
       const groups=new Map();

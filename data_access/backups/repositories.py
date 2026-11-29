@@ -412,8 +412,7 @@ def resolve(device, filename):
 def tree_for_device(folder):
     """Return a chronological Year > abbreviated Month > Day tree.
 
-    Supports the current YYYY/Mon/DD layout plus older YYYY/YYYY-MM-DD and
-    YYYY/MM/DD layouts without moving or renaming existing backup files.
+    Folders are laid out <year>/<Mon>/<DD>.
     """
     years = []
     if not folder.exists():
@@ -426,36 +425,17 @@ def tree_for_device(folder):
         for child in yp.iterdir():
             if not child.is_dir():
                 continue
-            # New layout: <year>/<Mon>/<DD>
+            # <year>/<Mon>/<DD>
             if child.name in month_order:
                 mnum = month_order[child.name]
                 for dp in child.iterdir():
                     if dp.is_dir() and dp.name.isdigit() and 1 <= int(dp.name) <= 31:
                         month_map.setdefault(mnum, []).append((int(dp.name), dp))
-            # Legacy layout: <year>/<MM>/<DD>
-            elif child.name.isdigit() and len(child.name) <= 2 and 1 <= int(child.name) <= 12:
-                mnum = int(child.name)
-                for dp in child.iterdir():
-                    if dp.is_dir() and dp.name.isdigit() and 1 <= int(dp.name) <= 31:
-                        month_map.setdefault(mnum, []).append((int(dp.name), dp))
-            # Older layout: <year>/<YYYY-MM-DD>
-            elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", child.name):
-                try:
-                    dt = datetime.strptime(child.name, "%Y-%m-%d")
-                    month_map.setdefault(dt.month, []).append((dt.day, child))
-                except ValueError:
-                    continue
 
         months = []
         for mnum in sorted(month_map, reverse=True):
             days = []
-            seen = set()
             for day_num, dp in sorted(month_map[mnum], key=lambda x: x[0], reverse=True):
-                # Avoid duplicate representation if a migration left equivalent folders.
-                identity = str(dp.resolve())
-                if identity in seen:
-                    continue
-                seen.add(identity)
                 meta = {}
                 mf = dp / "run.json"
                 if mf.is_file():
@@ -563,7 +543,7 @@ def zip_of(folders, every_version=False, transform=None):
                     arc = f"{safe_name(folder.name)}/{f.relative_to(folder).as_posix()}"
                 else:
                     arc = _archive_snapshot_name(folder, f)
-                    # Avoid silently replacing an entry if legacy folders contain colliding names.
+                    # two devices whose folder names clean to the same text must not replace each other
                     if arc in used_names:
                         stem, suffix = arc[:-4], arc[-4:]
                         index = 2

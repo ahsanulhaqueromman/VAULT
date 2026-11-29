@@ -18,21 +18,16 @@ from django.db.models import Q
 from core.nthash import nt_hash
 
 from data_access.radius import selectors
-from database.radius.models import (NO_DEVICE, ROLE_MAX_LEN, ROLE_SUGGESTIONS, AuditLog, Nas, NasRole, RadCheck, RadGroupReply, RadUserGroup,
+from database.radius.models import (NO_DEVICE, ROLE_MAX_LEN, AuditLog, Nas, NasRole, RadCheck, RadGroupReply, RadUserGroup,
                      UserDevice, UserGrant, clean_role, RadPostAuth)
 from data_access.radius.repositories import DB
-from data_access.radius.selectors import LEGACY_ATTR, LEGACY_OP, PASSWORD_ATTRS, is_single_ip, pattern_devices
+from data_access.radius.selectors import PASSWORD_ATTRS, is_single_ip
 
 logger = logging.getLogger("dbms")
 
 # "This user may log in on these switches only" is one row per switch in dbms_user_nas.
 # FreeRADIUS checks it with the dbms_device_limit policy (deploy/radius/dbms_device_limit), which
 # compares the rows with the address the request came from. No rows = every switch.
-#
-# Earlier builds wrote a radcheck row "NAS-IP-Address =~ ^(...)$" instead. FreeRADIUS 3 cannot read a
-# regular expression for an IP-address attribute from SQL ("Error parsing value"), so that row made
-# every login of the user fail, on every switch. _set_access() removes it; radius_init converts it.
-# (LEGACY_ATTR / LEGACY_OP are defined in selectors.py.)
 
 
 # access level -> vendor attributes returned to the device.
@@ -153,35 +148,6 @@ def _set_password(username, password):
         RadCheck.objects.create(username=username, attribute=attr, op=":=", value=val)
 
 
-def cleartext_users(usernames=None):
-    """Usernames whose RADIUS password is still stored in clear text (all, or those of `usernames`)."""
-    rows = RadCheck.objects.filter(attribute="Cleartext-Password")
-    if usernames:
-        rows = rows.filter(username__in=usernames)
-    return sorted(set(rows.values_list("username", flat=True)))
-
-
-def hash_cleartext_passwords(usernames=None, actor="system"):
-    """Replace clear-text RADIUS passwords with salted SHA-256 plus the NT hash (password_rows), keeping the
-    same password: nobody has to set a new one. Cannot be undone (the clear text is gone); PAP and MS-CHAP /
-    MS-CHAPv2 logins keep working, CHAP does not. Returns the usernames done."""
-    done = []
-    for username in cleartext_users(usernames):
-        with transaction.atomic(using=DB):
-            row = (RadCheck.objects.select_for_update().filter(username=username, attribute="Cleartext-Password")
-                   .order_by("id").first())
-            if row is None:
-                continue
-            rows = password_rows(row.value)
-            RadCheck.objects.filter(username=username, attribute__in=PASSWORD_ATTRS).delete()
-            for attr, value in rows:
-                RadCheck.objects.create(username=username, attribute=attr, op=":=", value=value)
-        done.append(username)
-    if done:
-        audit(actor, "user.hash", ", ".join(done)[:200], f"{len(done)} password(s) now stored as salted SHA-256 and NT hash")
-    return done
-
-
 def _effective_ips(devices, types, by_role):
     """The addresses a user may log in on: the devices picked one by one plus every device of the picked types."""
     ips = list(devices)
@@ -202,7 +168,6 @@ def _write_effective(username, access, by_role):
 def _set_access(username, devices, types):
     """Limit the user to these device types and/or addresses; both empty allows every device again.
     A type also covers devices of that type added later (resync_type_grants)."""
-    RadCheck.objects.filter(username=username, attribute=LEGACY_ATTR, op=LEGACY_OP).delete()
     UserGrant.objects.filter(username=username).delete()
     access = {"devices": list(dict.fromkeys(devices)),
               "types": list(dict.fromkeys(selectors.canonical_role(t) for t in types))}
@@ -266,44 +231,7 @@ def resync_devices(nasnames):
         UserDevice.objects.bulk_create([UserDevice(username=n, nasname=NO_DEVICE) for n in missing])
 
 
-def normalize_roles():
-    """One spelling per device type: rows saved as "access switch" become "Access switch" (radius_init).
-    Returns how many rows were changed."""
-    canon = {r.lower(): r for r in ROLE_SUGGESTIONS}
-    stored = set(NasRole.objects.values_list("role", flat=True)) | set(
-        UserGrant.objects.filter(kind=UserGrant.TYPE).values_list("value", flat=True))
-    for role in sorted(stored):
-        canon.setdefault(role.lower(), role[:1].upper() + role[1:])
-    changed = 0
-    with transaction.atomic(using=DB):
-        for role in stored:
-            want = canon[role.lower()]
-            if want == role:
-                continue
-            changed += NasRole.objects.filter(role=role).update(role=want)
-            for grant in UserGrant.objects.filter(kind=UserGrant.TYPE, value=role):
-                if UserGrant.objects.filter(username=grant.username, kind=UserGrant.TYPE, value=want).exists():
-                    grant.delete()
-                else:
-                    grant.value = want
-                    grant.save(update_fields=["value"])
-                changed += 1
-        if changed:
-            resync_type_grants()
-    return changed
 
-
-def convert_legacy_limits():
-    """Move the old "NAS-IP-Address =~" radcheck rows into dbms_user_nas. Returns the usernames converted."""
-    done = []
-    with transaction.atomic(using=DB):
-        for row in RadCheck.objects.filter(attribute=LEGACY_ATTR, op=LEGACY_OP):
-            ips = pattern_devices(row.value)
-            if ips and not UserDevice.objects.filter(username=row.username).exists():
-                UserDevice.objects.bulk_create([UserDevice(username=row.username, nasname=ip) for ip in ips])
-            row.delete()
-            done.append(row.username)
-    return done
 
 
 def create_user(username, password, level, devices=(), types=()):

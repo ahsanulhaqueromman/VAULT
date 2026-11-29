@@ -24,13 +24,13 @@ if [ "$YES" != 1 ]; then
   printf "${c_r}This permanently DELETES:${c_0}\n"
   printf "  - %s  (app, .env, data, backups, encryption key)\n" "$APP_DIR"
   printf "  - databases '%s' and '%s' (and their PostgreSQL roles)\n" "$DBN" "$RDB"
-  printf "  - the dbms service, the nginx site, and VAULT's FreeRADIUS config\n"
+  printf "  - the vault services, the nginx site, and VAULT's FreeRADIUS config\n"
   read -r -p "Type REMOVE to continue: " a
   [ "$a" = "REMOVE" ] || { echo "cancelled."; exit 0; }
 fi
 
 for s in vault vault-syslog dbms; do systemctl stop "$s" 2>/dev/null; systemctl disable "$s" 2>/dev/null; done
-rm -f /etc/systemd/system/vault.service /etc/systemd/system/vault-syslog.service /etc/systemd/system/dbms.service; systemctl daemon-reload 2>/dev/null; ok "service removed"
+rm -f /etc/systemd/system/vault.service /etc/systemd/system/vault-syslog.service; systemctl daemon-reload 2>/dev/null; ok "service removed"
 
 runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -v d1="$DBN" -v d2="$RDB" -v u1="$DBU" -v u2="$RUSER" <<'SQL' 2>/dev/null \
   && ok "databases '$DBN' and '$RDB' dropped" || echo "  ! could not drop databases (try: sudo -u postgres psql)"

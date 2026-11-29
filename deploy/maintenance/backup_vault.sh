@@ -74,7 +74,7 @@ fi
 
 say "2. Encryption keys and SSH host keys"
 KEEP_LIST=()
-for f in "$DATA_DIR/secret.key" "$DATA_DIR/session.key" "$DATA_DIR/known_hosts"; do
+for f in "$DATA_DIR/secret.key" "$DATA_DIR/session.key"; do
   [ -e "$f" ] && KEEP_LIST+=("$f")
 done
 [ -d "$DATA_DIR/hostkeys" ] && KEEP_LIST+=("$DATA_DIR/hostkeys")

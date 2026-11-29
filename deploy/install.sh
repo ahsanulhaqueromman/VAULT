@@ -322,9 +322,6 @@ chown "$SVC_USER:$SVC_USER" "$APP_DIR/.env"; chmod 600 "$APP_DIR/.env"
 if [ -n "$(env_get RADIUS_DB_PASSWORD)" ] && [ "$(env_get RADIUS_DB_PASSWORD)" != "change-me" ]; then
   step "RADIUS / AAA"
   if py radius_init >/dev/null 2>&1; then ok "RADIUS tables ready"; else warn "RADIUS database not reachable: check RADIUS_DB_* in .env (the rest works)"; fi
-  # passwords from older versions were stored in clear text: store them as salted SHA-256 (same passwords)
-  if hashed="$(py radius_hash_passwords --yes 2>&1)"; then ok "RADIUS passwords: ${hashed##*$'\n'}"
-  else warn "RADIUS passwords could not be converted: ${hashed##*$'\n'}"; fi
   if command -v freeradius >/dev/null 2>&1 || command -v radiusd >/dev/null 2>&1; then
     # radpostauth columns (nasipaddress, nasidentifier, calledstationid, callingstationid = source IP) + the post-auth query
     if ENV_FILE="$APP_DIR/.env" bash "$APP_DIR/deploy/radius/enable_login_log.sh" >/tmp/dbms-login-log.$$ 2>&1; then ok "logins are recorded with their device and source IP"
@@ -334,17 +331,6 @@ if [ -n "$(env_get RADIUS_DB_PASSWORD)" ] && [ "$(env_get RADIUS_DB_PASSWORD)" !
       warn "fix it, then run: sudo bash $APP_DIR/deploy/radius/enable_login_log.sh"
     fi
     rm -f /tmp/dbms-login-log.$$
-    # earlier versions blocked an address for 2 days after an unknown username; that policy is removed
-    if grep -qs "dbms_ip_block" /etc/freeradius/3.0/sites-enabled/default || [ -e /etc/freeradius/3.0/policy.d/dbms_ip_block ]; then
-      if APP_DIR="$APP_DIR" ENV_FILE="$APP_DIR/.env" bash "$APP_DIR/deploy/radius/disable_ip_block.sh" >/tmp/dbms-ip-block.$$ 2>&1; then
-        ok "old IP blocking removed; no address is blocked any more"
-      else
-        warn "the old IP blocking could not be removed; the reason:"
-        tail -n 8 /tmp/dbms-ip-block.$$ | sed 's/^/      /' >&2
-        warn "fix it, then run: sudo bash $APP_DIR/deploy/radius/disable_ip_block.sh"
-      fi
-      rm -f /tmp/dbms-ip-block.$$
-    fi
     if [ "$(env_get RADIUS_DYNAMIC_CLIENTS)" = 1 ] && grep -qs "dbms_dynamic_clients" /etc/freeradius/3.0/clients.conf; then ok "new switches work at once (no FreeRADIUS restart)"
     elif ENV_FILE="$APP_DIR/.env" bash "$APP_DIR/deploy/radius/enable_dynamic_clients.sh" >/dev/null 2>&1; then ok "new switches work at once (no FreeRADIUS restart)"
     else warn "could not enable instant switch adding; run: sudo bash $APP_DIR/deploy/radius/enable_dynamic_clients.sh"; fi
@@ -378,11 +364,6 @@ done
 sed -e "s|^User=.*|User=$SVC_USER|" -e "s|^Group=.*|Group=$SVC_USER|" -e "s|^WorkingDirectory=.*|WorkingDirectory=$APP_DIR|" \
     -e "s|^ExecStart=.*|ExecStart=$APP_DIR/.venv/bin/python manage.py serve --host 127.0.0.1 --port $PORT|" \
     "$APP_DIR/deploy/systemd/vault.service" > /etc/systemd/system/vault.service
-# migrate away from the old "dbms" service name, if a previous install left one
-if [ -f /etc/systemd/system/dbms.service ]; then
-  systemctl stop dbms 2>/dev/null || true; systemctl disable dbms 2>/dev/null || true; rm -f /etc/systemd/system/dbms.service
-  ok "renamed the service: dbms -> vault"
-fi
 systemctl daemon-reload
 systemctl enable vault >/dev/null 2>&1 || warn "could not enable the vault service"
 ok "service 'vault' uses port $PORT"
@@ -412,8 +393,8 @@ if [ "$WANT_HTTPS" = 1 ]; then
   sed -e "s|backup.example.com|$ADDR|g" -e "s|/etc/ssl/certs/dbms.crt|/etc/ssl/dbms/dbms.crt|" \
       -e "s|/etc/ssl/private/dbms.key|/etc/ssl/dbms/dbms.key|" -e "s|127.0.0.1:8495|127.0.0.1:$PORT|" \
       "$APP_DIR/deploy/nginx/nginx-dbms.conf" > /etc/nginx/sites-available/dbms
-  # a rate-limit zone declared twice makes nginx reject everything: harden.sh of an earlier install (kept by
-  # uninstall.sh before 2026-11) declares vault_login in conf.d, so leave out every zone that already exists
+  # a rate-limit zone declared twice makes nginx reject everything: harden.sh may already declare
+  # vault_login in conf.d, so leave out every zone that already exists
   for zone in vault_login vault_api; do
     if grep -RqsE "^[[:space:]]*limit_req_zone[^;]*zone=$zone:" /etc/nginx --exclude=dbms; then
       sed -i "/^limit_req_zone[^;]*zone=$zone:/d" /etc/nginx/sites-available/dbms

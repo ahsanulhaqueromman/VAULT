@@ -19,7 +19,6 @@ DEFAULTS = {"workers": None, "sched_on": "0", "sched_mode": "semimonthly", "sche
 # intentionally not exposed as editable form fields.
 RUNTIME_DEFAULTS = {
     "pending_backup_device_ids": "[]",
-    "pending_backup_ips": "[]",
     "pending_retry_after": "0",
     "queued_backup_device_ids": "[]",
     "initial_backup_pending": "0",

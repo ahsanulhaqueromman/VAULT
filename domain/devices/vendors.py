@@ -13,7 +13,7 @@ JUNOS = r"(?mi)^\s*(?:set\s+system\s+)?host-name\s+([^\s;]+)"
 FORTI = r'(?mi)^\s*set hostname\s+"?([^\s"]+)'
 
 HOSTRX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-]{0,252}$")   # IPv4 address or DNS hostname
-# Names used by earlier versions -> current keys
+# Short names accepted on import -> current keys
 ALIASES = {"cisco": "cisco_ios", "cisco_xe": "cisco_ios", "juniper": "juniper_junos", "huawei_vrp": "huawei"}
 
 

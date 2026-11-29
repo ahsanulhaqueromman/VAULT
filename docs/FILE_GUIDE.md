@@ -67,7 +67,7 @@ core/                    Shared kernel, used by every tier
   utils.py, period.py    Date formats, CSV safety, report periods
   architecture.py        The tier rules (python manage.py check_architecture)
   management/commands/   serve, syslog_receive, check_architecture, verify_backups, system_health,
-                         backup_retention, radius_init, radius_hash_passwords, ...
+                         backup_retention, radius_init, ...
 
 presentation/            TIER 1: one folder per app with views.py (+ urls.py)
   devices/serializers.py Device -> JSON (passwords replaced by yes/no flags)
