@@ -24,7 +24,7 @@ die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 [ -d "$R" ] || die "FreeRADIUS folder $R not found (is FreeRADIUS installed?)"
 
 # read a value from .env the same way the app does (strip CR, strip surrounding quotes)
-envv() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^[\"'](.*)[\"']\$/\1/"; }
+envv() { { grep -E "^$1=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^[\"'](.*)[\"']\$/\1/"; }
 RDB="$(envv RADIUS_DB_NAME)";   RDB="${RDB:-radius}"
 RUSER="$(envv RADIUS_DB_USER)"; RUSER="${RUSER:-radius}"
 RPASS="$(envv RADIUS_DB_PASSWORD)"
@@ -37,6 +37,18 @@ case "$RPASS" in *\"*|*\\*|*\'*|*" "*) die "RADIUS_DB_PASSWORD has a quote, back
 [[ "$RDB$RUSER$RHOST$RPORT" =~ ^[A-Za-z0-9_.:@-]+$ ]] || die "RADIUS_DB_NAME/USER/HOST/PORT in $ENV_FILE have unexpected characters"
 case "$RSSL" in disable|allow|prefer|require|verify-ca|verify-full) ;; *) die "RADIUS_DB_SSLMODE must be disable, allow, prefer, require, verify-ca or verify-full";; esac
 [ -f "$R/mods-config/sql/main/postgresql/queries.conf" ] || die "FreeRADIUS PostgreSQL support is missing (apt install freeradius-postgresql)"
+
+# FreeRADIUS 3.2 (Ubuntu 24.04, Debian 13) queries.conf reads ${..class.column_name}, ${..class.packet_xlat} and
+# ${..class.reply_xlat} from the sql module: without a "class" section the whole configuration is rejected.
+# Empty values = the Class attribute is not stored (VAULT's radacct / radpostauth have no class column).
+CLASS_BLOCK=""
+if grep -q 'class\.\(column_name\|packet_xlat\|reply_xlat\)' "$R/mods-config/sql/main/postgresql/queries.conf"; then
+  CLASS_BLOCK='	class {
+		column_name = ""
+		packet_xlat = ""
+		reply_xlat = ""
+	}'
+fi
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 [ -f "$R/mods-available/sql" ] && cp -p "$R/mods-available/sql" "$R/mods-available/sql.bak-$STAMP"
@@ -74,6 +86,7 @@ sql {
 	client_table = "nas"
 	# "SQL-Group" is a built-in FreeRADIUS attribute; a custom group name makes the packaged queries.conf fail with "Unknown attribute"
 	group_attribute = "SQL-Group"
+$CLASS_BLOCK
 	\$INCLUDE \${modconfdir}/\${.:name}/main/\${dialect}/queries.conf
 }
 CONF
