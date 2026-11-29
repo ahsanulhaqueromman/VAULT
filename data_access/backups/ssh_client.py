@@ -505,24 +505,6 @@ def run_command(session, cmd, command_timeout=None, idle=None):
                                 f"while running '{cmd}'") from exc
 
 
-def run_commands(device, commands, approved_ip=None, command_timeout=120, idle=60):
-    """[(command, output or None, error or "")] of several read-only commands in ONE SSH session.
-    Every command must pass the read-only allow-list first; nothing is sent when one is blocked."""
-    for cmd in commands:
-        if problem := command_problem(cmd):
-            raise ValueError(f"Command '{cmd}' blocked by safety guard: {problem}")
-    out = []
-    with open_session(device, approved_ip) as session:
-        for cmd in commands:
-            try:
-                text = run_command(session, cmd, command_timeout, idle)
-                bad = cli_error(text)
-                out.append((cmd, text, f"Device rejected the command: {bad}" if bad else ""))
-            except (DeviceSilent, DeviceTooSlow) as exc:
-                out.append((cmd, None, (str(exc).splitlines() or ["timed out"])[0][:300]))
-    return out
-
-
 def fetch_config(device, approved_ip=None):
     """Log in over SSH, run the read-only backup command and return the config."""
     vendor = get_vendor(device.device_type)

@@ -32,7 +32,7 @@ tiers **below** it.
 Apps not yet migrated are found the same way: `presentation/backups/views.py` → `business/backups/services.py`
 → `data_access/backups/selectors.py` → `database/backups/models.py`. Each tier folder has its own README.
 
-**Clean Architecture apps** (devices, accounts, compliance, operations) use four layers instead, with dependencies
+**Clean Architecture apps** (devices, accounts) use four layers instead, with dependencies
 pointing inwards only: `presentation/<app>/` → use cases from `config/container.py` → `application/<app>/use_cases.py`
 → `domain/<app>/` (entities, rules, ports; pure Python). `infrastructure/<app>/` implements the ports (Django models,
 repositories, SSH). `python manage.py check_architecture` enforces this.

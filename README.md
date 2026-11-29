@@ -81,20 +81,10 @@ Tested with **20,000+ devices** and **30,000+ RADIUS users / NAS clients** on ge
   logins) for Forever, 12, 24 or 48 months. The newest configuration of every device is always kept.
   Rejected (failed) logins are kept for 24 hours only; Forever deletes no other log.
 
-### Compliance, drift and device health
-- **Compliance rules:** regular expressions a configuration must or must not contain (per device type),
-  checked automatically after every backup; one click adds a recommended set (SSH only on VTY lines, no
-  default SNMP community, NTP and remote syslog configured, HTTP server off ...)
-- **Golden baseline and drift:** approve a version as a device's baseline; later changes are reported as
-  drift (added / removed lines, volatile lines and reordering ignored) and in the notifications
-- **Device Health:** CPU load and power-supply state of every device, read over SSH every
-  `DBMS_HEALTH_POLL_MINUTES` (default 60); failed power supplies and CPU above `DBMS_HEALTH_CPU_CRITICAL`
-  raise a notification
-- **Command Runner:** run up to 10 read-only show / display commands on up to 500 devices at once; any
-  command that could change a device is refused before VAULT connects
-- **Secrets hidden for non-administrators:** passwords, enable secrets, SNMP communities, RADIUS / TACACS+ /
-  IKE keys and private keys are masked in configuration views, comparisons, downloads, ZIPs, reports and
-  command output; administrators still get the raw file
+### Configuration secrets
+- Passwords, enable secrets, SNMP communities, RADIUS / TACACS+ / IKE keys and private keys are hidden from
+  non-administrators in configuration views, comparisons, downloads, ZIPs and change reports;
+  administrators still get the raw file
 
 **Supported platforms:** Cisco IOS / IOS-XE, NX-OS and ASA · Huawei VRP and SmartAX OLTs · Juniper Junos ·
 MikroTik RouterOS · Fortinet FortiOS · Arista EOS · HPE Comware · TP-Link Omada / JetStream · BDCOM ·
@@ -352,7 +342,6 @@ Settings live in `/opt/vault/.env`; [.env.example](.env.example) documents every
 | `RADIUS_DB_*` | set by installer | FreeRADIUS database connection |
 | `DBMS_MAX_WORKERS` | `50` | Maximum parallel SSH sessions (up to 200) |
 | `DBMS_SESSION_MINUTES` | `15` | Idle sign-out time |
-| `DBMS_HEALTH_POLL_MINUTES` | `60` | How often CPU and power supplies are read over SSH (`0` = only on demand) |
 | `DBMS_PING_SECONDS` | `300` in `.env.example` | Reachability monitor interval in seconds (`0` turns it off) |
 | `SYSLOG_PORT` | `514` | UDP port of the Session Log syslog receiver (run `deploy/maintenance/enable_syslog.sh` after a change) |
 

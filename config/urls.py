@@ -25,8 +25,6 @@ urlpatterns = [
     path("", include("presentation.monitoring.urls")),      # /api/ping /api/dashboard
     path("", include("presentation.radius.urls")),          # /api/radius/users /api/radius/nas /api/radius/audit
     path("", include("presentation.commandlog.urls")),      # /api/radius/commands
-    path("", include("presentation.compliance.urls")),      # /api/compliance (rules, results, baselines)
-    path("", include("presentation.operations.urls")),      # /api/operations (show runs, device health)
 ]
 
 if settings.ENABLE_ADMIN_SITE:        # off by default: every login page on the internet gets attacked

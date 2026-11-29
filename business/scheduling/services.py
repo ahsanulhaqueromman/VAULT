@@ -178,22 +178,6 @@ def is_due(values, now=None):
     return now.timestamp() - last >= seconds
 
 
-def health_poll_if_due():
-    """Read CPU and power supplies of every device every HEALTH_POLL_MINUTES (never during a backup job)."""
-    minutes = settings.HEALTH_POLL_MINUTES
-    if not minutes:
-        return
-    try:
-        last = float(get_setting("health_last") or 0)
-    except (TypeError, ValueError):
-        last = 0
-    if time.time() - last < minutes * 60:
-        return
-    from config.container import operations
-    if operations().start_health_poll():
-        put_settings({"health_last": str(time.time())})
-
-
 def scheduler_tick():
     """One check of the timer: start a backup of every device when the schedule says it is due."""
     # imported here because backups.jobs imports this module (avoids a circular import)
@@ -210,7 +194,6 @@ def scheduler_tick():
     values = all_settings()
     if job_running():
         return
-    health_poll_if_due()
 
     # Missed-run recovery: retry ONLY the devices whose scheduled backup failed.
     # Never re-run the entire device inventory for recovery. Device IDs remain stable

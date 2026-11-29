@@ -97,8 +97,6 @@ INSTALLED_APPS = [
     "core",                 # shared kernel: pages, API helpers, background tasks, manage.py commands
     "infrastructure.accounts",
     "infrastructure.devices",   # devices: Clean Architecture (domain / application / infrastructure)
-    "infrastructure.compliance",
-    "infrastructure.operations",
     "database.backups",
     "database.scheduling",
     "database.monitoring",
@@ -271,11 +269,6 @@ SLOW_DEVICES = env_flag("DBMS_SLOW_DEVICES")          # more patient CLI handlin
 # COMMAND_IDLE_SECONDS, or when one device took longer than the COMMAND_TIMEOUT ceiling.
 COMMAND_IDLE_SECONDS = max(15, min(env_int("DBMS_COMMAND_IDLE_SECONDS", 180), 3600))
 COMMAND_TIMEOUT = max(60, min(env_int("DBMS_COMMAND_TIMEOUT", 3600), 4 * 3600))
-# ---- operations: show-command runner and device health (CPU / power supplies) ----
-OPS_WORKERS = max(1, min(env_int("DBMS_OPS_WORKERS", 10), MAX_WORKERS))     # parallel SSH sessions per run
-HEALTH_POLL_MINUTES = max(0, min(env_int("DBMS_HEALTH_POLL_MINUTES", 60), 1440))   # 0 = only on demand
-HEALTH_CPU_WARN = max(1, min(env_int("DBMS_HEALTH_CPU_WARN", 75), 100))
-HEALTH_CPU_CRITICAL = max(HEALTH_CPU_WARN, min(env_int("DBMS_HEALTH_CPU_CRITICAL", 90), 100))
 try:                                                  # seconds between two new SSH logins (0 = no pacing)
     LOGIN_SPACING = max(0.0, min(float(os.environ.get("DBMS_LOGIN_SPACING", "0.5")), 10.0))
 except ValueError:
