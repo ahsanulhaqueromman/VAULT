@@ -21,7 +21,7 @@ from django.utils import timezone
 from data_access.backups import ssh_client
 from data_access.backups import repositories as storage
 from database.backups.models import BackupLog, Status
-from domain.backups.folder_ownership import folder_for
+from domain.backups.folder_ownership import NAME_MAX, folder_for
 
 logger = logging.getLogger("dbms")
 
@@ -56,7 +56,9 @@ def backup_folder_name(device, wanted):
     """The folder this device's backups go into (domain.backups.folder_ownership): the hostname it reports,
     unless that folder already belongs to another device address."""
     from infrastructure.devices import queries as devices
-    wanted = storage.safe_name(wanted)
+    # cut BEFORE looking the owner up: folders and log names are at most NAME_MAX long, so a longer hostname
+    # that starts with another device's folder name would otherwise miss its owner and write into that folder
+    wanted = storage.safe_name(storage.safe_name(wanted)[:NAME_MAX])
     with _CLAIMS_LOCK:
         owner = (BackupLog.objects.filter(name=wanted, status__in=(Status.SUCCESS, Status.UNCHANGED))
                  .order_by("-id").values_list("ip", flat=True).first()) or _CLAIMS.get(wanted)

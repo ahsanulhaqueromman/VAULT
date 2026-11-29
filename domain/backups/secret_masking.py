@@ -18,6 +18,10 @@ _QUALIFIER = (r"(?:\d{1,5}|cipher|simple|ENC|sha\d*|md5|ascii|ascii-text|hex|hex
               r"|encrypted|unencrypted|local|remote)")
 _TYPE = r"(?:" + _QUALIFIER + r"\s+){0,2}"
 _VALUE = r"(?P<v>\"[^\"]*\"|[^\s;{}]+)"
+# element / key names that hold a secret in XML or JSON configuration output
+_SECRET_KEYS = (r"encrypted-password|secret|password|passwd|passphrase|pre-shared-key|shared-key|shared-secret"
+                r"|authentication-key|key-string|community|authentication-password|privacy-password|ascii-text"
+                r"|hexadecimal|psksecret")
 # MikroTik SNMP community entries: the community is the name= of an entry that also has one of these
 _MT_SNMP_ATTR = r"\b(?:addresses|read-access|write-access|security|authentication-password|encryption-password)="
 _PATTERNS = [re.compile(p, re.IGNORECASE) for p in (
@@ -50,6 +54,10 @@ _PATTERNS = [re.compile(p, re.IGNORECASE) for p in (
     # SNMPv3 user auth / priv passwords
     r"\bauth\s+(?:md5|sha\S*)\s+" + _VALUE,
     r"\bpriv\s+(?:des\S*|3des|aes\S*)(?:\s+\d{3})?\s+" + _VALUE,
+    # the same secrets in XML or JSON output (a file saved before "| display xml/json" was refused, or a
+    # vendor that writes its configuration that way): <encrypted-password>X</...>, "secret": "X"
+    r"<(?:" + _SECRET_KEYS + r")>(?P<v>[^<]+)<",
+    r"\"(?:" + _SECRET_KEYS + r")\"\s*:\s*(?P<v>\"[^\"]*\")",
 )]
 _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
 _PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")

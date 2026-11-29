@@ -63,6 +63,14 @@ class SecretMaskingTests(unittest.TestCase):
         # SNMPv3 target: the word after "version 3" is the security level, not a secret
         self.kept("snmp-server host 10.1.1.1 version 3 priv monuser")
 
+    def test_xml_and_json_output(self):
+        self.hidden("<encrypted-password>$6$salt$hash</encrypted-password>", "$6$salt$hash")
+        self.hidden("    <ascii-text>$9$AbCdE</ascii-text>", "$9$AbCdE")
+        self.hidden('"encrypted-password" : "$6$salt$hash",', "$6$salt$hash")
+        self.hidden('{"secret": "$9$AbCdE"}', "$9$AbCdE")
+        self.kept('"host-name" : "core-rtr",')
+        self.kept("<name>core-rtr</name>")
+
     def test_private_key_block(self):
         text = "a\n-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nxyz\n-----END RSA PRIVATE KEY-----\nb"
         out = mask(text)
