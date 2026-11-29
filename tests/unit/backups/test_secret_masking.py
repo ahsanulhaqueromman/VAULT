@@ -1,6 +1,6 @@
 import unittest
 
-from domain.backups.secret_masking import MASK, mask
+from domain.backups.secret_masking import MASK, mask, mask_lines
 
 
 class SecretMaskingTests(unittest.TestCase):
@@ -37,16 +37,57 @@ class SecretMaskingTests(unittest.TestCase):
         self.hidden("    set password ENC AK1abcdef", "AK1abcdef")
         self.hidden("/user add name=ops password=Hunter22 group=full", "Hunter22")
 
+    def test_ike_keys_with_qualifiers(self):
+        self.hidden('set security ike policy P pre-shared-key ascii-text "$9$abcDEF"', "$9$abcDEF")
+        self.hidden('            pre-shared-key ascii-text "$9$abcDEF"; ## SECRET-DATA', "$9$abcDEF")
+        self.hidden("  pre-shared-key local Cisc0Psk!", "Cisc0Psk!")
+        self.hidden("  pre-shared-key remote R3mote!", "R3mote!")
+        self.hidden("  pre-shared-key Plain1", "Plain1")
+        self.hidden("ntp authentication-key 1 md5 NtpK3y 7", "NtpK3y")
+        self.hidden("ntp authentication-key 1 md5 121A0C041104 7", "121A0C041104")
+
+    def test_snmp_communities_everywhere(self):
+        self.hidden("snmp-server host 10.1.1.1 version 2c MyComm123", "MyComm123")
+        self.hidden("snmp-server host 10.1.1.1 MyComm123", "MyComm123")
+        self.hidden("snmp-server host 10.1.1.1 informs version 2c MyComm123 udp-port 162", "MyComm123")
+        self.hidden("snmp-server host 10.1.1.1 vrf MGMT version 1 MyComm123", "MyComm123")
+        self.hidden("    community public {", "public")
+        self.hidden("/snmp community add addresses=10.0.0.0/8 name=Comm0nity", "Comm0nity")
+        self.hidden("add name=Comm0nity addresses=10.0.0.0/8 read-access=yes", "Comm0nity")
+        self.hidden("set [ find default=yes ] addresses=10.0.0.0/8 name=Comm0nity", "Comm0nity")
+        self.hidden("add authentication-password=AuthP4ss name=v3user security=private", "AuthP4ss")
+        self.hidden("snmp-agent target-host trap address udp-domain 1.1.1.1 params securityname cipher %^%#XYZ%^%#",
+                    "%^%#XYZ%^%#")
+        self.hidden("snmp-agent target-host trap address udp-domain 1.1.1.1 params securityname Comm0n v2c",
+                    "Comm0n")
+        # SNMPv3 target: the word after "version 3" is the security level, not a secret
+        self.kept("snmp-server host 10.1.1.1 version 3 priv monuser")
+
     def test_private_key_block(self):
         text = "a\n-----BEGIN RSA PRIVATE KEY-----\nMIIEow\nxyz\n-----END RSA PRIVATE KEY-----\nb"
         out = mask(text)
         self.assertNotIn("MIIEow", out)
+        self.assertNotIn("xyz", out)
+        self.assertEqual(len(out.split("\n")), len(text.split("\n")))
         self.assertTrue(out.startswith("a\n") and out.endswith("\nb"))
+
+    def test_private_key_in_change_report_preview(self):
+        out = mask_lines(["+ -----BEGIN PRIVATE KEY-----", "+ MIIEvQIBADAN", "+ Zm9vYmFy",
+                          "+ -----END PRIVATE KEY-----", "+ hostname r1"])
+        self.assertNotIn("MIIEvQIBADAN", " ".join(out))
+        self.assertNotIn("Zm9vYmFy", " ".join(out))
+        self.assertEqual(out[1], "+ " + MASK)
+        self.assertEqual(out[-1], "+ hostname r1")
+        # a preview cut off before END still hides everything after BEGIN
+        self.assertNotIn("MIIE", " ".join(mask_lines(["- -----BEGIN EC PRIVATE KEY-----", "- MIIEcut"])))
 
     def test_ordinary_lines_untouched(self):
         for line in ("service password-encryption", "interface GigabitEthernet0/1", " ip address 10.0.0.1 255.0.0.0",
                      "key chain OSPF-KEYS", "crypto key generate rsa modulus 2048", "hostname core-sw",
-                     " set community 65000:100 additive", "aaa authentication login default group tacacs+ local"):
+                     " set community 65000:100 additive", "aaa authentication login default group tacacs+ local",
+                     "/interface ethernet set [ find default-name=ether1 ] name=uplink",
+                     "/ip address add address=10.0.0.1/24 interface=ether1", "/snmp community",
+                     "set community MYCOMM members 65000:100"):
             self.kept(line)
 
 
