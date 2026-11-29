@@ -11,10 +11,10 @@ PERIODS = {"weekly": 7, "monthly": 30}   # label -> days back from now
 def build_summary(period):
     """Everything the report shows, gathered fresh for the chosen period ("weekly" = last 7 days,
     "monthly" = last 30 days, both ending now)."""
-    from data_access.backups import selectors as backups
-    from business.backups import change_reports
+    from infrastructure.backups import selectors as backups
+    from infrastructure.backups import change_reports
     from infrastructure.devices import queries as devices
-    from data_access.radius.selectors import login_summary, recent_logins
+    from infrastructure.radius.selectors import login_summary, recent_logins
 
     days = PERIODS.get(period, 7)
     end = timezone.localtime()

@@ -1,7 +1,7 @@
 """Session Log: MikroTik RouterOS 6 / 7 syslog lines -> events."""
 import unittest
 
-from data_access.commandlog.syslog_parsers import parse
+from domain.commandlog.syslog_parsers import parse
 
 HEAD = "<30>Nov 23 10:41:05 MikroTik "
 

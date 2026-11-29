@@ -14,58 +14,73 @@ How the VAULT is put together. For "which file does what", see
 - **FreeRADIUS** never talks to the app. Both use the `radius` database, so a user, level, device limit or new
   switch saved in the panel is used on the next login, with no restart.
 
-## Layered architecture (server)
+## Clean Architecture (server)
 
-The code is split into four tiers, one top-level folder each. Inside every tier there is one folder per app
-(`accounts`, `devices`, `backups`, `scheduling`, `monitoring`, `radius`, `commandlog`). A tier may only use the
-tiers **below** it.
+The code is split into four layers, one top-level folder each, with one folder per app inside
+(`accounts`, `devices`, `backups`, `scheduling`, `monitoring`, `radius`, `commandlog`). Dependencies point
+**inwards only**: an outer layer may use an inner one, never the other way round.
 
-![N-tier architecture](diagrams/n-tier-architecture.svg)
+```
+presentation/<app>/  ──>  config/container.py  ──>  application/<app>/  ──>  domain/<app>/
+   HTTP, pages            composition root           use cases                 rules, entities, ports
+                                │                                                   ▲
+                                └──────────────>  infrastructure/<app>/  ───────────┘
+                                                  Django models, SQL, SSH, files, OS
+```
 
-| Tier | Folder | Files | Main job |
+| Layer | Folder | What lives there | May use |
 |---|---|---|---|
-| 1 Presentation | `presentation/<app>/` | `views.py`, `urls.py`, `serializers.py` (+ `presentation/templates/`, `presentation/static/`) | Receive the request, send the response; passwords never leave the server |
-| 2 Business logic | `business/<app>/` | `services.py` (+ `backup_jobs.py`, `change_reports.py`, `syslog_receiver.py`) | The rules and every change (add a device, start a backup, lock a user ...) |
-| 3 Data access | `data_access/<app>/` | `selectors.py`, `repositories.py` (+ `ssh_client.py`, `audit_log.py`, `syslog_parsers.py`, `vendor_registry.py`, `cache_keys.py`) | Every read; backup files on disk; the FreeRADIUS database; SSH to devices |
-| 4 Database | `database/<app>/` | `models.py`, `migrations/`, `apps.py`, `admin.py` | The tables and their fields |
+| Domain | `domain/<app>/` | Entities, rules, ports (interfaces). Pure Python: secret masking, the custom-command allow-list, vendor list, syslog parsers, RADIUS session matching | the standard library and `domain/` only |
+| Application | `application/<app>/` | Use cases (add a device, sign in, lock a user ...) working through the ports | `domain/` and `application/` only |
+| Infrastructure | `infrastructure/<app>/` | Django apps (`models.py`, `migrations/`, `apps.py`, `admin.py`), queries (`selectors.py`, `queries.py`), stores (`repositories.py`), services that do I/O (`services.py`, `backup_jobs.py`, `syslog_receiver.py`), SSH (`ssh_client.py`) | everything except `presentation/` |
+| Presentation | `presentation/<app>/` | `views.py`, `urls.py`, `serializers.py`, `templates/`, `static/`. Receives the request, sends the answer; passwords never leave the server | `domain/`, `core/`, and the rest only through `config/container.py` |
 
-Apps not yet migrated are found the same way: `presentation/backups/views.py` → `business/backups/services.py`
-→ `data_access/backups/selectors.py` → `database/backups/models.py`. Each tier folder has its own README.
+`config/container.py` is the only place that names an adapter: it builds the `devices` and `accounts` use cases
+with their Django / Fernet / SSH adapters, and hands presentation the services of the apps whose work is I/O
+throughout (`backup_services()`, `radius_queries()`, `session_log_queries()` ...). Tests build the use cases
+with in-memory fakes instead (`tests/unit/devices/fakes.py`).
 
-**Clean Architecture apps** (devices, accounts) use four layers instead, with dependencies
-pointing inwards only: `presentation/<app>/` → use cases from `config/container.py` → `application/<app>/use_cases.py`
-→ `domain/<app>/` (entities, rules, ports; pure Python). `infrastructure/<app>/` implements the ports (Django models,
-repositories, SSH). `python manage.py check_architecture` enforces this.
+**Where each app stands.** `devices` and `accounts` are split completely: pure rules and use cases, with ports
+the adapters implement. `backups`, `commandlog`, `radius`, `scheduling` and `monitoring` are mostly Django,
+SSH, FreeRADIUS SQL and OS work, so that code lives in `infrastructure/<app>/`; their pure rules have been
+taken out into `domain/` (`domain/backups/secret_masking.py`, `domain/backups/folder_ownership.py`,
+`domain/commandlog/syslog_parsers.py`, `domain/commandlog/radius_events.py`) and are unit-tested without
+Django. New rules go to `domain/` first.
+
+The Django app labels did not change when the code moved (`backups`, `radius`, ...), so the table names and
+the migration history are the same.
 
 ### Example: Backup now, file by file
 
-![Backup now: one request through the four tiers](diagrams/backup-now-flow.svg)
+![Backup now: one request through the layers](diagrams/backup-now-flow.svg)
 
-| Step | Tier | File | What happens |
+| Step | Layer | File | What happens |
 |---|---|---|---|
 | 1 | Presentation | `presentation/backups/views.py` | `start_backup()` checks the Operator role; `audit_log.py` records who pressed it and from where |
-| 2 | Business | `business/backups/services.py` | `start_manual_backup()` picks the devices and starts one job |
-| 3 | Business | `business/backups/backup_jobs.py` | `run_job()` pings every device, then backs up many devices in parallel |
-| 4 | Data access | `data_access/backups/ssh_client.py` | `fetch_config()` logs in over SSH and runs the vendor command from `vendor_registry.py` (read only) |
-| 5 | Business | `business/backups/services.py` | `backup_device()` compares with the last version: changed or unchanged |
-| 6 | Data access | `data_access/backups/repositories.py` | `stage_backup()` saves the file under `data/backups/` (all or nothing, SHA-256) |
-| 7 | Database | `database/backups/models.py` | `BackupLog` records the result in PostgreSQL |
+| 2 | Infrastructure | `infrastructure/backups/services.py` (via `container.backup_services()`) | `start_manual_backup()` picks the devices and starts one job |
+| 3 | Infrastructure | `infrastructure/backups/backup_jobs.py` | `run_job()` pings every device, then backs up many devices in parallel |
+| 4 | Infrastructure | `infrastructure/backups/ssh_client.py` | `fetch_config()` logs in over SSH and runs the vendor command from `domain/devices/vendors.py` (read only) |
+| 5 | Infrastructure | `infrastructure/backups/services.py` | `backup_device()` compares with the last version: changed or unchanged |
+| 6 | Infrastructure | `infrastructure/backups/repositories.py` | `stage_backup()` saves the file under `data/backups/` (all or nothing, SHA-256) |
+| 7 | Infrastructure | `infrastructure/backups/models.py` | `BackupLog` records the result in PostgreSQL |
+| 8 | Domain | `domain/backups/secret_masking.py` | hides passwords, keys and communities when a non-administrator views the file |
 
-| App | presentation: views.py | business: services.py | data_access: selectors.py | other files |
-|---|---|---|---|---|
-| `accounts` | sign-in pages, `/api/me`, `/api/users` | password rules, lockout, user changes | users, sign-in history | |
-| `devices` | `/api/devices`, `/api/credentials` | validation, add / edit / delete, saved logins | inventory, saved login profiles | |
-| `backups` | `/api/backup`, `/api/jobs`, `/api/logs`, `/api/backups` | back up one device, start / stop jobs, delete versions, log housekeeping | jobs, logs, versions, reports, alerts | `ssh_client.py`, `repositories.py`, `audit_log.py` (data_access); `backup_jobs.py`, `change_reports.py` (business) |
-| `monitoring` | `/api/ping`, `/api/dashboard` | ping, background monitor | Dashboard numbers, server health | OS `ping` |
-| `scheduling` | `/api/settings` | settings, the backup timer | stored settings, retry queue, next run | |
-| `radius` | `/api/radius/*` | RADIUS users, levels, NAS, FreeRADIUS restart, password hashing, NAS names from syslog | users, NAS, logins, limit violations | `repositories.py` (second database, data_access) |
-| `commandlog` | `/api/radius/commands*` | save what the receiver hands over, dismiss a warning, clean-up | sessions, devices sending logs, receiver state, From for Authentication Audit | `syslog_receiver.py` (UDP 514, business), `syslog_parsers.py` (vendor formats, data_access) |
-| `core` | pages, `/healthz`, `api.py`, `middleware.py` | | | `exceptions.py`, `netguard.py`, `background.py`; persistence: `crypto.py`, `keys.py` |
+| App | presentation: views.py | domain | infrastructure |
+|---|---|---|---|
+| `accounts` | sign-in pages, `/api/me`, `/api/users` | password rules, lockout (`rules.py`), ports | users, sign-in history, Django sessions (`adapters.py`, `queries.py`) |
+| `devices` | `/api/devices`, `/api/credentials` | validation, saved logins, vendors, custom-command policy | inventory, saved login profiles (`repositories.py`, `queries.py`) |
+| `backups` | `/api/backup`, `/api/jobs`, `/api/logs`, `/api/backups` | secret masking, folder ownership | jobs, logs, versions, reports, alerts; `ssh_client.py`, `repositories.py`, `audit_log.py`, `backup_jobs.py`, `change_reports.py` |
+| `monitoring` | `/api/ping`, `/api/dashboard` | | ping, background monitor, Dashboard numbers, server health |
+| `scheduling` | `/api/settings` | | settings, the backup timer, retry queue, next run |
+| `radius` | `/api/radius/*` | | RADIUS users, levels, NAS, logins, limit violations, FreeRADIUS restart; `repositories.py` (second database) |
+| `commandlog` | `/api/radius/commands*` | syslog parsers, RADIUS login / logout matching | sessions, devices sending logs, receiver state; `syslog_receiver.py` (UDP 514) |
+| `core` | pages, `/healthz`, `api.py`, `middleware.py` | | `exceptions.py`, `netguard.py`, `background.py`; persistence: `crypto.py`, `keys.py` |
 
-**Between apps** the same tier rule applies: the Dashboard (`data_access/monitoring/selectors.py`) reads
-backup numbers with `data_access.backups.selectors.results_per_day()`; the presentation tier never touches
-`BackupLog.objects`. `core/` is the shared kernel every tier may use (but core never uses presentation); `core/background.py` is the composition root that starts the periodic services.
-Maintenance commands (`core/management/commands/`) may use any app's models directly, like migrations.
+**Between apps**: the Dashboard (`infrastructure/monitoring/selectors.py`) reads backup numbers with
+`infrastructure.backups.selectors.results_per_day()`; presentation never touches `BackupLog.objects`. `core/` is
+the shared kernel every layer outside `domain/` and `application/` may use (core never uses presentation);
+`core/background.py` starts the periodic services. Maintenance commands (`core/management/commands/`) may use
+any app's models directly, like migrations.
 
 **The rules are checked by a command**, so they cannot drift:
 
@@ -142,13 +157,13 @@ responsive) and `presentation/static/css/auth.css` for the sign-in page.
 
 ## Backups
 
-`business/backups/backup_jobs.py` runs one job at a time: ping every device in parallel, then up to N SSH sessions
-(Settings → Performance). For each device `business/backups/services.py`:
+`infrastructure/backups/backup_jobs.py` runs one job at a time: ping every device in parallel, then up to N SSH sessions
+(Settings → Performance). For each device `infrastructure/backups/services.py`:
 
-1. reads the configuration over SSH (`ssh_client.py`, vendor command from `data_access/devices/vendor_registry.py`)
+1. reads the configuration over SSH (`ssh_client.py`, vendor command from `domain/devices/vendors.py`)
 2. compares it with the latest saved version, ignoring lines that change on every read (clock, timestamps)
 3. unchanged → records the check only; changed → writes a hidden `.part` file, then renames it **inside the same
-   database transaction** that records the result (`data_access/backups/repositories.py`), then writes a SHA-256 checksum
+   database transaction** that records the result (`infrastructure/backups/repositories.py`), then writes a SHA-256 checksum
 
 A failure or Stop at any point leaves no partial file and does not change the last good backup.
 
