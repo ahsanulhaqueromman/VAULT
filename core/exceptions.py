@@ -1,4 +1,4 @@
-"""HTTP-shaped errors of the not-yet-migrated tiers; the presentation tier turns them into JSON answers.
+"""HTTP-shaped errors raised by infrastructure services; presentation turns them into JSON answers.
 
 New code raises domain.shared.errors (ValidationError, NotFound ...) instead; core.api maps both."""
 from domain.shared.errors import DomainError
