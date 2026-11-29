@@ -485,7 +485,7 @@ nightly with cron. Without `secret.key`, saved device passwords cannot be recove
 ## Project structure
 
 Two halves: **`backend/`** (Python, Django) and **`frontend/`** (what the browser gets). The backend follows
-**Clean Architecture**: four layers, and inside each layer one folder per feature (`accounts`, `devices`,
+**Clean Architecture**: four layers, and inside each layer one folder per feature (`accounts`, `audit`, `devices`,
 `backups`, `scheduling`, `monitoring`, `radius`, `commandlog` = Session Log). Dependencies point inwards only;
 `python manage.py check_architecture` (and the unit tests) enforce it.
 
@@ -554,7 +554,7 @@ Paths in the tables below are inside `backend/` unless they start with `frontend
 
 | Step | Layer | File | What happens |
 |---|---|---|---|
-| 1 | Presentation | `presentation/backups/views.py` | `start_backup()` checks the Operator role; `audit_log.py` records who pressed it and from where |
+| 1 | Presentation | `presentation/backups/views.py` | `start_backup()` checks the Operator role; `record_audit()` (`presentation/shared/audit.py` -> the `audit` feature) records who pressed it and from where |
 | 2 | Infrastructure | `infrastructure/backups/services.py` | `start_manual_backup()` picks the devices and starts one job |
 | 3 | Infrastructure | `infrastructure/backups/backup_jobs.py` | `run_job()` pings every device, then backs up many devices in parallel |
 | 4 | Infrastructure | `infrastructure/backups/ssh_client.py` | `fetch_config()` logs in over SSH and runs the vendor command from `domain/devices/vendors.py` (read only) |

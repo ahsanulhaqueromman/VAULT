@@ -1,0 +1,42 @@
+"""Audit trail - the AuditStore port (domain/audit/ports.py) on PostgreSQL. The only module that touches
+AuditEvent; it hands out AuditEntry values, never Django rows."""
+from datetime import timedelta
+
+from django.db.models import Count, Q
+from django.utils import timezone
+
+from domain.audit.entities import AuditEntry
+from infrastructure.audit.models import AuditEvent
+
+
+def _entry(row):
+    return AuditEntry(id=row.id, ts=row.ts, username=row.username, action=row.action, target=row.target,
+                      detail=row.detail, remote_addr=row.remote_addr)
+
+
+class DjangoAuditStore:
+    def add(self, entry):
+        AuditEvent.objects.create(username=entry.username, action=entry.action, target=entry.target,
+                                  detail=entry.detail, remote_addr=entry.remote_addr)
+
+    def recent(self, limit, exclude_actions):
+        return [_entry(r) for r in AuditEvent.objects.exclude(action__in=list(exclude_actions))[:limit]]
+
+    def last_of(self, username, action):
+        row = AuditEvent.objects.filter(username=username, action=action).order_by("-id").first()
+        return _entry(row) if row else None
+
+    def find(self, actions, account, q, limit):
+        rows = AuditEvent.objects.filter(action__in=list(actions))
+        if account:
+            rows = rows.filter(target__iexact=account)
+        if q:
+            rows = rows.filter(Q(target__icontains=q) | Q(remote_addr__icontains=q) | Q(detail__icontains=q))
+        return [_entry(r) for r in rows.order_by("-id")[:limit]]
+
+    def counts_since(self, hours, actions, distinct_action):
+        recent = AuditEvent.objects.filter(action__in=list(actions), ts__gte=timezone.now() - timedelta(hours=hours))
+        # order_by(): without it the model's "-id" ordering joins the GROUP BY and every row is its own group
+        counts = dict(recent.order_by().values("action").annotate(n=Count("id")).values_list("action", "n"))
+        targets = recent.filter(action=distinct_action).values("target").distinct().count()
+        return counts, targets

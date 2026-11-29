@@ -20,7 +20,7 @@ presentation/<feature>/  ──>  config/container.py  ──>  application/<fea
 | 3. Infrastructure | `infrastructure/<feature>/` | Django models and migrations, database reads (`selectors.py` / `queries.py`), adapters that implement the ports, SSH, backup files, FreeRADIUS, syslog, ping | anything but `presentation/` |
 | 4. Presentation | `presentation/<feature>/` | HTTP: `views.py` (request in, JSON out, role check), `urls.py`, `serializers.py` | `domain/`, `core/`, the rest through `config/container.py` |
 
-Features: `accounts` (web users), `devices`, `backups`, `scheduling`, `monitoring` (Dashboard, ping), `radius`
+Features: `accounts` (web users), `audit` (who did what, sign-ins), `devices`, `backups`, `scheduling`, `monitoring` (Dashboard, ping), `radius`
 (RADIUS / AAA), `commandlog` (Session Log). `shared/` holds what several features use.
 
 | Other folder | Main job |

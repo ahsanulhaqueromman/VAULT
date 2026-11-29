@@ -94,6 +94,7 @@ INSTALLED_APPS = [
     "core",                 # shared kernel: pages, API helpers, background tasks, manage.py commands
     "infrastructure.accounts",
     "infrastructure.devices",   # devices: Clean Architecture (domain / application / infrastructure)
+    "infrastructure.audit",     # audit trail: who did what, sign-ins (used by every feature)
     "infrastructure.backups",
     "infrastructure.scheduling",
     "infrastructure.monitoring",

@@ -7,13 +7,21 @@ from functools import lru_cache
 
 
 @lru_cache(maxsize=1)
+def audit():
+    """The audit trail: record an action, read the trail and the sign-in history."""
+    from application.audit.use_cases import AuditUseCases
+    from infrastructure.audit.repositories import DjangoAuditStore
+    return AuditUseCases(store=DjangoAuditStore())
+
+
+@lru_cache(maxsize=1)
 def accounts():
     from application.accounts.use_cases import AccountUseCases
     from infrastructure.accounts import adapters
     from infrastructure.accounts.queries import DjangoAccountQueries
     return AccountUseCases(repo=adapters.DjangoUserRepository(), passwords=adapters.DjangoPasswordChecker(),
                            throttle=adapters.CacheLoginThrottle(), sessions=adapters.DjangoSessionRevoker(),
-                           uow=adapters.DjangoUnitOfWork(), queries=DjangoAccountQueries())
+                           uow=adapters.DjangoUnitOfWork(), queries=DjangoAccountQueries(audit=audit()))
 
 
 @lru_cache(maxsize=1)
@@ -26,11 +34,6 @@ def web_sessions():
 # These apps talk to Django, SSH, the FreeRADIUS database and the OS throughout, so their services live in
 # infrastructure/<app>/ (their pure rules in domain/<app>/). Presentation reaches them only through these
 # functions, the same way it reaches the devices and accounts use cases.
-
-def audit_log():
-    from infrastructure.backups import audit_log as module
-    return module
-
 
 def backup_queries():
     from infrastructure.backups import selectors
