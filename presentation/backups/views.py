@@ -121,40 +121,11 @@ def alerts(request):
     return JsonResponse(selectors.alerts())
 
 
-def _network_notifications():
-    """Compliance / drift and device health problems for the notification centre (best effort)."""
-    from config.container import compliance, operations
-    items = []
-    try:
-        critical, drifted = compliance().problems()
-        psu_failed, cpu_high = operations().health_problems()
-    except DatabaseError:
-        return items
-
-    def plural(n, word):
-        return f"{n} device{'s' if n != 1 else ''} {word}"
-    if psu_failed:
-        items.append({"key": "health-psu", "severity": "critical", "icon": "alert", "count": psu_failed,
-                      "title": plural(psu_failed, "with a failed power supply"), "detail": "", "page": "health"})
-    if cpu_high:
-        items.append({"key": "health-cpu", "severity": "warning", "icon": "alert", "count": cpu_high,
-                      "title": plural(cpu_high, "with very high CPU load"), "detail": "", "page": "health"})
-    if critical:
-        items.append({"key": "compliance-critical", "severity": "critical", "icon": "shield", "count": critical,
-                      "title": plural(critical, "failing a critical compliance rule"), "detail": "",
-                      "page": "compliance"})
-    if drifted:
-        items.append({"key": "compliance-drift", "severity": "warning", "icon": "shield", "count": drifted,
-                      "title": plural(drifted, "drifted from the approved configuration"), "detail": "",
-                      "page": "compliance"})
-    return items
-
-
 @api(GET="viewer")
 def notifications(request):
     """Top-bar notifications centre: a short list of problems that need attention, grouped by kind with a
     count each. Backup / device problems for everyone; RADIUS problems for administrators."""
-    items = selectors.notifications() + _network_notifications()
+    items = selectors.notifications()
     if request.user.has_role("admin"):
         try:
             from data_access.radius import selectors as radius

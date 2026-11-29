@@ -12,11 +12,3 @@ class SecretBox(Protocol):
 
 class Clock(Protocol):
     def now(self): ...
-
-
-class TaskRunner(Protocol):
-    """Runs work in the background. start() returns False when a task of that name is still running."""
-
-    def start(self, name: str, work) -> bool: ...
-
-    def running(self, name: str) -> bool: ...
