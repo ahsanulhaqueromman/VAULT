@@ -2,12 +2,12 @@
 # =====================================================================================================
 #  Build a SOURCE-HIDDEN distribution of VAULT (for giving the app to others to RUN without the code).
 #
-#  Every .py under backend/: presentation/, domain/, application/, infrastructure/, core/ and config/ (except __init__.py and migrations/) is compiled to a native
+#  Every .py under presentation/, domain/, application/, infrastructure/, core/ and config/ (except __init__.py and migrations/) is compiled to a native
 #  .so with Cython, then the .py sources are removed from the OUTPUT copy. What stays, because Django
 #  needs it or it is visible anyway:
-#      - frontend/templates/ (HTML), frontend/public/ (CSS, JS, images)   <- always readable in the browser
+#      - presentation/templates/ (HTML), presentation/static/ (CSS, JS)   <- always readable in the browser
 #      - */migrations/                            <- Django imports these as modules
-#      - backend/manage.py, __init__.py, .env.example
+#      - manage.py, __init__.py, .env.example
 #
 #  IMPORTANT - build where you will run:
 #      A .so file is tied to the OS, CPU and Python version. Build on the SAME Ubuntu + Python as the
@@ -20,8 +20,8 @@
 #
 #  Then TEST before shipping (do not trust an untested compile):
 #      cd OUTPUT_DIR
-#      python3 -m venv .venv && .venv/bin/pip install -r backend/requirements.txt
-#      .venv/bin/python backend/manage.py check
+#      python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+#      .venv/bin/python manage.py check
 #      # and run the full test suite
 #
 #  Ship OUTPUT_DIR the same way as the normal package; deploy/install.sh works on it unchanged.
@@ -55,7 +55,7 @@ from setuptools import setup
 from Cython.Build import cythonize
 
 files = [f for top in ("presentation", "domain", "application", "infrastructure", "core", "config")
-         for f in glob.glob("backend/" + top + "/**/*.py", recursive=True)
+         for f in glob.glob(top + "/**/*.py", recursive=True)
          if not f.endswith("__init__.py") and "/migrations/" not in f]
 if not files:
     raise SystemExit("No .py files found to compile - is this the project root?")
@@ -69,14 +69,14 @@ print("Compiled %d modules." % len(files))
 PY
 
 echo "Removing the .py sources that were compiled (keeping __init__.py, migrations, manage.py)..."
-(cd backend && find presentation domain application infrastructure core config -name '*.py' ! -name '__init__.py' ! -path '*/migrations/*' -delete)
-(cd backend && find presentation domain application infrastructure core config -name '*.c' -delete)
+find presentation domain application infrastructure core config -name '*.py' ! -name '__init__.py' ! -path '*/migrations/*' -delete
+find presentation domain application infrastructure core config -name '*.c' -delete
 find . -type d -name '__pycache__' -prune -exec rm -rf {} + 2>/dev/null || true
 
 echo
 echo "Done. Source-hidden build is in: $OUT"
-echo "  - the Python logic is now .so binaries under backend/ (no readable .py)"
+echo "  - the Python logic is now .so binaries under the four tier folders, core/ and config/ (no readable .py)"
 echo "  - templates, static files, migrations and manage.py are kept (unavoidable)"
 echo
 echo "TEST it before shipping:"
-echo "  cd \"$OUT\" && $PY -m venv .venv && .venv/bin/pip install -r backend/requirements.txt && .venv/bin/python backend/manage.py check"
+echo "  cd \"$OUT\" && $PY -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/python manage.py check"

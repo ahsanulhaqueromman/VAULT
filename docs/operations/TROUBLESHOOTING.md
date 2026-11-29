@@ -58,8 +58,8 @@ sudo ufw status                                 # 443/tcp must be allowed
 - **Forgot the administrator password:**
 
   ```bash
-  cd /opt/vault/backend
-  sudo -u vault ../.venv/bin/python manage.py changepassword <username>
+  cd /opt/vault
+  sudo -u vault .venv/bin/python manage.py changepassword <username>
   ```
 
 - **Signed out often**: the idle timeout is `DBMS_SESSION_MINUTES` in `/opt/vault/.env` (default 15).
@@ -346,7 +346,7 @@ Free space: set a retention period in **System Settings → Data retention**, re
 
 ```bash
 sudo journalctl -u vault -n 100 --no-pager       # errors after the restart?
-cd /opt/vault/backend && sudo -u vault ../.venv/bin/python manage.py showmigrations | grep "\[ \]"   # unapplied migrations
+cd /opt/vault && sudo -u vault .venv/bin/python manage.py showmigrations | grep "\[ \]"   # unapplied migrations
 ```
 
 If the update failed, the installer restores the previous version from `/var/backups/vault/` on its own.

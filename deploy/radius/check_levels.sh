@@ -127,11 +127,11 @@ WEAK_OPS=()
 while IFS='|' read -r g a o v; do
   row="$(printf '%s\n' "$ACTUAL" | awk -F'|' -v g="$g" -v a="$a" '$1==g && $2==a' | head -n1)"
   if [ -z "$row" ]; then
-    GROUP_OK=0; bad "$g: $a is missing (should be $o $v)" "sudo -u vault /opt/vault/.venv/bin/python /opt/vault/backend/manage.py seed_groups   (or re-run install.sh)"
+    GROUP_OK=0; bad "$g: $a is missing (should be $o $v)" "sudo -u vault /opt/vault/.venv/bin/python /opt/vault/manage.py seed_groups   (or re-run install.sh)"
   else
     IFS='|' read -r _ _ ro rv <<<"$row"
     if [ "$rv" != "$v" ]; then
-      GROUP_OK=0; bad "$g: $a = $rv (should be $v)" "sudo -u vault /opt/vault/.venv/bin/python /opt/vault/backend/manage.py seed_groups   (or re-run install.sh)"
+      GROUP_OK=0; bad "$g: $a = $rv (should be $v)" "sudo -u vault /opt/vault/.venv/bin/python /opt/vault/manage.py seed_groups   (or re-run install.sh)"
     elif [ "$ro" != "$o" ]; then
       GROUP_OK=0; WEAK_OPS+=("$g $a")
     fi

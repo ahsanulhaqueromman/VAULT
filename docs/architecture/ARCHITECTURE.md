@@ -16,9 +16,7 @@ How the VAULT is put together. For "which file does what", see
 
 ## Clean Architecture (server)
 
-The project has two halves: `backend/` holds all the Python code and `frontend/` what the browser gets (HTML
-templates in `frontend/templates/`, CSS / JS / images in `frontend/public/`). The backend is split into four
-layers, one folder each inside `backend/`, with one folder per app inside every layer
+The code is split into four layers, one top-level folder each, with one folder per app inside every layer
 (`accounts`, `audit`, `devices`, `backups`, `scheduling`, `monitoring`, `radius`, `commandlog`). Dependencies point
 **inwards only**: an outer layer may use an inner one, never the other way round.
 
@@ -92,7 +90,7 @@ any app's models directly, like migrations.
 **The rules are checked by a command**, so they cannot drift:
 
 ```bash
-cd backend && python manage.py check_architecture   # "Architecture OK" or the file, line and rule broken
+python manage.py check_architecture   # "Architecture OK" or the file, line and rule broken
 ```
 
 The rules themselves are in `core/architecture.py`; run the check before every release.
@@ -119,14 +117,14 @@ Every screen is its own page. The list lives in one place, **`core/pages.py`**:
 | `settings` | `/settings` | `settings/index.html` | Administrator |
 
 The registry drives the URL table (`config/urls.py`), the side menu, the breadcrumb, the browser-tab title and
-access. A role below the page's role gets `frontend/templates/errors/forbidden.html` (HTTP 403). `/` opens the Dashboard;
+access. A role below the page's role gets `presentation/templates/errors/forbidden.html` (HTTP 403). `/` opens the Dashboard;
 after signing in the user returns to the page they asked for (`/login?next=/devices`).
 
 ### Request flow of a page
 
 1. `core/views.py: page_view()` looks the key up in the registry and renders the page's template.
 2. Every page template does `{% extends "base.html" %}` and fills `{% block content %}`.
-3. `frontend/templates/base.html` draws the side menu (for this role), top bar, shared pop-ups, and sets
+3. `presentation/templates/base.html` draws the side menu (for this role), top bar, shared pop-ups, and sets
    `<body data-page="devices" class="r-admin">`.
 4. The browser loads the scripts (below); `core/start.js` calls the page's loader, which fetches its data
    from the JSON API and draws it.
@@ -137,7 +135,7 @@ All scripts load on every page, in a fixed order, and share one global scope: on
 and a function from an earlier file can be used directly.
 
 ```
-frontend/public/js/core/    shared by every page
+presentation/static/js/core/    shared by every page
   early.js          side-menu state before the page is drawn
   helpers.js        $, $o, esc, toast, api(), dates, confirm pop-up, pager, PAGE / showTab / openDevice
   menu.js           menu button (minimise on a computer, drawer on a phone), RADIUS drop-down, account menu
@@ -146,8 +144,8 @@ frontend/public/js/core/    shared by every page
   search.js         global search (Ctrl+K)
   start.js          PAGE_INIT: runs the open page's loader; idle sign-out
   responsive.js     tables become cards on phones
-frontend/public/js/pages/   one file per screen (dashboard, devices, backups, reports, jobs, logs, users, settings, radius)
-frontend/public/js/pages/auth.js   sign-in page only
+presentation/static/js/pages/   one file per screen (dashboard, devices, backups, reports, jobs, logs, users, settings, radius)
+presentation/static/js/pages/auth.js   sign-in page only
 ```
 
 Rules that keep this safe:
@@ -159,8 +157,8 @@ Rules that keep this safe:
 - **Navigation is plain links.** `showTab("devices")` and `openDevice(id)` change `location`; links saved from the
   old one-page version (`/#devices`, `/#device/12`) are redirected by `start.js`.
 
-Styles: `frontend/public/css/app.css` for the application (sections: tokens, base, shell, components, pages, motion,
-responsive) and `frontend/public/css/auth.css` for the sign-in page.
+Styles: `presentation/static/css/app.css` for the application (sections: tokens, base, shell, components, pages, motion,
+responsive) and `presentation/static/css/auth.css` for the sign-in page.
 
 ## Backups
 
