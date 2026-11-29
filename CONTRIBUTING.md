@@ -5,12 +5,11 @@ How to make the common changes without breaking anything. Background: [ARCHITECT
 ## Run it on your computer
 
 VAULT needs PostgreSQL 14+. Create a database as in the README
-("Database"), put `DBMS_DB_*` in `.env` (in the project folder, next to `backend/`), then:
+("Database"), put `DBMS_DB_*` in `.env` (in the project folder, next to `manage.py`), then:
 
 ```bash
 python -m venv .venv
-.venv/bin/pip install -r backend/requirements.txt  # Windows: .venv\Scripts\pip
-cd backend                                          # manage.py and the tests run from here
+.venv/bin/pip install -r requirements.txt  # Windows: .venv\Scripts\pip
 python manage.py migrate
 python manage.py createsuperuser
 python manage.py serve --port 8000
@@ -23,7 +22,7 @@ one they show "RADIUS database is not reachable", and everything else works.
 
 1. **Registry**: add a `Page(...)` to `PAGES` in `core/pages.py` (key, URL path, title, menu group,
    template, icon, role). The URL, menu item, breadcrumb and access check come from this one line.
-2. **Template**: create it, for example `frontend/templates/inventory/racks.html`:
+2. **Template**: create it, for example `presentation/templates/inventory/racks.html`:
 
    ```django
    {% extends "base.html" %}
@@ -35,10 +34,10 @@ one they show "RADIUS database is not reachable", and everything else works.
    </section>
    {% endblock %}
    ```
-3. **Icon**: `frontend/templates/components/icons/<icon>.svg` (18 × 18, `stroke="currentColor"`).
-4. **Script**: `frontend/public/js/pages/racks.js` with a loader `async function loadRacks(){...}`. Bind buttons with
-   `$o("#id")` so the file is harmless on other pages. Add the `<script>` to `frontend/templates/base.html` before
-   `core/search.js`, and `racks:loadRacks` to `PAGE_INIT` in `frontend/public/js/core/start.js`.
+3. **Icon**: `presentation/templates/components/icons/<icon>.svg` (18 × 18, `stroke="currentColor"`).
+4. **Script**: `presentation/static/js/pages/racks.js` with a loader `async function loadRacks(){...}`. Bind buttons with
+   `$o("#id")` so the file is harmless on other pages. Add the `<script>` to `presentation/templates/base.html` before
+   `core/search.js`, and `racks:loadRacks` to `PAGE_INIT` in `presentation/static/js/core/start.js`.
 5. **API**: rules in `domain/<app>/`, reads in `infrastructure/<app>/selectors.py`, changes in
    `infrastructure/<app>/services.py` (or a use case in `application/<app>/`), an accessor in
    `config/container.py`, and the endpoint in `presentation/<app>/views.py` with `@api(GET="viewer", ...)` plus its `urls.py` (see "Add a JSON endpoint").
@@ -103,7 +102,7 @@ Error messages are shown to users as notifications: write them as a full sentenc
 ## Add a device vendor
 
 One entry in `domain/devices/vendors.py` (login driver and backup command). Optional: a logo in
-`frontend/public/img/vendors/` and its name in `VENDOR_LOGO` in `frontend/public/js/pages/devices.js`.
+`presentation/static/img/vendors/` and its name in `VENDOR_LOGO` in `presentation/static/js/pages/devices.js`.
 
 ## Notifications and texts
 
@@ -115,13 +114,13 @@ One entry in `domain/devices/vendors.py` (login driver and backup command). Opti
 
 ## Before you ship
 
-- `python manage.py check_architecture`, `python manage.py check --deploy` and `python -m pyflakes domain application infrastructure presentation core config` (all from `backend/`)
+- `python manage.py check_architecture`, `python manage.py check --deploy` and `python -m pyflakes domain application infrastructure presentation core config`
   must be clean.
 - Open every page in the browser (desktop and phone width) with an Administrator and a Viewer account; the
   browser console must show no errors.
-- Raise the `?v=` numbers in `frontend/templates/base.html` if CSS or JS changed.
+- Raise the `?v=` numbers in `presentation/templates/base.html` if CSS or JS changed.
 - Write a clear commit message: the Git log is the change history.
 - Build the release zip with `python deploy/build/build_release.py` (it leaves out `.env`, the runtime `data/` and
   `logs/` folders, caches and tests, and stops if any template, static file or module is missing).
-  Do not zip by hand: excluding a folder name such as `logs` by hand also drops `frontend/templates/logs/`.
+  Do not zip by hand: excluding a folder name such as `logs` by hand also drops `presentation/templates/logs/`.
   Deploy it with [DEPLOY.md](docs/operations/DEPLOY.md).

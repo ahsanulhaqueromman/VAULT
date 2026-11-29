@@ -132,7 +132,7 @@ V-SOL · any other device through generic SSH
 | Browser | Plain JavaScript and CSS, SVG charts | No front-end framework, no build step, no third-party script or font |
 | System | systemd, ufw, fail2ban, fping, unattended-upgrades | Services, firewall, brute-force protection, ping, security updates |
 
-Python packages and their version limits are in [backend/requirements.txt](backend/requirements.txt).
+Python packages and their version limits are in [requirements.txt](requirements.txt).
 
 ---
 
@@ -484,71 +484,64 @@ nightly with cron. Without `secret.key`, saved device passwords cannot be recove
 
 ## Project structure
 
-Two halves: **`backend/`** (Python, Django) and **`frontend/`** (what the browser gets). The backend follows
-**Clean Architecture**: four layers, and inside each layer one folder per feature (`accounts`, `audit`, `devices`,
-`backups`, `scheduling`, `monitoring`, `radius`, `commandlog` = Session Log). Dependencies point inwards only;
-`python manage.py check_architecture` (and the unit tests) enforce it.
+VAULT follows **Clean Architecture**: four layers, one top-level folder each, and inside each layer one folder per
+feature (`accounts`, `audit`, `devices`, `backups`, `scheduling`, `monitoring`, `radius`, `commandlog` = Session
+Log). Dependencies point inwards only; `python manage.py check_architecture` (and the unit tests) enforce it.
 
 ```
 BdREN-VAULT/
-├── backend/                      Python code (run manage.py from here)
-│   ├── domain/                   1 INNER  Business rules. Pure Python: no Django, no database, no network
-│   │   └── <feature>/            entities.py, rules.py, ports.py (interfaces), vendors.py, secret_masking.py,
-│   │                             command_policy.py, syslog_parsers.py, radius_events.py ...
-│   ├── application/              2 Use cases: add a device, sign in, lock a user ... (uses domain only)
-│   │   └── <feature>/use_cases.py
-│   ├── infrastructure/           3 OUTER  Talks to the world: PostgreSQL, FreeRADIUS, SSH, files, syslog, the OS
-│   │   └── <feature>/            models.py + migrations/ (tables), selectors.py / queries.py (reads),
-│   │                             repositories.py / adapters.py (implement the ports), services.py (work with I/O),
-│   │                             ssh_client.py, backup_jobs.py, syslog_receiver.py ...
-│   ├── presentation/             4 OUTER  HTTP: the /api/ addresses
-│   │   └── <feature>/            views.py (request in, JSON out), urls.py, serializers.py
-│   ├── config/                   settings/, urls.py, wsgi.py, container.py (composition root: wires it together),
-│   │                             background.py (starts the periodic work)
-│   ├── core/                     Shared kernel: page registry, @api role check, errors, middleware, encryption,
-│   │                             the architecture check, manage.py commands
-│   ├── tests/unit/               Fast tests of the rules and use cases (no database)
-│   ├── manage.py
-│   └── requirements.txt
-├── frontend/                     Browser side, no Python; talks to the backend only through /api/
-│   ├── templates/                HTML: base.html (frame of every screen), one folder per screen, components/
-│   └── public/                   css/, js/core/ (shared), js/pages/ (one per screen), img/   (served at /static/)
-├── deploy/                       Server scripts: install.sh, uninstall.sh, maintenance/, systemd/, nginx/,
-│                                 radius/ (FreeRADIUS), build/ (release zip)   - see deploy/README.md
-├── docs/                         Guides (index: docs/README.md)
-│   ├── architecture/             ARCHITECTURE, FILE_GUIDE, BACKUP_RELIABILITY, diagrams/
-│   ├── operations/               DEPLOY, GIT-INSTALL, TROUBLESHOOTING, setup guide (PDF)
-│   └── security/                 AUDIT_REPORT
+├── domain/                   1 INNER  Business rules. Pure Python: no Django, no database, no network
+│   └── <feature>/            entities.py, rules.py, ports.py (interfaces), vendors.py, secret_masking.py,
+│                             command_policy.py, syslog_parsers.py, radius_events.py ...
+├── application/              2 Use cases: add a device, sign in, lock a user ... (uses domain only)
+│   └── <feature>/use_cases.py
+├── infrastructure/           3 OUTER  Talks to the world: PostgreSQL, FreeRADIUS, SSH, files, syslog, the OS
+│   └── <feature>/            models.py + migrations/ (tables), selectors.py / queries.py (reads),
+│                             repositories.py / adapters.py (implement the ports), services.py (work with I/O),
+│                             ssh_client.py, backup_jobs.py, syslog_receiver.py ...
+├── presentation/             4 OUTER  What the user sees and the /api/ addresses
+│   ├── <feature>/            views.py (request in, JSON out), urls.py, serializers.py
+│   ├── templates/            HTML: base.html (frame of every screen), one folder per screen, components/
+│   └── static/               css/, js/core/ (shared), js/pages/ (one per screen), img/
+├── config/                   settings/, urls.py, wsgi.py, container.py (composition root: wires it together),
+│                             background.py (starts the periodic work)
+├── core/                     Shared kernel: page registry, @api role check, errors, middleware, encryption,
+│                             the architecture check, manage.py commands
+├── tests/unit/               Fast tests of the rules and use cases (no database)
+├── manage.py  requirements.txt
+├── deploy/                   Server scripts: install.sh, uninstall.sh, maintenance/, systemd/, nginx/,
+│                             radius/ (FreeRADIUS), build/ (release zip)   - see deploy/README.md
+├── docs/                     Guides (index: docs/README.md)
+│   ├── architecture/         ARCHITECTURE, FILE_GUIDE, BACKUP_RELIABILITY, diagrams/
+│   ├── operations/           DEPLOY, GIT-INSTALL, TROUBLESHOOTING, setup guide (PDF)
+│   └── security/             AUDIT_REPORT
 ├── README.md  SECURITY.md  CONTRIBUTING.md
-├── .env.example                  Settings template (the real .env sits here on a server, never in git)
-└── data/  logs/  staticfiles/    Made at run time on the server (backups, keys, logs); not source code
+├── .env.example              Settings template (the real .env sits here on a server, never in git)
+└── data/  logs/  staticfiles/   Made at run time on the server (backups, keys, logs); not source code
 ```
 
 The usual Clean Architecture names, and where they are in VAULT:
 
 | Clean Architecture | VAULT |
 |---|---|
-| Entities, value objects | `backend/domain/<feature>/entities.py` |
-| Business rules, domain errors | `backend/domain/<feature>/rules.py`, `backend/domain/shared/errors.py` |
-| Repository interfaces (ports) | `backend/domain/<feature>/ports.py` |
-| Use cases (commands and queries) | `backend/application/<feature>/use_cases.py` |
-| Persistence: database, migrations, repositories | `backend/infrastructure/<feature>/models.py`, `migrations/`, `repositories.py`, `selectors.py` |
-| External services: SSH, FreeRADIUS, syslog, ping, files | `backend/infrastructure/<feature>/ssh_client.py`, `services.py`, `syslog_receiver.py` ... |
-| Security: encryption, sign-in | `backend/infrastructure/shared/secret_box.py`, `backend/core/crypto.py`, `backend/infrastructure/accounts/` |
-| Controllers / endpoints | `backend/presentation/<feature>/views.py` + `urls.py` |
-| Middleware | `backend/core/middleware.py` |
-| Composition root (dependency injection) | `backend/config/container.py` |
-| UI: pages, components, styles | `frontend/templates/`, `frontend/public/js/`, `frontend/public/css/` |
-
-Paths in the tables below are inside `backend/` unless they start with `frontend/`.
+| Entities, value objects | `domain/<feature>/entities.py` |
+| Business rules, domain errors | `domain/<feature>/rules.py`, `domain/shared/errors.py` |
+| Repository interfaces (ports) | `domain/<feature>/ports.py` |
+| Use cases (commands and queries) | `application/<feature>/use_cases.py` |
+| Persistence: database, migrations, repositories | `infrastructure/<feature>/models.py`, `migrations/`, `repositories.py`, `selectors.py` |
+| External services: SSH, FreeRADIUS, syslog, ping, files | `infrastructure/<feature>/ssh_client.py`, `services.py`, `syslog_receiver.py` ... |
+| Security: encryption, sign-in | `infrastructure/shared/secret_box.py`, `core/crypto.py`, `infrastructure/accounts/` |
+| Controllers / endpoints | `presentation/<feature>/views.py` + `urls.py` |
+| Middleware | `core/middleware.py` |
+| Composition root (dependency injection) | `config/container.py` |
+| UI: pages, components, styles | `presentation/templates/`, `presentation/static/js/`, `presentation/static/css/` |
 
 | Layer | Folder | Main job | May use |
 |---|---|---|---|
 | Domain | `domain/` | The rules, pure Python, unit-tested without a database | the standard library only |
 | Application | `application/` | Use cases, working through ports | `domain/` |
 | Infrastructure | `infrastructure/` | Django apps and migrations, SQL, SSH, backup files, FreeRADIUS, the OS | anything but `presentation/` |
-| Presentation | `presentation/` | Receive the request, send the answer; passwords never leave the server | `domain/`, `core/`, the rest via `config/container.py` |
-| Frontend | `frontend/` | HTML templates, CSS and JavaScript; talks to the backend only through `/api/` | the `/api/` addresses only |
+| Presentation | `presentation/` | Views and `/api/` addresses, HTML templates, CSS and JavaScript; passwords never leave the server | `domain/`, `core/`, the rest via `config/container.py` |
 
 **Example: Backup now, file by file** (diagram: [docs/architecture/diagrams/backup-now-flow.svg](docs/architecture/diagrams/backup-now-flow.svg))
 

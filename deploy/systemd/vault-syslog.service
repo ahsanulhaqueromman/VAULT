@@ -8,7 +8,7 @@ After=network.target postgresql.service
 [Service]
 User=vault
 Group=vault
-WorkingDirectory=/opt/vault/backend
+WorkingDirectory=/opt/vault
 ExecStart=/opt/vault/.venv/bin/python manage.py syslog_receive
 Restart=always
 RestartSec=5

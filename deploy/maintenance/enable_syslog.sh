@@ -35,7 +35,7 @@ fi
 
 # 2. the service, filled in for this server
 tmp="$(mktemp)"
-sed -e "s|^User=.*|User=$SVC_USER|" -e "s|^Group=.*|Group=$SVC_USER|" -e "s|^WorkingDirectory=.*|WorkingDirectory=$APP_DIR/backend|" \
+sed -e "s|^User=.*|User=$SVC_USER|" -e "s|^Group=.*|Group=$SVC_USER|" -e "s|^WorkingDirectory=.*|WorkingDirectory=$APP_DIR|" \
     -e "s|^ExecStart=.*|ExecStart=$APP_DIR/.venv/bin/python manage.py syslog_receive --port $PORT|" "$SRC_UNIT" > "$tmp"
 install -m 644 -o root -g root "$tmp" "$UNIT"; rm -f "$tmp"
 systemctl daemon-reload
