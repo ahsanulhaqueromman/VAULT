@@ -16,94 +16,95 @@
    ============================================================================= */
 
 /* ---------- 1. Design tokens ---------- */
+/* Design system v2: a calm operations console. Neutral slate surfaces, one brand blue for actions and
+   selection, colour kept for status (ok / bad / warn). Every screen reads these names; change them here. */
 :root{
   color-scheme:light dark;
   --font:"Inter","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
   --mono:ui-monospace,"Cascadia Code","Cascadia Mono","JetBrains Mono",Consolas,monospace;
-
-  --bg:#f3f6fb;
-  --bg-glow:radial-gradient(1200px 520px at 100% -10%,rgba(47,91,234,.07),transparent 60%),radial-gradient(900px 420px at -10% 0%,rgba(14,165,198,.05),transparent 55%);
-  --panel:#ffffff;
-  --soft:#f6f8fc;
-  --ink:#0f1b2d;
-  --mute:#5b6b82;
-  --line:#e2e8f1;
-  --line-2:#cfd8e6;
-
-  --primary:#2f5bea;
-  --primary-d:#2449c7;
-  --cyan:#0ea5c6;
-  --grad:linear-gradient(135deg,#2f5bea 0%,#2f6ee8 45%,#0e7fa8 100%);
-  --blue:#2f5bea;   --blue-d:#2449c7;  --accent:#2f5bea;
-  --info:#2f5bea;   --info-bg:#ebf0ff;
-  --ok:#0a7a54;     --ok-bg:#e2f6ee;
-  --bad:#d63447;    --bad-bg:#fdecee;
-  --warn:#8a5600;   --warn-bg:#fff3da;
-  --idle:#64748b;   --idle-bg:#eef2f7;
-  --bad-ink:#b8283a; --idle-ink:#4a5668;   /* pill text: 4.5:1+ on the light pill backgrounds */
+  --bg:#f4f6f9; --bg-glow:none;
+  --panel:#ffffff; --soft:#f7f9fb; --ink:#0f172a; --mute:#566174; --line:#e3e7ee; --line-2:#cdd4df;
+  --primary:#2557d6; --primary-d:#1c47b8; --primary-h:#1f4cc4; --cyan:#0891b2;
+  --grad:linear-gradient(180deg,#2d60e0,#2557d6);
+  --blue:#2557d6; --blue-d:#1c47b8; --accent:#2557d6;
+  --info:#2557d6; --info-bg:#eef3fe;
+  --ok:#087a52;   --ok-bg:#e5f5ee;
+  --bad:#c8293d;  --bad-bg:#fdeef0;
+  --warn:#8a5300; --warn-bg:#fdf3df;
+  --idle:#64748b; --idle-bg:#eff2f6;
+  --bad-ink:#b0233a; --idle-ink:#4a5568;   /* pill text: 4.5:1+ on the light pill backgrounds */
+  --side-bg:#0c1322; --side-bg-2:#0c1322;
+  --shadow-sm:0 1px 2px rgba(16,24,40,.05);
+  --shadow:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06);
+  --shadow-lg:0 16px 40px -10px rgba(16,24,40,.22),0 4px 10px -4px rgba(16,24,40,.08);
+  --ring:0 0 0 3px rgba(37,87,214,.25);
   --muted:var(--mute);
 
-  --side-bg:#0a1222;
-  --side-bg-2:#0f1a31;
-  --side-line:rgba(148,163,184,.13);
-  --side-text:#a9b7cd;
-  --side-mute:#8797b2;
-  --side-hi:#7fb2ff;
+  --side-line:rgba(148,163,184,.12);
+  --side-text:#b4bfd0;   /* 9:1 on the menu */
+  --side-mute:#7f8ca2;   /* group labels: 5:1 on the menu */
+  --side-hi:#8fb4ff;
 
-  --r:14px; --r-sm:10px; --r-xs:8px;
-  --shadow-sm:0 1px 2px rgba(15,27,45,.05);
-  --shadow:0 1px 2px rgba(15,27,45,.04),0 6px 20px -6px rgba(15,27,45,.08);
-  --shadow-lg:0 2px 6px rgba(15,27,45,.06),0 24px 60px -12px rgba(15,27,45,.28);
-  --ring:0 0 0 3px rgba(47,91,234,.22);
+  --r:12px; --r-sm:9px; --r-xs:7px;
   --ease:cubic-bezier(.22,.8,.24,1);
-  --side-w:264px; --rail-w:76px; --bar-h:60px;
-  --gutter:clamp(14px,2.6vw,36px);
+  --side-w:256px; --rail-w:72px; --bar-h:58px;
+  --gutter:clamp(14px,2.4vw,32px);
 }
-@media (prefers-color-scheme:dark){:root{
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0a0e16; --bg-glow:none;
+  --panel:#111725; --soft:#151c2b; --ink:#e7ebf3; --mute:#98a3b7; --line:#1f2838; --line-2:#2c374b;
+  --primary:#2f62e8; --primary-d:#2552cc; --primary-h:#3d6ff0; --cyan:#22b8d6;
+  --grad:linear-gradient(180deg,#3a6cf0,#2f62e8);
+  --blue:#8aaeff; --blue-d:#a9c3ff; --accent:#8aaeff;
+  --info:#8aaeff; --info-bg:#16213d;
+  --ok:#3ccf91;   --ok-bg:#0f2e23;
+  --bad:#ff7a87;  --bad-bg:#361820;
+  --warn:#f2bd4f; --warn-bg:#33280f;
+  --idle:#9aa6ba; --idle-bg:#1a2232;
   --bad-ink:var(--bad); --idle-ink:var(--idle);
-  --bg:#080e1c;
-  --bg-glow:radial-gradient(1200px 520px at 100% -10%,rgba(76,110,245,.13),transparent 60%),radial-gradient(900px 420px at -10% 0%,rgba(14,165,198,.08),transparent 55%);
-  --panel:#0f182b;
-  --soft:#142037;
-  --ink:#e8eef9;
-  --mute:#93a3bd;
-  --line:#1f2c47;
-  --line-2:#2c3c5d;
-  --primary:#3f5fe0; --primary-d:#5d7cff;
-  --blue:#7d9bff;    --blue-d:#a3b8ff;  --accent:#7d9bff;
-  --info:#8aa6ff;    --info-bg:#18234a;
-  --ok:#3ddc97;      --ok-bg:#0e3426;
-  --bad:#ff7b88;     --bad-bg:#3b1820;
-  --warn:#f7c04f;    --warn-bg:#382c10;
-  --idle:#9aa8bf;    --idle-bg:#1b2740;
-  --side-bg:#060b16; --side-bg-2:#0a1324;
-  --shadow-sm:0 1px 2px rgba(0,0,0,.3);
-  --shadow:0 1px 2px rgba(0,0,0,.25),0 8px 24px -8px rgba(0,0,0,.45);
-  --shadow-lg:0 30px 80px -10px rgba(0,0,0,.7);
-  --ring:0 0 0 3px rgba(125,155,255,.3);
+  --side-bg:#080c14; --side-bg-2:#080c14;
+  --shadow-sm:0 1px 2px rgba(0,0,0,.35);
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 2px 8px -2px rgba(0,0,0,.35);
+  --shadow-lg:0 24px 60px -12px rgba(0,0,0,.7),0 0 0 1px rgba(255,255,255,.04);
+  --ring:0 0 0 3px rgba(138,174,255,.32);
 }}
 :root[data-theme="dark"]{
   color-scheme:dark;
+  --bg:#0a0e16; --bg-glow:none;
+  --panel:#111725; --soft:#151c2b; --ink:#e7ebf3; --mute:#98a3b7; --line:#1f2838; --line-2:#2c374b;
+  --primary:#2f62e8; --primary-d:#2552cc; --primary-h:#3d6ff0; --cyan:#22b8d6;
+  --grad:linear-gradient(180deg,#3a6cf0,#2f62e8);
+  --blue:#8aaeff; --blue-d:#a9c3ff; --accent:#8aaeff;
+  --info:#8aaeff; --info-bg:#16213d;
+  --ok:#3ccf91;   --ok-bg:#0f2e23;
+  --bad:#ff7a87;  --bad-bg:#361820;
+  --warn:#f2bd4f; --warn-bg:#33280f;
+  --idle:#9aa6ba; --idle-bg:#1a2232;
   --bad-ink:var(--bad); --idle-ink:var(--idle);
-  --bg:#080e1c;
-  --bg-glow:radial-gradient(1200px 520px at 100% -10%,rgba(76,110,245,.13),transparent 60%),radial-gradient(900px 420px at -10% 0%,rgba(14,165,198,.08),transparent 55%);
-  --panel:#0f182b; --soft:#142037; --ink:#e8eef9; --mute:#93a3bd; --line:#1f2c47; --line-2:#2c3c5d;
-  --primary:#3f5fe0; --primary-d:#5d7cff; --blue:#7d9bff; --blue-d:#a3b8ff; --accent:#7d9bff;
-  --info:#8aa6ff; --info-bg:#18234a; --ok:#3ddc97; --ok-bg:#0e3426; --bad:#ff7b88; --bad-bg:#3b1820;
-  --warn:#f7c04f; --warn-bg:#382c10; --idle:#9aa8bf; --idle-bg:#1b2740;
-  --side-bg:#060b16; --side-bg-2:#0a1324;
-  --shadow-sm:0 1px 2px rgba(0,0,0,.3);
-  --shadow:0 1px 2px rgba(0,0,0,.25),0 8px 24px -8px rgba(0,0,0,.45);
-  --shadow-lg:0 30px 80px -10px rgba(0,0,0,.7);
-  --ring:0 0 0 3px rgba(125,155,255,.3);
+  --side-bg:#080c14; --side-bg-2:#080c14;
+  --shadow-sm:0 1px 2px rgba(0,0,0,.35);
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 2px 8px -2px rgba(0,0,0,.35);
+  --shadow-lg:0 24px 60px -12px rgba(0,0,0,.7),0 0 0 1px rgba(255,255,255,.04);
+  --ring:0 0 0 3px rgba(138,174,255,.32);
 }
 :root[data-theme="light"]{
   color-scheme:light;
-  --bg:#f3f6fb; --panel:#ffffff; --soft:#f6f8fc; --ink:#0f1b2d; --mute:#5b6b82; --line:#e2e8f1; --line-2:#cfd8e6;
-  --primary:#2f5bea; --primary-d:#2449c7; --blue:#2f5bea; --blue-d:#2449c7; --accent:#2f5bea;
-  --info:#2f5bea; --info-bg:#ebf0ff; --ok:#0a7a54; --ok-bg:#e2f6ee; --bad:#d63447; --bad-bg:#fdecee;
-  --warn:#8a5600; --warn-bg:#fff3da; --idle:#64748b; --idle-bg:#eef2f7; --bad-ink:#b8283a; --idle-ink:#4a5668;
-  --side-bg:#0a1222; --side-bg-2:#0f1a31;
+  --bg:#f4f6f9; --bg-glow:none;
+  --panel:#ffffff; --soft:#f7f9fb; --ink:#0f172a; --mute:#566174; --line:#e3e7ee; --line-2:#cdd4df;
+  --primary:#2557d6; --primary-d:#1c47b8; --primary-h:#1f4cc4; --cyan:#0891b2;
+  --grad:linear-gradient(180deg,#2d60e0,#2557d6);
+  --blue:#2557d6; --blue-d:#1c47b8; --accent:#2557d6;
+  --info:#2557d6; --info-bg:#eef3fe;
+  --ok:#087a52;   --ok-bg:#e5f5ee;
+  --bad:#c8293d;  --bad-bg:#fdeef0;
+  --warn:#8a5300; --warn-bg:#fdf3df;
+  --idle:#64748b; --idle-bg:#eff2f6;
+  --bad-ink:#b0233a; --idle-ink:#4a5568;   /* pill text: 4.5:1+ on the light pill backgrounds */
+  --side-bg:#0c1322; --side-bg-2:#0c1322;
+  --shadow-sm:0 1px 2px rgba(16,24,40,.05);
+  --shadow:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06);
+  --shadow-lg:0 16px 40px -10px rgba(16,24,40,.22),0 4px 10px -4px rgba(16,24,40,.08);
+  --ring:0 0 0 3px rgba(37,87,214,.25);
 }
 
 /* ---------- 2. Base ---------- */
@@ -1651,3 +1652,105 @@ button.kpi.kpi-link:hover .kpi-arrow{color:var(--kc)!important;transform:transla
 @keyframes abtDot{0%,100%{box-shadow:0 0 6px rgba(79,134,255,.6)}50%{box-shadow:0 0 16px rgba(79,134,255,1)}}
 @media (max-width:480px){.abt-card{padding:34px 22px 20px}.abt-foot{margin:22px -22px -20px;padding:13px 52px}.abt-key{right:12px}.abt-name{font-size:26px}}
 @media (prefers-reduced-motion:reduce){.abt-ov,.abt-card,.abt-card *,.abt-card::before,.abt-mark::after{animation:none!important}.abt-mark::after{display:none}.abt-ov.out{transition:none}}
+
+/* =============================================================================
+   16. Design system v2: shell and components
+   Quiet surfaces, hairline borders, small shadows; the brand blue marks actions and the open page,
+   status colours mark state. Overrides the older layers above (same selectors, later in the file).
+   ============================================================================= */
+body::before{content:none}
+body{font-size:14px;letter-spacing:-.004em}
+h1,h2,h3,h4{text-wrap:balance}
+
+/* side menu: one solid surface, no glow; the open page is a tinted row with a blue bar */
+.side{padding:16px 12px 12px;background:var(--side-bg);border-right:1px solid var(--side-line)}
+.brand{gap:12px;padding:2px 6px 16px;margin-bottom:6px}
+.brand::after{content:none}
+.mark{width:46px;height:36px;padding:4px 5px;border-radius:9px;box-shadow:none}
+.brand .bt b{font-size:15px;font-weight:750;letter-spacing:.06em}
+.brand .bt span{margin-top:1px;font-size:12px;letter-spacing:.01em}
+.side nav{gap:1px}
+.side nav .grp{padding:18px 12px 6px;font-size:12px;font-weight:650;letter-spacing:.08em}
+.side nav .nav-i{gap:11px;min-height:38px;padding:8px 12px;border-radius:8px;font-size:13.5px;font-weight:500}
+.side nav .nav-i svg{width:18px;height:18px;opacity:.72}
+.side nav .nav-i:hover{background:rgba(255,255,255,.05)}
+.side nav .nav-i:hover svg{transform:none}
+.side nav .nav-i.on{background:rgba(143,180,255,.12);box-shadow:none;color:#fff;font-weight:600}
+.side nav .nav-i.on::before{left:0;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--side-hi);box-shadow:none}
+.side nav .dd-m{margin-left:20px;padding-left:8px}
+
+/* top bar */
+.appbar{gap:10px;background:color-mix(in srgb,var(--panel) 97%,transparent);border-bottom:1px solid var(--line)}
+.appbar .burger{width:38px;height:38px;flex-basis:38px;border-color:transparent;border-radius:9px;background:none;color:var(--mute)}
+.appbar .burger:hover{background:var(--soft);border-color:var(--line);color:var(--ink)}
+.crumbs{font-size:13px}
+.crumbs b{font-weight:600}
+.gsearch{height:38px;border-radius:9px;background:var(--soft);font-size:13px}
+.gsearch:hover{background:var(--panel);box-shadow:none}
+.livechip{height:28px;padding:0 10px;border:0;background:var(--ok-bg);font-weight:650}
+.notif summary{width:38px;height:38px;border-radius:9px}
+.umenu summary{border-radius:10px}
+.av{width:32px;height:32px;border-radius:50%;background:var(--primary);box-shadow:none;font-size:13px}
+.umenu-pop,.notif-pop,.pop-menu,#rowMenu,#actMenu{border-radius:12px}
+@media (max-width:1024px){.appbar .burger{width:44px;height:44px;flex-basis:44px}.notif summary{width:44px;height:44px}}
+
+main{padding-top:26px}
+
+/* page heading */
+.title{margin-bottom:20px}
+.title h2{font-size:clamp(20px,.7vw + 15px,24px);font-weight:700;letter-spacing:-.022em}
+.title p{margin-top:4px;font-size:13.5px}
+
+/* buttons: neutral by default, solid blue for the one main action */
+.b{min-height:36px;padding:7px 14px;border-color:var(--line-2);border-radius:8px;font-weight:600;box-shadow:var(--shadow-sm)}
+.b:hover{background:var(--soft);border-color:color-mix(in srgb,var(--ink) 22%,var(--line-2));color:var(--ink);box-shadow:var(--shadow-sm)}
+.b.p{background:var(--primary);border-color:var(--primary);color:#fff;box-shadow:var(--shadow-sm),inset 0 1px 0 rgba(255,255,255,.12)}
+.b.p:hover{background:var(--primary-h);border-color:var(--primary-h);color:#fff;filter:none;box-shadow:var(--shadow-sm)}
+.b.d:hover{background:var(--bad-bg)}
+.link{border-radius:6px}
+
+/* statistic tiles: label, figure, note; a small tinted icon chip at the top right */
+.kpis{gap:12px}
+.kpi{gap:4px;padding:16px 16px 14px;box-shadow:var(--shadow-sm)}
+.kpi:hover{transform:none;border-color:var(--line);box-shadow:var(--shadow-sm)}
+button.kpi:hover{border-color:color-mix(in srgb,var(--primary) 45%,var(--line));box-shadow:var(--shadow)}
+.kpi strong{font-size:clamp(20px,.7vw + 15px,26px);font-weight:700;letter-spacing:-.025em}
+.kpi>small:first-child,.kpi-top small{font-size:12.5px;font-weight:550}
+.kpi .d{font-size:12px}
+.kpis>.kpi::before{width:32px;height:32px;border-radius:8px;background:color-mix(in srgb,var(--kc) 12%,transparent)!important}
+.kpis>.kpi::after{right:22px;top:22px;width:18px;height:18px}
+.kpis>.kpi:hover{border-color:color-mix(in srgb,var(--kc) 40%,var(--line))}
+@media (max-width:760px){.kpis>.kpi::before{width:28px;height:28px}.kpis>.kpi::after{right:16px;top:16px;width:16px;height:16px}}
+
+/* cards, groups, lists */
+.card{padding:18px 20px;box-shadow:var(--shadow-sm)}
+.card h3{font-size:15px;font-weight:650;letter-spacing:-.012em}
+.group,.rep-card,.job,.tbl{box-shadow:var(--shadow-sm)}
+.group h3{background:var(--soft)}
+.bar.flt,.rep-range-form{box-shadow:none}
+
+/* tables: small upper-case headings, roomy rows, a faint blue on hover */
+th,td{padding:11px 16px}
+th{padding-top:10px;padding-bottom:10px;font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase}
+.tbl tbody tr:hover{background:color-mix(in srgb,var(--primary) 3%,var(--panel))}
+
+/* status pills: compact rounded badges */
+.pill{gap:6px;padding:2px 9px;border-radius:6px;font-weight:600;letter-spacing:0}
+.pill::before{width:6px;height:6px}
+.chip{border-radius:8px}
+.chip.on{box-shadow:none}
+
+/* forms */
+input,select,textarea{min-height:40px;border-radius:8px}
+.pick summary{border-radius:8px}
+
+/* dialogs */
+dialog{border-radius:14px}
+dialog::backdrop{background:rgba(8,12,22,.55)}
+.dh{padding:15px 20px}
+.dh h2,.cfm h2{font-size:16px;font-weight:650}
+@media (max-width:760px){dialog{border-radius:16px 16px 0 0}}
+
+/* empty and loading states */
+.empty{border-color:var(--line-2);border-radius:var(--r)}
+.empty::before{border-radius:12px}
