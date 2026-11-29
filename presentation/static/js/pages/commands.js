@@ -144,7 +144,7 @@ function renderCmdSessions(){
   const list=cmdGroups(),all=cmdSess.sessions||[],filtered=cmdSearch()||$("#cmdSFilter").value,noun=CMD_VIEW[cmdTab].noun;
   const n=list.reduce((a,g)=>a+g.sessions+g.failed,0);
   $("#cmdSCount").textContent=list.length?`${cmdPlural(list.length,noun)} · ${cmdPlural(n,"session")}`:"";
-  if(!list.length){$("#cmdSessList").innerHTML=`<div class="empty"><b>${filtered&&all.length?"No matching sessions":"No sessions "+esc(cmdPer(cmdSess))}</b>${filtered?"Try another user, device, address or command, or a longer period.":"A session appears when a user logs in to a device that sends its logs to VAULT."}</div>`;return}
+  if(!list.length){$("#cmdSessList").innerHTML=`<div class="empty"><b>${filtered&&all.length?"No matching sessions":"No sessions "+esc(cmdPer(cmdSess))}</b>${filtered?"Try another user, device, address or command, or a longer period.":"A session appears when a user logs in to a device on NAS Clients (RADIUS login), or when the device sends its logs to VAULT."}</div>`;return}
   const jump=cmdJump&&cmdJump.kind===cmdTab?cmdJump.key:"";
   if(jump){const i=list.findIndex(g=>g.key===jump);if(i>=0)PAGES.cmdSess=Math.floor(i/SIZES.cmdSess)+1}
   const open=new Set([...cmdOpenCards().filter(c=>c.kind===cmdTab).map(c=>c.key),...(jump?[jump]:[])]);
@@ -184,7 +184,7 @@ function cmdCard(g,isOpen){
 function renderCmdSessionCards(){
   const all=cmdNumber(cmdSess.sessions||[]),list=all.filter(cmdKeep),filtered=cmdSearch()||$("#cmdSFilter").value;
   $("#cmdSCount").textContent=list.length?cmdPlural(list.length,"session"):"";
-  if(!list.length){$("#cmdSessList").innerHTML=`<div class="empty"><b>${filtered&&all.length?"No matching sessions":"No sessions "+esc(cmdPer(cmdSess))}</b>${filtered?"Try another user, device, address or command, or a longer period.":"A session appears when a user logs in to a device that sends its logs to VAULT."}</div>`;return}
+  if(!list.length){$("#cmdSessList").innerHTML=`<div class="empty"><b>${filtered&&all.length?"No matching sessions":"No sessions "+esc(cmdPer(cmdSess))}</b>${filtered?"Try another user, device, address or command, or a longer period.":"A session appears when a user logs in to a device on NAS Clients (RADIUS login), or when the device sends its logs to VAULT."}</div>`;return}
   /* #session=<key> (from the Dashboard): open that session; if its key moved (the login was not seen, so the
      key follows the newest action), open the same user's active session on that device instead */
   let jump=cmdJump&&cmdJump.kind==="session"?cmdJump.key:"";
