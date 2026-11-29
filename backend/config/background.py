@@ -8,7 +8,6 @@ processes can safely share it.
 import logging
 import sys
 import threading
-import time
 
 from django.conf import settings
 from django.db import connections

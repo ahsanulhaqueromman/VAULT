@@ -8,7 +8,7 @@ How the VAULT is put together. For "which file does what", see
 ![System architecture](diagrams/system-architecture.svg)
 
 - **VAULT application** (one process, service `vault`): web pages, JSON API, the SSH backup engine, the
-  scheduler and the ping monitor (background threads started by `core/background.py`).
+  scheduler and the ping monitor (background threads started by `config/background.py`).
 - **Syslog receiver** (its own process): turns the devices' syslog into Session Log logins, commands and
   changes. It accepts only NAS Clients addresses, at most 200 messages a second per device.
 - **FreeRADIUS** never talks to the app. Both use the `radius` database, so a user, level, device limit or new
@@ -46,8 +46,8 @@ with in-memory fakes instead (`tests/unit/devices/fakes.py`).
 the adapters implement. `backups`, `commandlog`, `radius`, `scheduling` and `monitoring` are mostly Django,
 SSH, FreeRADIUS SQL and OS work, so that code lives in `infrastructure/<app>/`; their pure rules have been
 taken out into `domain/` (`domain/backups/secret_masking.py`, `domain/backups/folder_ownership.py`,
-`domain/commandlog/syslog_parsers.py`, `domain/commandlog/radius_events.py`) and are unit-tested without
-Django. New rules go to `domain/` first.
+`domain/backups/job_summary.py`, `domain/commandlog/syslog_parsers.py`, `domain/commandlog/radius_events.py`,
+`domain/commandlog/sessions.py`) and are unit-tested without Django. New rules go to `domain/` first.
 
 The Django app labels did not change when the code moved (`backups`, `radius`, ...), so the table names and
 the migration history are the same.
@@ -76,12 +76,16 @@ the migration history are the same.
 | `scheduling` | `/api/settings` | | settings, the backup timer, retry queue, next run |
 | `radius` | `/api/radius/*` | | RADIUS users, levels, NAS, logins, limit violations, FreeRADIUS restart; `repositories.py` (second database) |
 | `commandlog` | `/api/radius/commands*` | syslog parsers, RADIUS login / logout matching | sessions, devices sending logs, receiver state; `syslog_receiver.py` (UDP 514) |
-| `core` | pages, `/healthz`, `api.py`, `middleware.py` | | `exceptions.py`, `netguard.py`, `background.py`; persistence: `crypto.py`, `keys.py` |
+| `core` | pages, `/healthz`, `api.py`, `middleware.py` | | `exceptions.py`, `netguard.py`; persistence: `crypto.py`, `keys.py` |
 
 **Between apps**: the Dashboard (`infrastructure/monitoring/selectors.py`) reads backup numbers with
 `infrastructure.backups.selectors.results_per_day()`; presentation never touches `BackupLog.objects`. `core/` is
-the shared kernel every layer outside `domain/` and `application/` may use (core never uses presentation);
-`core/background.py` starts the periodic services. Maintenance commands (`core/management/commands/`) may use
+the shared kernel every layer outside `domain/` and `application/` may use; it uses only `domain/` and Django,
+never a feature's application, infrastructure or presentation code, nor `config/`. `config/background.py`
+starts the periodic services. Infrastructure never imports `config/` (no adapter fetches parts from the
+container), and presentation never imports `django.db`: the container wraps the RADIUS reads and services so a
+database that is down raises `domain.shared.errors.Unavailable` (HTTP 503) and lazy queries run before the data
+leaves infrastructure (`infrastructure/shared/guarded.py`). Maintenance commands (`core/management/commands/`) may use
 any app's models directly, like migrations.
 
 **The rules are checked by a command**, so they cannot drift:

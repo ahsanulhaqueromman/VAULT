@@ -34,3 +34,8 @@ class TooManyAttempts(DomainError):
 class OperationFailed(DomainError):
     """Something outside the rules failed (a saved password could not be decrypted, for example)."""
     status = 500
+
+
+class Unavailable(OperationFailed):
+    """A system VAULT depends on (a database, a server) cannot be reached right now; `message` says which."""
+    status = 503

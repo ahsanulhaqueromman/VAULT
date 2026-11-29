@@ -6,7 +6,6 @@ Database queries, file handling and jobs live in infrastructure/backups (reached
 import csv
 import logging
 
-from django.db import DatabaseError
 from django.http import FileResponse, HttpResponse, JsonResponse
 from django.utils import timezone
 
@@ -14,6 +13,7 @@ from config import container
 from core.api import ApiError, api
 from core.utils import csv_safe, fmt_dt, fmt_dt_ampm, parse_json
 from domain.backups import secret_masking
+from domain.shared.errors import Unavailable
 
 radius = container.radius_queries()
 audit_log = container.audit_log()
@@ -108,7 +108,7 @@ def audit_events(request):
         rows += [{"when": r.created_at, "id": f"r{r.id}", "username": r.actor, "action": "radius." + r.action,
                   "target": r.target, "detail": r.detail, "remote_addr": r.ip, "area": "RADIUS"}
                  for r in radius.admin_events(limit)]
-    except DatabaseError:
+    except Unavailable:
         logger.warning("Audit trail: the RADIUS changes could not be read; showing the panel's own only")
     rows.sort(key=lambda r: r["when"], reverse=True)
     for r in rows:
@@ -277,11 +277,10 @@ def change_report(request):
 def summary_report(request):
     """Weekly (last 7 days) or monthly (last 30 days) summary PDF: devices changed, backups failed,
     configuration lines added/removed and RADIUS logins. No configuration content, so Viewers may read it."""
-    from core.summary_report import build_pdf
     period = request.GET.get("period", "weekly")
     if period not in ("weekly", "monthly"):
         raise ApiError(400, "Choose weekly or monthly")
-    pdf, filename = build_pdf(period)
+    pdf, filename = container.summary_report().build_pdf(period)
     record_audit(request, "backup.summary_report", period)
     response = HttpResponse(pdf, content_type="application/pdf")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'

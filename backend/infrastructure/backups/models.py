@@ -42,7 +42,7 @@ class BackupJob(models.Model):
     finished_at = models.DateTimeField(null=True, blank=True)
     started_by = models.CharField(max_length=150, blank=True, default="")
     # Small summary written when the job ends (counts, average time, failed devices), so the Backup Jobs
-    # page never has to re-read every device result of every job (infrastructure/backups/selectors.py summarize()).
+    # page never has to re-read every device result of every job (domain/backups/job_summary.py summarize()).
     summary = models.JSONField(default=dict, blank=True)
 
 
