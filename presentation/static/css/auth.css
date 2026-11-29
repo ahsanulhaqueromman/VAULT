@@ -6,7 +6,7 @@
   --ink:#e8eef6;
   --muted:#95a8c0;
   --accent:#5aa9f0;
-  --accent-2:#2f6fe0;
+  --accent-2:#2f62e8;
   --card:rgba(12,22,40,.74);
   --line:rgba(150,180,220,.2);
   --danger:#f59a9a;
@@ -18,7 +18,7 @@
 html,body{height:100%}
 body{
   margin:0;
-  font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;
+  font-family:"Inter","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;
   color:var(--ink);
   background:#060d1b;
   height:100vh;height:100svh;height:100dvh;
