@@ -8,11 +8,12 @@ import csv
 from django.conf import settings
 from django.http import HttpResponse, JsonResponse
 
-from data_access.backups.audit_log import record_audit
 from config import container
 from core.api import ApiError, actor_of, api
 from core.utils import csv_safe, fmt_dt_ampm, parse_json
 from presentation.devices import serializers
+
+record_audit = container.audit_log().record_audit
 
 
 @api(GET="viewer", POST="operator")

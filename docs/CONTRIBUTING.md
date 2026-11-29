@@ -38,35 +38,56 @@ one they show "RADIUS database is not reachable", and everything else works.
 4. **Script**: `presentation/static/js/pages/racks.js` with a loader `async function loadRacks(){...}`. Bind buttons with
    `$o("#id")` so the file is harmless on other pages. Add the `<script>` to `presentation/templates/base.html` before
    `core/search.js`, and `racks:loadRacks` to `PAGE_INIT` in `presentation/static/js/core/start.js`.
-5. **API**: reads in `data_access/<app>/selectors.py`, changes in `business/<app>/services.py`, and the
-   endpoint in `presentation/<app>/views.py` with `@api(GET="viewer", ...)` plus its `urls.py` (see "Add a JSON endpoint").
+5. **API**: rules in `domain/<app>/`, reads in `infrastructure/<app>/selectors.py`, changes in
+   `infrastructure/<app>/services.py` (or a use case in `application/<app>/`), an accessor in
+   `config/container.py`, and the endpoint in `presentation/<app>/views.py` with `@api(GET="viewer", ...)` plus its `urls.py` (see "Add a JSON endpoint").
 
 ## Where does my code go?
 
 | You are writing... | Put it in | Never in |
 |---|---|---|
 | reading the request, the answer, the audit entry | `presentation/<app>/views.py` | |
-| a rule, a validation, anything that changes data | `business/<app>/services.py` | `views.py` |
-| a database query that only reads | `data_access/<app>/selectors.py` | `views.py`, `services.py` |
-| talking to a device, files, the OS, FreeRADIUS | `data_access/<app>/` (`ssh_client.py`, `repositories.py` ...) | `views.py` |
-| a table or a column | `database/<app>/models.py` | anywhere else |
+| a rule or validation with no I/O (parse, check, mask, compare) | `domain/<app>/` + a test in `tests/unit/<app>/` | `views.py`, anything with Django |
+| a use case over ports (devices, accounts) | `application/<app>/use_cases.py` | `views.py` |
+| a change that does I/O (save, start a job, restart FreeRADIUS) | `infrastructure/<app>/services.py` | `views.py`, `domain/` |
+| a database query that only reads | `infrastructure/<app>/selectors.py` (devices, accounts: `queries.py`) | `views.py`, `domain/` |
+| talking to a device, files, the OS, FreeRADIUS | `infrastructure/<app>/` (`ssh_client.py`, `repositories.py` ...) | `views.py`, `domain/` |
+| a table or a column | `infrastructure/<app>/models.py` | anywhere else |
+| giving presentation something new to call | `config/container.py` | |
 
 `python manage.py check_architecture` tells you at once when something is in the wrong place.
 
 ## Add a JSON endpoint
 
 ```python
-# data_access/inventory/selectors.py  - reads (tier 3)
+# domain/inventory/rules.py            - pure rule, unit-tested
+def rack_name_problem(name):
+    return "" if name else "Enter a name for the rack."
+
+# infrastructure/inventory/selectors.py - reads
 def racks():
     return [{"id": r.id, "name": r.name} for r in Rack.objects.order_by("name")]
 
-# business/inventory/services.py      - rules and changes (tier 2)
+# infrastructure/inventory/services.py  - changes
 def create_rack(name):
-    if not name:
-        raise ApiError(400, "Enter a name for the rack.")      # shown to the user as a clear message
+    problem = rules.rack_name_problem(name)
+    if problem:
+        raise ApiError(400, problem)                         # shown to the user as a clear message
     return Rack.objects.create(name=name)
 
-# presentation/inventory/views.py     - HTTP only (tier 1)
+# config/container.py                   - what presentation may call
+def inventory_queries():
+    from infrastructure.inventory import selectors
+    return selectors
+
+def inventory_services():
+    from infrastructure.inventory import services
+    return services
+
+# presentation/inventory/views.py       - HTTP only
+selectors = container.inventory_queries()
+services = container.inventory_services()
+
 @api(GET="viewer", POST="operator")          # method -> lowest role allowed
 def racks(request):
     if request.method == "GET":
@@ -80,7 +101,7 @@ Error messages are shown to users as notifications: write them as a full sentenc
 
 ## Add a device vendor
 
-One entry in `VENDORS` in `data_access/devices/vendor_registry.py` (login driver and backup command). Optional: a logo in
+One entry in `domain/devices/vendors.py` (login driver and backup command). Optional: a logo in
 `presentation/static/img/vendors/` and its name in `VENDOR_LOGO` in `presentation/static/js/pages/devices.js`.
 
 ## Notifications and texts
@@ -93,7 +114,7 @@ One entry in `VENDORS` in `data_access/devices/vendor_registry.py` (login driver
 
 ## Before you ship
 
-- `python manage.py check_architecture`, `python manage.py check --deploy` and `python -m pyflakes presentation business data_access database core config`
+- `python manage.py check_architecture`, `python manage.py check --deploy` and `python -m pyflakes domain application infrastructure presentation core config`
   must be clean.
 - Open every page in the browser (desktop and phone width) with an Administrator and a Viewer account; the
   browser console must show no errors.

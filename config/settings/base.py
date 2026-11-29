@@ -92,11 +92,11 @@ INSTALLED_APPS = [
     "core",                 # shared kernel: pages, API helpers, background tasks, manage.py commands
     "infrastructure.accounts",
     "infrastructure.devices",   # devices: Clean Architecture (domain / application / infrastructure)
-    "database.backups",
-    "database.scheduling",
-    "database.monitoring",
-    "database.radius",          # RADIUS Admin: FreeRADIUS users, devices (NAS) and audit
-    "database.commandlog",      # Command History: who ran which command on a device (device syslog)
+    "infrastructure.backups",
+    "infrastructure.scheduling",
+    "infrastructure.monitoring",
+    "infrastructure.radius",          # RADIUS Admin: FreeRADIUS users, devices (NAS) and audit
+    "infrastructure.commandlog",      # Command History: who ran which command on a device (device syslog)
 ]
 
 MIDDLEWARE = [
@@ -160,7 +160,7 @@ if not DATABASES["default"]["PASSWORD"]:
     sys.exit("DBMS_DB_PASSWORD is not set. Add it to the .env file.")
 
 # ---------- RADIUS Admin: second database, shared with FreeRADIUS ----------
-# The rad* and nas tables come from the FreeRADIUS PostgreSQL schema.sql; data_access/radius/repositories.py
+# The rad* and nas tables come from the FreeRADIUS PostgreSQL schema.sql; infrastructure/radius/repositories.py
 # sends the RADIUS pages to this database and keeps every other table in "default".
 DATABASES["radius"] = {
     "ENGINE": "django.db.backends.postgresql",
@@ -173,7 +173,7 @@ DATABASES["radius"] = {
     "CONN_HEALTH_CHECKS": True,
     "OPTIONS": _pg_options("RADIUS_DB"),
 }
-DATABASE_ROUTERS = ["data_access.radius.repositories.RadiusRouter"]
+DATABASE_ROUTERS = ["infrastructure.radius.repositories.RadiusRouter"]
 # FreeRADIUS reads the nas table only at start, so it is restarted after a device is added or removed.
 RADIUS_RELOAD_CMD = os.environ.get("RADIUS_RELOAD_CMD", "sudo -n /usr/bin/systemctl restart freeradius")
 # 1 = FreeRADIUS looks new switches up in the nas table on their first request (deploy/radius/
@@ -183,7 +183,7 @@ RADIUS_DYNAMIC_CLIENTS = env_flag("RADIUS_DYNAMIC_CLIENTS")
 # removed. Set by deploy/radius/enable_firewall_sync.sh (sudo -n /usr/local/sbin/vault-radius-firewall); empty = off
 RADIUS_FIREWALL_CMD = os.environ.get("RADIUS_FIREWALL_CMD", "").strip()
 # RADIUS user passwords are always stored as salted SHA-256 plus the NT hash for MS-CHAPv2 / MikroTik
-# (business/radius/services.py password_rows).
+# (infrastructure/radius/services.py password_rows).
 
 # ---------- users and sessions ----------
 AUTH_USER_MODEL = "accounts.User"

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1320" height="790" viewBox="0 0 1320 790" role="img" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
-  <title>BdREN VAULT - Backup now: how one request flows through the four tiers</title>
-  <desc>Step 1 presentation views.py start_backup checks the role and writes the audit entry. Step 2 business services.py start_manual_backup picks the devices and starts a job. Step 3 business backup_jobs.py run_job backs up many devices in parallel. Step 4 data access ssh_client.py fetch_config logs in to the device over SSH with the vendor command. Step 5 business services.py backup_device compares with the last version. Step 6 data access repositories.py saves the file. Step 7 database models.py records BackupLog in PostgreSQL.</desc>
+  <title>BdREN VAULT - Backup now: how one request flows through the Clean Architecture layers</title>
+  <desc>Step 1 presentation views.py start_backup checks the role and writes the audit entry. Step 2 infrastructure services.py start_manual_backup picks the devices and starts a job. Step 3 infrastructure backup_jobs.py run_job backs up many devices in parallel. Step 4 infrastructure ssh_client.py fetch_config logs in to the device over SSH with the vendor command from domain/devices/vendors.py. Step 5 infrastructure services.py backup_device compares with the last version. Step 6 infrastructure repositories.py saves the file. Step 7 infrastructure models.py records BackupLog in PostgreSQL.</desc>
   <defs>
     <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M1 1L9 5L1 9z" fill="#344054"/>
@@ -13,8 +13,8 @@
   <rect width="1320" height="790" fill="#FFFFFF"/>
 
   <!-- title -->
-  <text x="20" y="42" font-size="22" font-weight="600" fill="#101828">Backup now: one request through the four tiers</text>
-  <text x="20" y="68" font-size="14" fill="#475467">An operator presses "Backup now" on Device Inventory. Numbers show the order; every step calls a file in the same or a lower tier.</text>
+  <text x="20" y="42" font-size="22" font-weight="600" fill="#101828">Backup now: one request through the layers</text>
+  <text x="20" y="68" font-size="14" fill="#475467">An operator presses "Backup now" on Device Inventory. Numbers show the order; presentation reaches infrastructure only through config/container.py.</text>
 
   <!-- lanes -->
   <rect x="20" y="96" width="1280" height="150" rx="10" fill="#F4F3FF"/>
@@ -24,27 +24,27 @@
 
   <!-- lane headers -->
   <rect x="20" y="96" width="176" height="150" rx="10" fill="#6941C6"/>
-  <text x="38" y="140" font-size="12" font-weight="600" fill="#E9D7FE" letter-spacing="1">TIER 1</text>
+  <text x="38" y="140" font-size="12" font-weight="600" fill="#E9D7FE" letter-spacing="1">PRESENTATION</text>
   <text x="38" y="164" font-size="17" font-weight="600" fill="#FFFFFF">Presentation</text>
   <text x="38" y="186" font-size="12" fill="#E9D7FE">presentation/backups/</text>
   <text x="38" y="206" font-size="12" fill="#E9D7FE">request in, answer out</text>
 
   <rect x="20" y="252" width="176" height="150" rx="10" fill="#067647"/>
-  <text x="38" y="296" font-size="12" font-weight="600" fill="#ABEFC6" letter-spacing="1">TIER 2</text>
-  <text x="38" y="320" font-size="17" font-weight="600" fill="#FFFFFF">Business logic</text>
-  <text x="38" y="342" font-size="12" fill="#ABEFC6">business/backups/</text>
-  <text x="38" y="362" font-size="12" fill="#ABEFC6">rules and every change</text>
+  <text x="38" y="296" font-size="12" font-weight="600" fill="#ABEFC6" letter-spacing="1">INFRASTRUCTURE</text>
+  <text x="38" y="320" font-size="17" font-weight="600" fill="#FFFFFF">Services</text>
+  <text x="38" y="342" font-size="12" fill="#ABEFC6">infrastructure/backups/</text>
+  <text x="38" y="362" font-size="12" fill="#ABEFC6">jobs, I/O work</text>
 
   <rect x="20" y="408" width="176" height="150" rx="10" fill="#C4320A"/>
-  <text x="38" y="452" font-size="12" font-weight="600" fill="#FEDDC7" letter-spacing="1">TIER 3</text>
-  <text x="38" y="476" font-size="17" font-weight="600" fill="#FFFFFF">Data access</text>
-  <text x="38" y="498" font-size="12" fill="#FEDDC7">data_access/backups/</text>
+  <text x="38" y="452" font-size="12" font-weight="600" fill="#FEDDC7" letter-spacing="1">INFRASTRUCTURE</text>
+  <text x="38" y="476" font-size="17" font-weight="600" fill="#FFFFFF">Adapters</text>
+  <text x="38" y="498" font-size="12" fill="#FEDDC7">infrastructure/backups/</text>
   <text x="38" y="518" font-size="12" fill="#FEDDC7">reads, files, SSH</text>
 
   <rect x="20" y="564" width="176" height="150" rx="10" fill="#344054"/>
-  <text x="38" y="608" font-size="12" font-weight="600" fill="#D0D5DD" letter-spacing="1">TIER 4</text>
-  <text x="38" y="632" font-size="17" font-weight="600" fill="#FFFFFF">Database</text>
-  <text x="38" y="654" font-size="12" fill="#D0D5DD">database/backups/</text>
+  <text x="38" y="608" font-size="12" font-weight="600" fill="#D0D5DD" letter-spacing="1">INFRASTRUCTURE</text>
+  <text x="38" y="632" font-size="17" font-weight="600" fill="#FFFFFF">Django models</text>
+  <text x="38" y="654" font-size="12" fill="#D0D5DD">infrastructure/backups/</text>
   <text x="38" y="674" font-size="12" fill="#D0D5DD">tables and fields</text>
 
   <!-- ===== connectors (drawn first, boxes on top) ===== -->
@@ -114,14 +114,14 @@
   <text x="1101" y="666" font-size="11" fill="#475467" text-anchor="middle">result recorded</text>
   <circle cx="1039" cy="597" r="12" fill="#344054"/><text x="1039" y="601.5" font-size="12" font-weight="700" fill="#FFFFFF" text-anchor="middle">7</text>
 
-  <!-- ===== helper files (same tier, no number) ===== -->
+  <!-- ===== helper files (same layer, no number) ===== -->
   <rect x="223" y="441" width="124" height="84" rx="8" fill="#FFFFFF" stroke="#C4320A" stroke-width="1" stroke-dasharray="0"/>
   <text x="285" y="472" font-size="13" font-weight="600" fill="#101828" text-anchor="middle">audit_log.py</text>
   <text x="285" y="492" font-size="11" fill="#C4320A" text-anchor="middle" font-family="Consolas, 'Courier New', monospace">record_audit()</text>
   <text x="285" y="510" font-size="11" fill="#475467" text-anchor="middle">who, when, from where</text>
 
   <rect x="495" y="441" width="124" height="84" rx="8" fill="#FFFFFF" stroke="#C4320A" stroke-width="1"/>
-  <text x="557" y="472" font-size="12.5" font-weight="600" fill="#101828" text-anchor="middle">vendor_registry.py</text>
+  <text x="557" y="472" font-size="12.5" font-weight="600" fill="#101828" text-anchor="middle">domain vendors.py</text>
   <text x="557" y="492" font-size="11" fill="#C4320A" text-anchor="middle" font-family="Consolas, 'Courier New', monospace">VENDORS</text>
   <text x="557" y="510" font-size="11" fill="#475467" text-anchor="middle">command per vendor</text>
 
@@ -148,6 +148,6 @@
     <text x="366" y="748">helper call</text>
     <rect x="460" y="734" width="34" height="20" rx="4" fill="#FFFFFF" stroke="#667085" stroke-dasharray="5 4"/>
     <text x="504" y="748">outside the application</text>
-    <text x="20" y="774" fill="#667085">Rule: a tier only calls the tiers below it (and its own tier). Checked by  python manage.py check_architecture</text>
+    <text x="20" y="774" fill="#667085">Rule: dependencies point inwards (presentation via config/container.py; domain rules are pure). Checked by  python manage.py check_architecture</text>
   </g>
 </svg>

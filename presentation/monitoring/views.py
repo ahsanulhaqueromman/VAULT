@@ -2,11 +2,12 @@
 /api/dashboard/ssh (the Active Sessions card, refreshed on its own every 10 s)."""
 from django.http import JsonResponse
 
+from config import container
 from core.api import api
 
-from business.backups import backup_jobs
-from data_access.monitoring import selectors
-from business.monitoring import services
+backup_jobs = container.backup_jobs()
+selectors = container.monitoring_queries()
+services = container.monitoring_services()
 
 
 @api(GET="viewer")

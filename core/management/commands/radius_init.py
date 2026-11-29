@@ -1,9 +1,9 @@
 from django.core.management.base import BaseCommand
 from django.db import connections
 
-from database.radius.models import AuditLog, NasRole, UserDevice, UserGrant
-from data_access.radius.repositories import DB
-from business.radius.services import seed_groups
+from infrastructure.radius.models import AuditLog, NasRole, UserDevice, UserGrant
+from infrastructure.radius.repositories import DB
+from infrastructure.radius.services import seed_groups
 
 
 class Command(BaseCommand):
