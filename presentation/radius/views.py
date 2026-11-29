@@ -14,12 +14,13 @@ from django.db import Error as DatabaseError
 from django.http import JsonResponse
 from django.utils import timezone
 
+from config import container
 from core import period as periods
 from core.api import ApiError, api
 from core.utils import DT_FORMAT, parse_json
 
-from data_access.radius import selectors as q
-from business.radius import services as s
+q = container.radius_queries()
+s = container.radius_services()
 
 logger = logging.getLogger("dbms")
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
@@ -229,8 +230,7 @@ def audit(request):
     result = request.GET.get("result", "")
     logins, logging_on = q.recent_logins(q=request.GET.get("q", ""), limit=20000, since=period["since"],
                                          until=period["until"], result=result if result in ("accept", "reject") else "")
-    from data_access.commandlog.selectors import fill_login_sources   # From: the device's syslog when RADIUS has none
-    fill_login_sources(logins)
+    container.session_log_queries().fill_login_sources(logins)   # From: the device's syslog when RADIUS has none
     for row in logins:
         row["ts"] = _when(row.pop("authdate"))
     summary = q.login_summary(period["hours"] or 24, since=period["since"], until=period["until"])

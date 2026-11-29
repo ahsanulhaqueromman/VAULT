@@ -2,7 +2,7 @@
 # =====================================================================================================
 #  Build a SOURCE-HIDDEN distribution of VAULT (for giving the app to others to RUN without the code).
 #
-#  Every .py under presentation/, business/, data_access/, database/, core/ and config/ (except __init__.py and migrations/) is compiled to a native
+#  Every .py under presentation/, domain/, application/, infrastructure/, core/ and config/ (except __init__.py and migrations/) is compiled to a native
 #  .so with Cython, then the .py sources are removed from the OUTPUT copy. What stays, because Django
 #  needs it or it is visible anyway:
 #      - presentation/templates/ (HTML), presentation/static/ (CSS, JS)   <- always readable in the browser
@@ -54,7 +54,7 @@ import glob
 from setuptools import setup
 from Cython.Build import cythonize
 
-files = [f for top in ("presentation", "business", "data_access", "database", "core", "config")
+files = [f for top in ("presentation", "domain", "application", "infrastructure", "core", "config")
          for f in glob.glob(top + "/**/*.py", recursive=True)
          if not f.endswith("__init__.py") and "/migrations/" not in f]
 if not files:
@@ -69,8 +69,8 @@ print("Compiled %d modules." % len(files))
 PY
 
 echo "Removing the .py sources that were compiled (keeping __init__.py, migrations, manage.py)..."
-find presentation business data_access database core config -name '*.py' ! -name '__init__.py' ! -path '*/migrations/*' -delete
-find presentation business data_access database core config -name '*.c' -delete
+find presentation domain application infrastructure core config -name '*.py' ! -name '__init__.py' ! -path '*/migrations/*' -delete
+find presentation domain application infrastructure core config -name '*.c' -delete
 find . -type d -name '__pycache__' -prune -exec rm -rf {} + 2>/dev/null || true
 
 echo

@@ -50,7 +50,7 @@ def _run_forever(name, func, interval, first_delay):
 def _warm_backup_index():
     """Read every device's backup folder once, right after start, so the first visit to the Backups page
     does not wait for it (20,000 device folders take a while to list)."""
-    from business.backups.services import warm_backup_index
+    from infrastructure.backups.services import warm_backup_index
     try:
         if _STOP_EVENT.wait(5):
             return
@@ -72,12 +72,12 @@ def start_background():
             return
         _started = True
     # background.py is the composition root of the periodic work: it only starts other apps' services.
-    from business.backups.backup_jobs import close_stale_jobs
-    from business.backups.services import run_retention
-    from business.commandlog.services import prune_old_events
-    from business.monitoring.services import ping_monitor_tick
-    from business.radius.services import prune_old_logins
-    from business.scheduling.services import scheduler_tick
+    from infrastructure.backups.backup_jobs import close_stale_jobs
+    from infrastructure.backups.services import run_retention
+    from infrastructure.commandlog.services import prune_old_events
+    from infrastructure.monitoring.services import ping_monitor_tick
+    from infrastructure.radius.services import prune_old_logins
+    from infrastructure.scheduling.services import scheduler_tick
 
     try:
         close_stale_jobs()

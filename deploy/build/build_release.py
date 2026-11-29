@@ -45,7 +45,7 @@ def build(out):
         sys.exit(f"Release check FAILED. Writable by other accounts: {loose[:10]}")
     # every source file that matters must be inside
     must = [p for p in ROOT.rglob("*") if p.is_file() and p.relative_to(ROOT).parts[0] in
-            ("presentation", "business", "data_access", "database", "core", "config", "deploy", "docs") and wanted(p.relative_to(ROOT))]
+            ("presentation", "domain", "application", "infrastructure", "core", "config", "deploy", "docs") and wanted(p.relative_to(ROOT))]
     missing = [p.relative_to(ROOT).as_posix() for p in must if "vault/" + p.relative_to(ROOT).as_posix() not in names]
     leaked = [n for n in names if n.endswith((".env", ".pyc", "/tests.py")) or "/data/" in n]
     if missing or leaked:

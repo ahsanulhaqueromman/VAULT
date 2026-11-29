@@ -2,7 +2,7 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from data_access.commandlog.radius_events import place_stops, user_address
+from domain.commandlog.radius_events import place_stops, user_address
 
 T0 = datetime(2026, 11, 29, 10, 0, tzinfo=timezone.utc)
 PUBLIC, PRIVATE = "103.88.140.188", "192.168.162.178"

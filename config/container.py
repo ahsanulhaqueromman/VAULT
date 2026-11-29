@@ -1,6 +1,6 @@
 """Composition root: the one place that picks an adapter for every port and builds the use cases.
 
-Presentation (and the not-yet-migrated tiers) ask this module for use cases; nothing else imports
+Presentation asks this module for use cases and services; nothing else imports
 infrastructure adapters by name. Tests build the use cases with in-memory fakes instead.
 """
 from functools import lru_cache
@@ -20,6 +20,76 @@ def accounts():
 def web_sessions():
     from infrastructure.accounts.adapters import WebSessions
     return WebSessions()
+
+
+# ---- Backups, Session Log, RADIUS, Scheduling, Monitoring ---------------------------------------------
+# These apps talk to Django, SSH, the FreeRADIUS database and the OS throughout, so their services live in
+# infrastructure/<app>/ (their pure rules in domain/<app>/). Presentation reaches them only through these
+# functions, the same way it reaches the devices and accounts use cases.
+
+def audit_log():
+    from infrastructure.backups import audit_log as module
+    return module
+
+
+def backup_queries():
+    from infrastructure.backups import selectors
+    return selectors
+
+
+def backup_services():
+    from infrastructure.backups import services
+    return services
+
+
+def backup_jobs():
+    from infrastructure.backups import backup_jobs as module
+    return module
+
+
+def change_reports():
+    from infrastructure.backups import change_reports as module
+    return module
+
+
+def session_log_queries():
+    from infrastructure.commandlog import selectors
+    return selectors
+
+
+def session_log_services():
+    from infrastructure.commandlog import services
+    return services
+
+
+def radius_queries():
+    from infrastructure.radius import selectors
+    return selectors
+
+
+def radius_services():
+    from infrastructure.radius import services
+    return services
+
+
+def scheduling_queries():
+    from infrastructure.scheduling import selectors
+    return selectors
+
+
+def scheduling_services():
+    from infrastructure.scheduling import services
+    return services
+
+
+def monitoring_queries():
+    from infrastructure.monitoring import selectors
+    return selectors
+
+
+def monitoring_services():
+    from infrastructure.monitoring import services
+    return services
 
 
 @lru_cache(maxsize=1)
