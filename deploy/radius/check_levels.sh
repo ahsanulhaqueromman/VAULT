@@ -27,20 +27,13 @@ die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "Run it with sudo:  sudo bash $0"
 [ -r "$ENV_FILE" ] || die "Cannot read $ENV_FILE (set ENV_FILE=/path/to/.env)"
-command -v mysql >/dev/null || die "The mysql client is not installed"
+command -v psql >/dev/null || die "The PostgreSQL client is not installed (apt install postgresql-client)"
 
-env_get() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- | sed -E -e 's/[[:space:]]+#.*$//' -e 's/^[[:space:]]+|[[:space:]]+$//g' -e 's/^["'\'']//' -e 's/["'\'']$//' || true; }
-DB_NAME="$(env_get RADIUS_DB_NAME)"; DB_NAME="${DB_NAME:-radius}"
-DB_USER="$(env_get RADIUS_DB_USER)"; DB_USER="${DB_USER:-radius}"
-DB_PASS="$(env_get RADIUS_DB_PASSWORD)"
-DB_HOST="$(env_get RADIUS_DB_HOST)"; DB_HOST="${DB_HOST:-127.0.0.1}"
-DB_PORT="$(env_get RADIUS_DB_PORT)"; DB_PORT="${DB_PORT:-3306}"
-[ -n "$DB_PASS" ] || die "RADIUS_DB_PASSWORD is empty in $ENV_FILE"
-
-# password in a private temp file, never on the command line
-MYCNF="$(mktemp)"; chmod 600 "$MYCNF"; trap 'rm -f "$MYCNF"' EXIT
-printf '[client]\nuser=%s\npassword=%s\nhost=%s\nport=%s\n' "$DB_USER" "$DB_PASS" "$DB_HOST" "$DB_PORT" > "$MYCNF"
-sql() { mysql --defaults-extra-file="$MYCNF" -N -B "$DB_NAME" -e "$1"; }
+# RADIUS_DB_* from .env; the password goes into a private temp file, never on the command line
+. "$(cd "$(dirname "$0")" && pwd)/../lib/pg.sh"
+pg_login RADIUS "$ENV_FILE" || exit 1
+DB_NAME="$PG_DB"; DB_USER="$PG_USER"
+sql() { pg_sql "$1"; }
 sql "SELECT 1" >/dev/null 2>&1 || die "Cannot connect to database '$DB_NAME' as '$DB_USER' (check RADIUS_DB_* in $ENV_FILE)"
 
 RADDB=""
@@ -146,7 +139,7 @@ while IFS='|' read -r g a o v; do
 done <<<"$EXPECTED"
 if [ "${#WEAK_OPS[@]}" -gt 0 ]; then
   bad "${#WEAK_OPS[@]} level attribute(s) use '=' instead of ':=', so a level set anywhere else wins over the panel (${WEAK_OPS[0]}, ...)" \
-      "sudo mysql $DB_NAME -e \"UPDATE radgroupreply SET op=':=' WHERE op='=' AND groupname IN ('super-admin','read-write','read-only');\""
+      "sudo -u postgres psql $DB_NAME -c \"UPDATE radgroupreply SET op=':=' WHERE op='=' AND groupname IN ('super-admin','read-write','read-only');\""
 fi
 [ "$GROUP_OK" = 1 ] && ok "super-admin, read-write and read-only send the right level to every vendor"
 printf '\n  %-12s %-18s %-24s %-12s %-12s %s\n' "LEVEL" "CISCO" "HUAWEI" "JUNIPER" "MIKROTIK" "FORTINET"
@@ -159,7 +152,7 @@ done
 # ---- 5. users ------------------------------------------------------------------------------------
 say "5. Users"
 HAS_LIMITS=0
-[ "$(sql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='dbms_user_nas'")" = "1" ] && HAS_LIMITS=1
+[ "$(sql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='dbms_user_nas'")" = "1" ] && HAS_LIMITS=1
 USERS="$(sql "SELECT DISTINCT username FROM radcheck WHERE attribute IN ('Cleartext-Password','SSHA2-256-Password') ORDER BY username")"
 if [ -z "$USERS" ]; then
   warn "there are no RADIUS users yet" ""
@@ -183,7 +176,7 @@ else
     esac
     over="$(sql "SELECT CONCAT(attribute,' ',op,' ',value) FROM radreply WHERE username='$ue'" | paste -sd';' -)"
     [ -n "$over" ] && bad "user '$u' has personal reply attributes that can override the level: $over" \
-      "sudo mysql $DB_NAME -e \"DELETE FROM radreply WHERE username='$ue';\""
+      "sudo -u postgres psql $DB_NAME -c \"DELETE FROM radreply WHERE username='$ue';\""
   done <<<"$USERS"
 fi
 
@@ -203,8 +196,8 @@ fi
 # ---- 7. latest logins ----------------------------------------------------------------------------
 say "7. Latest logins"
 DEV="''"
-[ "$(sql "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='radpostauth' AND column_name='nasipaddress'")" = "1" ] && DEV="p.nasipaddress"
-LOGINS="$(sql "SELECT DATE_FORMAT(p.authdate,'%Y-%m-%d %H:%i'), p.username, p.reply, COALESCE(NULLIF(n.shortname,''), $DEV, ''), COALESCE(g.groupname,'-')
+[ "$(sql "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='radpostauth' AND column_name='nasipaddress'")" = "1" ] && DEV="p.nasipaddress"
+LOGINS="$(sql "SELECT to_char(p.authdate,'YYYY-MM-DD HH24:MI'), p.username, p.reply, COALESCE(NULLIF(n.shortname,''), $DEV, ''), COALESCE(g.groupname,'-')
                FROM radpostauth p LEFT JOIN nas n ON n.nasname = $DEV LEFT JOIN radusergroup g ON g.username = p.username
                ORDER BY p.id DESC LIMIT 15" 2>/dev/null)"
 if [ -z "$LOGINS" ]; then

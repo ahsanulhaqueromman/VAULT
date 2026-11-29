@@ -157,11 +157,12 @@ def _login_columns():
             conn = connections[DB]
             with conn.cursor() as cur:
                 cols = {c.name.lower() for c in conn.introspection.get_table_description(cur, "radpostauth")}
-                # FreeRADIUS writes authdate in the SERVER's local clock; MySQL NOW() uses the same clock,
-                # so NOW() - UTC_TIMESTAMP() is the offset needed to show the right Bangladesh time.
+                # The PostgreSQL schema stores authdate / acctstoptime as timestamp WITH time zone, and Django
+                # runs every connection in UTC, so the offset is 0 unless a column was created without a time
+                # zone: then LOCALTIMESTAMP (the server's own clock) minus UTC is the shift to undo.
                 offset = 0
                 try:
-                    cur.execute("SELECT TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW())")
+                    cur.execute("SELECT EXTRACT(EPOCH FROM (LOCALTIMESTAMP - (NOW() AT TIME ZONE 'UTC')))::int")
                     offset = int(cur.fetchone()[0] or 0)
                 except Exception:
                     pass
@@ -242,32 +243,32 @@ def recent_logins(q="", limit=20000, since=None, until=None, result=""):
     q = (q or "").strip()[:64]
     if q:
         ql = q.lower()
-        parts, like = ["username LIKE %s"], f"%{q}%"
+        parts, like = ["username ILIKE %s"], f"%{q}%"
         params.append(like)
         if has_ip:
-            parts.append("nasipaddress LIKE %s")
+            parts.append("nasipaddress ILIKE %s")
             params.append(like)
             ips = [ip for ip, n in names.items() if ql in n.lower()][:200]
             if ips:
                 parts.append("nasipaddress IN (" + ",".join(["%s"] * len(ips)) + ")")
                 params += ips
         if has_id:
-            parts.append("nasidentifier LIKE %s")
+            parts.append("nasidentifier ILIKE %s")
             params.append(like)
         if has_st:
-            parts.append("calledstationid LIKE %s")
+            parts.append("calledstationid ILIKE %s")
             params.append(like)
         if has_from:
-            parts.append("callingstationid LIKE %s")
+            parts.append("callingstationid ILIKE %s")
             params.append(like)
         where.append("(" + " OR ".join(parts) + ")")
     if result == "accept":
-        where.append("reply LIKE %s")
+        where.append("reply ILIKE %s")
         params.append("%accept%")
     else:                                       # rejected ones only from the last 24 hours, even before the clean-up ran
         from datetime import datetime, timezone as _tz
         recent = _db_clock(datetime.now(_tz.utc) - REJECTED_KEEP)
-        where.append("reply NOT LIKE %s AND authdate >= %s" if result == "reject" else "(reply LIKE %s OR authdate >= %s)")
+        where.append("reply NOT ILIKE %s AND authdate >= %s" if result == "reject" else "(reply ILIKE %s OR authdate >= %s)")
         params += ["%accept%", recent]
     if since is not None:
         where.append("authdate >= %s")
@@ -335,17 +336,17 @@ def accounting_stops(since, nas_ips, username="", limit=20000, until=None):
     DatabaseError when the radacct table is missing (the caller ignores it)."""
     from datetime import datetime, timedelta, timezone as dt_tz
     from django.db import connections
-    ips = sorted({ip for ip in nas_ips if ip})[:500]
+    ips = sorted({ip for ip in nas_ips if ip and is_single_ip(ip)})[:500]     # radacct.nasipaddress is inet
     if not ips:
         return []
     _login_columns()                                # finds the database clock offset (_LOGIN_COLS["offset"])
     shift = timedelta(seconds=_LOGIN_COLS.get("offset", 0))
     # a session that lasted some time: per-command accounting (Juniper interactive-commands, Cisco
     # "aaa accounting commands") writes Stop records of length 0, which are not logouts
-    sql = ("SELECT username, nasipaddress, acctstoptime FROM radacct WHERE acctstoptime >= %s "
+    sql = ("SELECT username, host(nasipaddress), acctstoptime FROM radacct WHERE acctstoptime >= %s "
            "AND (acctsessiontime > 0 OR acctstoptime > acctstarttime) "
            + ("AND acctstoptime < %s " if until is not None else "")
-           + "AND nasipaddress IN (" + ",".join(["%s"] * len(ips)) + ")" + (" AND username = %s" if username else "")
+           + "AND nasipaddress IN (" + ",".join(["%s::inet"] * len(ips)) + ")" + (" AND username = %s" if username else "")
            + " ORDER BY acctstoptime DESC LIMIT %s")
     params = ([_db_clock(since)] + ([_db_clock(until)] if until is not None else []) + [*ips]
               + ([username] if username else []) + [max(1, int(limit))])
@@ -409,7 +410,7 @@ def limit_violations(hours=24):
             return []
         sql = ("SELECT p.username, p.nasipaddress, MAX(p.authdate), COUNT(*) FROM radpostauth p "
                "WHERE p.reply = 'Access-Accept' AND p.nasipaddress <> '' "
-               "AND p.authdate >= NOW() - INTERVAL %s HOUR "
+               "AND p.authdate >= NOW() - make_interval(hours => %s) "
                "AND EXISTS (SELECT 1 FROM dbms_user_nas a WHERE a.username = p.username) "
                "AND NOT EXISTS (SELECT 1 FROM dbms_user_nas d WHERE d.username = p.username AND d.nasname = p.nasipaddress) "
                "GROUP BY p.username, p.nasipaddress "
@@ -427,9 +428,11 @@ def limit_violations(hours=24):
     # until an hour ago): only a login after the change can break the current limit
     changed = _last_user_change({u for u, _, _, _ in rows})
     rows = [r for r in rows if not _before(r[2], changed.get(r[0]))]
+    from django.utils import timezone as dj_tz
     name_of = device_namer()
+    local = lambda t: dj_tz.localtime(t) if getattr(t, "tzinfo", None) is not None else t   # timestamptz is UTC
     return [{"username": u, "ip": ip, "device": name_of(ip), "count": n,
-             "last": t.strftime("%d %b %Y, %I:%M %p") if hasattr(t, "strftime") else str(t or "")}
+             "last": local(t).strftime("%d %b %Y, %I:%M %p") if hasattr(t, "strftime") else str(t or "")}
             for u, ip, t, n in rows]
 
 

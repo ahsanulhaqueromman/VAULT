@@ -7,8 +7,8 @@
 #
 #  A fresh clone has NO secrets in it (.env and data/ are git-ignored). This script asks for the few
 #  things it needs - the browser address, the database password (press Enter to generate one) and the
-#  first administrator - then installs Python packages, MariaDB and the application database, FreeRADIUS
-#  with its MySQL database, the service and everything else. Nothing to edit by hand.
+#  first administrator - then installs Python packages, PostgreSQL and the application database, FreeRADIUS
+#  with its PostgreSQL database, the service and everything else. Nothing to edit by hand.
 #  Existing server: keeps .env, the database, the backups (data/) and the logs; replaces the program
 #  files exactly (old leftover files are removed, so no stale migrations), migrates the database and
 #  restarts. If the database migration fails, the previous version is put back automatically.
@@ -164,26 +164,34 @@ else ok "kept the existing .env"; fi
 # a .env edited on Windows carries CR line endings that break shell reads of its values; strip them
 sed -i 's/\r$//' "$APP_DIR/.env" 2>/dev/null || true
 
-# database (MariaDB / MySQL on this server) for a new installation
-env_set DBMS_DB_ENGINE mysql                      # VAULT uses MySQL / MariaDB only
+# database (PostgreSQL on this server) for a new installation
+[ "$(env_get DBMS_DB_ENGINE)" = mysql ] && die "This .env is for MySQL / MariaDB. VAULT now uses PostgreSQL only: install it on a fresh server."
+env_set DBMS_DB_ENGINE postgresql                 # VAULT uses PostgreSQL only
+pg_ensure_server() {  # the local PostgreSQL server and client
+  if ! command -v psql >/dev/null 2>&1 || ! systemctl list-unit-files 2>/dev/null | grep -qE '^postgresql(@.*)?\.service'; then
+    if [ -z "$PRE_ADDR" ] && [ "$(ask "No PostgreSQL server found. Install PostgreSQL on this server? (y/n)" "y")" != y ]; then die "Set DBMS_DB_* in $APP_DIR/.env for your PostgreSQL server, then run this script again."; fi
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql postgresql-client >/dev/null || die "Could not install PostgreSQL"
+    systemctl enable --now postgresql >/dev/null
+    ok "PostgreSQL installed"
+  fi
+}
+pg_create() {  # pg_create DB ROLE PASSWORD: login role + database owned by it (values are quoted by psql, never spliced)
+  runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -v db="$1" -v role="$2" -v pass="$3" <<'SQL'
+SELECT format('CREATE ROLE %I LOGIN', :'role') WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'role') \gexec
+SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', :'role', :'pass') \gexec
+SELECT format('CREATE DATABASE %I OWNER %I ENCODING ''UTF8'' TEMPLATE template0', :'db', :'role')
+ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db') \gexec
+SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', :'db') \gexec
+SQL
+}
   DB_PASS="$(env_get DBMS_DB_PASSWORD)"
   if [ -z "$DB_PASS" ] || [ "$DB_PASS" = "change-me" ]; then
-    if ! command -v mysql >/dev/null 2>&1 || ! systemctl list-unit-files 2>/dev/null | grep -qE '^(mariadb|mysql)\.service'; then
-      if [ -z "$PRE_ADDR" ] && [ "$(ask "No database server found. Install MariaDB on this server? (y/n)" "y")" != y ]; then die "Set DBMS_DB_* in $APP_DIR/.env for your database server, then run this script again."; fi
-      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mariadb-server >/dev/null; systemctl enable --now mariadb >/dev/null
-      ok "MariaDB installed"
-    fi
+    pg_ensure_server
     DB_NAME="$(env_get DBMS_DB_NAME)"; DB_NAME="${DB_NAME:-dbms}"; DB_USER="$(env_get DBMS_DB_USER)"; DB_USER="${DB_USER:-dbms}"
     DB_PASS="${PRE_DB_PASS:-$(ask_db_password)}"
-    mysql -u root <<SQL || die "Could not create the database as the MariaDB root user (run: sudo mysql)."
-CREATE DATABASE IF NOT EXISTS \`$DB_NAME\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER IF NOT EXISTS '$DB_USER'@'localhost' IDENTIFIED BY '$DB_PASS';
-ALTER USER '$DB_USER'@'localhost' IDENTIFIED BY '$DB_PASS';
-GRANT ALL PRIVILEGES ON \`$DB_NAME\`.* TO '$DB_USER'@'localhost';
-FLUSH PRIVILEGES;
-SQL
-    env_set DBMS_DB_ENGINE mysql; env_set DBMS_DB_NAME "$DB_NAME"; env_set DBMS_DB_USER "$DB_USER"
-    env_set DBMS_DB_PASSWORD "$DB_PASS"; env_set DBMS_DB_HOST 127.0.0.1
+    pg_create "$DB_NAME" "$DB_USER" "$DB_PASS" || die "Could not create the database as the postgres superuser (run: sudo -u postgres psql)."
+    env_set DBMS_DB_NAME "$DB_NAME"; env_set DBMS_DB_USER "$DB_USER"
+    env_set DBMS_DB_PASSWORD "$DB_PASS"; env_set DBMS_DB_HOST 127.0.0.1; env_set DBMS_DB_PORT 5432
     ok "database '$DB_NAME' ready (password stored in .env)"
   fi
 chown "$SVC_USER:$SVC_USER" "$APP_DIR/.env"; chmod 600 "$APP_DIR/.env"
@@ -228,7 +236,7 @@ if [ "$(py shell -c 'from database.accounts.models import User; print(User.objec
   fi
 fi
 
-# ---- 5b. FreeRADIUS: install and connect it to its MySQL database (fresh servers) ----------------------
+# ---- 5b. FreeRADIUS: install and connect it to its PostgreSQL database (fresh servers) ----------------------
 RAD_DIR=/etc/freeradius/3.0
 WANT_RADIUS=0
 if command -v freeradius >/dev/null 2>&1; then WANT_RADIUS=1
@@ -238,11 +246,9 @@ elif [ "$MODE" = install ]; then
 fi
 if [ "$WANT_RADIUS" = 1 ]; then
   step "FreeRADIUS"
-  need=(); for p in freeradius freeradius-mysql freeradius-utils; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
-  command -v mysql >/dev/null 2>&1 || need+=(mariadb-server)
+  need=(); for p in freeradius freeradius-postgresql freeradius-utils postgresql-client; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
   if [ ${#need[@]} -gt 0 ]; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need[@]}" >/dev/null || die "Could not install ${need[*]}"
-    systemctl enable --now mariadb >/dev/null 2>&1 || true
     ok "installed: ${need[*]}"
   fi
   [ -d "$RAD_DIR" ] || die "FreeRADIUS configuration folder $RAD_DIR not found"
@@ -255,24 +261,22 @@ if [ "$WANT_RADIUS" = 1 ]; then
     # new RADIUS database + user and the FreeRADIUS tables (the sql module is written by setup_sql.sh below)
     RDB="$(env_get RADIUS_DB_NAME)"; RDB="${RDB:-radius}"; RUSER="$(env_get RADIUS_DB_USER)"; RUSER="${RUSER:-radius}"
     RPASS="$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32)"
-    mysql -u root <<SQL || die "Could not create the RADIUS database as the MariaDB root user (run: sudo mysql)."
-CREATE DATABASE IF NOT EXISTS \`$RDB\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER IF NOT EXISTS '$RUSER'@'localhost' IDENTIFIED BY '$RPASS';
-ALTER USER '$RUSER'@'localhost' IDENTIFIED BY '$RPASS';
-GRANT ALL PRIVILEGES ON \`$RDB\`.* TO '$RUSER'@'localhost';
-FLUSH PRIVILEGES;
-SQL
-    if [ "$(mysql -u root -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$RDB' AND table_name='radcheck'")" = 0 ]; then
-      mysql -u root "$RDB" < "$RAD_DIR/mods-config/sql/main/mysql/schema.sql" || die "Could not load the FreeRADIUS tables"
+    pg_ensure_server
+    pg_create "$RDB" "$RUSER" "$RPASS" || die "Could not create the RADIUS database as the postgres superuser (run: sudo -u postgres psql)."
+    if [ "$(runuser -u postgres -- psql -X -tA -d "$RDB" -c "SELECT to_regclass('public.radcheck') IS NULL")" = t ]; then
+      # created as the radius role, so FreeRADIUS and the app own the tables they write
+      { echo 'SET ROLE :"role";'; cat "$RAD_DIR/mods-config/sql/main/postgresql/schema.sql"; } \
+        | runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -v role="$RUSER" -d "$RDB" >/dev/null \
+        || die "Could not load the FreeRADIUS tables"
       ok "FreeRADIUS tables created in database '$RDB'"
     fi
     env_set RADIUS_DB_NAME "$RDB"; env_set RADIUS_DB_USER "$RUSER"; env_set RADIUS_DB_PASSWORD "$RPASS"
-    env_set RADIUS_DB_HOST 127.0.0.1; env_set RADIUS_DB_PORT 3306
+    env_set RADIUS_DB_HOST 127.0.0.1; env_set RADIUS_DB_PORT 5432
     ok "RADIUS database ready (password generated and stored in .env)"
   else ok "existing RADIUS database settings kept"; fi
 
   # Always point FreeRADIUS at its database, even when the password already existed (writes the sql
-  # module from .env and enables it, fixing the packaged TLS block). install.sh restarts FreeRADIUS
+  # module from .env and enables it, replacing the packaged settings). install.sh restarts FreeRADIUS
   # below, so skip the restart inside the helper.
   SETUP_SQL_NO_RESTART=1 APP_DIR="$APP_DIR" ENV_FILE="$APP_DIR/.env" RAD_DIR="$RAD_DIR" \
     bash "$APP_DIR/deploy/radius/setup_sql.sh" \

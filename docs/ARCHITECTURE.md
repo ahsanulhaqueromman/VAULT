@@ -44,7 +44,7 @@ One feature is always found the same way: `presentation/devices/views.py` → `b
 | 4 | Data access | `data_access/backups/ssh_client.py` | `fetch_config()` logs in over SSH and runs the vendor command from `vendor_registry.py` (read only) |
 | 5 | Business | `business/backups/services.py` | `backup_device()` compares with the last version: changed or unchanged |
 | 6 | Data access | `data_access/backups/repositories.py` | `stage_backup()` saves the file under `data/backups/` (all or nothing, SHA-256) |
-| 7 | Database | `database/backups/models.py` | `BackupLog` records the result in MariaDB |
+| 7 | Database | `database/backups/models.py` | `BackupLog` records the result in PostgreSQL |
 
 | App | presentation: views.py | business: services.py | data_access: selectors.py | other files |
 |---|---|---|---|---|

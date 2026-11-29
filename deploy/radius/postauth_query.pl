@@ -128,7 +128,7 @@ exit 3 unless defined $qstart;
 
 my $old = substr($text, $qstart, $qend - $qstart + 1);
 my $nl  = $text =~ /\r\n/ ? "\r\n" : "\n";
-my $ts  = $old =~ /'(%S(?:\.%M)?)'/ ? $1 : '%S';       # '%S' on 3.0, '%S.%M' on 3.2
+my $ts  = $old =~ /'(%S(?:\.%M)?)'/ ? "'$1'" : 'NOW()';   # '%S' / '%S.%M' as packaged, else NOW() (PostgreSQL 3.0)
 my $cls = $old =~ /\$\{\.\.class\.column_name\}/;      # optional Class column (3.2)
 my $q = "\"\\$nl"
     . "\t\tINSERT INTO \${..postauth_table} \\$nl"
@@ -138,7 +138,7 @@ my $q = "\"\\$nl"
     . "\t\t\t'%{SQL-User-Name}', \\$nl"
     . "\t\t\t'', \\$nl"      # pass: never the typed password
     . "\t\t\t'%{reply:Packet-Type}', \\$nl"
-    . "\t\t\t'$ts', \\$nl"
+    . "\t\t\t$ts, \\$nl"
     . "\t\t\t'%{Packet-Src-IP-Address}', \\$nl"
     . "\t\t\t'%{NAS-Identifier}', \\$nl"
     . "\t\t\t'%{Called-Station-Id}', \\$nl"

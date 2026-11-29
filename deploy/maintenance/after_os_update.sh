@@ -3,7 +3,7 @@
 #
 # READ-ONLY: this script changes nothing. It checks
 #   1. the Python environment still loads Django with the server's current Python
-#   2. the services run: vault, vault-syslog, freeradius, nginx, mariadb
+#   2. the services run: vault, vault-syslog, freeradius, nginx, postgresql
 #   3. the FreeRADIUS configuration is valid and still has VAULT's SQL module and device-limit policy
 #   4. the portal answers its health check
 # and prints the one command that fixes whatever is wrong.
@@ -29,7 +29,7 @@ else
 fi
 
 # 2. services
-for svc in mariadb nginx freeradius vault vault-syslog; do
+for svc in postgresql nginx freeradius vault vault-syslog; do
   if systemctl is-active --quiet "$svc"; then ok "service $svc is running"
   elif systemctl list-unit-files 2>/dev/null | grep -q "^$svc\.service"; then fail "service $svc is not running  (try: sudo systemctl restart $svc)"
   else printf '  -  service %s is not installed on this server\n' "$svc"; fi

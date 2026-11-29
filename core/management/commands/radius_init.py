@@ -53,15 +53,16 @@ class Command(BaseCommand):
         device that sends a longer credential (a long CHAP response, for example) then fails the INSERT with
         "Data too long for column 'pass'" - and on some setups that error stops FreeRADIUS answering the
         request at all, so the device sees no reply, marks RADIUS down, and every login fails until it
-        retries. Only MySQL/MariaDB enforces the column width (SQLite does not), and only there is this safe."""
-        if "radpostauth" not in existing or connection.vendor != "mysql":
+        retries. The PostgreSQL schema makes it `text` (no width), so this only widens a varchar column a
+        hand-made or converted schema may have."""
+        if "radpostauth" not in existing:
             return
         with connection.cursor() as cursor:
             columns = connection.introspection.get_table_description(cursor, "radpostauth")
             size = next((c.internal_size for c in columns if c.name == "pass"), None)
             if size is None or size >= 253:
                 return
-            cursor.execute("ALTER TABLE radpostauth MODIFY pass VARCHAR(253) NOT NULL DEFAULT ''")
+            cursor.execute("ALTER TABLE radpostauth ALTER COLUMN pass TYPE VARCHAR(253)")
         self.stdout.write(self.style.SUCCESS(f"radpostauth.pass: widened from {size} to 253."))
 
     def widen_role_column(self, connection):

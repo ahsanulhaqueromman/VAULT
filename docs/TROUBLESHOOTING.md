@@ -7,7 +7,7 @@ Paths assume the default install: the app in `/opt/vault`, the service `vault`, 
 **Start here:** most problems show up in one of these three commands.
 
 ```bash
-systemctl status vault freeradius nginx mariadb --no-pager     # is everything running?
+systemctl status vault freeradius nginx postgresql --no-pager     # is everything running?
 sudo journalctl -u vault -n 100 --no-pager                      # VAULT application log
 curl -k https://127.0.0.1/healthz                               # {"status": "ok"} = app and database fine
 ```
@@ -143,7 +143,7 @@ hostname -I                                            # the server's address
 Passwords stored as hashes, none in clear text:
 
 ```bash
-sudo mysql radius -e "SELECT attribute, COUNT(*) FROM radcheck WHERE attribute IN ('Cleartext-Password','SSHA2-256-Password') GROUP BY attribute;"
+sudo -u postgres psql radius -c "SELECT attribute, COUNT(*) FROM radcheck WHERE attribute IN ('Cleartext-Password','SSHA2-256-Password') GROUP BY attribute;"
 ```
 
 Only `SSHA2-256-Password` should be listed. If `Cleartext-Password` is there too, run
@@ -179,22 +179,22 @@ If it still fails, it prints the reason and the post-auth block it found. To set
 **a) Add the four columns** (skip any that already exist; "Duplicate column name" means it is there):
 
 ```bash
-sudo mysql radius
+sudo -u postgres psql radius
 ```
 ```sql
-ALTER TABLE radpostauth ADD COLUMN nasipaddress    VARCHAR(45) NOT NULL DEFAULT '';
-ALTER TABLE radpostauth ADD COLUMN nasidentifier   VARCHAR(64) NOT NULL DEFAULT '';
-ALTER TABLE radpostauth ADD COLUMN calledstationid  VARCHAR(50) NOT NULL DEFAULT '';
-ALTER TABLE radpostauth ADD COLUMN callingstationid VARCHAR(50) NOT NULL DEFAULT '';
-EXIT;
+ALTER TABLE radpostauth ADD COLUMN IF NOT EXISTS nasipaddress    VARCHAR(45) NOT NULL DEFAULT '';
+ALTER TABLE radpostauth ADD COLUMN IF NOT EXISTS nasidentifier   VARCHAR(64) NOT NULL DEFAULT '';
+ALTER TABLE radpostauth ADD COLUMN IF NOT EXISTS calledstationid  VARCHAR(50) NOT NULL DEFAULT '';
+ALTER TABLE radpostauth ADD COLUMN IF NOT EXISTS callingstationid VARCHAR(50) NOT NULL DEFAULT '';
+q
 ```
 
-(On a server where MariaDB root has a password, use `mysql -u root -p radius` instead of `sudo mysql radius`.)
+(With the database on another server, use `psql -h <host> -U radius radius` instead of `sudo -u postgres psql radius`.)
 
 **b) Change the post-auth query.** Back up the file first, then open it:
 
 ```bash
-F=/etc/freeradius/3.0/mods-config/sql/main/mysql/queries.conf
+F=/etc/freeradius/3.0/mods-config/sql/main/postgresql/queries.conf
 sudo cp -p $F $F.manual-backup
 grep -n "^post-auth" $F                  # line of the TOP-LEVEL post-auth { block
 sudo nano +<line> $F
@@ -316,16 +316,16 @@ logger -n 127.0.0.1 -P 514 -d '%%01SHELL/5/CMDRECORD(s)[1]:Recorded command info
 ## 8. Database problems
 
 ```bash
-systemctl status mariadb --no-pager
-sudo journalctl -u mariadb -n 50 --no-pager
-sudo mysql -e "SHOW DATABASES;"                       # dbms and radius must be listed
+systemctl status postgresql --no-pager
+sudo journalctl -u postgresql -n 50 --no-pager
+sudo -u postgres psql -l                                 # dbms and radius must be listed
 grep -E "^(DBMS_DB_|RADIUS_DB_)" /opt/vault/.env      # connection settings the app uses
 ```
 
 | Symptom | Fix |
 |---|---|
-| App log says `Access denied for user` | The password in `.env` differs from MariaDB's; fix it in `.env` and restart `vault` |
-| `Can't connect to MySQL server` | `sudo systemctl restart mariadb` |
+| App log says `password authentication failed` | The password in `.env` differs from the PostgreSQL role's; fix it in `.env` and restart `vault` |
+| `connection refused` on port 5432 | `sudo systemctl restart postgresql` |
 | RADIUS pages say the database is not reachable | Check the `RADIUS_DB_*` settings in `.env` |
 
 ---

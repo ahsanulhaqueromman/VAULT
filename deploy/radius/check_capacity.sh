@@ -28,27 +28,16 @@ die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "Run it with sudo:  sudo bash $0"
 [ -r "$ENV_FILE" ] || die "Cannot read $ENV_FILE (set ENV_FILE=/path/to/.env)"
-command -v mysql >/dev/null || die "The mysql client is not installed"
+command -v psql >/dev/null || die "The PostgreSQL client is not installed (apt install postgresql-client)"
 
 env_get() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- | sed -E -e 's/[[:space:]]+#.*$//' -e 's/^[[:space:]]+|[[:space:]]+$//g' -e 's/^["'\'']//' -e 's/["'\'']$//' || true; }
 
-RAD_DB_NAME="$(env_get RADIUS_DB_NAME)"; RAD_DB_NAME="${RAD_DB_NAME:-radius}"
-RAD_DB_USER="$(env_get RADIUS_DB_USER)"; RAD_DB_USER="${RAD_DB_USER:-radius}"
-RAD_DB_PASS="$(env_get RADIUS_DB_PASSWORD)"
-RAD_DB_HOST="$(env_get RADIUS_DB_HOST)"; RAD_DB_HOST="${RAD_DB_HOST:-127.0.0.1}"
-RAD_DB_PORT="$(env_get RADIUS_DB_PORT)"; RAD_DB_PORT="${RAD_DB_PORT:-3306}"
-
-DBMS_DB_NAME="$(env_get DBMS_DB_NAME)"; DBMS_DB_NAME="${DBMS_DB_NAME:-dbms}"
-DBMS_DB_USER="$(env_get DBMS_DB_USER)"; DBMS_DB_USER="${DBMS_DB_USER:-dbms}"
-DBMS_DB_PASS="$(env_get DBMS_DB_PASSWORD)"
-DBMS_DB_HOST="$(env_get DBMS_DB_HOST)"; DBMS_DB_HOST="${DBMS_DB_HOST:-127.0.0.1}"
-DBMS_DB_PORT="$(env_get DBMS_DB_PORT)"; DBMS_DB_PORT="${DBMS_DB_PORT:-3306}"
-
-MYCNF="$(mktemp)"; chmod 600 "$MYCNF"; trap 'rm -f "$MYCNF"' EXIT
-rad_sql() { printf '[client]\nuser=%s\npassword=%s\nhost=%s\nport=%s\n' "$RAD_DB_USER" "$RAD_DB_PASS" "$RAD_DB_HOST" "$RAD_DB_PORT" > "$MYCNF"
-            mysql --defaults-extra-file="$MYCNF" -N -B "$RAD_DB_NAME" -e "$1" 2>/dev/null; }
-dbms_sql() { printf '[client]\nuser=%s\npassword=%s\nhost=%s\nport=%s\n' "$DBMS_DB_USER" "$DBMS_DB_PASS" "$DBMS_DB_HOST" "$DBMS_DB_PORT" > "$MYCNF"
-             mysql --defaults-extra-file="$MYCNF" -N -B "$DBMS_DB_NAME" -e "$1" 2>/dev/null; }
+# both databases; passwords go into a private temp file, never on the command line
+. "$(cd "$(dirname "$0")" && pwd)/../lib/pg.sh"
+pg_login RADIUS "$ENV_FILE" || exit 1
+pg_login DBMS "$ENV_FILE" || exit 1
+rad_sql()  { pg_sql_in RADIUS "$1" 2>/dev/null; }
+dbms_sql() { pg_sql_in DBMS "$1" 2>/dev/null; }
 
 RADDB=""
 for d in /etc/freeradius/3.0 /etc/freeradius /etc/raddb; do [ -d "$d" ] && { RADDB="$d"; break; }; done
@@ -64,7 +53,7 @@ fi
 
 # ---- 2. how many logins can happen at once (VAULT's side) ----------------------------------------
 say "2. VAULT's side: how many devices it logs in to at the same time"
-WORKERS="$(dbms_sql "SELECT value FROM scheduling_appsetting WHERE \`key\`='workers'" | tr -d '[:space:]')"
+WORKERS="$(dbms_sql "SELECT value FROM scheduling_appsetting WHERE key = 'workers'" | tr -d '[:space:]')"
 if [ -z "$WORKERS" ]; then
   WORKERS="$(env_get WORKERS)"; WORKERS="${WORKERS:-5}"
   echo "  Settings page value not set; using the .env / default of $WORKERS parallel SSH sessions."

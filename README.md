@@ -6,7 +6,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Django](https://img.shields.io/badge/Django-5.2_LTS-092E20?logo=django&logoColor=white)
-![MariaDB](https://img.shields.io/badge/MariaDB%20%2F%20MySQL-database-003545?logo=mariadb&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14%2B-4169E1?logo=postgresql&logoColor=white)
 ![FreeRADIUS](https://img.shields.io/badge/FreeRADIUS-3.x-D22128)
 ![nginx](https://img.shields.io/badge/nginx-HTTPS-009639?logo=nginx&logoColor=white)
 ![Netmiko](https://img.shields.io/badge/Netmiko-SSH%20read--only-555555)
@@ -121,7 +121,7 @@ V-SOL · any other device through generic SSH
 | Web serving | nginx (HTTPS) in front of Waitress; WhiteNoise | TLS, the application server, static files |
 | Device access | Netmiko, Paramiko 4.0.0 (pinned for older SSH algorithms) | SSH login, read-only commands, host-key checking |
 | Encryption | `cryptography` (Fernet) | Saved device passwords |
-| Databases | MariaDB / MySQL with PyMySQL | `dbms` (application) and `radius` (shared with FreeRADIUS) |
+| Databases | PostgreSQL 14+ with psycopg 3 | `dbms` (application) and `radius` (shared with FreeRADIUS) |
 | AAA | FreeRADIUS 3 with the SQL module | Device logins and accounting |
 | Reports | ReportLab; browser print to PDF | Weekly / monthly summary PDF; change and session reports |
 | Browser | Plain JavaScript and CSS, SVG charts | No front-end framework, no build step, no third-party script or font |
@@ -176,7 +176,7 @@ RADIUS / AAA, User Management and System Settings are for administrators; see [R
 | Application server | Waitress, run by systemd (`vault.service`) |
 | Syslog receiver | `manage.py syslog_receive`, run by systemd (`vault-syslog.service`) |
 | Web server | nginx (HTTPS, login rate limit) |
-| Database | MariaDB / MySQL: `dbms` for the application, `radius` for FreeRADIUS |
+| Database | PostgreSQL: `dbms` for the application, `radius` for FreeRADIUS |
 | AAA | FreeRADIUS 3 with the rlm_sql module |
 | Device access | Netmiko / Paramiko over SSH |
 | Encryption | `cryptography` (Fernet) for device passwords, SHA-256 for backup integrity |
@@ -206,7 +206,7 @@ More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [Project structure](#proj
 | Network | The server reaches devices on **SSH (TCP 22)** and **ICMP**; devices reach the server on **UDP 1812 / 1813** for RADIUS and **UDP 514** for Session Log (syslog) |
 | Browser | Any current browser; users reach the server on **TCP 443** |
 
-Everything else (Python packages, MariaDB, FreeRADIUS, nginx, fping, fail2ban) is installed by the installer.
+Everything else (Python packages, PostgreSQL, FreeRADIUS, nginx, fping, fail2ban) is installed by the installer.
 
 ---
 
@@ -226,7 +226,7 @@ Everything else (Python packages, MariaDB, FreeRADIUS, nginx, fping, fail2ban) i
 | `vault-syslog` | the Session Log syslog receiver |
 | `freeradius` | device logins (RADIUS), independent of the web application |
 | `nginx` | HTTPS in front of the application |
-| `mariadb` | the `dbms` and `radius` databases |
+| `postgresql` | the `dbms` and `radius` databases (TCP 5432, localhost only) |
 
 ---
 
@@ -262,7 +262,7 @@ It then does the rest on its own:
 
 1. System packages, a `vault` service user and the program in `/opt/vault`
 2. Python virtual environment and dependencies
-3. MariaDB with the `dbms` database, migrations and the first administrator
+3. PostgreSQL with the `dbms` database, migrations and the first administrator
 4. FreeRADIUS with its own `radius` database, the SQL module and VAULT's policies
 5. RADIUS extras: device and source-address logging for logins, instant new NAS devices and a
    firewall that opens UDP 1812/1813 only for NAS clients
@@ -351,8 +351,8 @@ After editing `.env`, run `sudo systemctl restart vault`.
 |---|---|
 | Saved configurations | `/opt/vault/data/backups/<device>/<year>/<month>/<day>/`, each file with a SHA-256 checksum |
 | Encryption key for device passwords | `/opt/vault/data/secret.key` (never in Git; back it up) |
-| Application data (devices, logs, users, Session Log) | MariaDB database `dbms` |
-| RADIUS users, NAS clients, login records | MariaDB database `radius` |
+| Application data (devices, logs, users, Session Log) | PostgreSQL database `dbms` |
+| RADIUS users, NAS clients, login records | PostgreSQL database `radius` |
 | Settings and generated passwords | `/opt/vault/.env` |
 
 **System Settings > Keep logs and backup files for** sets one period for every log: **Forever**, 12, 24 or
@@ -545,7 +545,7 @@ The diagrams of the four tiers are in [Architecture](#code-architecture-n-tier).
 | 4 | Data access | `data_access/backups/ssh_client.py` | `fetch_config()` logs in over SSH and runs the vendor command from `vendor_registry.py` (read only) |
 | 5 | Business | `business/backups/services.py` | `backup_device()` compares with the last version: changed or unchanged |
 | 6 | Data access | `data_access/backups/repositories.py` | `stage_backup()` saves the file under `data/backups/` (all or nothing, SHA-256) |
-| 7 | Database | `database/backups/models.py` | `BackupLog` records the result in MariaDB |
+| 7 | Database | `database/backups/models.py` | `BackupLog` records the result in PostgreSQL |
 
 A tier only calls the tiers below it; `python manage.py check_architecture` enforces this.
 Each tier folder has a short README. Server scripts: [deploy/README.md](deploy/README.md).
