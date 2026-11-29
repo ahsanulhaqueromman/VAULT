@@ -47,6 +47,11 @@ limit_req_zone $binary_remote_addr zone=vault_login:10m rate=10r/m;
 limit_req_status 429;
 limit_req_log_level warn;
 EOF
+    # the VAULT site template (deploy/nginx/nginx-dbms.conf) declares the zone itself: declaring it twice
+    # makes nginx reject everything ("zone vault_login is already declared")
+    if grep -RqsE "^[[:space:]]*limit_req_zone[^;]*zone=vault_login:" /etc/nginx --exclude="vault-ratelimit.conf*"; then
+      sed -i '/^limit_req_zone/d' "$LIMIT"
+    fi
     # rate-limited login pages, placed before the first "location / {"
     if ! grep -q "zone=vault_login" "$SITE"; then
       awk -v port="$PORT" 'BEGIN{done=0}

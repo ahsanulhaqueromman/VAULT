@@ -390,7 +390,9 @@ ok "service 'vault' uses port $PORT"
 # ---- 8a. fresh server: HTTPS website with nginx and a self-signed certificate ---------------------------
 proxied_site() { grep -RlE "proxy_pass[[:space:]]+https?://(127\.0\.0\.1|localhost):$PORT" /etc/nginx/sites-enabled/ /etc/nginx/conf.d/ 2>/dev/null | head -n1 || true; }
 WANT_HTTPS=0
-if [ -z "$(proxied_site)" ] && [ "$MODE" = install ]; then
+if [ -z "$(proxied_site)" ] && [ "$MODE" = update ] && [ -f /etc/ssl/dbms/dbms.crt ]; then
+  WANT_HTTPS=1          # HTTPS was chosen before but the site never came up (e.g. nginx rejected it): finish it now
+elif [ -z "$(proxied_site)" ] && [ "$MODE" = install ]; then
   if [ -n "$PRE_WANT_HTTPS" ]; then [ "$PRE_WANT_HTTPS" = y ] && WANT_HTTPS=1
   elif [ "$(ask "Publish the website on HTTPS with nginx (self-signed certificate)? (y/n)" "y")" = y ]; then WANT_HTTPS=1; fi
 fi
