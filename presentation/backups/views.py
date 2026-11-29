@@ -252,7 +252,7 @@ def change_report(request):
         elif _masked(request):
             for row in data["devices"]:
                 for change in row["timeline"]:
-                    change["preview"] = [secret_masking.mask_line(line) for line in change["preview"]]
+                    change["preview"] = secret_masking.mask_lines(change["preview"])
         return data
     if request.GET.get("from") or request.GET.get("to"):
         try:
