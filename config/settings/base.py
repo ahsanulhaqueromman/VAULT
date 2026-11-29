@@ -198,7 +198,7 @@ LOGIN_URL = "login"
 # Authentication lifetime: browser-session cookie + 15-minute idle timeout by default.
 # The cookie disappears when the browser is fully closed; active requests refresh
 # the server-side expiry, while an idle session expires after DBMS_SESSION_MINUTES.
-SESSION_MINUTES = max(5, min(env_int("DBMS_SESSION_MINUTES", env_int("DBMS_SESSION_HOURS", 0) * 60 or 15), 24 * 60))
+SESSION_MINUTES = max(5, min(env_int("DBMS_SESSION_MINUTES", 15), 24 * 60))
 SESSION_COOKIE_AGE = SESSION_MINUTES * 60
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 SESSION_SAVE_EVERY_REQUEST = True
