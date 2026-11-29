@@ -550,8 +550,9 @@ def _archive_snapshot_name(folder, path):
     return f"{safe_name(folder.name)}_{date_part}.txt"
 
 
-def zip_of(folders, every_version=False):
-    """Create an in-memory ZIP. Latest mode contains one dated TXT per device."""
+def zip_of(folders, every_version=False, transform=None):
+    """Create an in-memory ZIP. Latest mode contains one dated TXT per device. transform(text) -> text
+    rewrites each file on the way in (secret masking for non-administrators)."""
     buf, count = io.BytesIO(), 0
     used_names = set()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -570,7 +571,10 @@ def zip_of(folders, every_version=False):
                             index += 1
                         arc = f"{stem}_{index}{suffix}"
                     used_names.add(arc)
-                z.write(f, arc)
+                if transform:
+                    z.writestr(arc, transform(read_text(f)))
+                else:
+                    z.write(f, arc)
                 count += 1
     buf.seek(0)
     return buf, count

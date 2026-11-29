@@ -1,7 +1,7 @@
-"""Devices - HTTP layer: the /api/devices and /api/credentials endpoints.
+"""Devices - HTTP layer (interface adapter): the /api/devices and /api/credentials endpoints.
 
-Views only read the request, call selectors (reads) or services (changes), record the audit entry and
-answer. Rules and database access live in services.py and selectors.py.
+Views only read the request, call a use case (config.container.devices()), record the audit entry and
+answer. Rules live in domain/devices, actions in application/devices, storage in infrastructure/devices.
 """
 import csv
 
@@ -9,27 +9,21 @@ from django.conf import settings
 from django.http import HttpResponse, JsonResponse
 
 from data_access.backups.audit_log import record_audit
-from core.api import ApiError, api
+from config import container
+from core.api import ApiError, actor_of, api
 from core.utils import csv_safe, fmt_dt_ampm, parse_json
-
-from data_access.devices import selectors
 from presentation.devices import serializers
-from business.devices import services
-
-
-def _label(device):
-    return f"{device.name or device.ip} ({device.ip})"
 
 
 @api(GET="viewer", POST="operator")
 def devices(request):
     """GET: all devices in IP order. POST: add one device and take its first backup."""
     if request.method == "GET":
-        return JsonResponse([serializers.device_json(d) for d in selectors.devices_by_ip()], safe=False)
-    data = parse_json(request)
-    device = services.create_device(services.clean_payload(data), data.get("credential_id"), created_by=request.user)
-    job, state = services.queue_initial_backup([device], request.user.username)
-    record_audit(request, "device.add", _label(device), "Device created; initial backup queued")
+        return JsonResponse([serializers.device_json(d) for d in container.devices().list_by_ip()], safe=False)
+    data, actor = parse_json(request), actor_of(request)
+    device = container.devices().add(data, data.get("credential_id"), actor)
+    job, state = container.devices().start_initial_backup([device], actor)
+    record_audit(request, "device.add", device.label, "Device created; initial backup queued")
     return JsonResponse({"ok": True, "initial_backup": state, "job": job})
 
 
@@ -37,12 +31,12 @@ def devices(request):
 def device_detail(request, pk):
     """PUT: update one device (empty password keeps the saved one). DELETE: remove it (backup files stay)."""
     if request.method == "DELETE":
-        device = services.delete_device(pk)
-        record_audit(request, "device.delete", _label(device), "Device removed; backup files were retained")
+        device = container.devices().delete(pk)
+        record_audit(request, "device.delete", device.label, "Device removed; backup files were retained")
         return JsonResponse({"ok": True})
     data = parse_json(request)
-    device = services.update_device(pk, services.clean_payload(data), data.get("credential_id"), user=request.user)
-    record_audit(request, "device.update", _label(device), "Device inventory/settings updated")
+    device = container.devices().update(pk, data, data.get("credential_id"), actor_of(request))
+    record_audit(request, "device.update", device.label, "Device inventory/settings updated")
     return JsonResponse({"ok": True})
 
 
@@ -58,7 +52,7 @@ def bulk_delete(request):
         if not isinstance(raw_ids, list) or not raw_ids or any(not isinstance(i, int) or isinstance(i, bool) for i in raw_ids):
             raise ApiError(400, "Provide a list of device IDs or set all=true")
         ids = raw_ids
-    deleted = services.delete_devices(ids, delete_all=delete_all)
+    deleted = container.devices().delete_many(ids, delete_all=delete_all)
     record_audit(request, "device.bulk_delete", "device inventory", f"deleted={deleted}; all={delete_all}")
     return JsonResponse({"deleted": deleted})
 
@@ -66,19 +60,16 @@ def bulk_delete(request):
 @api(POST="operator")
 def import_devices(request):
     """Paste one IP per line (optionally 'ip name') and apply shared settings."""
-    data = parse_json(request)
-    if not data.get("device_type"):
-        raise ApiError(400, "Device type is required")
-    detail = []
-    created, skipped = services.import_devices(services.clean_payload(data), data.get("lines", ""),
-                                               data.get("credential_id"), created_by=request.user,
-                                               skipped_detail=detail)
-    job, state = services.queue_initial_backup(created, request.user.username)
+    data, actor = parse_json(request), actor_of(request)
+    data = {k: v for k, v in data.items() if k != "ip"}           # the addresses come from "lines"
+    result = container.devices().import_lines(data, data.get("lines", ""), data.get("credential_id"), actor)
+    created, skipped = result.created, len(result.skipped)
+    job, state = container.devices().start_initial_backup(created, actor)
     for device in created:
-        record_audit(request, "device.add", _label(device), "Device created by bulk import; initial backup queued")
+        record_audit(request, "device.add", device.label, "Device created by bulk import; initial backup queued")
     record_audit(request, "device.bulk_import", "device inventory",
                  f"added={len(created)}; skipped={skipped}; initial_backup={state}")
-    return JsonResponse({"added": len(created), "skipped": skipped, "skipped_detail": detail[:50],
+    return JsonResponse({"added": len(created), "skipped": skipped, "skipped_detail": result.skipped[:50],
                          "added_ips": [d.ip for d in created][:50], "initial_backup": state, "job": job})
 
 
@@ -91,7 +82,7 @@ def export_inventory(request):
     writer = csv.writer(response)
     writer.writerow(["Name", "IP / Hostname", "Vendor / Type", "SSH Port", "Username",
                      "Backup Status", "Last Backup", "Custom Command"])
-    for d in selectors.devices_by_id():
+    for d in container.devices().list_by_id():
         writer.writerow([csv_safe(v) for v in (d.name, d.ip, d.device_type, d.port, d.username,
                                                d.last_status, fmt_dt_ampm(d.last_run), d.command)])
     return response
@@ -100,8 +91,9 @@ def export_inventory(request):
 @api(GET="admin")
 def credentials(request):
     """List saved credential profile metadata (passwords are not included). Admin only: only an administrator
-    can reuse a saved login (see services._check_saved_login)."""
-    response = JsonResponse(selectors.credential_groups(), safe=False)
+    can reuse a saved login (see domain.devices.rules.check_saved_login)."""
+    groups = container.devices().credential_groups()
+    response = JsonResponse([serializers.credential_group_json(g) for g in groups], safe=False)
     response["Cache-Control"] = "no-store, private"
     return response
 
@@ -111,8 +103,8 @@ def credential_password(request):
     """Reveal one saved password only to an authenticated administrator after CSRF-protected selection."""
     if not settings.REVEAL_SAVED_PASSWORDS:
         raise ApiError(403, "Revealing saved passwords is turned off on this server")
-    source, password = services.reveal_saved_password(parse_json(request).get("credential_id"))
-    record_audit(request, "credential.reveal", f"profile {source.pk}",
+    login, password = container.devices().reveal_password(parse_json(request).get("credential_id"))
+    record_audit(request, "credential.reveal", f"profile {login.credential_id}",
                  "Saved password revealed to an authenticated administrator after explicit selection")
     response = JsonResponse({"password": password})
     response["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
@@ -129,8 +121,8 @@ def apply_credentials(request):
     if not isinstance(raw_ids, list):
         raise ApiError(400, "ids must be a list of device IDs")
     ids = [i for i in raw_ids if isinstance(i, int) and not isinstance(i, bool)]
-    updated, username = services.apply_credentials(ids, (data.get("username") or "").strip(),
-                                                   data.get("password") or "", data.get("credential_id"),
-                                                   user=request.user)
+    updated, username = container.devices().apply_login(ids, (data.get("username") or "").strip(),
+                                                        data.get("password") or "", data.get("credential_id"),
+                                                        actor_of(request))
     record_audit(request, "credentials.apply", f"{updated} device(s)", f"username={username}")
     return JsonResponse({"updated": updated})

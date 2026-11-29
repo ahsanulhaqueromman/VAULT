@@ -15,12 +15,21 @@ from functools import wraps
 from django.http import Http404, JsonResponse
 
 from core.exceptions import ApiError  # noqa: F401  (re-exported for views)
+from domain.shared.actor import Actor
+from domain.shared.errors import DomainError
 
 logger = logging.getLogger("dbms")
 
 
 def error_response(status, message):
     return JsonResponse({"error": message}, status=status)
+
+
+def actor_of(request):
+    """The signed-in person as the domain sees them."""
+    user = request.user
+    return Actor(id=user.pk, username=user.username, is_admin=bool(user.has_role("admin")),
+                 is_superuser=bool(user.is_superuser))
 
 
 def api(**method_roles):
@@ -42,7 +51,7 @@ def api(**method_roles):
                 return error_response(403, "Your role does not allow this action")
             try:
                 return view(request, *args, **kwargs)
-            except ApiError as e:
+            except DomainError as e:                 # ApiError is a DomainError with its own status
                 return error_response(e.status, e.message)
             except Http404:
                 return error_response(404, "Not found")

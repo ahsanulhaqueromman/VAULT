@@ -1,7 +1,7 @@
 """Monitoring - business layer: ICMP ping (one device or many), the ping API answer and the background monitor.
 
 The ping itself is an integration with the operating system (the `ping` command); the inventory comes from
-data_access.devices.selectors.
+infrastructure.devices.queries.
 """
 import platform
 import shutil
@@ -13,8 +13,8 @@ from datetime import timedelta
 
 from django.utils import timezone
 
-from data_access.devices import selectors as devices
-from data_access.devices.vendor_registry import HOSTRX
+from infrastructure.devices import queries as devices
+from domain.devices.vendors import HOSTRX
 
 from data_access.monitoring.cache_keys import FAILS_KEY, LATEST_KEY
 from database.monitoring.models import PingHistory

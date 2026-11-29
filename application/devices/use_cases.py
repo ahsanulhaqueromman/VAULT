@@ -1,0 +1,163 @@
+"""Devices - use cases: every action on the device inventory.
+
+They apply the domain rules and talk to the outside only through ports (DeviceRepository, SecretBox,
+InitialBackup), so they run the same against PostgreSQL or the in-memory fakes of the unit tests.
+Presentation gets an instance from the composition root (config/container.py).
+"""
+from domain.devices import rules
+from domain.devices.entities import CredentialGroup, Device, ImportResult
+from domain.shared.errors import Conflict, NotFound, OperationFailed, ValidationError
+
+
+class DeviceUseCases:
+    def __init__(self, repo, box, initial_backup):
+        self.repo, self.box, self.initial_backup = repo, box, initial_backup
+
+    # ---------- reads ----------
+    def list_by_ip(self):
+        """Every device in IP order (the Device Inventory table)."""
+        return sorted(self.repo.list_all(), key=rules.ip_sort_key)
+
+    def list_by_id(self):
+        """Every device in the order it was added (exports)."""
+        return self.repo.list_all()
+
+    def get(self, device_id):
+        device = self.repo.get(device_id)
+        if device is None:
+            raise NotFound("Device not found")
+        return device
+
+    # ---------- add / edit / delete ----------
+    def add(self, payload, credential_id, actor):
+        """Add one device (the IP must be unique). A saved login is used only by an administrator."""
+        data = rules.validate(payload)
+        rules.require_basics(data)
+        if data.password is None:
+            rules.check_saved_login(credential_id, actor)
+        self._unique(data.ip)
+        device = Device(ip=data.ip, device_type=data.device_type).apply(data, self.box)
+        if data.password is None:
+            self._use_saved_login(device, credential_id)
+        device.created_by_id, device.created_by_name = actor.id, actor.username
+        return self.repo.save(device)
+
+    def update(self, device_id, payload, credential_id, actor):
+        """Change one device; an empty password keeps the saved one (see rules.check_move for new addresses)."""
+        data = rules.validate(payload)
+        rules.require_basics(data)
+        self._unique(data.ip, exclude_id=device_id)
+        device = self.get(device_id)
+        if data.password is None:
+            rules.check_saved_login(credential_id, actor)
+        rules.check_move(device, data, actor)
+        device.apply(data, self.box)
+        if data.password is None:
+            self._use_saved_login(device, credential_id)
+        return self.repo.save(device)
+
+    def delete(self, device_id):
+        """Remove one device (its backup files stay on disk). Returns it, for the audit text."""
+        device = self.get(device_id)
+        self.repo.delete(device_id)
+        return device
+
+    def delete_many(self, ids, delete_all=False):
+        """Remove these devices; no ids needs an explicit delete_all. Returns how many were removed."""
+        if not ids and not delete_all:
+            raise ValidationError("Select at least one device to delete")
+        return self.repo.delete_many(ids or None)
+
+    def import_lines(self, payload, lines, credential_id, actor):
+        """One device per pasted line ("ip" or "ip name"), all with the same settings."""
+        base = rules.validate(payload)
+        if not base.device_type:
+            raise ValidationError("Device type is required")
+        if base.password is None:
+            rules.check_saved_login(credential_id, actor)
+        existing = self.repo.existing_ips()
+        created, skipped = [], []
+        for ip, name in rules.parse_lines(lines):
+            reason = rules.import_skip_reason(ip, existing)
+            if reason:
+                skipped.append({"ip": ip[:64], "reason": reason})
+                continue
+            data = base.with_address(ip, name[:rules.NAME_MAX])
+            device = Device(ip=ip, device_type=data.device_type).apply(data, self.box)
+            if base.password is None and credential_id not in (None, ""):
+                self._use_saved_login(device, credential_id)
+            device.created_by_id, device.created_by_name = actor.id, actor.username
+            created.append(self.repo.save(device))
+            existing.add(ip)
+        return ImportResult(created=created, skipped=skipped)
+
+    def start_initial_backup(self, devices, actor):
+        """Back up new devices at once. Returns (job id / "queued" / None, "started" | "queued" | "not_needed")."""
+        if not devices:
+            return None, "not_needed"
+        job = self.initial_backup.start([d.id for d in devices], actor.username)
+        return job, "started" if job and job != "queued" else "queued"
+
+    # ---------- saved logins ----------
+    def credential_groups(self):
+        """Login profiles (username + the devices that use it). Passwords are compared, never returned."""
+        groups = {}
+        for d in self.repo.with_login():
+            try:
+                key = (d.username, self.box.decrypt(d.password))
+            except Exception:
+                continue
+            group = groups.setdefault(key, CredentialGroup(credential_id=d.id, username=d.username))
+            group.devices.append({"id": d.id, "name": d.name, "ip": d.ip})
+        return sorted(groups.values(), key=lambda g: (-g.count, g.username.lower(), g.credential_id))
+
+    def reveal_password(self, credential_id):
+        """The plain password of a saved login (administrators only; the view audits it)."""
+        login = self._saved_login(credential_id, missing=NotFound("Saved credential was not found"))
+        try:
+            password = self.box.decrypt(login.password)
+        except Exception:
+            raise OperationFailed("Saved credential could not be decrypted")
+        if not password:
+            raise ValidationError("Selected saved credential is empty")
+        return login, password
+
+    def apply_login(self, ids, username, password, credential_id, actor):
+        """One username + password on several devices. Returns (updated count, username used)."""
+        if not ids:
+            raise ValidationError("Select at least one device")
+        if credential_id not in (None, ""):
+            rules.check_saved_login(credential_id, actor)
+            login = self._saved_login(credential_id)
+            username, encrypted = login.username, login.password
+        elif username and password:
+            encrypted = self.box.encrypt(password)
+        else:
+            raise ValidationError("Select a saved credential or enter a username and password")
+        return self.repo.set_login(ids, username, encrypted), username
+
+    # ---------- results written by the backup engine ----------
+    def record_backup_status(self, device_id, status, name=""):
+        """Last status and time, and the hostname read from the device (kept in step with the inventory).
+        Runs inside the backup's own transaction."""
+        self.repo.record_backup_status(device_id, status, (name or "")[:rules.NAME_MAX])
+
+    # ---------- helpers ----------
+    def _unique(self, ip, exclude_id=None):
+        if self.repo.ip_in_use(ip, exclude_id=exclude_id):
+            raise Conflict("A device with this IP already exists")
+
+    def _saved_login(self, credential_id, missing=None):
+        login = self.repo.saved_login(credential_id)
+        if login is None:
+            raise missing or ValidationError("Selected saved credential is no longer available")
+        if not login.username or not login.password:
+            raise ValidationError("Selected saved credential is incomplete")
+        return login
+
+    def _use_saved_login(self, device, credential_id):
+        """Copy a saved encrypted login server-side; the plain password never reaches the browser."""
+        if credential_id in (None, ""):
+            return
+        login = self._saved_login(credential_id)
+        device.username, device.password = login.username, login.password

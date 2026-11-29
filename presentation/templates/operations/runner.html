@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{# Command Runner (/commands): read-only show / display commands on many devices at once. Data: pages/runner.js #}
+{% block content %}
+<section id="runner">
+    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Run read-only show / display commands on many devices at once and compare the answers. Commands that could change a device are refused before anything is sent." %}</div>
+      <div class="tacts"><button class="b" id="rnRefresh" type="button">Refresh</button></div></div>
+    <div class="rn-grid">
+      <div class="card rn-card">
+        <h2 class="h2">1. Devices <span class="d" id="rnSelCount">0 selected</span></h2>
+        <div class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="rnQ" autocomplete="off" spellcheck="false" placeholder="Filter by name, IP or type" aria-label="Filter devices"></div>
+        <div class="rn-tools"><button class="b" type="button" id="rnAll">Select shown</button><button class="b" type="button" id="rnNone">Clear</button></div>
+        <div id="rnDevices" class="rn-devices"><div class="loading-block" role="status"><span class="spin"></span>Loading devices…</div></div>
+      </div>
+      <div class="card rn-card">
+        <h2 class="h2">2. Commands <span class="d">one per line, at most 10</span></h2>
+        <textarea id="rnCmds" class="mono" rows="7" spellcheck="false" placeholder="show version&#10;show ip interface brief&#10;display interface brief"></textarea>
+        <div class="rn-presets" id="rnPresets"></div>
+        <p class="d">Allowed: commands starting with show, display, get or a MikroTik <code>print</code>, optionally piped into include / exclude / begin / section. Passwords and keys in the answers are hidden unless you are an administrator.</p>
+        <button class="b p" type="button" id="rnRun">Run on selected devices</button>
+      </div>
+    </div>
+    <div id="rnResult"></div>
+    <h2 class="h2 rn-hist-h">Recent runs</h2>
+    <div id="rnHistory"></div>
+  </section>
+{% endblock %}

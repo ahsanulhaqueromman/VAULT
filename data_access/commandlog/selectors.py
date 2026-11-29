@@ -8,7 +8,7 @@ from django.db import Error as DatabaseError
 from django.db.models import Count, Q
 from django.utils import timezone
 
-from data_access.devices import selectors as devices
+from infrastructure.devices import queries as devices
 from data_access.radius import selectors as radius
 
 from database.commandlog.models import CommandEvent, ReceiverState, SyslogSource

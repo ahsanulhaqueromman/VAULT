@@ -1651,3 +1651,51 @@ button.kpi.kpi-link:hover .kpi-arrow{color:var(--kc)!important;transform:transla
 @keyframes abtDot{0%,100%{box-shadow:0 0 6px rgba(79,134,255,.6)}50%{box-shadow:0 0 16px rgba(79,134,255,1)}}
 @media (max-width:480px){.abt-card{padding:34px 22px 20px}.abt-foot{margin:22px -22px -20px;padding:13px 52px}.abt-key{right:12px}.abt-name{font-size:26px}}
 @media (prefers-reduced-motion:reduce){.abt-ov,.abt-card,.abt-card *,.abt-card::before,.abt-mark::after{animation:none!important}.abt-mark::after{display:none}.abt-ov.out{transition:none}}
+
+/* ---- Device Health (/health), Compliance & Drift (/compliance), Command Runner (/commands) ---- */
+.pill.st-ok{background:var(--ok-bg);color:var(--ok)}
+.pill.st-warning,.pill.st-drift{background:var(--warn-bg);color:var(--warn)}
+.pill.st-critical,.pill.st-unreachable,.pill.st-failed{background:var(--bad-bg);color:var(--bad-ink)}
+.pill.st-info{background:var(--info-bg);color:var(--info)}
+.pill.st-unknown,.pill.st-unchecked,.pill.st-absent{background:var(--idle-bg);color:var(--idle-ink)}
+.pill.sm{min-width:0;padding:2px 8px;font-size:11.5px}
+.cpu{display:flex;align-items:center;gap:8px;min-width:140px}
+.cpu .track{flex:1;height:8px;border-radius:99px;background:var(--soft);border:1px solid var(--line);overflow:hidden}
+.cpu .track i{display:block;height:100%;border-radius:inherit;background:var(--ok)}
+.cpu.warn .track i{background:#d99a00}.cpu.crit .track i{background:var(--bad)}
+.cpu b{font-variant-numeric:tabular-nums;min-width:46px;text-align:right}
+.psus{display:flex;flex-wrap:wrap;gap:6px}
+.why-t{color:var(--mute);font-size:12.5px;max-width:420px;overflow-wrap:anywhere}
+.fails{display:grid;gap:4px;margin:0;padding:0;list-style:none}
+.fails li{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;font-size:13px}
+.fails code,.drift-l code{font:12px/1.5 var(--mono);color:var(--mute);overflow-wrap:anywhere}
+.cp-rules-h{margin-top:28px}
+#ruleForm{grid-template-columns:1fr}
+#ruleForm h2{margin:0;font-size:18px}
+#ruleForm label{display:grid;gap:6px;font-size:13px;font-weight:600}
+#ruleForm .live{display:inline-flex}
+.dlg-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.drift-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 20px;border-bottom:1px solid var(--line)}
+.drift-head h2{margin:0;font-size:17px}
+#driftBody{padding:16px 20px 20px}
+.drift-l{margin:0 0 14px;padding:10px 12px;border-radius:10px;background:var(--soft);border:1px solid var(--line);max-height:42vh;overflow:auto}
+.drift-l div{font:12.5px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.drift-l .add{color:var(--ok)}.drift-l .rem{color:var(--bad-ink)}
+.rn-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:16px}
+.rn-card{display:grid;gap:12px;align-content:start;margin:0}
+.rn-card .h2{display:flex;align-items:baseline;gap:10px;margin:0;font-size:16px}
+.rn-tools{display:flex;gap:8px}
+.rn-devices{max-height:320px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.rn-devices label{display:flex;align-items:center;gap:10px;padding:7px 12px;border-bottom:1px solid var(--line);font-size:13px;cursor:pointer}
+.rn-devices label:last-child{border-bottom:0}
+.rn-devices label:hover{background:var(--soft)}
+.rn-devices small{margin-left:auto;color:var(--mute);font-family:var(--mono)}
+#rnCmds{width:100%;min-height:150px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);font:13px/1.5 var(--mono);resize:vertical}
+.rn-presets{display:flex;flex-wrap:wrap;gap:6px}
+.rn-presets button{font-size:12px;padding:4px 10px;min-height:0}
+#rnResult{margin-top:18px}
+.rn-out{margin:8px 0 0}
+.rn-out summary{cursor:pointer;font-weight:650}
+.rn-out pre{margin:8px 0 0;max-height:420px;overflow:auto;padding:12px 14px;border-radius:10px;background:#0b1222;color:#d4deec;font:12.5px/1.5 var(--mono);white-space:pre;tab-size:4}
+.rn-hist-h{margin:28px 0 10px;font-size:16px}
+@media (max-width:900px){.rn-grid{grid-template-columns:1fr}.dlg-row{grid-template-columns:1fr}}

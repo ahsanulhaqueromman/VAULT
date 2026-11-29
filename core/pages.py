@@ -27,11 +27,15 @@ class Page:
 
 PAGES = [
     Page("dashboard", "dashboard", "Dashboard", "Overview", "dashboard/index.html", "dashboard"),
+    Page("health", "health", "Device Health", "Overview", "health/index.html", "health"),
     Page("devices", "devices", "Device Inventory", "Inventory", "devices/index.html", "devices"),
     Page("backups", "backups", "Configuration Backups", "Configuration", "backups/index.html", "backups"),
     Page("reports", "reports", "Change Reports", "Configuration", "reports/index.html", "reports"),
+    Page("compliance", "compliance", "Compliance & Drift", "Configuration", "compliance/index.html", "shield",
+         role="operator"),
     Page("jobs", "jobs", "Backup Jobs", "Operations", "jobs/index.html", "jobs"),
     Page("logs", "logs", "Activity Logs", "Operations", "logs/index.html", "logs"),
+    Page("runner", "commands", "Command Runner", "Operations", "operations/runner.html", "terminal", role="operator"),
     Page("radius-users", "radius/users", "Users", "Access Control", "radius/users.html", "aaa-users",
          role="admin", submenu="RADIUS / AAA"),
     Page("radius-nas", "radius/nas", "NAS", "Access Control", "radius/nas.html", "nas",

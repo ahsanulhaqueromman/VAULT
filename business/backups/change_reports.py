@@ -15,7 +15,7 @@ from pathlib import Path
 
 from django.utils import timezone
 
-from data_access.devices import selectors as devices
+from infrastructure.devices import queries as devices
 
 from data_access.backups import repositories as storage
 from business.backups.services import normalize

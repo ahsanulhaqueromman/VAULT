@@ -2,7 +2,7 @@
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from database.devices.models import Device
+from infrastructure.devices.models import Device
 from business.scheduling.services import put_settings
 
 
