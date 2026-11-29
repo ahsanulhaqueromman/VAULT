@@ -6,11 +6,8 @@
     /api/radius/nas/<id>         DELETE (restarts FreeRADIUS)
     /api/radius/audit            GET period summary + recent device logins
 """
-import logging
 import re
-from functools import wraps
 
-from django.db import Error as DatabaseError
 from django.http import JsonResponse
 from django.utils import timezone
 
@@ -22,21 +19,8 @@ from core.utils import DT_FORMAT, parse_json
 q = container.radius_queries()
 s = container.radius_services()
 
-logger = logging.getLogger("dbms")
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
 VENDOR_KEYS = {key for key, _ in s.VENDORS}
-
-
-def radius_db(view):
-    """A RADIUS database that is down or not configured becomes a clear message, not a bare 500."""
-    @wraps(view)
-    def wrapper(request, *args, **kwargs):
-        try:
-            return view(request, *args, **kwargs)
-        except DatabaseError:
-            logger.exception("RADIUS database error on %s %s", request.method, request.path)
-            raise ApiError(503, "The RADIUS database is not reachable. Check the RADIUS_DB_* settings.")
-    return wrapper
 
 
 def _text(data, key, limit):
@@ -116,7 +100,6 @@ def _actor(request):
 
 
 @api(GET="admin", POST="admin")
-@radius_db
 def users(request):
     if request.method == "GET":
         return JsonResponse({"users": q.list_users(request.GET.get("q", "").strip()), "levels": s.LEVELS,
@@ -136,7 +119,6 @@ def users(request):
 
 
 @api(PUT="admin", DELETE="admin")
-@radius_db
 def user_detail(request, username):
     if not q.user_exists(username):
         raise ApiError(404, "RADIUS user not found")
@@ -158,7 +140,6 @@ def user_detail(request, username):
 
 
 @api(GET="admin", POST="admin")
-@radius_db
 def nas(request):
     if request.method == "GET":
         # Shared secrets are NOT part of the list: one is sent only when asked for (nas_secret below).
@@ -181,7 +162,6 @@ def nas(request):
 
 
 @api(PATCH="admin", DELETE="admin")
-@radius_db
 def nas_detail(request, pk):
     device = q.get_nas(pk)
     actor, ip = _actor(request)
@@ -210,7 +190,6 @@ def nas_detail(request, pk):
 
 
 @api(POST="admin")
-@radius_db
 def nas_secret(request, pk):
     """Show ONE shared secret to an administrator who asked for it; the request is written to the audit log."""
     device = q.get_nas(pk)
@@ -222,7 +201,6 @@ def nas_secret(request, pk):
 
 
 @api(GET="admin")
-@radius_db
 def audit(request):
     """Authentication Audit: a summary of the chosen period and every device login. The changes made
     on the RADIUS pages are shown in Activity Logs (presentation/backups/views.py audit_events)."""

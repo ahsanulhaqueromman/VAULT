@@ -17,7 +17,8 @@ from core.netguard import resolve_allowed_host
 
 from infrastructure.backups import ssh_client
 from infrastructure.backups.models import BackupJob
-from infrastructure.backups.selectors import PHASE_KEY as _PHASE_KEY, summarize
+from domain.backups.job_summary import summarize
+from infrastructure.backups.selectors import PHASE_KEY as _PHASE_KEY
 from infrastructure.backups.services import STOPPED_MESSAGE, backup_device, finalize_failure
 
 logger = logging.getLogger("dbms")
@@ -30,21 +31,6 @@ STALE_AFTER = timedelta(hours=24)            # hard upper limit for one job, wha
 HEARTBEAT_EVERY = 15                         # seconds between two heartbeats of a running job
 HEARTBEAT_STALE = timedelta(minutes=3)       # no heartbeat for this long = the process died (restart, crash, power cut)
 TICK = 2                                     # seconds; how often a running job looks for "Stop backup" and writes its heartbeat
-
-
-def offline_device_ids(results):
-    """Return only devices whose scheduled backup was skipped because ICMP said OFFLINE.
-
-    Authentication, command, host-key, and other SSH failures are not automatically
-    retried as reconnect events; they need an operator to fix the underlying problem.
-    """
-    return {
-        int(row["device_id"])
-        for row in results
-        if isinstance(row, dict)
-        and row.get("offline") is True
-        and str(row.get("device_id", "")).isdigit()
-    }
 
 
 def _last_seen(job):

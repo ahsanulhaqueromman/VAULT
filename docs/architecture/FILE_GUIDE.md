@@ -8,7 +8,7 @@ run `manage.py` and the tests from there.
 
 | Layer | Folder | Files | Main job |
 |---|---|---|---|
-| Domain | `domain/<app>/` | `entities.py`, `rules.py`, `ports.py`, `vendors.py`, `command_policy.py`, `secret_masking.py`, `syslog_parsers.py`, `radius_events.py` | The rules, pure Python (no Django, no database), unit-tested |
+| Domain | `domain/<app>/` | `entities.py`, `rules.py`, `ports.py`, `vendors.py`, `command_policy.py`, `secret_masking.py`, `job_summary.py`, `syslog_parsers.py`, `radius_events.py`, `sessions.py` | The rules, pure Python (no Django, no database), unit-tested |
 | Application | `application/<app>/` | `use_cases.py` | Use cases of `devices` and `accounts`, working through the ports |
 | Infrastructure | `infrastructure/<app>/` | `models.py`, `migrations/`, `apps.py`, `admin.py`, `selectors.py` / `queries.py`, `services.py`, `repositories.py`, `adapters.py` (+ `ssh_client.py`, `audit_log.py`, `backup_jobs.py`, `change_reports.py`, `syslog_receiver.py`, `cache_keys.py`) | Tables, reads, changes, backup files, the FreeRADIUS database, SSH, the OS |
 | Presentation | `presentation/<app>/` | `views.py`, `urls.py`, `serializers.py` | Receive the request, send the response; passwords never leave the server |
@@ -59,6 +59,7 @@ config/                  Django project
                          production.py: the default; development.py: DJANGO_ENV=development
   urls.py                URL table: one URL per page (from core/pages.py) + each app's presentation/<app>/urls.py
   wsgi.py                Entry point for waitress
+  background.py          Starts the scheduler, ping monitor and clean-up threads
   container.py           Composition root: builds the use cases, hands presentation the services
 
 core/                    Shared kernel, used by the outer layers
@@ -67,11 +68,9 @@ core/                    Shared kernel, used by the outer layers
   api.py                 @api(...) decorator: method and role check for every JSON endpoint
   exceptions.py          ApiError: raised anywhere, shown to the browser as {"error": ...}
   middleware.py          Security headers on every response
-  background.py          Starts the scheduler, ping monitor and clean-up threads
   crypto.py, keys.py     Device-password encryption (Fernet) and key files
   netguard.py            Which addresses SSH and ping may reach
   alerts.py              Optional e-mail / Telegram alerts for failed backups
-  summary_report.py      The PDF summary report
   utils.py, period.py    Date formats, CSV safety, report periods
   architecture.py        The layer rules (python manage.py check_architecture)
   management/commands/   serve, syslog_receive, check_architecture, verify_backups, system_health,
@@ -83,8 +82,10 @@ domain/                  INNER: pure rules, no Django / database / network
   devices/command_policy.py  Which custom backup commands are allowed (read-only, maskable output)
   backups/secret_masking.py  Passwords, keys, communities hidden from non-administrators
   backups/folder_ownership.py  Which device owns a backup folder name
+  backups/job_summary.py       A finished backup job in a few numbers (Backup Jobs page)
   commandlog/syslog_parsers.py  One syslog line -> user action (Huawei, Cisco, Juniper, MikroTik, Fortinet)
   commandlog/radius_events.py   RADIUS logins / logouts -> Session Log events (NAT, user address)
+  commandlog/sessions.py        Events -> sessions: login to logout, refreshes, shared accounts, risky commands
   shared/                actor, errors, common ports
 
 application/             Use cases (domain only)
@@ -99,12 +100,14 @@ infrastructure/          OUTER: one folder per app; Django apps (models.py, migr
   backups/repositories.py  Backup files in data/backups/<device>/<YYYY>/<Mon>/<DD>/ (all-or-nothing saves)
   backups/ssh_client.py      SSH login to ONE device and read its configuration
   backups/audit_log.py       The audit trail: record_audit() and its reads
+  backups/summary_report.py  The PDF summary report
   radius/                selectors.py, services.py (users, levels, NAS, FreeRADIUS restart)
   radius/repositories.py Sends the FreeRADIUS tables to the second database (`radius`)
-  commandlog/            selectors.py (sessions), services.py, syslog_receiver.py (manage.py syslog_receive)
+  commandlog/            selectors.py (reads the events for sessions), services.py, syslog_receiver.py (manage.py syslog_receive)
   monitoring/            selectors.py (Dashboard), services.py (ping), cache_keys.py
   scheduling/            selectors.py, services.py (settings, the backup timer)
   shared/secret_box.py   Fernet encryption of device passwords
+  shared/guarded.py      Database errors -> Unavailable (HTTP 503), lazy queries run here (used by the container)
 
 presentation/            OUTER: one folder per app with views.py (+ urls.py); uses config/container.py
   devices/serializers.py Device -> JSON (passwords replaced by yes/no flags)
@@ -144,7 +147,8 @@ CONTRIBUTING.md          How to make the common changes (project root)
 
 Dependencies point inwards: `domain/` uses only the standard library, `application/` only `domain/`,
 `infrastructure/` anything but presentation, and `presentation/` never imports `infrastructure/` or queries the
-database (it calls `config/container.py`). `core/` never uses presentation. `python manage.py check_architecture`
+database or imports `django.db` (it calls `config/container.py`). Infrastructure never imports `config/`.
+`core/` uses only `domain/` and Django. `python manage.py check_architecture`
 checks it, and so does `tests/unit/test_architecture.py`.
 
 ## Scripts and their order

@@ -76,18 +76,23 @@ def _stopped(abort):
     return abort is not None and abort.is_set()
 
 
+def _devices():
+    """The device store (the devices app's adapter): last status, time and hostname of a backed-up device."""
+    from infrastructure.devices.repositories import DjangoDeviceRepository
+    return DjangoDeviceRepository()
+
+
 def commit_result(device, name, status, message, *, staged=None, abort=None):
     """Record a COMPLETED backup in one transaction: log line + device status/name (+ publish the file).
 
     Raises when anything fails; then nothing of it is kept (database rolled back, file removed)."""
-    from config.container import devices as device_use_cases
     name = (name or "")[:100]              # BackupLog.name / Device.name are 100 chars; PostgreSQL rejects more
     try:
         with transaction.atomic():
             if _stopped(abort):
                 raise BackupStopped()
             BackupLog.objects.create(ip=device.ip, name=name, status=status, message=message)
-            device_use_cases().record_backup_status(device.pk, status, name)
+            _devices().record_backup_status(device.pk, status, name)
             if staged is not None:
                 storage.publish_staged(staged)          # last step: a failed rename rolls the rows back
     except BaseException as exc:
@@ -105,11 +110,10 @@ def commit_result(device, name, status, message, *, staged=None, abort=None):
 def record_failure(device, label, message):
     """Log a backup that did NOT complete. Only the log line and the FAILED status are written:
     the device name and its saved configurations are left untouched. Never raises."""
-    from config.container import devices as device_use_cases
     try:
         with transaction.atomic():
             BackupLog.objects.create(ip=device.ip, name=(label or "")[:100], status=Status.FAILED, message=message)
-            device_use_cases().record_backup_status(device.pk, Status.FAILED)
+            _devices().record_backup_status(device.pk, Status.FAILED)
     except Exception:
         logger.exception("Could not write the failure log for %s", device.ip)
 
