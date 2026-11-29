@@ -13,7 +13,7 @@ def build_summary(period):
     "monthly" = last 30 days, both ending now)."""
     from data_access.backups import selectors as backups
     from business.backups import change_reports
-    from data_access.devices import selectors as devices
+    from infrastructure.devices import queries as devices
     from data_access.radius.selectors import login_summary, recent_logins
 
     days = PERIODS.get(period, 7)

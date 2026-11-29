@@ -19,6 +19,7 @@ from business.backups import backup_jobs
 from data_access.backups import selectors
 from business.backups import services
 from data_access.backups.audit_log import record_audit
+from domain.backups import secret_masking
 
 logger = logging.getLogger(__name__)
 
@@ -120,11 +121,40 @@ def alerts(request):
     return JsonResponse(selectors.alerts())
 
 
+def _network_notifications():
+    """Compliance / drift and device health problems for the notification centre (best effort)."""
+    from config.container import compliance, operations
+    items = []
+    try:
+        critical, drifted = compliance().problems()
+        psu_failed, cpu_high = operations().health_problems()
+    except DatabaseError:
+        return items
+
+    def plural(n, word):
+        return f"{n} device{'s' if n != 1 else ''} {word}"
+    if psu_failed:
+        items.append({"key": "health-psu", "severity": "critical", "icon": "alert", "count": psu_failed,
+                      "title": plural(psu_failed, "with a failed power supply"), "detail": "", "page": "health"})
+    if cpu_high:
+        items.append({"key": "health-cpu", "severity": "warning", "icon": "alert", "count": cpu_high,
+                      "title": plural(cpu_high, "with very high CPU load"), "detail": "", "page": "health"})
+    if critical:
+        items.append({"key": "compliance-critical", "severity": "critical", "icon": "shield", "count": critical,
+                      "title": plural(critical, "failing a critical compliance rule"), "detail": "",
+                      "page": "compliance"})
+    if drifted:
+        items.append({"key": "compliance-drift", "severity": "warning", "icon": "shield", "count": drifted,
+                      "title": plural(drifted, "drifted from the approved configuration"), "detail": "",
+                      "page": "compliance"})
+    return items
+
+
 @api(GET="viewer")
 def notifications(request):
     """Top-bar notifications centre: a short list of problems that need attention, grouped by kind with a
     count each. Backup / device problems for everyone; RADIUS problems for administrators."""
-    items = selectors.notifications()
+    items = selectors.notifications() + _network_notifications()
     if request.user.has_role("admin"):
         try:
             from data_access.radius import selectors as radius
@@ -143,6 +173,11 @@ def notifications(request):
 
 
 # ---------- saved versions ----------
+def _masked(request):
+    """Only administrators see the passwords, keys and SNMP communities inside a saved configuration."""
+    return not request.user.has_role("admin")
+
+
 @api(GET="viewer")
 def backups(request):
     """One summary per device: version count and latest file, linked to a configured device."""
@@ -175,17 +210,21 @@ def backup_file(request, device, filename):
     if request.GET.get("download"):
         path = selectors.version_path(device, filename)
         record_audit(request, "backup.download", f"{device}/{filename}")
+        if _masked(request):
+            response = HttpResponse(selectors.version_text(device, filename, True), content_type="text/plain; charset=utf-8")
+            response["Content-Disposition"] = f'attachment; filename="{path.name}"'
+            return response
         return FileResponse(open(path, "rb"), as_attachment=True, filename=path.name)
     # Viewing is a read: log it to the application log instead of writing a database row,
     # so opening a file never waits behind a running backup job's database writes.
     logging.getLogger("dbms").info("backup viewed by %s: %s/%s", getattr(request.user, "username", "?"), device, filename)
-    return HttpResponse(selectors.version_text(device, filename), content_type="text/plain; charset=utf-8")
+    return HttpResponse(selectors.version_text(device, filename, _masked(request)), content_type="text/plain; charset=utf-8")
 
 
 @api(GET="operator")
 def diff(request, device):
     """Line-by-line comparison of two version paths supplied as ?a= and ?b=."""
-    text = selectors.version_diff(device, request.GET.get("a", ""), request.GET.get("b", ""))
+    text = selectors.version_diff(device, request.GET.get("a", ""), request.GET.get("b", ""), _masked(request))
     return HttpResponse(text, content_type="text/plain; charset=utf-8")
 
 
@@ -210,7 +249,7 @@ def download_selected(request):
     """Zip of the chosen devices' backups: newest file of each, or every version when {"all": true}."""
     data = parse_json(request)
     every, names = bool(data.get("all")), data.get("names") or []
-    buf, count = selectors.zip_selected(names, every)
+    buf, count = selectors.zip_selected(names, every, _masked(request))
     record_audit(request, "backup.download_zip", f"{len(names)} device(s)", f"files={count}; all_versions={every}")
     filename = "Selected_All_Backups.zip" if every else "Selected_Latest_Backups.zip"
     return FileResponse(buf, as_attachment=True, filename=filename, content_type="application/zip")
@@ -219,7 +258,7 @@ def download_selected(request):
 @api(GET="operator")
 def download_all(request):
     """Zip with the newest backup of every device."""
-    buf, count = selectors.zip_all_latest()
+    buf, count = selectors.zip_all_latest(_masked(request))
     record_audit(request, "backup.download_all", "all devices", f"files={count}")
     return FileResponse(buf, as_attachment=True, filename="All_Latest_Backups.zip", content_type="application/zip")
 
@@ -239,6 +278,10 @@ def change_report(request):
             for row in data["devices"]:
                 for change in row["timeline"]:
                     change["preview"] = []
+        elif _masked(request):
+            for row in data["devices"]:
+                for change in row["timeline"]:
+                    change["preview"] = [secret_masking.mask_line(line) for line in change["preview"]]
         return data
     if request.GET.get("from") or request.GET.get("to"):
         try:

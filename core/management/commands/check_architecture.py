@@ -5,7 +5,7 @@ from core.architecture import check
 
 
 class Command(BaseCommand):
-    help = "Check the tier rules of every app (presentation -> business -> data_access -> database)."
+    help = "Check the Clean Architecture rules (domain <- application <- infrastructure / presentation) and the legacy tier rules."
 
     def handle(self, *args, **options):
         problems = check()
@@ -13,4 +13,4 @@ class Command(BaseCommand):
             for p in problems:
                 self.stderr.write(str(p))
             raise CommandError(f"{len(problems)} architecture rule(s) broken. See core/architecture.py.")
-        self.stdout.write(self.style.SUCCESS("Architecture OK: every app follows the tier rules."))
+        self.stdout.write(self.style.SUCCESS("Architecture OK: every dependency points inwards."))

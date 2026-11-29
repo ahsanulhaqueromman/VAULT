@@ -24,7 +24,7 @@ from netmiko.cisco.cisco_ios import CiscoIosSSH
 from netmiko.exceptions import NetmikoAuthenticationException, NetmikoTimeoutException, ReadTimeout
 
 from core.netguard import resolve_allowed_host
-from data_access.devices.vendor_registry import ALIASES, get_vendor
+from domain.devices.vendors import ALIASES, get_vendor
 
 logger = logging.getLogger("dbms")
 
@@ -179,37 +179,8 @@ def read_paged(conn, cmd, timeout=120, idle=None):
             return "\n".join(lines[1:-1]).strip("\n")                  # drop echoed command and final prompt
 
 
-# ---- Which commands may be sent to a device ------------------------------------------------------
-# A backup must only READ the configuration. The old guard was a deny-list ("block reload, block
-# configure ...") which misses things like `copy running-config tftp://...`, `clear ...`, `ping`,
-# `request system reboot` or MikroTik `/system reboot`. We now use an ALLOW-list: the command must
-# start with a read-only verb, contain no command chaining, and may only pipe into display filters.
-SAFE_START = re.compile(
-    r"(?i)^\s*(?:show|display|get|export|/export|/[a-z0-9 /-]+\s+(?:print|export)|uci\s+export|"
-    r"list|dir|ls|print)\b")
-SAFE_PIPE_FILTERS = {"display", "include", "exclude", "begin", "section", "grep", "egrep", "except", "match",
-                     "find", "count", "no-more", "nomore", "more", "last", "trim", "compare", "resolve"}
-UNSAFE_COMMAND = re.compile(            # second line of defence behind SAFE_START
-    r"(?i)(?:^|[\s|])(?:configure|system-view|reload|reboot|erase|delete|shutdown|poweroff|tftp|ftp|scp|sftp|"
-    r"ssh|telnet|ping|traceroute|undo|redirect|tee|show-sensitive)\b")
-
-
-def command_problem(cmd):
-    """Why `cmd` may not be sent to a device, or '' when it is a safe read-only command."""
-    if not cmd.strip():
-        return "No backup command set for this device type"
-    if re.search(r"[\n\r;&`$<>]", cmd):
-        return "must be ONE command: no ; & ` $ < > or line breaks"
-    if not SAFE_START.search(cmd):
-        return "must start with a read-only verb such as show, display, get or export"
-    parts = [p.strip() for p in cmd.split("|")]
-    for extra in parts[1:]:
-        if not extra or extra.split()[0].lower() not in SAFE_PIPE_FILTERS:
-            return "may only be piped into display filters (include, exclude, begin, section, display ...)"
-    for segment in parts:
-        if UNSAFE_COMMAND.search(segment):
-            return "contains a command word that can change or disrupt the device"
-    return ""
+# ---- Which commands may be sent to a device: the allow-list is a domain rule ----------------------
+from domain.devices.command_policy import command_problem  # noqa: E402,F401  (re-exported for callers)
 
 
 class CiscoIOSNoWidthSSH(CiscoIosSSH):
@@ -441,14 +412,19 @@ def _remember_host_key(conn, host_key_file):
         logger.warning("Could not save SSH host key to %s", host_key_file, exc_info=True)
 
 
-def fetch_config(device, approved_ip=None):
-    """Log in over SSH, run the read-only backup command and return the config."""
+@dataclass
+class Session:
+    """An open, privileged, non-paging SSH session (open_session)."""
+    conn: object
+    vendor: object
+    driver: str
+
+
+@contextmanager
+def open_session(device, approved_ip=None):
+    """Log in over SSH with every safety check of a backup: the address is resolved and vetted once by netguard
+    (no second DNS lookup), the device's pinned host key is used, privileged mode is entered and paging is off."""
     vendor = get_vendor(device.device_type)
-    cmd = (device.command or vendor.cmd or "").strip()
-    if not cmd:
-        raise ValueError("No backup command set for this device type")
-    if problem := command_problem(cmd):
-        raise ValueError(f"Backup command blocked by safety guard: {problem}")
     connect_ip = approved_ip or resolve_allowed_host(device.ip)
     if not connect_ip:
         raise ValueError("Device IP/hostname could not be resolved or is a non-routable special-use address")
@@ -501,9 +477,6 @@ def fetch_config(device, approved_ip=None):
             except Exception:
                 raise ValueError("Logged in without privilege 15 (prompt ends with '>'). Enter the Enable "
                                  "secret for this device, or give the SSH user privilege level 15")
-        # Patient read: the ceiling is long (default 1 hour); what really ends a stuck session is silence.
-        command_timeout = int(settings.COMMAND_TIMEOUT)
-        idle = int(settings.COMMAND_IDLE_SECONDS)
         if driver == "cisco_ios":
             try:
                 conn.send_command("terminal length 0", read_timeout=min(timeout, 15))
@@ -511,17 +484,56 @@ def fetch_config(device, approved_ip=None):
                 # Paging-aware profiles can still read --More--; do not fail a backup
                 # solely because a platform variant rejects the optional terminal command.
                 logger.debug("Could not disable paging on %s: %s", device.ip, exc)
-        if vendor.paged:
-            config = read_paged(conn, cmd, timeout=command_timeout, idle=idle)
-        else:
-            with watch_silence(conn, idle, f"'{cmd}'"):
-                try:
-                    config = conn.send_command(cmd, read_timeout=command_timeout)
-                except DeviceSilent:
-                    raise
-                except ReadTimeout as exc:     # Netmiko's own ceiling: data kept coming for the whole time
-                    raise DeviceTooSlow(f"The device was still sending after {command_timeout} seconds "
-                                        f"while running '{cmd}'") from exc
+        yield Session(conn, vendor, driver)
+
+
+def run_command(session, cmd, command_timeout=None, idle=None):
+    """Output of one read-only command on an open session (the caller has checked command_problem)."""
+    conn, vendor = session.conn, session.vendor
+    # Patient read: the ceiling is long (default 1 hour); what really ends a stuck session is silence.
+    command_timeout = int(command_timeout or settings.COMMAND_TIMEOUT)
+    idle = int(idle or settings.COMMAND_IDLE_SECONDS)
+    if vendor.paged:
+        return read_paged(conn, cmd, timeout=command_timeout, idle=idle)
+    with watch_silence(conn, idle, f"'{cmd}'"):
+        try:
+            return conn.send_command(cmd, read_timeout=command_timeout)
+        except DeviceSilent:
+            raise
+        except ReadTimeout as exc:     # Netmiko's own ceiling: data kept coming for the whole time
+            raise DeviceTooSlow(f"The device was still sending after {command_timeout} seconds "
+                                f"while running '{cmd}'") from exc
+
+
+def run_commands(device, commands, approved_ip=None, command_timeout=120, idle=60):
+    """[(command, output or None, error or "")] of several read-only commands in ONE SSH session.
+    Every command must pass the read-only allow-list first; nothing is sent when one is blocked."""
+    for cmd in commands:
+        if problem := command_problem(cmd):
+            raise ValueError(f"Command '{cmd}' blocked by safety guard: {problem}")
+    out = []
+    with open_session(device, approved_ip) as session:
+        for cmd in commands:
+            try:
+                text = run_command(session, cmd, command_timeout, idle)
+                bad = cli_error(text)
+                out.append((cmd, text, f"Device rejected the command: {bad}" if bad else ""))
+            except (DeviceSilent, DeviceTooSlow) as exc:
+                out.append((cmd, None, (str(exc).splitlines() or ["timed out"])[0][:300]))
+    return out
+
+
+def fetch_config(device, approved_ip=None):
+    """Log in over SSH, run the read-only backup command and return the config."""
+    vendor = get_vendor(device.device_type)
+    cmd = (device.command or vendor.cmd or "").strip()
+    if not cmd:
+        raise ValueError("No backup command set for this device type")
+    if problem := command_problem(cmd):
+        raise ValueError(f"Backup command blocked by safety guard: {problem}")
+    with open_session(device, approved_ip) as session:
+        conn = session.conn
+        config = run_command(session, cmd)
         if bad := cli_error(config):
             raise ValueError(f"Device rejected the backup command '{cmd}': {bad}")
         hostname = None

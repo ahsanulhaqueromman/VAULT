@@ -1,0 +1,166 @@
+"""Accounts use cases against in-memory fakes."""
+import contextlib
+import unittest
+
+from application.accounts.use_cases import AccountUseCases
+from domain.accounts.entities import UserAccount
+from domain.shared.actor import Actor
+from domain.shared.errors import Conflict, PermissionDenied, TooManyAttempts, ValidationError
+
+
+class Repo:
+    def __init__(self):
+        self.users, self.passwords = {}, {}
+
+    def get(self, i):
+        u = self.users.get(i)
+        return UserAccount(**vars(u)) if u else None
+
+    def find(self, name):
+        return next((self.get(i) for i, u in self.users.items() if u.username.lower() == name.lower()), None)
+
+    def any_exists(self):
+        return bool(self.users)
+
+    def first_user_id(self):
+        return min(self.users) if self.users else None
+
+    def create(self, username, password, role):
+        if self.find(username):
+            raise Conflict("That username already exists")
+        i = len(self.users) + 1
+        self.users[i], self.passwords[i] = UserAccount(i, username, role), password
+        return self.get(i)
+
+    def lock(self, i):
+        return self.get(i)
+
+    def save(self, user, password=None):
+        self.users[user.id] = UserAccount(**vars(user))
+        if password:
+            self.passwords[user.id] = password
+
+    def delete(self, i):
+        del self.users[i]
+
+    def other_active_admins(self, i):
+        return sum(1 for k, u in self.users.items() if k != i and u.is_active_admin)
+
+
+class Passwords:
+    def __init__(self, repo):
+        self.repo = repo
+
+    def verify(self, user_id, password):
+        return user_id is not None and self.repo.passwords.get(user_id) == password
+
+    def strength_problem(self, password, username):
+        return "This password is too short." if len(password) < 12 else ""
+
+
+class Throttle:
+    def __init__(self):
+        self.fails, self.pw_fails = [], 0
+
+    def is_locked(self, ip, username):
+        return len(self.fails) >= 5
+
+    def register_failure(self, ip, username):
+        self.fails.append((ip, username))
+
+    def clear(self, ip, username):
+        self.fails.clear()
+
+    def password_change_locked(self, user_id):
+        return self.pw_fails >= 5
+
+    def register_password_change_failure(self, user_id):
+        self.pw_fails += 1
+
+    def clear_password_change(self, user_id):
+        self.pw_fails = 0
+
+
+class Sessions:
+    def __init__(self):
+        self.revoked = []
+
+    def revoke(self, user_id):
+        self.revoked.append(user_id)
+
+
+class Uow:
+    def atomic(self):
+        return contextlib.nullcontext()
+
+
+PW = "correct horse battery"
+
+
+class AccountTests(unittest.TestCase):
+    def setUp(self):
+        self.repo, self.throttle, self.sessions = Repo(), Throttle(), Sessions()
+        self.uc = AccountUseCases(self.repo, Passwords(self.repo), self.throttle, self.sessions, Uow(), None)
+        self.first, _ = self.uc.create_first_admin("admin", PW, PW)
+        self.root = Actor(self.first.id, "admin", is_admin=True)
+
+    def test_first_admin_only_once(self):
+        self.assertEqual(self.uc.create_first_admin("second", PW, PW), (None, ""))
+        self.assertFalse(self.uc.needs_setup())
+
+    def test_setup_validates(self):
+        repo = Repo()
+        uc = AccountUseCases(repo, Passwords(repo), Throttle(), Sessions(), Uow(), None)
+        self.assertIn("match", uc.create_first_admin("admin", PW, PW + "x")[1])
+        self.assertIn("Username", uc.create_first_admin("a", PW, PW)[1])
+
+    def test_sign_in_outcomes(self):
+        self.assertEqual(self.uc.sign_in("1.1.1.1", "ADMIN", PW)[1], "ok")
+        self.assertEqual(self.uc.sign_in("1.1.1.1", "admin", "nope")[1], "wrong_password")
+        self.assertEqual(self.uc.sign_in("1.1.1.1", "ghost", PW)[1], "unknown_user")
+        self.assertEqual(self.uc.sign_in("1.1.1.1", "admin", "x" * 200)[1], "wrong_password")
+        self.assertEqual(len(self.throttle.fails), 3)
+
+    def test_disabled_user_cannot_sign_in(self):
+        op = self.uc.create_user("oper", PW, "operator")
+        self.uc.update_user(op.id, self.root, {"active": False})
+        self.assertEqual(self.uc.sign_in("1.1.1.1", "oper", PW)[1], "disabled")
+        self.assertIn(op.id, self.sessions.revoked)
+
+    def test_create_user_rules(self):
+        with self.assertRaises(ValidationError):
+            self.uc.create_user("oper", PW, "root")
+        with self.assertRaises(ValidationError):
+            self.uc.create_user("oper", "short", "viewer")
+        with self.assertRaises(Conflict):
+            self.uc.create_user("ADMIN", PW, "viewer")
+
+    def test_last_admin_and_first_account_are_protected(self):
+        second = self.uc.create_user("admin2", PW, "admin")
+        me = Actor(second.id, "admin2", is_admin=True)
+        with self.assertRaises(ValidationError):                 # first account cannot be demoted
+            self.uc.update_user(self.first.id, me, {"role": "viewer"})
+        with self.assertRaises(ValidationError):                 # nor deleted
+            self.uc.delete_user(self.first.id, me)
+        with self.assertRaises(ValidationError):                 # nor can you demote yourself
+            self.uc.update_user(second.id, me, {"role": "viewer"})
+        with self.assertRaises(PermissionDenied):                # first account password: superuser only
+            self.uc.update_user(self.first.id, me, {"password": PW + "!"})
+        self.uc.delete_user(second.id, self.root)
+        self.assertIsNone(self.repo.get(second.id))
+
+    def test_change_own_password(self):
+        with self.assertRaises(ValidationError):
+            self.uc.change_own_password(self.root, PW, PW)
+        for _ in range(5):
+            with self.assertRaises(ValidationError):
+                self.uc.change_own_password(self.root, "wrong", PW + "2")
+        with self.assertRaises(TooManyAttempts):
+            self.uc.change_own_password(self.root, PW, PW + "2")
+        self.throttle.pw_fails = 0
+        self.uc.change_own_password(self.root, PW, PW + "2")
+        self.assertEqual(self.repo.passwords[self.first.id], PW + "2")
+
+
+if __name__ == "__main__":
+    unittest.main()

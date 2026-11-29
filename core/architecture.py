@@ -1,29 +1,35 @@
 """The architecture rules of this project, checked automatically.
 
-The code is split into four tiers (top-level folders). Inside every tier there is one folder per app.
-A tier may only use the tiers BELOW it (or files of its own tier):
+Clean Architecture: dependencies point INWARDS only.
 
-    1  presentation/<app>/   views.py, urls.py, serializers.py   + presentation/templates, presentation/static
-                             receive the request, call business / data access, send the response
-    2  business/<app>/       services.py, backup_jobs.py, syslog_receiver.py, change_reports.py
-                             rules and every change (validation, writes, transactions, background work)
-    3  data_access/<app>/    selectors.py, repositories.py, audit_log.py, ssh_client.py, syslog_parsers.py, vendor_registry.py ...
-                             every database read, stores that are not ordinary tables, the outside world (SSH, syslog)
-    4  database/<app>/       models.py, migrations/, apps.py, admin.py
-                             tables and fields only
+    domain/<app>/          entities, value objects, rules, ports (interfaces). Pure Python: standard library
+                           and domain/ only - no Django, no core, no outer layer.
+    application/<app>/     use cases. Use domain/ (and application/) only - no Django, no I/O.
+    infrastructure/<app>/  adapters that implement the ports: Django models + migrations, repositories,
+                           Fernet, SSH, FreeRADIUS SQL. May use domain/, application/, core/ and Django.
+    presentation/<app>/    HTTP views, urls, serializers, templates. Get use cases from config/container.py
+                           (the composition root); never import infrastructure/ or query the database.
+    config/container.py    the only place that wires adapters to ports.
 
-core/ is the shared kernel every tier may use (it must not use presentation). Maintenance commands
-(core/management/commands/), admin.py and migrations may use any model directly.
-Run:  python manage.py check_architecture
+Apps not migrated yet keep the old N-tier folders (business -> data_access -> database) and their old
+rules; they may call the new layers. MIGRATED lists the apps that must have NO legacy folder left.
+core/ is the shared kernel (it must not use presentation). Maintenance commands, admin.py, migrations and
+tests are not checked.  Run:  python manage.py check_architecture   (or core.architecture.check(root))
 """
 import ast
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from django.conf import settings
-
-TIERS = {"presentation": 1, "business": 2, "data_access": 3, "database": 4}
+CLEAN = ("domain", "application", "infrastructure")
+LEGACY = {"presentation": 1, "business": 2, "data_access": 3, "database": 4}
+MIGRATED = ("devices", "accounts", "compliance", "operations")               # apps fully moved to domain / application / infrastructure
 DB_PATTERNS = (".objects.", "transaction.atomic", "connection.cursor")
+STDLIB = set(sys.stdlib_module_names) | {"__future__"}
+ALLOWED = {                            # layer -> top-level packages it may import (besides the stdlib)
+    "domain": {"domain"},
+    "application": {"domain", "application"},
+}
 
 
 @dataclass
@@ -46,46 +52,60 @@ def _imports(tree):
                 yield node.lineno, a.name
 
 
-def _files(root):
-    for top in (*TIERS, "core"):
-        yield from sorted((root / top).rglob("*.py"))
+def _skipped(parts, path):
+    return ("migrations" in parts or "tests" in parts or path.name.startswith("test") or path.name == "admin.py"
+            or (parts[0] == "core" and "management" in parts))
 
 
 def check(root=None):
     """Return every Violation found (empty list = the architecture is respected)."""
-    root = Path(root or settings.BASE_DIR)
+    if root is None:
+        from django.conf import settings
+        root = settings.BASE_DIR
+    root = Path(root)
     found = []
-    for path in _files(root):
-        parts = path.relative_to(root).parts
-        rel = path.relative_to(root).as_posix()
-        if "migrations" in parts or "tests" in parts or path.name.startswith("test") or path.name == "admin.py":
-            continue
-        if parts[0] == "core" and "management" in parts:
-            continue
-        tier = parts[0]
-        rank = TIERS.get(tier, 0)                       # core = 0: may use every tier except presentation
-        text = path.read_text(encoding="utf-8")
-        if tier == "presentation":
-            for i, line in enumerate(text.splitlines(), 1):
-                code = line.split("#", 1)[0]
-                if any(p in code for p in DB_PATTERNS):
-                    found.append(Violation(rel, i, "presentation must not query the database: "
-                                                   "use data_access (selectors) or business (services)"))
-        for line, module in _imports(ast.parse(text)):
-            if module is None:
-                found.append(Violation(rel, line, "use absolute imports (from <tier>.<app> import <file>)"))
+    for app in MIGRATED:
+        for tier in ("business", "data_access", "database"):
+            if any((root / tier / app).glob("*.py")):
+                found.append(Violation(f"{tier}/{app}", 0, f"{app} is migrated: move this code to "
+                                                             f"domain / application / infrastructure"))
+    for top in (*CLEAN, *LEGACY, "core"):
+        for path in sorted((root / top).rglob("*.py")):
+            parts = path.relative_to(root).parts
+            if _skipped(parts, path):
                 continue
-            target = module.split(".")[0]
-            if target not in TIERS:
-                continue
-            if tier == "core":
-                if target == "presentation":
-                    found.append(Violation(rel, line, f"core must not import presentation ({module})"))
-                continue
-            if TIERS[target] < rank:
-                found.append(Violation(rel, line, f"{tier} must not import {target} ({module}): "
-                                                  f"tiers point downwards only"))
-            if tier == "presentation" and target == "database":
-                found.append(Violation(rel, line, f"presentation must not import models ({module}): "
-                                                  f"use data_access (selectors)"))
+            rel = path.relative_to(root).as_posix()
+            text = path.read_text(encoding="utf-8")
+            if top == "presentation":
+                for i, line in enumerate(text.splitlines(), 1):
+                    if any(p in line.split("#", 1)[0] for p in DB_PATTERNS):
+                        found.append(Violation(rel, i, "presentation must not query the database: "
+                                                       "call a use case (config.container)"))
+            for line, module in _imports(ast.parse(text)):
+                found += [Violation(rel, line, rule) for rule in _rules(top, module)]
     return found
+
+
+def _rules(layer, module):
+    if module is None:
+        return ["use absolute imports (from <layer>.<app> import <file>)"]
+    target = module.split(".")[0]
+    if layer in ALLOWED:                                   # the inner circle: pure Python
+        if target in STDLIB or target in ALLOWED[layer]:
+            return []
+        return [f"{layer} must stay pure: it may import only the standard library and "
+                f"{' / '.join(sorted(ALLOWED[layer]))} (found {module})"]
+    if layer == "infrastructure":
+        return [f"infrastructure must not import {target} ({module})"] if target == "presentation" else []
+    if layer == "core":
+        return [f"core must not import presentation ({module})"] if target == "presentation" else []
+    if layer == "presentation":
+        if target == "infrastructure":
+            return [f"presentation must not import adapters ({module}): use config.container"]
+        if target == "database":
+            return [f"presentation must not import models ({module}): use a use case or data_access"]
+        return []
+    # legacy tiers: business -> data_access -> database, downwards only
+    if target in LEGACY and LEGACY[target] < LEGACY[layer]:
+        return [f"{layer} must not import {target} ({module}): tiers point downwards only"]
+    return []
