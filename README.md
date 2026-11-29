@@ -503,9 +503,10 @@ BdREN-VAULT/
 │   │                             ssh_client.py, backup_jobs.py, syslog_receiver.py ...
 │   ├── presentation/             4 OUTER  HTTP: the /api/ addresses
 │   │   └── <feature>/            views.py (request in, JSON out), urls.py, serializers.py
-│   ├── config/                   settings/, urls.py, wsgi.py, container.py (composition root: wires it together)
+│   ├── config/                   settings/, urls.py, wsgi.py, container.py (composition root: wires it together),
+│   │                             background.py (starts the periodic work)
 │   ├── core/                     Shared kernel: page registry, @api role check, errors, middleware, encryption,
-│   │                             background tasks, the architecture check, manage.py commands
+│   │                             the architecture check, manage.py commands
 │   ├── tests/unit/               Fast tests of the rules and use cases (no database)
 │   ├── manage.py
 │   └── requirements.txt

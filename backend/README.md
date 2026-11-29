@@ -25,8 +25,8 @@ Features: `accounts` (web users), `devices`, `backups`, `scheduling`, `monitorin
 
 | Other folder | Main job |
 |---|---|
-| `config/` | `settings/` (read from `../.env`), `urls.py`, `wsgi.py`, `container.py` - the one place that picks an adapter for every port |
-| `core/` | Shared kernel: page registry (`pages.py`), `@api` role check, errors, security headers, encryption, background tasks, the architecture check, every `manage.py` command |
+| `config/` | `settings/` (read from `../.env`), `urls.py`, `wsgi.py`, `container.py` - the one place that picks an adapter for every port - and `background.py`, which starts the periodic work |
+| `core/` | Shared kernel: page registry (`pages.py`), `@api` role check, errors, security headers, encryption, the architecture check, every `manage.py` command. Uses only `domain/` and Django |
 | `tests/unit/` | Fast tests of the rules and use cases, no database |
 
 ## Checks

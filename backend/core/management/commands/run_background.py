@@ -4,7 +4,7 @@ import threading
 
 from django.core.management.base import BaseCommand
 
-from core.background import start_background, stop_background
+from config.background import start_background, stop_background
 
 
 class Command(BaseCommand):

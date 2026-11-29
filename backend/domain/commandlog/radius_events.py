@@ -26,7 +26,7 @@ def user_address(calling_station_id):
 
 def place_stops(stops, logins, devices):
     """Accounting Stops -> [(username, device address, stop time, session start or None)], each on the device
-    the user logged in to. The session start tells which login the Stop ends (see the Session Log's _build).
+    the user logged in to. The session start tells which login the Stop ends (see domain/commandlog/sessions.py).
 
     stops: (username, nas_ip, session start, stop time, Calling-Station-Id) from radacct.
     logins: (username, device address, login time, user's address or "") from radpostauth.

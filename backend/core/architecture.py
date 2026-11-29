@@ -7,14 +7,17 @@ Clean Architecture: dependencies point INWARDS only.
     application/<app>/     use cases. Use domain/ (and application/) only - no Django, no I/O.
     infrastructure/<app>/  adapters that implement the ports: Django models + migrations, repositories,
                            Fernet, SSH, FreeRADIUS SQL. May use domain/, application/, core/ and Django.
-    presentation/<app>/    HTTP views, urls, serializers, templates. Get use cases from config/container.py
-                           (the composition root); never import infrastructure/ or query the database.
-    config/container.py    the only place that wires adapters to ports.
+    infrastructure/<app>/  never imports config/ (an adapter does not fetch other parts from the container).
+    presentation/<app>/    HTTP views, urls, serializers. Get use cases from config/container.py (the
+                           composition root); never import infrastructure/ or django.db, never query the database.
+    config/                container.py: the only place that wires adapters to ports; background.py: starts the
+                           periodic work; settings/, urls.py.
 
 Every app lives in these four layers; the old N-tier folders (business / data_access / database) are gone
 and must not come back. Apps whose code is Django / SSH / OS work throughout (backups, commandlog, radius,
 scheduling, monitoring) keep that code in infrastructure/<app>/ and their pure rules in domain/<app>/.
-core/ is the shared kernel (it must not use presentation). Maintenance commands, admin.py, migrations and
+core/ is the shared kernel under the outer layers: it may use domain/ and Django, never application/,
+infrastructure/, presentation/ or config/. Maintenance commands, admin.py, migrations and
 tests are not checked.  Run:  python manage.py check_architecture   (or core.architecture.check(root))
 """
 import ast
@@ -96,14 +99,25 @@ def _rules(layer, module):
         return [f"{layer} must stay pure: it may import only the standard library and "
                 f"{' / '.join(sorted(ALLOWED[layer]))} (found {module})"]
     if layer == "infrastructure":
-        return [f"infrastructure must not import {target} ({module})"] if target == "presentation" else []
-    if layer == "core":
-        return [f"core must not import presentation ({module})"] if target == "presentation" else []
+        if target == "presentation":
+            return [f"infrastructure must not import {target} ({module})"]
+        if target == "config":
+            return [f"infrastructure must not use the composition root ({module}): an adapter gets what it "
+                    f"needs from another adapter or a port, never from config.container"]
+        return []
+    if layer == "core":                                    # the shared kernel sits under every outer layer
+        if target in ("application", "infrastructure", "presentation", "config"):
+            return [f"core is the shared kernel and must not import {target} ({module}): feature code belongs "
+                    f"in that feature's layers, start-up code in config/"]
+        return []
     if target in OLD_TIERS:
         return [f"{target} no longer exists ({module}): use domain / application / infrastructure"]
     if layer == "presentation":
         if target == "infrastructure":
             return [f"presentation must not import adapters ({module}): use config.container"]
+        if module == "django.db" or module.startswith("django.db."):
+            return [f"presentation must not use the database layer ({module}): infrastructure turns database "
+                    f"errors into domain.shared.errors.Unavailable"]
         return []
     if layer == "config":
         return [f"config must not import presentation ({module})"] if target == "presentation" else []

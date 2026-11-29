@@ -52,6 +52,11 @@ def change_reports():
     return module
 
 
+def summary_report():
+    from infrastructure.backups import summary_report as module
+    return module
+
+
 def session_log_queries():
     from infrastructure.commandlog import selectors
     return selectors
@@ -62,14 +67,20 @@ def session_log_services():
     return services
 
 
+RADIUS_DOWN = "The RADIUS database is not reachable. Check the RADIUS_DB_* settings."
+
+
 def radius_queries():
+    """Reads of the FreeRADIUS database; a database that is down raises Unavailable (HTTP 503)."""
     from infrastructure.radius import selectors
-    return selectors
+    from infrastructure.shared.guarded import guarded
+    return guarded(selectors, RADIUS_DOWN)
 
 
 def radius_services():
     from infrastructure.radius import services
-    return services
+    from infrastructure.shared.guarded import guarded
+    return guarded(services, RADIUS_DOWN)
 
 
 def scheduling_queries():

@@ -5,7 +5,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.core.wsgi import get_wsgi_application
 
-from core.background import start_background
+from config.background import start_background
 
 
 class Command(BaseCommand):
