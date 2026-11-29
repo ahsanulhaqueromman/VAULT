@@ -240,7 +240,14 @@ def sessions(hours=24, q="", user="", device="", with_events=False, limit=500, s
               for r in rows.order_by("-received_at", "-id").values(
                   "id", "received_at", "username", "device_ip", "kind", "command", "source_ip", "result")[:MAX_EVENTS]]
     events.reverse()
+    # RADIUS logins of every NAS Clients device, not only of devices that already sent syslog: a device whose
+    # logs do not arrive (not set up yet, blocked, MikroTik without the account topic) still shows who logged
+    # in, when, and - with RADIUS accounting - when they left
     logging_devices = set(SyslogSource.objects.values_list("ip", flat=True))
+    try:
+        logging_devices |= {a for a, _ in radius.nas_addresses() if radius.is_single_ip(a)}
+    except DatabaseError:
+        logger.warning("Command History: NAS Clients could not be read; only devices that sent syslog are shown")
     if device:
         logging_devices &= {device}
     try:
