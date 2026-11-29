@@ -207,12 +207,17 @@ def juniper(text):
 
 # ---- MikroTik RouterOS -----------------------------------------------------------------------------------------
 # user shamim logged in from 10.0.0.5 via ssh          user shamim logged out from 10.0.0.5 via ssh
+# user shamim logged in via local                      (console: no address)
 # login failure for user x from 10.0.0.5 via ssh
 # ip address added by ssh:shamim@10.0.0.5 (*5 = /ip address add address=10.1.1.1/24 interface=ether2)
 # interface ether1 changed by winbox-3.40/tcp-msg(winbox):shamim@10.0.0.5 (/interface set ether1 disabled=yes)
-_MT_LOGIN = re.compile(r"\buser (\S+) logged (in|out) from (\S+)(?: via (\S+))?", re.I)
-_MT_FAIL = re.compile(r"\blogin failure for user (\S+) from (\S+)(?: via (\S+))?", re.I)
+# RouterOS 7 adds the action number:  address added by winbox-3.41/tcp-msg(winbox):shamim@10.0.0.5/action:12 (...)
+# RouterOS 6 without a session:       ip address added by shamim
+_MT_LOGIN = re.compile(r"\buser (\S+) logged (in|out)(?: from ([0-9A-Fa-f:.]+))?(?: via ([A-Za-z0-9_-]+))?", re.I)
+_MT_FAIL = re.compile(r"\blogin failure for user (\S+) from ([0-9A-Fa-f:.]+)(?: via ([A-Za-z0-9_-]+))?", re.I)
 _MT_CHANGE = re.compile(r"^(\S.*?) (added|changed|removed|moved) by (\S+)(?: \((.*)\))?\s*$")
+# the "by" part ends in user[@address][/action:N]; a user name never holds ':' '@' or '/'
+_MT_BY = re.compile(r"(?:^|:)([^:@/\s]+)(?:@([0-9A-Fa-f:.]+))?(?:/action:\d+)?$")
 # what comes before the message itself: "Nov 23 10:41:05 MikroTik " and the topics "system,info,account "
 _MT_HEAD = re.compile(r"^(?:[A-Z][a-z]{2}\s+\d{1,2}\s+\d\d:\d\d:\d\d\s+\S+\s+)?(?:[a-z]+(?:,[a-z]+)+:?\s+)?")
 
@@ -221,19 +226,18 @@ def mikrotik(text):
     m = _MT_LOGIN.search(text)
     if m:
         return _event("mikrotik", "login" if m.group(2).lower() == "in" else "logout", m.group(1), m.group(4) or "",
-                      m.group(3))
+                      m.group(3) or "")
     m = _MT_FAIL.search(text)
     if m:
         return _event("mikrotik", "login-failed", m.group(1), m.group(3) or "", m.group(2))
     m = _MT_CHANGE.search(_MT_HEAD.sub("", text, count=1))
     if m:
         what, verb, by, detail = m.groups()
-        who = by.rsplit(":", 1)[-1]
-        user, _, ip = who.partition("@")
-        if not user or "/" in user:
+        who = _MT_BY.search(by)
+        if not who:                                  # not done by a person (a script, the scheduler, ...)
             return None
         command = re.sub(r"^\*[0-9A-Fa-f]+\s*=\s*", "", detail or "") or f"{what} {verb}"
-        return _event("mikrotik", "change", user, command, ip)
+        return _event("mikrotik", "change", who.group(1), command, who.group(2) or "")
     return None
 
 
