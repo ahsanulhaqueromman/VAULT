@@ -133,7 +133,26 @@ RISKY = re.compile(
 def _session(username, device_ip, start, login):
     return {"username": username, "device_ip": device_ip, "start": start, "login_seen": login, "end": None,
             "last": start, "source_ip": "", "events": [], "changes": 0, "commands": 0, "failed": False,
-            "closed": False}
+            "closed": False, "logins": [start] if login and start else []}
+
+
+def _radius_stop(out, cur, e):
+    """A RADIUS accounting Stop ends the session of the login it began with - not simply the one open now: a
+    MikroTik WebFig refresh or Winbox reconnect logs in again and only then stops the previous session, and that
+    Stop must not close the new one. A Stop whose start is unknown, or that matches no login seen, ends the open
+    session only when its login was not seen (it began before the period)."""
+    started = e.get("started")
+    logins = [(t, s, i == len(s["logins"]) - 1) for s in out for i, t in enumerate(s["logins"])]
+    which = radius_events.login_of(started, [t for t, _, _ in logins])
+    if which is not None:
+        _, s, latest = logins[which]
+        if latest and not s["closed"]:
+            s.update(end=e["ts"], closed=True)
+            if s is cur:
+                s["last"] = e["ts"]
+        return                      # the Stop of an earlier login of this session, or of one already closed
+    if cur and not cur["closed"] and (started is None or not cur["logins"]):
+        cur.update(end=e["ts"], last=e["ts"], closed=True)
 
 
 def _build(items):
@@ -147,6 +166,7 @@ def _build(items):
             if cur and not cur["closed"] and not cur["events"] and t - cur["last"] <= SESSION_GAP:
                 cur["last"] = t                       # the same login reported twice (RADIUS + syslog, repeats)
                 cur["login_seen"] = True
+                cur["logins"].append(t)
                 cur["source_ip"] = cur["source_ip"] or e["source_ip"]
                 continue
             if cur and not cur["closed"]:
@@ -156,10 +176,9 @@ def _build(items):
             out.append(cur)
             continue
         if kind == "logout":
-            if e.get("radius"):     # RADIUS accounting Stop: ends the user's open session on this device
-                if cur and not cur["closed"]:
-                    cur.update(end=t, last=t, closed=True)
-                continue            # none open: already closed by the syslog logout, or began before the period
+            if e.get("radius"):     # RADIUS accounting Stop: ends the session of the login it belongs to
+                _radius_stop(out, cur, e)
+                continue
             if cur and cur["closed"] and cur["end"] and t - cur["end"] <= SAME_MOMENT:
                 cur["source_ip"] = cur["source_ip"] or e["source_ip"]     # the same logout reported twice
                 continue
@@ -263,9 +282,9 @@ def sessions(hours=24, q="", user="", device="", with_events=False, limit=500, s
     try:   # logouts from RADIUS accounting (Stop), for devices whose syslog logout message does not arrive
         stops = radius.accounting_stops(read_from, logging_devices, user, until=until,
                                         usernames={u for u, *_ in logins})
-        for username, ip, t in radius_events.place_stops(stops, logins, logging_devices):
+        for username, ip, t, started in radius_events.place_stops(stops, logins, logging_devices):
             events.append({"id": 0, "ts": t, "username": username, "device_ip": ip, "kind": "logout",
-                           "command": "", "source_ip": "", "result": "", "radius": True})
+                           "command": "", "source_ip": "", "result": "", "radius": True, "started": started})
     except DatabaseError:
         logger.debug("Command History: no RADIUS accounting (radacct) to read logouts from")
     events.sort(key=lambda e: (e["ts"], e["id"]))
@@ -311,6 +330,7 @@ def sessions(hours=24, q="", user="", device="", with_events=False, limit=500, s
         s.pop("superseded", None)
         s.pop("real", None)
         s.pop("pending", None)
+        s.pop("logins", None)
     return {"hours": hours, "sessions": out, "totals": totals, "truncated": len(events) >= MAX_EVENTS}
 
 

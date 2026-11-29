@@ -25,7 +25,8 @@ def user_address(calling_station_id):
 
 
 def place_stops(stops, logins, devices):
-    """Accounting Stops -> [(username, device address, stop time)], each on the device the user logged in to.
+    """Accounting Stops -> [(username, device address, stop time, session start or None)], each on the device
+    the user logged in to. The session start tells which login the Stop ends (see the Session Log's _build).
 
     stops: (username, nas_ip, session start, stop time, Calling-Station-Id) from radacct.
     logins: (username, device address, login time, user's address or "") from radpostauth.
@@ -41,7 +42,7 @@ def place_stops(stops, logins, devices):
     out = []
     for user, nas_ip, start, stop, calling in stops:
         if nas_ip in devices:
-            out.append((user, nas_ip, stop))
+            out.append((user, nas_ip, stop, start))
             continue
         if start is None:
             continue
@@ -54,5 +55,15 @@ def place_stops(stops, logins, devices):
             if gap <= window and (best is None or gap < best[0]):
                 best = (gap, device)
         if best:
-            out.append((user, best[1], stop))
+            out.append((user, best[1], stop, start))
     return out
+
+
+def login_of(started, login_times):
+    """Which of `login_times` an accounting session that began at `started` belongs to: the index of the closest
+    one within SAME_LOGIN, else None (also when the start is unknown)."""
+    if started is None:
+        return None
+    gaps = [(abs((t - started).total_seconds()), i) for i, t in enumerate(login_times)]
+    gaps = [g for g in gaps if g[0] <= SAME_LOGIN.total_seconds()]
+    return min(gaps)[1] if gaps else None
