@@ -56,7 +56,7 @@ else
 fi
 
 # 3. NAS Clients: the receiver keeps messages only from those addresses
-allowed="$(cd "$APP_DIR/backend" && sudo -u "$SVC_USER" env VAULT_CHECK_IP="$IP" "$APP_DIR/.venv/bin/python" manage.py shell -c \
+allowed="$(cd "$APP_DIR" && sudo -u "$SVC_USER" env VAULT_CHECK_IP="$IP" "$APP_DIR/.venv/bin/python" manage.py shell -c \
   "import os; from infrastructure.commandlog.selectors import _is_allowed; print('yes' if _is_allowed(os.environ['VAULT_CHECK_IP']) else 'no')" \
   2>/dev/null | tail -n1)"
 case "$allowed" in

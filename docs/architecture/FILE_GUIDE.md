@@ -2,17 +2,15 @@
 
 Which file does what. Read [ARCHITECTURE.md](ARCHITECTURE.md) first for the big picture and the layer rules.
 
-The project has two halves: `backend/` (Python) and `frontend/` (HTML, CSS, JavaScript). The backend follows
-Clean Architecture: four layers, one folder per app inside each. Python paths in this guide are inside `backend/`;
-run `manage.py` and the tests from there.
+The code follows Clean Architecture: four layers (top-level folders), one folder per app inside each.
+Run `manage.py` and the tests from the project folder.
 
 | Layer | Folder | Files | Main job |
 |---|---|---|---|
 | Domain | `domain/<app>/` | `entities.py`, `rules.py`, `ports.py`, `vendors.py`, `command_policy.py`, `secret_masking.py`, `job_summary.py`, `syslog_parsers.py`, `radius_events.py`, `sessions.py` | The rules, pure Python (no Django, no database), unit-tested |
 | Application | `application/<app>/` | `use_cases.py` | Use cases of `devices` and `accounts`, working through the ports |
 | Infrastructure | `infrastructure/<app>/` | `models.py`, `migrations/`, `apps.py`, `admin.py`, `selectors.py` / `queries.py`, `services.py`, `repositories.py`, `adapters.py` (+ `ssh_client.py`, `backup_jobs.py`, `change_reports.py`, `syslog_receiver.py`, `cache_keys.py`) | Tables, reads, changes, backup files, the FreeRADIUS database, SSH, the OS |
-| Presentation | `presentation/<app>/` | `views.py`, `urls.py`, `serializers.py` | Receive the request, send the response; passwords never leave the server |
-| Frontend | `frontend/` | `templates/` (HTML), `public/` (CSS, JS, images, served at `/static/`) | What the browser shows; talks to the backend only through `/api/` |
+| Presentation | `presentation/` | `<app>/views.py`, `<app>/urls.py`, `serializers.py`, `templates/` (HTML), `static/` (CSS, JS, images) | Receive the request, send the response; passwords never leave the server |
 
 `config/container.py` connects presentation to the rest. Shared code is in `core/`.
 
@@ -21,12 +19,12 @@ run `manage.py` and the tests from there.
 | I want to change... | Open this file |
 |---|---|
 | The menu, a page's URL, title or who may open it | `core/pages.py` |
-| A page's layout or text | `frontend/templates/<area>/<page>.html` (for example `frontend/templates/devices/index.html`) |
-| The side menu, top bar or a shared pop-up | `frontend/templates/base.html`, `frontend/templates/components/` |
-| What a page does (buttons, tables) | `frontend/public/js/pages/<page>.js` |
-| Notifications, API calls, dates, pager | `frontend/public/js/core/helpers.js` |
-| Colours, spacing, the look | `frontend/public/css/app.css` (tokens at the top); sign-in page: `frontend/public/css/auth.css` |
-| Sign-in page | `frontend/templates/accounts/auth.html`, `presentation/accounts/views.py`, `frontend/public/js/pages/auth.js` |
+| A page's layout or text | `presentation/templates/<area>/<page>.html` (for example `presentation/templates/devices/index.html`) |
+| The side menu, top bar or a shared pop-up | `presentation/templates/base.html`, `presentation/templates/components/` |
+| What a page does (buttons, tables) | `presentation/static/js/pages/<page>.js` |
+| Notifications, API calls, dates, pager | `presentation/static/js/core/helpers.js` |
+| Colours, spacing, the look | `presentation/static/css/app.css` (tokens at the top); sign-in page: `presentation/static/css/auth.css` |
+| Sign-in page | `presentation/templates/accounts/auth.html`, `presentation/accounts/views.py`, `presentation/static/js/pages/auth.js` |
 | Supported device types (Cisco, Huawei, Fortinet ...) | `domain/devices/vendors.py` |
 | A list or number shown on a page (database read) | `infrastructure/<app>/selectors.py` (devices, accounts: `queries.py`) |
 | A rule with no I/O (validation, masking, parsing) | `domain/<app>/` (with a test in `tests/unit/<app>/`) |
@@ -39,7 +37,7 @@ run `manage.py` and the tests from there.
 | Where backup files are stored on disk | `infrastructure/backups/repositories.py` |
 | Background backup jobs (parallel, progress) | `infrastructure/backups/backup_jobs.py` |
 | Ping and the background ping monitor | `infrastructure/monitoring/services.py` |
-| Dashboard numbers (Needs attention, recent changes, logins, health) | `infrastructure/monitoring/selectors.py`, `frontend/public/js/pages/dashboard.js` |
+| Dashboard numbers (Needs attention, recent changes, logins, health) | `infrastructure/monitoring/selectors.py`, `presentation/static/js/pages/dashboard.js` |
 | Settings page, automatic backup timer | `infrastructure/scheduling/services.py` |
 | Web users, roles, sign-in lockout | `application/accounts/use_cases.py`, `domain/accounts/rules.py`, `infrastructure/accounts/models.py` |
 | The audit trail (who did what, sign-in history) | `application/audit/use_cases.py`, `domain/audit/rules.py`, `infrastructure/audit/` |
@@ -53,8 +51,6 @@ run `manage.py` and the tests from there.
 ## Project layout
 
 ```
-backend/                 ALL PYTHON CODE (manage.py, requirements.txt, the folders below down to tests/)
-
 config/                  Django project
   settings/              base.py: every setting, read from environment variables / .env
                          production.py: the default; development.py: DJANGO_ENV=development
@@ -116,15 +112,13 @@ presentation/            OUTER: one folder per app with views.py (+ urls.py); us
   shared/audit.py        record_audit(request, ...): who (the signed-in user) and from where (REMOTE_ADDR)
   devices/serializers.py Device -> JSON (passwords replaced by yes/no flags)
 
-tests/unit/              Domain rules and use cases, no database (cd backend; python -m unittest discover -s tests/unit -t .)
-
-frontend/                FRONTEND: what the browser gets (no Python); calls the backend at /api/
+tests/unit/              Domain rules and use cases, no database (python -m unittest discover -s tests/unit -t .)
   templates/
     base.html            Frame of every page: side menu, top bar, shared pop-ups, scripts
     components/          _page_heading.html, dialogs.html (shared pop-ups), icons/*.svg (menu icons)
     errors/forbidden.html  "You do not have access" page (HTTP 403)
     dashboard/ devices/ backups/ reports/ jobs/ logs/ accounts/ settings/ radius/   one folder per screen
-  public/                Served at /static/
+  static/                Served at /static/
     css/app.css          Application styles (design tokens first, then layout, components, pages, responsive)
     css/auth.css         Sign-in page styles
     js/core/             Shared by every page (see ARCHITECTURE.md, "Browser code")
@@ -157,7 +151,7 @@ checks it, and so does `tests/unit/test_architecture.py`.
 
 ## Scripts and their order
 
-`frontend/templates/base.html` loads, in this order: `core/helpers.js`, `core/menu.js`, `core/account.js`,
+`presentation/templates/base.html` loads, in this order: `core/helpers.js`, `core/menu.js`, `core/account.js`,
 `pages/dashboard.js`, `pages/devices.js`, `core/backup-jobs.js`, `pages/backups.js`, `pages/logs.js`,
 `pages/users.js`, `pages/settings.js`, `pages/radius.js`, `pages/commands.js`, `pages/reports.js`, `pages/jobs.js`, `core/search.js`,
 `core/start.js` (must come after every page loader), `core/responsive.js`.
@@ -179,6 +173,6 @@ checks it, and so does `tests/unit/test_architecture.py`.
 
 - Migrations (`infrastructure/*/migrations/`) are generated by Django; do not edit or delete them.
 - `logs/`, `data/`, `staticfiles/` and `__pycache__/` are created at run time; they are not source code.
-- After changing a CSS or JS file, raise every `?v=` number in `frontend/templates/base.html` (and in
-  `frontend/templates/accounts/auth.html` for the sign-in files) so browsers load the new version.
+- After changing a CSS or JS file, raise every `?v=` number in `presentation/templates/base.html` (and in
+  `presentation/templates/accounts/auth.html` for the sign-in files) so browsers load the new version.
 - Templates are cached in production: restart the service (`sudo systemctl restart vault`) after changing one.
