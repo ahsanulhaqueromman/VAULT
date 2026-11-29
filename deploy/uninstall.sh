@@ -16,7 +16,7 @@ ok(){ printf "${c_g} OK${c_0} %s\n" "$*"; }
 
 [ "$(id -u)" -eq 0 ] || { echo "Run with sudo:  sudo bash $0"; exit 1; }
 
-envv(){ [ -f "$APP_DIR/.env" ] && grep -E "^$1=" "$APP_DIR/.env" | tail -n1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^[\"'](.*)[\"']\$/\1/"; }
+envv(){ [ -f "$APP_DIR/.env" ] || return 0; { grep -E "^$1=" "$APP_DIR/.env" || true; } | tail -n1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^[\"'](.*)[\"']\$/\1/"; }
 DBN="$(envv DBMS_DB_NAME)";   DBN="${DBN:-dbms}";   DBU="$(envv DBMS_DB_USER)";   DBU="${DBU:-dbms}"
 RDB="$(envv RADIUS_DB_NAME)"; RDB="${RDB:-radius}"; RUSER="$(envv RADIUS_DB_USER)"; RUSER="${RUSER:-radius}"
 
