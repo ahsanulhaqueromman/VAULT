@@ -13,12 +13,13 @@ import csv
 from django.http import Http404, HttpResponse, JsonResponse
 from django.utils import timezone
 
+from config import container
 from core import period as periods
 from core.api import api
 from core.utils import DT_FORMAT
 
-from data_access.commandlog import selectors as q
-from business.commandlog import services
+q = container.session_log_queries()
+services = container.session_log_services()
 
 CSV_LIMIT = 50000
 

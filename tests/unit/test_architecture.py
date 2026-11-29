@@ -1,20 +1,20 @@
-"""The dependency rule holds for every migrated layer (core/architecture.py), without Django."""
+"""The dependency rule holds for the whole project (core/architecture.py), without Django."""
 import unittest
 from pathlib import Path
 
-from core.architecture import CLEAN, MIGRATED, check
+from core.architecture import OLD_TIERS, check
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 class ArchitectureTests(unittest.TestCase):
-    def test_clean_layers_point_inwards(self):
-        broken = [v for v in check(ROOT) if v.path.split("/")[0] in CLEAN]
+    def test_every_dependency_points_inwards(self):
+        broken = check(ROOT)
         self.assertEqual(broken, [], "\n".join(map(str, broken)))
 
-    def test_migrated_apps_follow_every_rule(self):
-        broken = [v for v in check(ROOT) if any(f"/{app}" in v.path or v.path.endswith(app) for app in MIGRATED)]
-        self.assertEqual(broken, [], "\n".join(map(str, broken)))
+    def test_old_tier_folders_are_gone(self):
+        for tier in OLD_TIERS:
+            self.assertFalse(any((ROOT / tier).rglob("*.py")), f"{tier}/ must not come back")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 """Accounts - read models for the Users page (AccountQueries port): online state, last sign-in, history."""
-from data_access.backups import audit_log
+from infrastructure.backups import audit_log
 from core.utils import fmt_dt
 
 from infrastructure.accounts.models import Role, User

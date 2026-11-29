@@ -1,7 +1,7 @@
 """Backups - HTTP layer: /api/backup, /api/jobs, /api/logs, /api/backups, /api/diff and the reports.
 
 Views read the request, call selectors (reads) or services (changes), record the audit entry and answer.
-Database queries, file handling and rules live in the lower tiers: data_access (selectors.py, repositories.py) and business (services.py, change_reports.py).
+Database queries, file handling and jobs live in infrastructure/backups (reached through config/container.py); secret masking in domain/backups.
 """
 import csv
 import logging
@@ -10,16 +10,17 @@ from django.db import DatabaseError
 from django.http import FileResponse, HttpResponse, JsonResponse
 from django.utils import timezone
 
+from config import container
 from core.api import ApiError, api
 from core.utils import csv_safe, fmt_dt, fmt_dt_ampm, parse_json
-from data_access.radius import selectors as radius
-
-from data_access.backups import audit_log
-from business.backups import backup_jobs
-from data_access.backups import selectors
-from business.backups import services
-from data_access.backups.audit_log import record_audit
 from domain.backups import secret_masking
+
+radius = container.radius_queries()
+audit_log = container.audit_log()
+backup_jobs = container.backup_jobs()
+selectors = container.backup_queries()
+services = container.backup_services()
+record_audit = audit_log.record_audit
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +129,6 @@ def notifications(request):
     items = selectors.notifications()
     if request.user.has_role("admin"):
         try:
-            from data_access.radius import selectors as radius
             violations = radius.limit_violations()
         except Exception:
             violations = []
@@ -238,7 +238,8 @@ def download_all(request):
 @api(GET="viewer")
 def change_report(request):
     """What changed on every device in the last ?months=1|3|6|12, or ?from=YYYY-MM&to=YYYY-MM (see change_reports.py)."""
-    from business.backups.change_reports import PERIODS, change_report as report, month_range
+    reports = container.change_reports()
+    PERIODS, report, month_range = reports.PERIODS, reports.change_report, reports.month_range
 
     def build(*args, **kwargs):
         """Viewers may not read configurations (the Backups screen needs Operator), so they get the counts
