@@ -412,6 +412,13 @@ if [ "$WANT_HTTPS" = 1 ]; then
   sed -e "s|backup.example.com|$ADDR|g" -e "s|/etc/ssl/certs/dbms.crt|/etc/ssl/dbms/dbms.crt|" \
       -e "s|/etc/ssl/private/dbms.key|/etc/ssl/dbms/dbms.key|" -e "s|127.0.0.1:8495|127.0.0.1:$PORT|" \
       "$APP_DIR/deploy/nginx/nginx-dbms.conf" > /etc/nginx/sites-available/dbms
+  # a rate-limit zone declared twice makes nginx reject everything: harden.sh of an earlier install (kept by
+  # uninstall.sh before 2026-11) declares vault_login in conf.d, so leave out every zone that already exists
+  for zone in vault_login vault_api; do
+    if grep -RqsE "^[[:space:]]*limit_req_zone[^;]*zone=$zone:" /etc/nginx --exclude=dbms; then
+      sed -i "/^limit_req_zone[^;]*zone=$zone:/d" /etc/nginx/sites-available/dbms
+    fi
+  done
   ln -sf /etc/nginx/sites-available/dbms /etc/nginx/sites-enabled/dbms
   rm -f /etc/nginx/sites-enabled/default
   if [ -n "$PRE_WANT_HTTPS" ]; then
@@ -421,7 +428,12 @@ if [ "$WANT_HTTPS" = 1 ]; then
     [ -n "$DOMAIN_REQ" ] && DOMAIN_EMAIL="$(ask "Email for certificate expiry notices (Enter = none)" "")"
   fi
   if nginx -t >/dev/null 2>&1; then systemctl enable nginx >/dev/null 2>&1; systemctl reload nginx 2>/dev/null || systemctl restart nginx; ok "website published on https://$ADDR"
-  else rm -f /etc/nginx/sites-enabled/dbms; warn "nginx rejected the site; check /etc/nginx/sites-available/dbms"; fi
+  else
+    warn "nginx rejected the site; nginx says:"
+    nginx -t 2>&1 | grep -vE "syntax is ok|test is successful" | tail -n 6 | sed 's/^/      /' >&2
+    rm -f /etc/nginx/sites-enabled/dbms
+    warn "fix it, then: sudo ln -sf /etc/nginx/sites-available/dbms /etc/nginx/sites-enabled/dbms && sudo nginx -t && sudo systemctl reload nginx"
+  fi
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
     ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; ok "firewall: 80/tcp and 443/tcp open"
   fi
