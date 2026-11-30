@@ -28,7 +28,7 @@
   </form>
 </dialog>
 <dialog id="rndlg">
-  <div class="dh"><h2>Add NAS clients</h2><button class="x" type="button" data-close-dlg="rndlg" aria-label="Close">&times;</button></div>
+  <div class="dh"><h2>Add NAS devices</h2><button class="x" type="button" data-close-dlg="rndlg" aria-label="Close">&times;</button></div>
   <form method="dialog" id="rnfrm">
     <label class="w">Device IP / network<input name="nasname" autocomplete="off" maxlength="6000" required placeholder="10.0.0.1   or   10.0.0.1, 10.0.0.2, 10.0.0.3   or   10.0.0.0/24"></label>
     <label class="w">Name<input name="name" autocomplete="off" maxlength="8000" placeholder="core-sw-01   or   core-sw-01, core-sw-02, core-sw-03"></label>
@@ -37,7 +37,7 @@
     <label>Device Group<input name="role" list="radRoleList" autocomplete="off" maxlength="50" placeholder="Core Router, Distribution Router, ... or type your own"></label>
     <label>Shared secret<input name="secret" autocomplete="off" maxlength="60" placeholder="Empty = generate a strong one"></label>
     <label class="w">Description<input name="description" autocomplete="off" maxlength="200" placeholder="Optional, the same for every device added now"></label>
-    <p class="hint">All devices added together use the same shared secret, vendor and Device Group. IPs already on NAS Clients are skipped and left unchanged. Single IPs work immediately; a network (CIDR) entry restarts FreeRADIUS once (about a second).</p>
+    <p class="hint">All devices added together use the same shared secret, vendor and Device Group. IPs already in NAS are skipped and left unchanged. Single IPs work immediately; a network (CIDR) entry restarts FreeRADIUS once (about a second).</p>
     <div class="act"><button class="b" type="button" data-close-dlg="rndlg">Cancel</button><button class="b p" type="submit" id="rnSubmit">Add device</button></div>
   </form>
 </dialog>
