@@ -30,6 +30,21 @@
         </div>
         <p class="hint" id="schedLast" style="margin:0"></p></div>
 
+      <div class="card schedule-card change-card"><div class="schedule-heading"><div><span class="eyebrow">AUTOMATION</span><h3>Backup on configuration change</h3><p class="d">When someone changes the configuration of a switch or router, VAULT backs that device up on its own, so the saved copy always matches the device. The change is seen in the device's syslog (Session Log).</p></div><span class="schedule-mark" aria-hidden="true">⇄</span></div>
+        <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="chgOnLbl">Back up a device after its configuration changes</strong><small>Counts changes made after you turn it on. Off: only the schedule and manual backups run.</small></div>
+          <label class="switch-control"><input type="checkbox" name="change_backup" aria-labelledby="chgOnLbl"><span class="switch-slider"></span></label></div>
+        <ul class="change-rules">
+          <li><b>Waits 5 minutes</b><span>after the last change on the device, so a session of many commands gives one backup.</span></li>
+          <li><b>One job at a time</b><span>it waits while another backup runs; at most 50 devices in one job.</span></li>
+          <li><b>No loops</b><span>a device whose backup failed is tried again after 30 minutes at the earliest.</span></li>
+          <li><b>Needs</b><span>the device in Device Inventory with its login saved, on NAS Clients, and command logging set up (Device Setup).</span></li>
+        </ul>
+        <div class="schedule-summary change-summary" aria-live="polite" aria-label="Backup on configuration change status">
+          <div><span class="schedule-dot"></span><div><strong>Status</strong><p id="chgState">Off</p></div></div>
+          <div><span class="schedule-icon" aria-hidden="true">◷</span><div><strong>Last change backup</strong><p id="chgLast">None yet</p></div></div>
+          <div><span class="schedule-icon" aria-hidden="true">≡</span><div><strong>Shown in</strong><p>Backup Jobs, as "Configuration change"</p></div></div>
+        </div></div>
+
       <div class="settings-section-label"><span>02</span><div><strong>Backup performance</strong><small>How many devices VAULT logs in to at the same time.</small></div></div>
       <div class="card"><h3>Performance</h3><p class="d">Each run pings every device first (ICMP); only devices that answer get an SSH session, and at most this many sessions are open at once. Total time depends on device response and configuration size. Only one backup job runs at a time.</p>
         <div class="fg"><label>Parallel SSH sessions (1 to {{ max_workers }})<input name="workers" type="number" min="1" max="{{ max_workers }}"></label></div>

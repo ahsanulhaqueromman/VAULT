@@ -16,10 +16,20 @@ def settings_view(request):
     """GET: settings + scheduler status for the Settings page. PUT: validate and save the form."""
     if request.method == "PUT":
         data = parse_json(request)
-        scheduling.save_settings(data)
+        was = scheduling.current()["change_backup"]
+        saved = scheduling.save_settings(data)
         record_audit(request, "settings.update", "scheduler settings", ", ".join(sorted(str(k) for k in data)[:20]))
+        if saved["change_backup"] != was:
+            record_audit(request, "settings.change_backup", "backup on configuration change",
+                         "turned on" if saved["change_backup"] == "1" else "turned off")
         return JsonResponse({"ok": True})
     page = scheduling.settings_page()
     last = page.pop("last_run")
     page["sched_last_text"] = fmt_dt(datetime.fromtimestamp(last, dt_timezone.utc)) if last > 0 else ""
+    try:
+        change_last = float(page.pop("change_backup_last") or 0)
+    except ValueError:
+        change_last = 0
+    page["change_backup_last_text"] = fmt_dt(datetime.fromtimestamp(change_last, dt_timezone.utc)) if change_last else ""
+    page.pop("change_backup_since", None)
     return JsonResponse(page)
