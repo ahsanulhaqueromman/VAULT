@@ -97,7 +97,9 @@ V-SOL · any other device through generic SSH
 - New NAS devices work immediately, with no FreeRADIUS restart
 - A NAS device added without a name gets the name it sends in its syslog (for example Cisco
   `logging origin-id hostname`); the name is kept on NAS Clients and every page reads it from there
-- User passwords are never stored in clear text (salted SHA-256 for PAP, NT hash for MikroTik MS-CHAPv2)
+- User passwords need at least 8 characters and are never stored in clear text (salted SHA-256 for PAP,
+  NT hash for MikroTik MS-CHAPv2)
+- NAS shared secrets: generated (24 random characters) or typed (at least 12 characters)
 - **Authentication Audit:** every login attempt, with the device it went to and the address it came from
 - **Session Log:** every device login as a session (who, which device, from where, how long) and,
   by device or by user, each session from login through every command and configuration change to logout; read from the devices' own
@@ -113,7 +115,9 @@ V-SOL · any other device through generic SSH
   with the error), recent configuration changes, device logins of the last 24 hours (administrators), and
   system health (disk, database, backup storage, log retention, Session Log receiver)
 - Backup Jobs page with live progress, Activity Logs and one audit trail of every administrative action (panel and RADIUS)
-- Notification bell for failed backups and other problems
+- Notification bell for failed backups and other problems; optional Telegram or email alerts when a backup fails
+- **Summary report:** a weekly or monthly PDF with backups, changes and RADIUS logins (still made when the
+  RADIUS database is unreachable, with the login figures marked as unavailable)
 - Responsive interface for desktop, tablet and phone, with light and dark themes
 
 ---
@@ -318,10 +322,14 @@ issued and renewed automatically; the IP address keeps working.
 ## Updating
 
 ```bash
-cd BdREN-VAULT
+cd ~/BdREN-VAULT
+git remote -v          # must show https://github.com/ahsanulhaqueromman/VAULT.git
 git pull
 sudo bash deploy/install.sh
 ```
+
+A clone made before the repository was renamed still points at the old address; fix it once with
+`git remote set-url origin https://github.com/ahsanulhaqueromman/VAULT.git`.
 
 Run it in your clone (the home folder), never in `/opt/vault`: the installer builds `/opt/vault` from the clone.
 An update keeps `.env`, `data/` (saved configurations and keys) and both databases. It replaces the program
@@ -345,10 +353,12 @@ Settings live in `/opt/vault/.env`; [.env.example](.env.example) documents every
 | `RADIUS_DB_*` | set by installer | FreeRADIUS database connection |
 | `DBMS_MAX_WORKERS` | `50` | Maximum parallel SSH sessions (up to 200) |
 | `DBMS_SESSION_MINUTES` | `15` | Idle sign-out time |
-| `DBMS_PING_SECONDS` | `300` in `.env.example` | Reachability monitor interval in seconds (`0` turns it off) |
+| `DBMS_PING_SECONDS` | `300` (from `.env.example`) | Reachability monitor interval in seconds (`0` turns it off) |
+| `DBMS_ALLOWED_NETWORKS` | not set (any address) | SSH and ping only to these networks, e.g. `10.0.0.0/8` |
 | `SYSLOG_PORT` | `514` | Port (TCP and UDP) of the Session Log syslog receiver (run `deploy/maintenance/enable_syslog.sh` after a change) |
 | `DBMS_SYSLOG_UDP` | `1` | `0` stops listening on UDP, once every device sends its syslog over TCP |
 | `DBMS_FORCE_HTTPS` | set by installer with HTTPS | Redirects to HTTPS; also turns on secure cookies and HSTS |
+| `DBMS_TELEGRAM_*`, `DBMS_ALERT_EMAILS`, `DBMS_EMAIL_*` | not set | Optional backup-failure alerts by Telegram or email |
 
 Backup schedule, parallel sessions and retention are changed in the portal under **System Settings**.
 After editing `.env`, run `sudo systemctl restart vault`.
@@ -395,8 +405,8 @@ Rejected (failed) logins are kept for **24 hours** only. **Forever deletes none 
 | Sign-in | Hashed passwords, address blocked after 4 wrong passwords, rate limit, fail2ban, idle sign-out |
 | Authorisation | Viewer / Operator / Administrator, checked on the server for every page and API call |
 | Device access | Backup sends read-only commands only (allow-list); SSH host keys are checked |
-| Stored secrets | Device passwords encrypted (key kept outside the database and Git); RADIUS passwords salted SHA-256 plus NT hash (MS-CHAPv2) |
-| Network | RADIUS and syslog ports open only for registered devices (NAS Clients) |
+| Stored secrets | Device passwords encrypted (key kept outside the database and Git); RADIUS passwords (8+ characters) salted SHA-256 plus NT hash (MS-CHAPv2) |
+| Network | RADIUS and syslog ports open only for registered devices (NAS Clients); syslog over TCP cannot be forged |
 | Traceability | Portal audit trail, Authentication Audit, Session Log |
 
 **Portal**
@@ -426,7 +436,8 @@ Rejected (failed) logins are kept for **24 hours** only. **Forever deletes none 
   PAP logins (SSH / Telnet on Cisco, Huawei, Juniper, FortiGate ...) and the NT hash (`NT-Password`) for
   MS-CHAP / MS-CHAPv2, which MikroTik RouterOS uses for its management logins (SSH, Winbox, web). CHAP does
   not work. The NT hash is unsalted, so keep the `radius` database and its backups private
-- Shared secrets are 24 random characters per device
+- User passwords need at least 8 characters
+- Shared secrets are 24 random characters per device when generated; a typed one needs at least 12 characters
 - BlastRADIUS (CVE-2024-3596): the installer sets `require_message_authenticator = auto` and
   `limit_proxy_state = auto` in FreeRADIUS (`deploy/radius/enable_blastradius.sh`); needs FreeRADIUS 3.2.5 or a
   package with the fix, otherwise the installer says to update it. Keep RADIUS on a management network or VPN
@@ -445,6 +456,8 @@ Rejected (failed) logins are kept for **24 hours** only. **Forever deletes none 
   every device uses TCP. For devices that can send UDP only, block forged internal addresses at the network
   edge (anti-spoofing ACL / uRPF)
 - Each device may send at most 200 messages a second; the rest are dropped and counted
+- TCP: at most 4 open connections per device and 4,000 in all; a connection silent for an hour is closed (the
+  device opens a new one)
 - Cisco: the event manager applet from Device Setup catches view commands only (show, ping, configure, ...),
   so a password typed in a configuration command never leaves the device in clear text; configuration
   commands come from the archive log with `hidekeys`
