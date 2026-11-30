@@ -147,6 +147,7 @@ class DashboardUseCases:
                   "syslog": self.syslog_receiver() if show_internals else None}
         return {"days": [{"d": k, **v} for k, v in per_day.items()], "ping": self.uptime(), "status": status,
                 "vendors": vendors, "total": total, "sched_on": values["sched_on"] == "1",
+                "change_on": values.get("change_backup") == "1", "change_wait_min": schedule.CHANGE_QUIET_S // 60,
                 "next_run": schedule.next_run(values, self.clock()), "ping_seconds": self.ping_seconds, "slow_ms": rules.SLOW_MS,
                 "job_running": self.backups.job_is_running(), "health": health, "last_job": self.backups.last_job(),
                 "attention": self.attention(), "changes": self.recent_changes(),
