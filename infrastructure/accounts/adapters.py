@@ -115,7 +115,8 @@ class CacheLoginThrottle:
 
     def register_failure(self, ip, username):
         with _MUTEX:
-            _bump(f"login-ip-fail:{ip}", f"login-ip-locked:{ip}", rules.MAX_FAILS_PER_IP)
+            if rules.address_can_be_blocked(ip):
+                _bump(f"login-ip-fail:{ip}", f"login-ip-locked:{ip}", rules.MAX_FAILS_PER_IP)
             key = self._key(ip, username)
             _bump(key, key + ":locked", rules.MAX_FAILS)
             name = _clean_name(username)

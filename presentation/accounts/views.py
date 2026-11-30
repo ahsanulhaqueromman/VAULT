@@ -12,6 +12,7 @@ from django.views.decorators.http import require_POST
 
 from config import container
 from presentation.shared.audit import record_audit
+from presentation.shared.client_ip import client_ip
 from core.api import ApiError, actor_of, api
 from core.utils import parse_json
 from domain.accounts.rules import LOCK_SECONDS
@@ -102,7 +103,7 @@ def _browser(request):
 
 
 def login_view(request):
-    """Page: sign in, with a lockout after 5 wrong passwords."""
+    """Page: sign in. 4 wrong passwords from one address block that address for 5 minutes."""
     import time
     if container.accounts().needs_setup():
         return redirect("setup")
@@ -112,7 +113,7 @@ def login_view(request):
     if request.method == "POST":
         username = request.POST.get("username", "").strip()
         password = request.POST.get("password", "")
-        ip = request.META.get("REMOTE_ADDR", "")
+        ip = client_ip(request)
         if container.accounts().is_locked(ip, username):
             error = (f"Too many failed sign-in attempts. For your security, sign-in is paused for "
                      f"{LOCK_SECONDS // 60} minutes. Try again later.")
@@ -209,7 +210,7 @@ def _ip_diagnosis(request, loopback):
     "header_missing"   the setting is on, but nginx does not send X-Forwarded-For
     "not_applied"      nginx sends the header, but the app was not started with `manage.py serve`
                        (or not restarted), so the header is not used"""
-    if not loopback(request.META.get("REMOTE_ADDR", "") or "x"):
+    if not loopback(client_ip(request) or "x"):
         return ""
     if not settings.BEHIND_PROXY:
         return "setting_off"
