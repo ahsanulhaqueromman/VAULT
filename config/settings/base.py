@@ -211,12 +211,14 @@ CSRF_FAILURE_VIEW = "core.views.csrf_failure"
 DATA_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024
 
 # ---------- HTTPS / reverse proxy ----------
-SECURE_COOKIES = env_flag("DBMS_SECURE_COOKIES")      # set to 1 only when served over HTTPS
+SECURE_SSL_REDIRECT = env_flag("DBMS_FORCE_HTTPS")
+# HTTPS-only cookies and HSTS: set to 1 only when served over HTTPS. Forcing HTTPS implies them, so a server
+# that redirects to HTTPS can never send the session cookie over plain HTTP or miss HSTS.
+SECURE_COOKIES = env_flag("DBMS_SECURE_COOKIES") or SECURE_SSL_REDIRECT
 BEHIND_PROXY = env_flag("DBMS_BEHIND_PROXY")          # trust X-Forwarded-* from ONE reverse proxy
 SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = SECURE_COOKIES
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
-SECURE_SSL_REDIRECT = env_flag("DBMS_FORCE_HTTPS")
 # Deliberately NOT forced: HSTS for all subdomains / browser preload would also force HTTPS on every other
 # service under the same domain, which this application cannot know about.
 SILENCED_SYSTEM_CHECKS = ["security.W005", "security.W021"]
