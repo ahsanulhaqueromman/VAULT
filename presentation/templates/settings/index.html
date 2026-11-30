@@ -51,8 +51,8 @@
           <label>User name<input name="snmp_user" autocomplete="off" spellcheck="false" form="pfrm"></label>
           <label>Authentication<select name="snmp_auth_proto" form="pfrm"><option value="SHA256">SHA-256</option><option value="SHA512">SHA-512</option><option value="SHA">SHA-1 (older devices)</option></select></label>
           <label>Authentication password<input name="snmp_auth_pass" type="password" autocomplete="new-password" form="pfrm"></label>
-          <label>Privacy (encryption)<select name="snmp_priv_proto" form="pfrm"><option value="AES">AES-128</option><option value="AES256">AES-256</option></select></label>
-          <label>Privacy password<input name="snmp_priv_pass" type="password" autocomplete="new-password" form="pfrm"></label>
+          <label>Privacy (encryption)<select name="snmp_priv_proto" form="pfrm"><option value="AES">AES-128</option><option value="AES256">AES-256</option><option value="NONE">None (one password only)</option></select></label>
+          <label id="snmpPrivPass">Privacy password<input name="snmp_priv_pass" type="password" autocomplete="new-password" form="pfrm"></label>
         </div>
         <div class="fg snmp-grid" data-snmp="2c" hidden>
           <label>Community<input name="snmp_community" type="password" autocomplete="new-password" form="pfrm"></label>

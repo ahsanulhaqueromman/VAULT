@@ -196,7 +196,7 @@ def read_power(device_type, walk_source):
 # ---- settings --------------------------------------------------------------------------------------------------
 VERSIONS = ("2c", "3")
 AUTH_PROTOCOLS = ("SHA", "SHA256", "SHA512")
-PRIV_PROTOCOLS = ("AES", "AES256")
+PRIV_PROTOCOLS = ("AES", "AES256", "NONE")    # NONE = authNoPriv: one password, readings not encrypted
 MIN_INTERVAL, MAX_INTERVAL = 5, 1440   # minutes between automatic checks
 
 
@@ -236,12 +236,17 @@ def clean_settings(data, stored):
     if auth not in AUTH_PROTOCOLS or priv not in PRIV_PROTOCOLS:
         raise SettingsError("Choose a supported authentication and privacy protocol.")
     out["snmp_auth_proto"], out["snmp_priv_proto"] = auth, priv
+    if priv == "NONE":
+        out["snmp_priv_pass"] = ""          # no privacy: nothing to keep
     if out["snmp_on"] == "1":
         if version == "2c" and not out["snmp_community"]:
             raise SettingsError("Enter the SNMP community to turn power monitoring on.")
         if version == "3":
             if not user:
                 raise SettingsError("Enter the SNMPv3 user name to turn power monitoring on.")
-            if len(out["snmp_auth_pass"]) < 8 or len(out["snmp_priv_pass"]) < 8:
-                raise SettingsError("SNMPv3 authentication and privacy passwords need at least 8 characters.")
+            if len(out["snmp_auth_pass"]) < 8:
+                raise SettingsError("The SNMPv3 authentication password needs at least 8 characters.")
+            if priv != "NONE" and len(out["snmp_priv_pass"]) < 8:
+                raise SettingsError("The SNMPv3 privacy password needs at least 8 characters "
+                                    "(or choose Privacy: None for one password only).")
     return out
