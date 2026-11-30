@@ -25,7 +25,7 @@ const mdlg=$("#mdlg"),mfrm=$("#mfrm");
 $("#pwBtn").onclick=()=>{mfrm.reset();mfrm.elements.newpw.type="password";mdlg.querySelector(".eye").textContent="Show";mdlg.showModal()};
 mfrm.onsubmit=async e=>{
   e.preventDefault();const f=mfrm.elements;
-  if(f.newpw.value!==f.confirm.value)return toast("The new password and its confirmation are different. Type the same password in both fields.",{type:"warning",title:"Passwords do not match"});
+  if(f.newpw.value!==f.confirm.value){setFieldError(f.confirm,"The confirmation does not match the new password. Type the same password in both fields.");return f.confirm.focus()}
   try{await api("/api/me/password",J("POST",{current:f.current.value,new:f.newpw.value}));sfx.play("ok");mdlg.close();toast("Use the new password the next time you sign in.",{title:"Password changed"})}
-  catch(err){toast(err.message,{type:"error"})}
+  catch(err){formError(mfrm,err,{new:"newpw"})}
 };

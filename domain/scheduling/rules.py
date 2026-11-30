@@ -31,39 +31,39 @@ def clean_settings(data, current, max_workers):
     try:
         workers = int(data.get("workers", current.get("workers")))
     except (TypeError, ValueError):
-        raise ValidationError("Parallel sessions must be a number")
+        raise ValidationError("Parallel sessions must be a number", field="workers")
     if not 1 <= workers <= max_workers:
         raise ValidationError(f"Parallel sessions must be between 1 and {max_workers} "
-                              "(start with 10 on an 8 GB RAM PC)")
+                              "(start with 10 on an 8 GB RAM PC)", field="workers")
     out["workers"] = str(workers)
     out["sched_on"] = "1" if str(data.get("sched_on", "0")) in ("1", "true", "True") else "0"
     out["sched_mode"] = data.get("sched_mode") if data.get("sched_mode") in MODES else "interval"
     try:
         every = int(data.get("sched_every", DEFAULTS["sched_every"]))
     except (TypeError, ValueError):
-        raise ValidationError("Schedule interval must be a whole number")
+        raise ValidationError("Schedule interval must be a whole number", field="sched_every")
     if out["sched_mode"] == "days":
         if not 1 <= every <= 3650:
-            raise ValidationError("Schedule interval must be between 1 and 3650 days")
+            raise ValidationError("Schedule interval must be between 1 and 3650 days", field="sched_every")
     elif not 5 <= every <= 10080:
-        raise ValidationError("Schedule interval must be between 5 and 10080 minutes")
+        raise ValidationError("Schedule interval must be between 5 and 10080 minutes", field="sched_every")
     out["sched_every"] = str(every)
     at = data.get("sched_at") or "02:00"
     if not isinstance(at, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
-        raise ValidationError("Daily time must look like 02:00")
+        raise ValidationError("Daily time must look like 02:00", field="sched_at")
     out["sched_at"] = at
     raw_days = str(data.get("sched_days", current.get("sched_days", DEFAULTS["sched_days"]))).strip()
     try:
         days = sorted({int(x.strip()) for x in raw_days.split(",") if x.strip()})
     except ValueError:
-        raise ValidationError("Backup days must be comma-separated numbers, e.g. 1,15")
+        raise ValidationError("Backup days must be comma-separated numbers, e.g. 1,15", field="sched_days")
     if not days or any(day < 1 or day > 31 for day in days):
-        raise ValidationError("Choose one or more backup days from 1 to 31")
+        raise ValidationError("Choose one or more backup days from 1 to 31", field="sched_days")
     out["sched_days"] = ",".join(map(str, days))
     out["sched_catchup"] = "1" if str(data.get("sched_catchup", "0")) in ("1", "true", "True", "on") else "0"
     months = str(data.get("log_retention_months", current.get("log_retention_months", "0")))
     if months not in LOG_RETENTION_CHOICES:
-        raise ValidationError("Choose how long to keep logs and backup files: forever, 12, 24 or 48 months")
+        raise ValidationError("Choose how long to keep logs and backup files: forever, 12, 24 or 48 months", field="log_retention_months")
     out["log_retention_months"] = months
     out["change_backup"] = "1" if str(data.get("change_backup", current.get("change_backup", "0"))) in (
         "1", "true", "True", "on") else "0"

@@ -293,7 +293,7 @@ async function submitDevice(f){
   try{
     if(f.mode==="edit"){
       const all=f.frm.querySelector("[data-group] input").checked&&f.groupIds.length;
-      if(all&&(!b.username||(!b.password&&!b.credential_id)))return toast("To apply the login to the other devices, choose a saved username or type a username and password.",{type:"warning",title:"Login needed"});
+      if(all&&(!b.username||(!b.password&&!b.credential_id))){const el=b.username?f.frm.elements.password:f.frm.elements.username;setFieldError(el,"To apply the login to the other devices, choose a saved username or type a username and password.");return el.focus()}
       await api("/api/devices/"+f.editId,J("PUT",b));
       if(all){await api("/api/credentials/apply",J("POST",{ids:f.groupIds,username:b.username,password:b.password,credential_id:b.credential_id}));toast(`The device and ${f.groupIds.length} other device${f.groupIds.length===1?"":"s"} with the same login were updated.`,{title:"Devices updated"})}
       else toast("The device details were saved.",{title:"Device updated"})
@@ -311,7 +311,7 @@ async function submitDevice(f){
     else{await api("/api/devices",J("POST",b));sfx.play("add");toast("The device was added. Its first backup will read the device name automatically.",{title:"Device added"})}
     if(f.mode==="edit")sfx.play("ok");
     f.dlg.close();loadDevices();
-  }catch(err){toast(err.message,{type:"error"})}
+  }catch(err){formError(f.frm,err,{device_type:"vendor"})}
 }
 /* ---- Action menu of a device row: one shared menu (#rowMenu) placed under the clicked button.
         It lives outside the table so the scrolling table never cuts it off. ---- */

@@ -76,9 +76,10 @@ class AccountUseCases:
     def create_user(self, username, password, role):
         """Add a web user after checking the name, password strength and role."""
         rules.require_role(role)
-        error = rules.username_problem(username) or self.password_problem(password, username)
-        if error:
-            raise ValidationError(error)
+        if error := rules.username_problem(username):
+            raise ValidationError(error, field="username")
+        if error := self.password_problem(password, username):
+            raise ValidationError(error, field="password")
         return self.repo.create(username, password, role)
 
     def change_own_password(self, actor, current, new):
@@ -89,13 +90,13 @@ class AccountUseCases:
             raise TooManyAttempts("Too many incorrect current password attempts. Try again later.")
         if len(current) > rules.PASSWORD_MAX or not self.passwords.verify(actor.id, current):
             self.throttle.register_password_change_failure(actor.id)
-            raise ValidationError("Current password is incorrect")
+            raise ValidationError("Current password is incorrect", field="current")
         self.throttle.clear_password_change(actor.id)
         if current == new:
-            raise ValidationError("New password must be different from your current password")
+            raise ValidationError("New password must be different from your current password", field="new")
         error = self.password_problem(new, actor.username)
         if error:
-            raise ValidationError(error)
+            raise ValidationError(error, field="new")
         self.repo.save(self.get(actor.id), password=new)
 
     def update_user(self, user_id, actor, data):
@@ -106,7 +107,7 @@ class AccountUseCases:
         given = password not in (None, "")
         rules.check_update(target, actor, role, active, given, self.repo.first_user_id())
         if given and (error := self.password_problem(password, target.username)):
-            raise ValidationError(error)
+            raise ValidationError(error, field="password")
         with self.uow.atomic():
             current = self.repo.lock(user_id)
             rules.keeps_an_admin(current, role, active, self.repo.other_active_admins(user_id))
