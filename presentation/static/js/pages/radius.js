@@ -185,14 +185,13 @@ async function loadRadNas(){
 function renderRadNas(){
   const vendor=k=>(radVendors.find(v=>v.key===k)||{}).label||k||"-";
   const q=$("#radNasQ").value.trim().toLowerCase();
-  const list=radNas.filter(d=>!q||`${d.name} ${d.nasname} ${vendor(d.vendor)} ${d.role||""} ${d.description}`.toLowerCase().includes(q));
+  const list=radNas.filter(d=>!q||`${d.name} ${d.nasname} ${vendor(d.vendor)} ${d.role||""}`.toLowerCase().includes(q));
   $("#radNasCount").textContent=`${list.length} of ${radNas.length} devices`;
   const {rows,bar}=paginate("radNas",list);
-  $("#radNasList").innerHTML=list.length?`<div class="tbl"><table><thead><tr><th>Name</th><th>IP / network</th><th>Vendor</th><th>Device Group</th><th>Shared secret</th><th>Description</th><th class="acts">Action</th></tr></thead><tbody>`+
+  $("#radNasList").innerHTML=list.length?`<div class="tbl"><table><thead><tr><th>Name</th><th>IP / network</th><th>Vendor</th><th>Device Group</th><th>Shared secret</th><th class="acts">Action</th></tr></thead><tbody>`+
     rows.map(d=>{const on=radShown.has(d.id);return `<tr><td><span class="dn">${esc(d.name)}</span></td><td class="m">${esc(d.nasname)}</td><td><select class="rad-type" data-rad-vendor="${d.id}" aria-label="Vendor of ${esc(d.name)}">${radVendors.map(v=>`<option value="${esc(v.key)}"${v.key===d.vendor?" selected":""}>${esc(v.label)}</option>`).join("")}${radVendors.some(v=>v.key===d.vendor)?"":`<option selected>${esc(vendor(d.vendor))}</option>`}</select></td>
      <td><input class="rad-role-edit" data-rad-role="${d.id}" list="radRoleList" autocomplete="off" maxlength="50" aria-label="Device Group of ${esc(d.name)}" value="${esc(d.role||"Other")}"></td>
      <td class="rad-sec">${on?`<code>${esc(radSecrets.get(d.id)||"")}</code>`:`<span class="dots" aria-label="Hidden">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span>`}<button class="link" type="button" data-rad-show="${d.id}">${on?"Hide":"Show"}</button><button class="link" type="button" data-rad-copy="${d.id}">Copy</button></td>
-     <td>${d.description?esc(d.description):'<span class="none">-</span>'}</td>
      <td class="acts">${actMenu(esc(d.name),`<button class="link" type="button" data-rad-copy="${d.id}">Copy shared secret</button><button class="link d" type="button" data-rad-nasdel="${d.id}">Remove</button>`)}</td></tr>`}).join("")+`</tbody></table></div>`+bar
     :`<div class="empty"><b>${radNas.length?"No matching devices":"No NAS devices yet"}</b>${radNas.length?"Try changing the search.":"Use Add NAS to register the first switch, router, OLT or firewall."}${radNas.length?"":emptyAct("Add NAS","#radAddNas")}</div>`;
 }
@@ -243,7 +242,7 @@ $o("#radNasRefresh").onclick=loadRadNas;
 $o("#radNasQ").oninput=()=>{PAGES.radNas=1;renderRadNas()};
 rnfrm.onsubmit=async e=>{
   e.preventDefault();const f=rnfrm.elements;
-  const b={name:f.name.value.trim(),nasname:f.nasname.value.trim(),vendor:f.vendor.value,role:f.role.value,secret:f.secret.value.trim(),description:f.description.value.trim()};
+  const b={name:f.name.value.trim(),nasname:f.nasname.value.trim(),vendor:f.vendor.value,role:f.role.value,secret:f.secret.value.trim()};
   const ips=rnList(b.nasname),names=rnList(b.name);
   if(names.length&&names.length!==ips.length)return toast(`You entered ${ips.length} IP addresses and ${names.length} names. Give one name per IP, in the same order, or leave Name empty.`,{type:"warning",title:"Names do not match the IPs"});
   try{
