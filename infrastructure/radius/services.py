@@ -376,15 +376,15 @@ def name_nas_from_syslog(ip, hostname):
 
 
 def update_nas_type(device, vendor):
-    """Change a device's type; FreeRADIUS reads nas.type on every login, so no restart is needed."""
-    Nas.objects.filter(pk=device.pk).update(type=vendor)
+    """Change a device's (NasClient) type; FreeRADIUS reads nas.type on every login, so no restart is needed."""
+    Nas.objects.filter(pk=device.id).update(type=vendor)
 
 
 def delete_nas(device):
-    """Remove a device and restart FreeRADIUS so its access stops at once. Returns True when the restart worked."""
+    """Remove a device (NasClient) and restart FreeRADIUS so its access stops at once. Returns True when the restart worked."""
     nasname = device.nasname
     with transaction.atomic(using=DB):
-        device.delete()
+        Nas.objects.filter(pk=device.id).delete()
         NasRole.objects.filter(nasname=nasname).delete()
         resync_devices([nasname])
     sync_firewall()                     # close RADIUS in the firewall for this address

@@ -84,6 +84,8 @@ domain/                  INNER: pure rules, no Django / database / network
   commandlog/syslog_parsers.py  One syslog line -> user action (Huawei, Cisco, Juniper, MikroTik, Fortinet)
   commandlog/radius_events.py   RADIUS logins / logouts -> Session Log events (NAT, user address)
   commandlog/sessions.py        Events -> sessions: login to logout, refreshes, shared accounts, risky commands
+  devices/ports.py             DeviceRepository (devices feature) and DeviceDirectory (what other features read)
+  radius/entities.py           NasClient: one FreeRADIUS NAS client, handed to the RADIUS views
   shared/                actor, errors, common ports
 
 application/             Use cases (domain only)

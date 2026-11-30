@@ -23,6 +23,7 @@ from paramiko.hostkeys import HostKeyEntry
 from netmiko.cisco.cisco_ios import CiscoIosSSH
 from netmiko.exceptions import NetmikoAuthenticationException, NetmikoTimeoutException, ReadTimeout
 
+from core import crypto
 from core.netguard import resolve_allowed_host
 from domain.devices.vendors import ALIASES, get_vendor
 
@@ -305,7 +306,7 @@ def _atomic_write_text(target, text):
 def device_known_hosts_path(device, connect_host):
     """Return a unique, stable host-key file for this device and endpoint."""
     port = int(device.port or 22)
-    identity = f"device={device.pk}|host={str(connect_host).strip().lower()}|port={port}"
+    identity = f"device={device.id}|host={str(connect_host).strip().lower()}|port={port}"
     digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
     root = Path(settings.DATA_DIR) / "hostkeys"
     root.mkdir(parents=True, exist_ok=True)
@@ -408,7 +409,7 @@ def open_session(device, approved_ip=None):
     # Connect to the exact address resolved and validated by netguard. Do not
     # resolve the hostname a second time inside Paramiko (DNS-rebinding protection).
     params = dict(device_type=driver, host=connect_ip, username=device.username,
-                  password=device.get_password(), port=device.port or 22, conn_timeout=timeout,
+                  password=crypto.decrypt(device.password), port=device.port or 22, conn_timeout=timeout,
                   auth_timeout=timeout, banner_timeout=timeout + 5, blocking_timeout=timeout)
     # Cisco IOS sessions use CiscoIOSNoWidthSSH in connect_with_retry(), which skips
     # only Netmiko's optional terminal-width command. Never pass session_preparation as
@@ -423,7 +424,7 @@ def open_session(device, approved_ip=None):
         hostkey_file = device_known_hosts_path(device, connect_ip)
         hostkey_lock_file = hostkey_file.with_suffix(hostkey_file.suffix + ".lock")
         params.update(alt_host_keys=True, alt_key_file=str(hostkey_file))
-    secret = device.get_secret()
+    secret = crypto.decrypt(device.secret)
     if secret:
         params["secret"] = secret
 

@@ -7,6 +7,8 @@ import logging
 from datetime import timedelta
 
 from core.exceptions import ApiError
+from domain.audit.entities import AuditEntry
+from domain.radius.entities import NasClient
 
 from infrastructure.radius.models import NO_DEVICE, ROLE_SUGGESTIONS, AuditLog, Nas, NasRole, RadCheck, RadUserGroup, UserDevice, UserGrant
 from infrastructure.radius.repositories import DB
@@ -456,10 +458,12 @@ def nas_addresses():
 
 
 def get_nas(pk):
+    """One NAS client as a NasClient (secret included: the caller decides whether to show it); 404 when missing."""
     device = Nas.objects.filter(pk=pk).first()
     if device is None:
         raise ApiError(404, "Device not found")
-    return device
+    return NasClient(id=device.pk, nasname=device.nasname, shortname=device.shortname, type=device.type,
+                     secret=device.secret, description=device.description or "")
 
 
 def nas_exists(nasname):
@@ -467,5 +471,7 @@ def nas_exists(nasname):
 
 
 def admin_events(limit=500):
-    """Changes made on the RADIUS pages, newest first (shown in Activity Logs > Administrative audit trail)."""
-    return AuditLog.objects.all()[:limit]
+    """Changes made on the RADIUS pages, newest first, as AuditEntry values (Activity Logs > Administrative audit
+    trail shows them beside the panel's own). The action keeps a "radius." prefix to tell the two apart."""
+    return [AuditEntry(id=r.id, ts=r.created_at, username=r.actor, action="radius." + r.action, target=r.target,
+                       detail=r.detail, remote_addr=r.ip) for r in AuditLog.objects.all()[:limit]]

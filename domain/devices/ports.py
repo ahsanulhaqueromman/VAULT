@@ -32,3 +32,30 @@ class InitialBackup(Protocol):
     """Back up newly added devices at once (or queue them behind a running job)."""
 
     def start(self, device_ids: list, started_by: str): ...      # -> job id, "queued" or None
+
+
+class DeviceDirectory(Protocol):
+    """Read-only view of the inventory for the other features (backups, scheduling, monitoring, reports).
+    It hands out Device entities and plain values, never storage rows. infrastructure/devices/queries.py."""
+
+    def devices_by_id(self) -> list: ...                          # [Device], in the order they were added
+
+    def devices_with_ids(self, ids: Iterable[int]) -> list: ...   # [Device]; empty ids = every device
+
+    def devices_with_ips(self, ips: Iterable[str]) -> list: ...   # [Device]
+
+    def get_device(self, pk: int) -> Device: ...                  # NotFound when missing
+
+    def device_names(self, ids: Iterable[int]) -> list: ...       # [{id, name, ip, last_status, last_run}]
+
+    def failing_devices(self) -> list: ...                        # same shape, last backup FAILED
+
+    def find_by_name_or_ip(self, value: str) -> bool: ...
+
+    def id_ip_pairs(self, ids: Optional[Iterable[int]] = None) -> list: ...    # [(id, ip)]
+
+    def device_count(self) -> int: ...
+
+    def type_and_status(self) -> list: ...                        # [(device_type, last_status)]
+
+    def names_by_ip(self) -> dict: ...                            # {ip: name}

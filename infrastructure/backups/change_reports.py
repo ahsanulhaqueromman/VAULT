@@ -110,7 +110,7 @@ def change_report(months=None, start=None, end=None):
             continue
         device = devices_by_key.get(folder.name.lower())
         # Fresh dicts every call: the cached part is shared, and the view blanks previews for Viewers.
-        rows.append({**part, "device_id": device.pk if device else None, "ip": device.ip if device else "",
+        rows.append({**part, "device_id": device.id if device else None, "ip": device.ip if device else "",
                      "type": device.device_type if device else "", "timeline": [dict(c) for c in part["timeline"]]})
     rows.sort(key=lambda r: (-r["changes"], r["last_change"] == "", r["device"].lower()))
     changed = [r for r in rows if r["changes"]]
