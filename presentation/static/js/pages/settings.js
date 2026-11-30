@@ -101,7 +101,7 @@ loadSoundPreferences();
    Its fields sit in the Power monitoring card but belong to <form id="pfrm"> (form="pfrm"), saved on their own
    to /api/power/settings. Passwords are write-only: the page only learns whether one is saved. */
 const pfrm=$("#pfrm");
-function snmpUi(){if(!pfrm)return;const v=pfrm.elements.snmp_version.value;document.querySelectorAll("[data-snmp]").forEach(el=>el.hidden=el.dataset.snmp!==v)}
+function snmpUi(){if(!pfrm)return;const v=pfrm.elements.snmp_version.value;document.querySelectorAll("[data-snmp]").forEach(el=>el.hidden=el.dataset.snmp!==v);const pp=$("#snmpPrivPass");if(pp)pp.hidden=pfrm.elements.snmp_priv_proto.value==="NONE"}
 function paintPowerSettings(s){
   const f=pfrm.elements;
   f.snmp_on.checked=s.snmp_on==="1";f.snmp_version.value=s.snmp_version;f.snmp_port.value=s.snmp_port;f.snmp_interval.value=s.snmp_interval;
@@ -119,7 +119,7 @@ function paintPowerSettings(s){
 }
 async function loadPowerSettings(){if(pfrm)try{paintPowerSettings(await api("/api/power/settings"))}catch(e){}}
 if(pfrm){
-  pfrm.elements.snmp_version.onchange=snmpUi;
+  pfrm.elements.snmp_version.onchange=snmpUi;pfrm.elements.snmp_priv_proto.onchange=snmpUi;
   pfrm.onsubmit=async e=>{
     e.preventDefault();const f=pfrm.elements;
     const b={snmp_on:f.snmp_on.checked?"1":"0",snmp_version:f.snmp_version.value,snmp_port:f.snmp_port.value,snmp_interval:f.snmp_interval.value,

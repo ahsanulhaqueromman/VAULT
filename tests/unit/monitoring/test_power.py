@@ -98,6 +98,16 @@ class SettingsTests(unittest.TestCase):
                                {"snmp_community": "s3cret"})
         self.assertEqual(out["snmp_community"], "s3cret")
 
+    def test_v3_privacy_none_needs_one_password(self):
+        out = p.clean_settings({"snmp_on": "1", "snmp_version": "3", "snmp_user": "vault", "snmp_auth_pass": "longenough",
+                                "snmp_priv_proto": "NONE"}, {"snmp_priv_pass": "old-saved"})
+        self.assertEqual((out["snmp_priv_proto"], out["snmp_priv_pass"]), ("NONE", ""))
+
+    def test_v3_with_privacy_still_needs_its_password(self):
+        with self.assertRaises(p.SettingsError):
+            p.clean_settings({"snmp_on": "1", "snmp_version": "3", "snmp_user": "vault",
+                              "snmp_auth_pass": "longenough", "snmp_priv_proto": "AES"}, {})
+
     def test_interval_limits(self):
         with self.assertRaises(p.SettingsError):
             p.clean_settings({"snmp_interval": "1"}, {})
