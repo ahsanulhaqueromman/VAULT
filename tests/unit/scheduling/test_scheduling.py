@@ -124,6 +124,8 @@ class ChangeBackupTests(unittest.TestCase):
 
     def test_waits_until_the_device_is_quiet(self):
         self.assertEqual(self.due({"a": self.T - 60}), [])                       # changed a minute ago
+        self.assertEqual(self.due({"a": self.T - 540}), [])                      # 9 minutes: still waiting
+        self.assertEqual(rules.CHANGE_QUIET_S, 600)                              # 10 minutes
         self.assertEqual(self.due({"a": self.T - rules.CHANGE_QUIET_S}), ["a"])
 
     def test_only_when_the_change_is_newer_than_the_last_good_backup(self):

@@ -15,7 +15,7 @@ MODES = ("interval", "daily", "days", "semimonthly")   # every N minutes / every
 LOG_RETENTION_CHOICES = ("0", "12", "24", "48")         # months; "0" = keep logs forever
 # retry back-off per failure kind (docs/architecture/BACKUP_RELIABILITY.md)
 # backup on configuration change (Session Log)
-CHANGE_QUIET_S = 300            # wait until the device was quiet this long: one backup after a burst of commands
+CHANGE_QUIET_S = 600            # 10 minutes: wait until the device was quiet this long: one backup after a burst of commands
 CHANGE_RETRY_S = 1800           # a device whose change backup did not succeed is tried again after this long
 CHANGE_LOOKBACK_S = 24 * 3600   # changes older than this are left to the scheduled backup
 CHANGE_MAX_DEVICES = 50         # devices in one change-backup job; the rest go in the next one

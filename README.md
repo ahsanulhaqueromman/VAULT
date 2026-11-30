@@ -73,7 +73,7 @@ Tested with **20,000+ devices** and **30,000+ RADIUS users / NAS clients** on ge
 - Scheduled backups (selected days of the month, daily, every N days or every N minutes) and on-demand
   backups of one device, a selection or the whole inventory
 - **Backup on configuration change** (System Settings switch, off by default): when a device's syslog shows a
-  configuration change, VAULT backs that device up once the engineer has been quiet for 5 minutes, so the saved
+  configuration change, VAULT backs that device up once the engineer has been quiet for 10 minutes, so the saved
   copy matches the device. One job at a time, at most 50 devices per job, and a failed device waits 30 minutes
   before the next try
 - A new version is saved only when the configuration actually changed; every version is kept with a
