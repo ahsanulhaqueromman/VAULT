@@ -345,7 +345,3 @@ def last_failure_messages(ips):
         if ip not in out and msg:
             out[ip] = msg
     return out
-
-
-def failed_since(hours):
-    return BackupLog.objects.filter(status="FAILED", ts__gte=timezone.now() - timedelta(hours=hours)).count()

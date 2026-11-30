@@ -6,7 +6,7 @@
 #   pg_sql_in DBMS "SELECT 1"          # query in a database logged in to earlier (pg_login DBMS ...)
 #   pg_dump_db out.sql.gz              # pg_dump of the last database, gzip-compressed
 #
-# Output is like "mysql -N -B": no header, one row per line, columns separated by a TAB.
+# Output: no header, one row per line, columns separated by a TAB.
 # Passwords go into one mode-600 temporary PGPASSFILE (removed on exit), never on the command line.
 
 pg_envv() {   # pg_envv FILE KEY: value of KEY in FILE (read as text, never executed)

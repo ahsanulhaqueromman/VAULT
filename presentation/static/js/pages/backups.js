@@ -132,12 +132,10 @@ function bkClick(e){
   Promise.resolve(({view:()=>viewFile(d,f),diff:()=>diffFile(d,p,f),del:()=>delFile(d,f),delall:()=>delDevBk(d),more:()=>toggleOlder(b,d),unfocus:()=>{bkFocus=null;PAGES.backups=1;renderBackups()}})[a]()).catch(err=>toast(err.message,{type:"error"}));
 }
 $o("#bkList").addEventListener("click",bkClick);
-$("#devBkDlg").addEventListener("click",e=>{if(e.target===e.currentTarget)e.currentTarget.close();else bkClick(e)});   /* dark area = close */
 const E=encodeURIComponent;
 /* after a delete: reload the list; if one device is in focus, reopen its dated folders so the file is gone from the tree */
 async function afterBkDelete(){
   if(PAGE==="device"&&devPageId!==null)loadDevicePage(devPageId);
-  if($("#devBkDlg").open)refreshDeviceBackups();
   if(PAGE!=="backups")return;          /* the list below exists only on the Configuration Backups screen */
   await loadBackups();
   if(!bkFocus)return;
@@ -184,32 +182,9 @@ $o("#bkDelSel").onclick=async()=>{
   if(await confirmAction({title:`Delete backups of ${names.length} device${names.length===1?"":"s"}?`,message:"Every saved version of the selected devices will be removed from disk. This cannot be undone.",detail:names.length>6?names.slice(0,6).join(", ")+` and ${names.length-6} more`:names.join(", "),confirm:"Delete backups",run:async()=>{r=await api("/api/backups/delete",J("POST",{names}))}})){selBk.clear();toast(r.deleted+" backup file(s) deleted");sfx.play("del");loadBackups()}
 };
 $o("#delBk").onclick=async()=>{let r;if(await confirmAction({title:"Delete ALL backup files?",message:"Every backup of every device will be removed from disk. This cannot be undone.",confirm:"Delete everything",typed:"DELETE",run:async()=>{r=await api("/api/backups/delete-all",{method:"POST"})}})){selBk.clear();toast(r.deleted+" backup file(s) deleted");sfx.play("del");loadBackups()}};
-/* ---- device backup pop-up (#devBkDlg): click a device name in the Devices list to see ONLY that device's dated backup folders ---- */
-let popDevId=null;
-async function refreshDeviceBackups(){
-  const box=$("#devBkBody");if(popDevId===null)return;
-  try{
-    const tree=await api("/api/backup-tree/"+popDevId);
-    const files=tree.years.flatMap(y=>(y.months||[]).flatMap(m=>(m.days||[]).flatMap(d=>d.files||[])));
-    $("#devBkMeta").textContent=files.length?`${files.length} saved version${files.length===1?"":"s"}`:"No saved versions";
-    const da=$("#devBkDelAll");da.hidden=!files.length;da.dataset.a="delall";da.dataset.d=tree.device;da.dataset.f="";
-    await renderDeviceTree(tree,box);
-    const latest=box.querySelector("[data-latest-file='1']");if(latest)latest.scrollIntoView({block:"nearest"});
-  }catch(err){box.innerHTML=errorState("Could not load this device's backups",err)}
-}
-function openDeviceBackups(id){
-  const d=devs.find(x=>x.id===id);popDevId=id;
-  $("#devBkTitle").textContent=d?(d.name||d.ip):"Device backups";$("#devBkMeta").textContent="";
-  $("#devBkDelAll").hidden=true;$("#devBkBody").innerHTML='<div class="row">Loading dated folders…</div>';
-  const dlg=$("#devBkDlg");if(!dlg.open)dlg.showModal();
-  refreshDeviceBackups();
-}
-$("#devBkClose").onclick=()=>$("#devBkDlg").close();
-$("#devBkDlg").addEventListener("close",()=>{popDevId=null});
 /* ---- device page (/devices/<id>, presentation/templates/devices/detail.html): ONE device's backups ----
    Shows: summary cards, then one card like the Backups page (latest version blinking, "Compare with previous",
    dated folder tree, older versions). The page is opened with openDevice(id) (helpers.js). */
-function showDevicePage(id){openDevice(id)}
 /* bytes -> "47.1 KB" / "3.2 MB" / "1.4 GB" */
 function dpBytes(n){const u=["B","KB","MB","GB"];let i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return (i?n.toFixed(1):n)+" "+u[i]}
 async function loadDevicePage(id){

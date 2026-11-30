@@ -13,13 +13,6 @@ from infrastructure.scheduling.selectors import (RETRY_INFO_KEY, all_settings, g
                                                  get_setting, retry_info)
 
 
-def set_pending_devices(ids):
-    """Store the devices whose scheduled backup must be retried, and when to retry (empty = no retry)."""
-    ids = sorted({int(i) for i in ids})
-    put_settings({"pending_backup_device_ids": json.dumps(ids),
-                  "pending_retry_after": str(time.time() + settings.RECONNECT_RETRY_SECONDS) if ids else "0"})
-
-
 # ---------- retry queue (docs/architecture/BACKUP_RELIABILITY.md); reading it: selectors.retry_info ----------
 # Membership: "pending_backup_device_ids" (a list of device ids). Per device, "retry_info" keeps why it waits
 # and when it is tried next. The rules: domain/scheduling/rules.py apply_job_results.

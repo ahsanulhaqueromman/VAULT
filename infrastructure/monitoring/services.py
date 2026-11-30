@@ -170,8 +170,8 @@ def ping_monitor_tick():
     raw = ping_many([ip for _, ip in inventory])
     interval = int(getattr(settings, "PING_SECONDS", 60) or 60)
     # Same rule as the Device Inventory page: a device that was online is reported offline only after
-    # it failed TWO sweeps in a row. One lost burst of ICMP replies (busy uplink, rate-limited ICMP)
-    # used to make the Dashboard show e.g. 72 / 82 online while the inventory still showed 82 / 82.
+    # it failed TWO sweeps in a row, so one lost burst of ICMP replies (busy uplink, rate-limited ICMP)
+    # does not make the two pages disagree.
     previous = cache.get(LATEST_KEY) or {}
     fails = cache.get(FAILS_KEY) or {}
     results = []

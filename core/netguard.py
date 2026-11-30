@@ -72,8 +72,3 @@ def resolve_allowed_host(host):
     if networks and not all(any(a.version == n.version and a in n for n in networks) for a in addresses):
         return None
     return str(addresses[0])
-
-
-def host_allowed(host):
-    """Compatibility helper: true when host resolves to a usable destination."""
-    return resolve_allowed_host(host) is not None
