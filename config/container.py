@@ -30,34 +30,15 @@ def web_sessions():
     return WebSessions()
 
 
-# ---- Backups, RADIUS ------------------------------------------------------------------------------
-# These apps talk to Django, SSH, the FreeRADIUS database and the OS throughout, so their services live in
-# infrastructure/<app>/ (their pure rules in domain/<app>/). Presentation reaches them only through these
-# functions, the same way it reaches the devices and accounts use cases.
-
-def backup_queries():
-    from infrastructure.backups import selectors
-    return selectors
-
-
-def backup_services():
-    from infrastructure.backups import services
-    return services
-
-
-def backup_jobs():
-    from infrastructure.backups import backup_jobs as module
-    return module
-
-
-def change_reports():
-    from infrastructure.backups import change_reports as module
-    return module
-
-
-def summary_report():
-    from infrastructure.backups import summary_report as module
-    return module
+@lru_cache(maxsize=1)
+def backups():
+    """Back up now / Stop, Backup Jobs, Activity Logs, the audit trail, notifications, saved versions and the
+    reports (domain/backups/ports.py: the infrastructure/backups modules implement them)."""
+    from django.utils import timezone
+    from application.backups.use_cases import BackupUseCases
+    from infrastructure.backups import backup_jobs, change_reports, selectors, services, summary_report
+    return BackupUseCases(queries=selectors, actions=services, jobs=backup_jobs, reports=change_reports,
+                          summary=summary_report, audit=audit(), radius=radius_queries(), clock=timezone.localtime)
 
 
 @lru_cache(maxsize=1)

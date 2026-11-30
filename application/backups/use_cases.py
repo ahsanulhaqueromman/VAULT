@@ -1,0 +1,134 @@
+"""Backups - use cases: Back up now and Stop, the running job, Backup Jobs, Activity Logs and the audit trail,
+the top-bar notifications, the saved versions (view, compare, download, delete) and the reports.
+
+The rules are domain/backups/rules.py and secret_masking.py; the files, jobs and reports come through the
+ports in domain/backups/ports.py. The views record who did what (presentation/shared/audit.py) and turn
+datetimes into text. Presentation gets an instance from config/container.py.
+
+`masked` = hide passwords, keys and SNMP communities inside saved configurations (everyone but administrators).
+"""
+import logging
+
+from domain.backups import rules
+from domain.shared.errors import Unavailable, ValidationError
+
+logger = logging.getLogger("dbms")
+
+
+class BackupUseCases:
+    def __init__(self, queries, actions, jobs, reports, summary, audit, radius, clock):
+        self.queries, self.actions, self.jobs = queries, actions, jobs
+        self.reports, self.summary, self.audit, self.radius, self.clock = reports, summary, audit, radius, clock
+
+    # ---------- jobs ----------
+    def start(self, ids, force_ssh, started_by):
+        """Back up the chosen devices (every device when none are chosen) -> (job id, device count)."""
+        return self.actions.start_manual_backup(rules.device_ids(ids), force_ssh is True, started_by)
+
+    def stop(self):
+        """Stop the running backup (devices that have not started are skipped) -> its job id."""
+        return self.actions.stop_backup()
+
+    def running(self):
+        return self.jobs.running_job()
+
+    def progress(self, job_id):
+        return self.queries.job_progress(job_id)
+
+    def history(self, limit=None):
+        return self.queries.job_history(rules.limit(limit, 200, 200))
+
+    # ---------- Activity Logs, audit trail, notifications ----------
+    def logs(self, status, period, q, limit=None):
+        return self.queries.log_rows(status, period, q, rules.limit(limit, 1000, 5000))
+
+    def log_summary(self, status, period, q):
+        return self.queries.log_summary(status, period, q)
+
+    def audit_trail(self, limit=None):
+        """Every administrative action, the panel's own and the RADIUS pages', newest first ("when" is a
+        datetime). With the RADIUS database down the panel's own are still shown."""
+        limit = rules.limit(limit, 200, 1000)
+        try:
+            radius = self.radius.admin_events(limit)
+        except Unavailable:
+            logger.warning("Audit trail: the RADIUS changes could not be read; showing the panel's own only")
+            radius = []
+        return rules.audit_trail(self.audit.recent(limit), radius, limit)
+
+    def alerts(self):
+        return self.queries.alerts()
+
+    def notifications(self, show_radius):
+        """Top-bar notifications: backup and device problems for everyone, RADIUS ones for administrators."""
+        items = list(self.queries.notifications())
+        if show_radius:
+            try:
+                notice = rules.limit_notice(self.radius.limit_violations())
+            except Exception:                   # RADIUS down or unreadable: the backup ones are still shown
+                logger.warning("Notifications: RADIUS device limits could not be read", exc_info=True)
+                notice = None
+            if notice:
+                items.append(notice)
+        return {"items": rules.by_severity(items)}
+
+    # ---------- saved versions ----------
+    def overview(self):
+        return self.queries.backup_overview()
+
+    def versions(self, device):
+        return self.queries.folder_versions(device)
+
+    def tree(self, device_id):
+        return self.queries.device_tree(device_id)
+
+    def text(self, device, filename, masked):
+        return self.queries.version_text(device, filename, masked)
+
+    def download(self, device, filename, masked):
+        """One saved version to download: ("text", file name, masked text) for non-administrators, else
+        ("file", path) - the file as saved."""
+        path = self.queries.version_path(device, filename)
+        if masked:
+            return "text", path.name, self.queries.version_text(device, filename, True)
+        return "file", path
+
+    def diff(self, device, a, b, masked):
+        if not a or not b:
+            raise ValidationError("Two backup versions are required")
+        return self.queries.version_diff(device, a, b, masked)
+
+    def zip_selected(self, names, every_version, masked):
+        """(zip, file count) of the chosen devices: the newest version of each, or every version."""
+        return self.queries.zip_selected(rules.names(names), bool(every_version), masked)
+
+    def zip_all(self, masked):
+        return self.queries.zip_all_latest(masked)
+
+    def delete_version(self, device, filename):
+        self.actions.delete_version(device, filename)
+
+    def delete_device(self, device):
+        """-> (folder name, files deleted)."""
+        return self.actions.delete_device_backups(device)
+
+    def delete_selected(self, names):
+        """-> (folders, files deleted)."""
+        return self.actions.delete_selected_backups(rules.names(names))
+
+    def delete_all(self):
+        return self.actions.delete_all_backups()
+
+    # ---------- reports ----------
+    def change_report(self, months, from_month, to_month, can_read, masked):
+        """What changed in the last 1, 3, 6 or 12 months, or in a month range; the configuration lines only for
+        people who may read configurations (rules.protect_previews)."""
+        window = rules.report_window(months, from_month, to_month, self.clock())
+        return rules.protect_previews(self.reports.change_report(**window), can_read, masked)
+
+    def summary_pdf(self, period):
+        """(pdf, file name) of the weekly or monthly summary."""
+        return self.summary.build_pdf(rules.summary_period(period))
+
+    def compliance_rows(self):
+        return self.queries.compliance_rows()

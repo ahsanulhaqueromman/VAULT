@@ -5,7 +5,7 @@ import io
 
 from django.utils import timezone
 
-PERIODS = {"weekly": 7, "monthly": 30}   # label -> days back from now
+from domain.backups.rules import SUMMARY_PERIODS as PERIODS   # label -> days back from now
 
 
 def build_summary(period):
