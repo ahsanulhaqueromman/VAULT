@@ -82,14 +82,14 @@ const CMD_DISMISSED={rejected:"It comes back only if a device that is not in NAS
 function renderCmdStatus(){
   const r=cmdData.receiver||{},box=$("#cmdStatus");
   const notes=[],setup=`<a href="${esc(PAGE_URL["radius-setup"]||"/radius/setup")}">Device Setup</a>`;
-  if(!r.seen)notes.push(cmdNote("The syslog receiver is not installed yet.","It listens for the devices' logs on UDP 514.",[
+  if(!r.seen)notes.push(cmdNote("The syslog receiver is not installed yet.","It listens for the devices' logs on TCP and UDP 514.",[
     `Run this once on the server:<code>sudo bash /opt/vault/deploy/maintenance/enable_syslog.sh</code>`,
     `Turn on command logging on each device: ${setup}, step "Command logging".`]));
   else if(!r.running)notes.push(cmdNote("The syslog receiver is not running",
     `${r.heartbeat?`(last seen ${esc(fmtWhen(r.heartbeat).replace(/<[^>]+>/g," ").replace(/\s+/g," ").trim())}). `:""}Logs that arrive now are lost.`,[
     `See why it stopped:<code>sudo systemctl status vault-syslog --no-pager</code><code>sudo journalctl -u vault-syslog -n 30 --no-pager</code>`,
     `Start it again:<code>sudo systemctl restart vault-syslog</code>`]));
-  else if(!(cmdData.sources||[]).length)notes.push(cmdNote("Waiting for the first device.",`The receiver is listening on UDP ${esc(r.port||514)}, but no device has sent a log yet.`,[
+  else if(!(cmdData.sources||[]).length)notes.push(cmdNote("Waiting for the first device.",`The receiver is listening on TCP and UDP ${esc(r.port||514)}, but no device has sent a log yet.`,[
     `Add the device to NAS: only devices in NAS are accepted.`,
     `Turn on command logging on it: ${setup}, step "Command logging".`]));
   if(r.rejected){
