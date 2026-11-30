@@ -1,0 +1,120 @@
+"""Monitoring - use cases: the Ping column and the Dashboard (backups per day, uptime, vendors, schedule, server
+health, devices that need a look, recent changes, device logins and who is on a device right now).
+
+The Dashboard only combines what other features know: devices through DeviceDirectory, backups through
+BackupStats, the schedule through the Scheduling use cases, the Session Log through its use cases, and the server
+through ServerHealth / PingMonitor / RadiusAccess. Times leave as datetimes; presentation formats them.
+Presentation gets an instance from config/container.py.
+"""
+import logging
+from datetime import timedelta
+
+from domain.devices.vendors import VENDORS
+from domain.monitoring import rules
+from domain.scheduling import rules as schedule
+
+logger = logging.getLogger("dbms")
+
+
+def _vendor_group(device_type):
+    return VENDORS[device_type].group if device_type in VENDORS else "Other"
+
+
+class DashboardUseCases:
+    def __init__(self, devices, backups, health, pings, radius, cache, scheduling, session_log, clock, ping_seconds):
+        """clock() -> aware datetime in the project time zone."""
+        self.devices, self.backups, self.health, self.pings, self.radius = devices, backups, health, pings, radius
+        self.cache, self.scheduling, self.session_log = cache, scheduling, session_log
+        self.clock, self.ping_seconds = clock, ping_seconds
+
+    # ---------- the Ping column ----------
+    def ping(self, ids=()):
+        """{device id: {up, ms}}. No ids: the monitor's latest sweep (no new ping of the whole inventory)."""
+        return self.pings.ping(ids)
+
+    # ---------- Dashboard cards ----------
+    def uptime(self, hours=24):
+        """[{ts, total, up, avg_ms}] for the uptime chart, oldest first, at most rules.CHART_POINTS."""
+        return [{"ts": ts, "total": total, "up": up, "avg_ms": avg}
+                for ts, total, up, avg in rules.thin_out(self.pings.sweeps(hours))]
+
+    def attention(self):
+        """Devices offline in the latest sweep (offline_count None while the monitor has no sweep yet), devices
+        whose last backup failed, with the error, and how many wait for an automatic retry."""
+        latest = self.pings.latest()
+        offline, offline_count = [], None
+        if latest:
+            down = sorted(int(k) for k, r in latest.items() if not (r or {}).get("up"))
+            offline_count = len(down)
+            offline = [{"id": d.id, "name": d.name, "ip": d.ip}
+                       for d in self.devices.devices_with_pks(down[:rules.SHOW])]
+        failing = self.devices.failing_devices()
+        shown = failing[:rules.SHOW]
+        why = self.backups.last_failure_messages([d["ip"] for d in shown])
+        failed = [{"id": d["id"], "name": d["name"], "ip": d["ip"], "ts": d["last_run"],
+                   "message": (why.get(d["ip"]) or "")[:160]} for d in shown]
+        return {"offline": offline, "offline_count": offline_count, "failed": failed, "failed_count": len(failing),
+                "retry_count": self.backups.retry_count()}
+
+    def recent_changes(self):
+        """The newest saved configuration changes, linked to their device when it still exists."""
+        rows = self.backups.recent_changes(rules.SHOW)
+        ids = {d.ip: d.id for d in self.devices.devices_with_ips({r["ip"] for r in rows})}
+        return [{**r, "id": ids.get(r["ip"])} for r in rows]
+
+    def device_access(self):
+        """Device logins through RADIUS in the last 24 hours and logins outside a user's allowed devices; None when
+        RADIUS cannot be read (the card is hidden). Read once a minute."""
+        def compute():
+            try:
+                return self.radius.summary(24)
+            except Exception:
+                logger.info("Dashboard: RADIUS login summary unavailable", exc_info=True)
+                return {}
+        return self.cache.remember("dash-access", 60, compute) or None
+
+    def active_sessions(self):
+        """Who is signed in to a device right now (Session Log: no logout, recent activity); None when it cannot
+        be read. Read at most every 5 s (the card asks every 10 s)."""
+        def compute():
+            try:
+                now = self.clock()
+                live = self.session_log.active_sessions()
+                ids = {d.ip: d.id for d in self.devices.devices_with_ips({s["device_ip"] for s in live})}
+                rows = [{"key": s["key"], "user": s["username"], "device": s["device"], "ip": s["device_ip"],
+                         "id": ids.get(s["device_ip"]), "from": s["source_ip"], "since": s["start"] or s["last"],
+                         "for_s": int((now - (s["start"] or s["last"])).total_seconds()), "last": s["last"],
+                         "commands": s["commands"], "changes": s["changes"]} for s in live]
+                return {"count": len(rows), "users": len({r["user"] for r in rows}),
+                        "devices": len({r["ip"] for r in rows}), "rows": rows[:rules.SHOW]}
+            except Exception:
+                logger.info("Dashboard: active sessions unavailable", exc_info=True)
+                return {}
+        return self.cache.remember("dash-ssh", 5, compute) or None
+
+    def syslog_receiver(self):
+        st = self.session_log.receiver_status()
+        return {"running": st["running"], "seen": st.get("seen", False), "heartbeat": st.get("heartbeat")}
+
+    def dashboard(self, show_internals):
+        """Every Dashboard number. show_internals=False (non-administrators) hides the database engine and name,
+        the syslog receiver, device logins and active sessions."""
+        self.backups.close_stale_jobs()
+        today = self.clock().date()
+        per_day = self.backups.results_per_day([today - timedelta(days=i) for i in range(13, -1, -1)])
+        vendors, status, total = rules.inventory_counts(self.devices.type_and_status(), _vendor_group)
+        values = self.scheduling.current()
+        db = self.health.database()
+        health = {"disk": rules.disk_summary(self.health.disk_usage()), "database_bytes": db["bytes"],
+                  "database_engine": db["engine"] if show_internals else "Database",
+                  "database_name": db["name"] if show_internals else "",
+                  "backup_dir_exists": self.health.backup_dir_exists(),
+                  "retention_months": schedule.retention_months(values["log_retention_months"]),
+                  "syslog": self.syslog_receiver() if show_internals else None}
+        return {"days": [{"d": k, **v} for k, v in per_day.items()], "ping": self.uptime(), "status": status,
+                "vendors": vendors, "total": total, "sched_on": values["sched_on"] == "1",
+                "next_run": schedule.next_run(values, self.clock()), "ping_seconds": self.ping_seconds,
+                "job_running": self.backups.job_is_running(), "health": health, "last_job": self.backups.last_job(),
+                "attention": self.attention(), "changes": self.recent_changes(),
+                "access": self.device_access() if show_internals else None,
+                "ssh": self.active_sessions() if show_internals else None}

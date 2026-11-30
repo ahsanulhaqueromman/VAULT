@@ -77,8 +77,10 @@ the migration history are the same.
 | `commandlog` | `/api/radius/commands*` | syslog parsers, RADIUS login / logout matching | sessions, devices sending logs, receiver state; `syslog_receiver.py` (UDP 514) |
 | `core` | pages, `/healthz`, `api.py`, `middleware.py` | | `exceptions.py`, `netguard.py`; persistence: `crypto.py`, `keys.py` |
 
-**Between apps**: the Dashboard (`infrastructure/monitoring/selectors.py`) reads backup numbers with
-`infrastructure.backups.selectors.results_per_day()`; presentation never touches `BackupLog.objects`. `core/` is
+**Between apps**: a use case gets other features through ports or their use cases, wired in
+`config/container.py`. The Dashboard (`application/monitoring/use_cases.py`) reads devices through
+`DeviceDirectory`, backup numbers through `BackupStats`, and uses the Scheduling and Session Log use cases;
+presentation never touches `BackupLog.objects`. `core/` is
 the shared kernel every layer outside `domain/` and `application/` may use; it uses only `domain/` and Django,
 never a feature's application, infrastructure or presentation code, nor `config/`. `config/background.py`
 starts the periodic services. Infrastructure never imports `config/` (no adapter fetches parts from the
