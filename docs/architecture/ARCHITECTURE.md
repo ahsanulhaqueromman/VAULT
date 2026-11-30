@@ -76,7 +76,7 @@ the migration history are the same.
 | `monitoring` | `/api/ping`, `/api/dashboard` | | ping, background monitor, Dashboard numbers, server health |
 | `scheduling` | `/api/settings` | | settings, the backup timer, retry queue, next run |
 | `radius` | `/api/radius/*` | | RADIUS users, levels, NAS, logins, limit violations, FreeRADIUS restart; `repositories.py` (second database) |
-| `commandlog` | `/api/radius/commands*` | syslog parsers, RADIUS login / logout matching | sessions, devices sending logs, receiver state; `syslog_receiver.py` (UDP 514) |
+| `commandlog` | `/api/radius/commands*` | syslog parsers, RADIUS login / logout matching | sessions, devices sending logs, receiver state; `syslog_receiver.py` (UDP and TCP 514) |
 | `core` | pages, `/healthz`, `api.py`, `middleware.py` | | `exceptions.py`, `netguard.py`; persistence: `crypto.py`, `keys.py` |
 
 **Between apps**: a use case gets other features through ports or their use cases, wired in

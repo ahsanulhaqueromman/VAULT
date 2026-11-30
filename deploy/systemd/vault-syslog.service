@@ -1,6 +1,7 @@
 # systemd unit for the Command History syslog receiver (manage.py syslog_receive).
 # Installed by deploy/maintenance/enable_syslog.sh (also run by install.sh); User, WorkingDirectory and ExecStart are
-# filled in there. It runs as the app's own user: CAP_NET_BIND_SERVICE lets it use UDP 514 without root.
+# filled in there. It runs as the app's own user: CAP_NET_BIND_SERVICE lets it use port 514 (UDP and TCP) without
+# root. LimitNOFILE: one open file per TCP connection from a device (the receiver keeps at most 4000).
 [Unit]
 Description=VAULT syslog receiver (Command History)
 After=network.target postgresql.service
@@ -12,6 +13,7 @@ WorkingDirectory=/opt/vault
 ExecStart=/opt/vault/.venv/bin/python manage.py syslog_receive
 Restart=always
 RestartSec=5
+LimitNOFILE=8192
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true

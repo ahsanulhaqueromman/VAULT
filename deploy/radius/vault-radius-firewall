@@ -12,7 +12,7 @@
 #      plus any client listed by hand in FreeRADIUS clients.conf, so nothing that works today is cut off
 #   2. removes "dbms-nas" rules for devices that are no longer on NAS Clients
 #   3. only then removes the old "1812/udp, 1813/udp from anywhere" rules
-#   4. the same for syslog (UDP 514, Command History): open only for NAS Clients (rules tagged "vault-syslog")
+#   4. the same for syslog (UDP and TCP 514, Session Log): open only for NAS Clients (rules tagged "vault-syslog")
 # It changes nothing when ufw is not active, and nothing at all when the database cannot be read.
 set -euo pipefail
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -96,17 +96,22 @@ else
 fi
 echo "RADIUS firewall: ${#WANT[@]} device address(es) allowed on UDP $PORTS (added $added, removed $removed)"
 
-# ---- syslog (Command History): the same addresses on UDP 514, only while the receiver is installed ----------
+# ---- syslog (Session Log): the same addresses on UDP and TCP 514, only while the receiver is installed -------
+# TCP is the safe way (its sender address cannot be forged); UDP stays for devices that can only send UDP.
 if [[ "$SYSLOG_PORT" =~ ^[0-9]+$ ]] && [ -f /etc/systemd/system/vault-syslog.service ]; then
-  mapfile -t HAVE_LOG < <(printf '%s\n' "$added_rules" | grep -F "comment '$SYSLOG_TAG'" | sed -nE 's/.* from ([^ ]+) to .*/\1/p' | sort -u)
-  added=0; removed=0
-  for a in "${WANT[@]}"; do
-    in_list "$a" "${HAVE_LOG[@]}" && continue
-    ufw allow proto udp from "$a" to any port "$SYSLOG_PORT" comment "$SYSLOG_TAG" >/dev/null && added=$((added + 1))
+  for proto in udp tcp; do
+    mapfile -t HAVE_LOG < <(printf '%s\n' "$added_rules" | grep -F "comment '$SYSLOG_TAG'" \
+      | grep -E "port $SYSLOG_PORT proto $proto( |$)|proto $proto from .* port $SYSLOG_PORT( |$)" \
+      | sed -nE 's/.* from ([^ ]+) to .*/\1/p' | sort -u)
+    added=0; removed=0
+    for a in "${WANT[@]}"; do
+      in_list "$a" "${HAVE_LOG[@]}" && continue
+      ufw allow proto "$proto" from "$a" to any port "$SYSLOG_PORT" comment "$SYSLOG_TAG" >/dev/null && added=$((added + 1))
+    done
+    for a in "${HAVE_LOG[@]}"; do
+      in_list "$a" "${WANT[@]}" && continue
+      ufw --force delete allow proto "$proto" from "$a" to any port "$SYSLOG_PORT" >/dev/null && removed=$((removed + 1))
+    done
+    echo "Syslog firewall: ${#WANT[@]} device address(es) allowed on ${proto^^} $SYSLOG_PORT (added $added, removed $removed)"
   done
-  for a in "${HAVE_LOG[@]}"; do
-    in_list "$a" "${WANT[@]}" && continue
-    ufw --force delete allow proto udp from "$a" to any port "$SYSLOG_PORT" >/dev/null && removed=$((removed + 1))
-  done
-  echo "Syslog firewall: ${#WANT[@]} device address(es) allowed on UDP $SYSLOG_PORT (added $added, removed $removed)"
 fi
