@@ -107,15 +107,15 @@ class CacheLoginThrottle:
     def _key(self, ip, username):
         return f"login-fail:{ip}:{_clean_name(username)}"
 
-    def is_locked(self, ip, username):
+    def is_locked(self, ip, username, known_browser=False):
         name = _clean_name(username)
         return (cache.get(self._key(ip, username) + ":locked") is not None
-                or cache.get(f"login-ip-locked:{ip}") is not None
+                or (not known_browser and cache.get(f"login-ip-locked:{ip}") is not None)
                 or (bool(name) and cache.get(f"login-acct-locked:{name}") is not None))
 
-    def register_failure(self, ip, username):
+    def register_failure(self, ip, username, known_browser=False):
         with _MUTEX:
-            if rules.address_can_be_blocked(ip):
+            if not known_browser and rules.address_can_be_blocked(ip):
                 _bump(f"login-ip-fail:{ip}", f"login-ip-locked:{ip}", rules.MAX_FAILS_PER_IP)
             key = self._key(ip, username)
             _bump(key, key + ":locked", rules.MAX_FAILS)

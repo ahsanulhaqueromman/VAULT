@@ -15,7 +15,7 @@ from presentation.shared.audit import record_audit
 from presentation.shared.client_ip import client_ip
 from core.api import ApiError, actor_of, api
 from core.utils import parse_json
-from domain.accounts.rules import LOCK_SECONDS
+from domain.accounts.rules import KNOWN_BROWSER_DAYS, LOCK_SECONDS
 
 
 
@@ -102,8 +102,34 @@ def _browser(request):
     return browser or system or (ua[:60] if ua else "Unknown browser")
 
 
+KNOWN_COOKIE, KNOWN_SALT = "vault_known", "vault.accounts.known-browser"
+
+
+def _known_browser(request, username):
+    """True when this browser signed in as this username before (a cookie signed with the server's key,
+    so it cannot be made up). Such a browser is not stopped by a block of its whole address."""
+    from django.core import signing
+    raw = request.COOKIES.get(KNOWN_COOKIE)
+    if not raw or not username:
+        return False
+    try:
+        name = signing.loads(raw, salt=KNOWN_SALT, max_age=KNOWN_BROWSER_DAYS * 86400)
+    except signing.BadSignature:                     # also expired
+        return False
+    return isinstance(name, str) and name == username.strip().lower()
+
+
+def _remember_browser(response, username):
+    from django.core import signing
+    response.set_cookie(KNOWN_COOKIE, signing.dumps(username.lower(), salt=KNOWN_SALT),
+                        max_age=KNOWN_BROWSER_DAYS * 86400, path="/login", httponly=True,
+                        secure=settings.SESSION_COOKIE_SECURE, samesite="Lax")
+    return response
+
+
 def login_view(request):
-    """Page: sign in. 4 wrong passwords from one address block that address for 5 minutes."""
+    """Page: sign in. 4 wrong passwords from one address block that address for 5 minutes, except for
+    browsers that signed in as the same user before (_known_browser)."""
     import time
     if container.accounts().needs_setup():
         return redirect("setup")
@@ -114,18 +140,19 @@ def login_view(request):
         username = request.POST.get("username", "").strip()
         password = request.POST.get("password", "")
         ip = client_ip(request)
-        if container.accounts().is_locked(ip, username):
+        known = _known_browser(request, username)
+        if container.accounts().is_locked(ip, username, known):
             error = (f"Too many failed sign-in attempts. For your security, sign-in is paused for "
                      f"{LOCK_SECONDS // 60} minutes. Try again later.")
         else:
-            user, outcome = container.accounts().sign_in(ip, username, password)
+            user, outcome = container.accounts().sign_in(ip, username, password, known)
             if outcome == "ok":
                 container.web_sessions().sign_in(request, user.id)
                 request.session["_created_at"] = int(time.time())
                 # "Keep me signed in": the session survives closing the browser; idle sign-out still applies.
                 request.session.set_expiry(settings.SESSION_MINUTES * 60 if request.POST.get("remember") else 0)
                 record_audit(request, "login.success", user.username, f"Signed in · {_browser(request)}")
-                return redirect(_safe_next(request) or "/")
+                return _remember_browser(redirect(_safe_next(request) or "/"), user.username)
             if outcome == "disabled":
                 record_audit(request, "login.failed", user.username, f"Account is disabled · {_browser(request)}")
             else:

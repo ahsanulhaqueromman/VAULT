@@ -62,11 +62,11 @@ class Throttle:
     def __init__(self):
         self.fails, self.pw_fails = [], 0
 
-    def is_locked(self, ip, username):
+    def is_locked(self, ip, username, known_browser=False):
         return len(self.fails) >= 5
 
-    def register_failure(self, ip, username):
-        self.fails.append((ip, username))
+    def register_failure(self, ip, username, known_browser=False):
+        self.fails.append((ip, username, known_browser))
 
     def clear(self, ip, username):
         self.fails.clear()
@@ -120,6 +120,10 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.uc.sign_in("1.1.1.1", "ghost", PW)[1], "unknown_user")
         self.assertEqual(self.uc.sign_in("1.1.1.1", "admin", "x" * 200)[1], "wrong_password")
         self.assertEqual(len(self.throttle.fails), 3)
+
+    def test_a_known_browser_is_passed_to_the_lockout(self):
+        self.uc.sign_in("1.1.1.1", "admin", "nope", known_browser=True)
+        self.assertEqual(self.throttle.fails[-1], ("1.1.1.1", "admin", True))
 
     def test_disabled_user_cannot_sign_in(self):
         op = self.uc.create_user("oper", PW, "operator")

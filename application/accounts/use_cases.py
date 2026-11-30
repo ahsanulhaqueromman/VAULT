@@ -39,10 +39,12 @@ class AccountUseCases:
         return rules.basic_password_problem(password) or self.passwords.strength_problem(password, username)
 
     # ---------- sign-in ----------
-    def is_locked(self, ip, username):
-        return self.throttle.is_locked(ip, username)
+    def is_locked(self, ip, username, known_browser=False):
+        """known_browser: this browser signed in as this username before (rules.KNOWN_BROWSER_DAYS), so a
+        block of its whole address does not apply; the per-username limits do."""
+        return self.throttle.is_locked(ip, username, known_browser)
 
-    def sign_in(self, ip, username, password):
+    def sign_in(self, ip, username, password, known_browser=False):
         """(user or None, outcome): "ok", "disabled", "wrong_password" or "unknown_user".
         Unknown names take as long as known ones (no username probing); failures count towards the lockout."""
         user = self.repo.find(username)
@@ -54,7 +56,7 @@ class AccountUseCases:
         if ok and user.is_active:
             self.throttle.clear(ip, username)
             return user, "ok"
-        self.throttle.register_failure(ip, username)
+        self.throttle.register_failure(ip, username, known_browser)
         if ok:
             return user, "disabled"
         return user, "wrong_password" if user else "unknown_user"
