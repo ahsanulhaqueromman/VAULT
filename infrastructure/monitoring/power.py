@@ -7,6 +7,7 @@ the device down, which the Ping column shows).
 import logging
 import threading
 import time
+from datetime import datetime, timezone as dt_timezone
 
 from django.db import transaction
 from django.utils import timezone
@@ -48,7 +49,7 @@ def settings_for_page():
     out.update({f"has_{k[5:]}": bool(s[k]) for k in SECRETS})
     out.update(_summary(), running=_RUN_LOCK.locked(), pysnmp=_pysnmp_ok())
     last = float(s[LAST_KEY] or 0)
-    out["last_check"] = timezone.localtime(timezone.datetime.fromtimestamp(last, tz=timezone.utc)).isoformat() if last else ""
+    out["last_check"] = timezone.localtime(datetime.fromtimestamp(last, tz=dt_timezone.utc)).isoformat() if last else ""
     return out
 
 
