@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from domain.shared.errors import Unavailable
 from infrastructure.monitoring import services
-from infrastructure.monitoring.cache_keys import LATEST_KEY
+from infrastructure.monitoring.cache_keys import FAILS_KEY, LATEST_KEY
 from infrastructure.monitoring.models import PingHistory
 
 
@@ -46,6 +46,9 @@ class DjangoBackupStats:
 
     def recent_changes(self, limit):
         return self.q.recent_changes(limit)
+
+    def newest_good(self):
+        return self.q.newest_good_backups()
 
 
 class ServerHealth:
@@ -84,6 +87,9 @@ class PingMonitor:
 
     def ping(self, ids):
         return services.ping_devices(ids)
+
+    def fail_sweeps(self):
+        return {int(k): n for k, n in (cache.get(FAILS_KEY) or {}).items()}
 
 
 class RadiusAccess:

@@ -33,6 +33,9 @@ def dashboard(request):
     if data["health"]["syslog"]:
         data["health"]["syslog"]["heartbeat"] = fmt_dt(data["health"]["syslog"]["heartbeat"])
     data["ssh"] = _ssh(data["ssh"])
+    data["age"]["oldest"] = [{**r, "ts": fmt_dt(r["ts"])} for r in data["age"]["oldest"]]
+    if data["unsaved"]:
+        data["unsaved"]["rows"] = [{**r, "ts": fmt_dt(r["ts"])} for r in data["unsaved"]["rows"]]
     return JsonResponse(data)
 
 

@@ -48,3 +48,59 @@ def inventory_counts(type_and_status, vendor_group):
         vendors[group] = vendors.get(group, 0) + 1
         status[last_status if last_status in RESULTS else "NONE"] += 1
     return sorted(vendors.items(), key=lambda x: -x[1]), status, len(type_and_status)
+
+
+# ---------- what a network engineer looks at first ----------
+SLOW_MS = 200                       # a reply slower than this is listed under Response time
+AGE_BUCKETS = (("day", 1), ("week", 7), ("month", 30))   # last good backup at most N days old; older -> "older"
+
+
+def backup_age(devices, newest_good, now):
+    """How old each device's last good backup is (saved or unchanged).
+    devices: [(id, name, ip)]; newest_good: {ip: datetime}. Returns {"buckets": {day, week, month, older, never},
+    "oldest": the SHOW devices with the oldest backup (never backed up first), each {id, name, ip, ts, days}}."""
+    buckets = {**{k: 0 for k, _ in AGE_BUCKETS}, "older": 0, "never": 0}
+    rows = []
+    for device_id, name, ip in devices:
+        ts = newest_good.get(ip)
+        if ts is None:
+            buckets["never"] += 1
+            rows.append((0, device_id, name, ip, None, None))
+            continue
+        days = max(0.0, (now - ts).total_seconds() / 86400)
+        buckets[next((k for k, limit in AGE_BUCKETS if days <= limit), "older")] += 1
+        rows.append((1, device_id, name, ip, ts, days))
+    rows.sort(key=lambda r: (r[0], r[4] or now))
+    oldest = [{"id": i, "name": n, "ip": ip, "ts": ts, "days": None if d is None else int(d)}
+              for _, i, n, ip, ts, d in rows[:SHOW] if d is None or d > 1]
+    return {"buckets": buckets, "oldest": oldest}
+
+
+def response_times(latest):
+    """The last ping sweep {device id: {up, ms}} -> {answered, median_ms, p95_ms, slow (count at or over SLOW_MS),
+    slowest: [(device id, ms)] the SHOW slowest, slowest first}. None when the monitor has no sweep yet."""
+    if not latest:
+        return None
+    times = sorted((r["ms"], int(k)) for k, r in latest.items()
+                   if r and r.get("up") and isinstance(r.get("ms"), (int, float)))
+    if not times:
+        return {"answered": 0, "median_ms": None, "p95_ms": None, "slow": 0, "slowest": []}
+    ms = [t for t, _ in times]
+    pick = lambda q: round(ms[min(len(ms) - 1, int(q * len(ms)))], 1)
+    return {"answered": len(ms), "median_ms": pick(.5), "p95_ms": pick(.95),
+            "slow": sum(1 for t in ms if t >= SLOW_MS),
+            "slowest": [(i, round(t, 1)) for t, i in reversed(times[-SHOW:])]}
+
+
+def changed_after_backup(changes, newest_good):
+    """Devices changed (Session Log) after their last good backup: the running configuration is not saved yet.
+    changes: {ip: (datetime of the newest change, username)}; newest_good: {ip: datetime}.
+    Returns [{ip, ts, user}] newest change first."""
+    out = [{"ip": ip, "ts": ts, "user": user} for ip, (ts, user) in changes.items()
+           if newest_good.get(ip) is None or ts > newest_good[ip]]
+    return sorted(out, key=lambda r: r["ts"], reverse=True)
+
+
+def down_for(fail_sweeps, interval_s):
+    """Consecutive failed ping sweeps -> about how long a device has been down, in seconds (None when unknown)."""
+    return fail_sweeps * interval_s if fail_sweeps and interval_s else None

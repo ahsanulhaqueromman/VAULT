@@ -11,6 +11,8 @@ class SessionLogStore(Protocol):
     # `limit` events from `since` (to `until`), of one user / one device when given
     def session_events(self, since, until, user: str, device: str, limit: int) -> list: ...
 
+    def last_changes(self, since) -> dict: ...               # {device ip: (time, username) of its newest change}
+
     def syslog_devices(self) -> set: ...                     # addresses that ever sent syslog
 
     def hostnames(self) -> dict: ...                         # {ip: host name the device sends in syslog}

@@ -2,7 +2,7 @@
 ReceiverState tables, RadiusLogins on the FreeRADIUS database. Rows leave as dicts and tuples, and a database that
 cannot be read raises domain.shared.errors.Unavailable."""
 from django.db import Error as DatabaseError
-from django.db.models import Count, Q
+from django.db.models import Count, Max, Q
 
 from domain.commandlog import rules
 from domain.shared.errors import Unavailable
@@ -54,6 +54,12 @@ class DjangoSessionLogStore:
                       "id", "received_at", "username", "device_ip", "kind", "command", "source_ip", "result")[:limit]]
         events.reverse()
         return events
+
+    def last_changes(self, since):
+        newest = (CommandEvent.objects.filter(kind="change", received_at__gte=since).order_by()
+                  .values("device_ip").annotate(last=Max("id")).values("last"))
+        return {ip: (ts, user) for ip, ts, user in
+                CommandEvent.objects.filter(id__in=newest).values_list("device_ip", "received_at", "username")}
 
     def syslog_devices(self):
         return set(SyslogSource.objects.values_list("ip", flat=True))
