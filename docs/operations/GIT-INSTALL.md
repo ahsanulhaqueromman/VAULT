@@ -40,8 +40,17 @@ migrate a server:
 ```bash
 sudo apt update && sudo apt install -y git
 cd ~
-git clone https://github.com/ahsanulhaqueromman/BdREN-VAULT.git
+git clone https://github.com/ahsanulhaqueromman/VAULT.git BdREN-VAULT
 ```
+
+> The repository is **`VAULT`**; it is cloned into the folder `~/BdREN-VAULT` so every path in this guide
+> stays the same. An older clone that still points at the retired `BdREN-VAULT` repository receives no new
+> versions. Check and fix it once:
+> ```bash
+> cd ~/BdREN-VAULT && git remote -v
+> git remote set-url origin https://github.com/ahsanulhaqueromman/VAULT.git
+> git fetch origin && git reset --hard origin/main      # only when you have no local changes to keep
+> ```
 
 If the repository is **private**, Git asks to sign in:
 - **Username:** your GitHub username
@@ -92,7 +101,10 @@ sudo bash deploy/install.sh
 
 - `git pull` → updates the **source** in your home folder.
 - `install.sh` → redeploys that code into `/opt/vault`, migrates the DB, and
-  restarts the service. It never touches `/opt/vault/data`.
+  restarts the services (also the Session Log receiver and its firewall rules).
+  It never touches `/opt/vault/data`.
+
+> Never run `git pull` inside `/opt/vault`: it is not a Git clone, the installer builds it.
 
 > If `git pull` says **`detected dubious ownership`** (because you're root in a
 > folder owned by `bdren`):

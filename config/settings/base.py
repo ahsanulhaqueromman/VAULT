@@ -103,7 +103,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     # Compress pages, API answers (device lists, logs) and CSS / JS on the way out: nginx does not compress
-    # proxied answers by default, so everything used to travel at full size.
+    # proxied answers by default.
     "django.middleware.gzip.GZipMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",       # serves /static/ without nginx
     "django.contrib.sessions.middleware.SessionMiddleware",

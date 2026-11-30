@@ -209,7 +209,7 @@ More: [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) and
 | | |
 |---|---|
 | Server | Ubuntu 22.04 / Debian 12 or newer (64-bit; Python 3.10+), with internet access during installation |
-| Network | The server reaches devices on **SSH (TCP 22)** and **ICMP**; devices reach the server on **UDP 1812 / 1813** for RADIUS and **UDP 514** for Session Log (syslog) |
+| Network | The server reaches devices on **SSH (TCP 22)** and **ICMP**; devices reach the server on **UDP 1812 / 1813** for RADIUS and **TCP or UDP 514** for Session Log (syslog) |
 | Browser | Any current browser; users reach the server on **TCP 443** |
 
 Everything else (Python packages, PostgreSQL, FreeRADIUS, nginx, fping, fail2ban) is installed by the installer.
@@ -224,7 +224,7 @@ Everything else (Python packages, PostgreSQL, FreeRADIUS, nginx, fping, fail2ban
 | TCP 22 | server → devices | SSH backups (read only) | the devices |
 | ICMP | server → devices | reachability monitor | the devices |
 | UDP 1812 / 1813 | devices → server | FreeRADIUS logins and accounting | NAS Clients only (firewall) |
-| UDP 514 | devices → server | Session Log syslog receiver | NAS Clients only (firewall and receiver) |
+| TCP 514 (preferred) and UDP 514 | devices → server | Session Log syslog receiver | NAS Clients only (firewall and receiver) |
 
 | systemd service | What it runs |
 |---|---|
@@ -242,7 +242,7 @@ Everything else (Python packages, PostgreSQL, FreeRADIUS, nginx, fping, fail2ban
 
 ```bash
 sudo apt update && sudo apt install -y git
-git clone https://github.com/ahsanulhaqueromman/BdREN-VAULT.git
+git clone https://github.com/ahsanulhaqueromman/VAULT.git BdREN-VAULT
 cd BdREN-VAULT
 ```
 
@@ -323,8 +323,10 @@ git pull
 sudo bash deploy/install.sh
 ```
 
+Run it in your clone (the home folder), never in `/opt/vault`: the installer builds `/opt/vault` from the clone.
 An update keeps `.env`, `data/` (saved configurations and keys) and both databases. It replaces the program
-files, migrates the database and restarts the service. The previous version is saved in
+files, migrates the database and restarts the services, including the Session Log receiver and its firewall
+rules. The previous version is saved in
 `/var/backups/vault/` and restored automatically if the update fails. Afterwards, reload the portal once
 with **Ctrl+F5**.
 
@@ -344,7 +346,9 @@ Settings live in `/opt/vault/.env`; [.env.example](.env.example) documents every
 | `DBMS_MAX_WORKERS` | `50` | Maximum parallel SSH sessions (up to 200) |
 | `DBMS_SESSION_MINUTES` | `15` | Idle sign-out time |
 | `DBMS_PING_SECONDS` | `300` in `.env.example` | Reachability monitor interval in seconds (`0` turns it off) |
-| `SYSLOG_PORT` | `514` | UDP port of the Session Log syslog receiver (run `deploy/maintenance/enable_syslog.sh` after a change) |
+| `SYSLOG_PORT` | `514` | Port (TCP and UDP) of the Session Log syslog receiver (run `deploy/maintenance/enable_syslog.sh` after a change) |
+| `DBMS_SYSLOG_UDP` | `1` | `0` stops listening on UDP, once every device sends its syslog over TCP |
+| `DBMS_FORCE_HTTPS` | set by installer with HTTPS | Redirects to HTTPS; also turns on secure cookies and HSTS |
 
 Backup schedule, parallel sessions and retention are changed in the portal under **System Settings**.
 After editing `.env`, run `sudo systemctl restart vault`.
@@ -388,7 +392,7 @@ Rejected (failed) logins are kept for **24 hours** only. **Forever deletes none 
 | Area | Protection at a glance |
 |---|---|
 | Transport and browser | HTTPS, HSTS and secure cookies when served over HTTPS, strict Content Security Policy |
-| Sign-in | Hashed passwords, lockout after 5 failures, rate limit, fail2ban, idle sign-out |
+| Sign-in | Hashed passwords, address blocked after 4 wrong passwords, rate limit, fail2ban, idle sign-out |
 | Authorisation | Viewer / Operator / Administrator, checked on the server for every page and API call |
 | Device access | Backup sends read-only commands only (allow-list); SSH host keys are checked |
 | Stored secrets | Device passwords encrypted (key kept outside the database and Git); RADIUS passwords salted SHA-256 plus NT hash (MS-CHAPv2) |
@@ -398,8 +402,12 @@ Rejected (failed) logins are kept for **24 hours** only. **Forever deletes none 
 **Portal**
 - HTTPS with HSTS, secure cookies, a strict Content Security Policy, no-sniff and clickjacking protection
 - Passwords hashed by Django, minimum 12 characters
-- 5 wrong passwords lock that address and username for 5 minutes; nginx rate-limits the login page;
-  fail2ban bans addresses that keep failing
+- 4 wrong passwords from one address block that address for 5 minutes (any username). The visitor's real
+  address is used, also behind nginx; nobody outside can fake it with a header
+- A browser that signed in as a user before is not stopped by a block of its whole address (colleagues behind
+  one office NAT address are not locked out by someone else's guessing); per-username limits still apply:
+  5 wrong passwords per address and username, 15 per username from anywhere
+- nginx rate-limits the login page; fail2ban bans addresses that keep failing
 - Idle sign-out after 15 minutes (configurable)
 - Role-based access; RADIUS / AAA and user management are for administrators only
 - CSRF protection on every form; every sign-in and change is recorded with time, user and IP
@@ -430,8 +438,12 @@ Rejected (failed) logins are kept for **24 hours** only. **Forever deletes none 
 
 **Session Log (syslog)**
 - The receiver runs as the unprivileged `vault` user; systemd gives it only the right to use port 514
-- UDP 514 is open in the firewall only for NAS Clients, and the receiver also drops every message from any
-  other address, so nobody else can write into the history
+- TCP and UDP 514 are open in the firewall only for NAS Clients, and the receiver also drops every message
+  from any other address
+- A UDP sender address can be forged; a TCP one cannot. Once a device has sent over TCP, UDP messages with its
+  address are refused. Device Setup gives Cisco the TCP command; `DBMS_SYSLOG_UDP=0` closes UDP completely when
+  every device uses TCP. For devices that can send UDP only, block forged internal addresses at the network
+  edge (anti-spoofing ACL / uRPF)
 - Each device may send at most 200 messages a second; the rest are dropped and counted
 - Cisco: the event manager applet from Device Setup catches view commands only (show, ping, configure, ...),
   so a password typed in a configuration command never leaves the device in clear text; configuration
@@ -451,6 +463,12 @@ Rejected (failed) logins are kept for **24 hours** only. **Forever deletes none 
 - Where several people share one account and the device log carries no address, commands are attributed to the
   most recently active session
 - One server is one point of failure: keep a local administrator account on every device
+- Syslog is not encrypted (no TLS) and SSH host keys are trusted on the first backup: keep device management on a
+  management network, and take the first backup of a new device over a trusted path
+- People behind one shared address who have not signed in from that browser before wait 5 minutes while that
+  address is blocked
+
+The current security review, with every finding and its status: [docs/security/AUDIT_REPORT.md](docs/security/AUDIT_REPORT.md).
 
 To report a security problem, see [SECURITY.md](SECURITY.md).
 
@@ -489,7 +507,7 @@ feature (`accounts`, `audit`, `devices`, `backups`, `scheduling`, `monitoring`, 
 Log). Dependencies point inwards only; `python manage.py check_architecture` (and the unit tests) enforce it.
 
 ```
-BdREN-VAULT/
+VAULT/  (cloned as BdREN-VAULT)
 ├── domain/                   1 INNER  Business rules. Pure Python: no Django, no database, no network
 │   └── <feature>/            entities.py, rules.py, ports.py (interfaces), vendors.py, secret_masking.py,
 │                             command_policy.py, syslog_parsers.py, radius_events.py ...

@@ -402,8 +402,7 @@ def open_session(device, approved_ip=None):
     if not connect_ip:
         raise ValueError("Device IP/hostname could not be resolved or is a non-routable special-use address")
     timeout = settings.SSH_TIMEOUT
-    # Canonicalize legacy database values before Netmiko dispatch. Vendor lookup accepts
-    # aliases too, but passing an alias such as "cisco_xe" directly to Netmiko may fail.
+    # Netmiko needs the canonical device type: an alias such as "cisco_xe" would fail there.
     canonical_type = ALIASES.get(device.device_type, device.device_type)
     driver = vendor.driver or canonical_type
     # Connect to the exact address resolved and validated by netguard. Do not

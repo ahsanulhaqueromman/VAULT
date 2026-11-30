@@ -38,8 +38,3 @@ def decrypt(token):
         return _fernet().decrypt(token.encode()).decode()
     except InvalidToken as exc:
         raise ValueError("Encrypted credential could not be verified") from exc
-
-
-def rotate_token(token):
-    """Re-encrypt an existing token under the newest primary key."""
-    return _fernet().rotate(token.encode()).decode() if token else ""

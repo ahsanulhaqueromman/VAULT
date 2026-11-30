@@ -134,7 +134,7 @@ def _write_effective(username, access, by_role):
 
 def _set_access(username, devices, types):
     """Limit the user to these device types and/or addresses; both empty allows every device again.
-    A type also covers devices of that type added later (resync_type_grants)."""
+    A type also covers devices of that type added later (resync_devices)."""
     UserGrant.objects.filter(username=username).delete()
     access = {"devices": list(dict.fromkeys(devices)),
               "types": list(dict.fromkeys(selectors.canonical_role(t) for t in types))}
@@ -144,23 +144,10 @@ def _set_access(username, devices, types):
     _write_effective(username, access, selectors.nas_by_role())
 
 
-def resync_type_grants():
-    """After a device is added, removed or changes type: recalculate every user who was given access by type,
-    so e.g. a new access switch is usable at once by everyone allowed on "Access switch". No restart:
-    FreeRADIUS reads dbms_user_nas on every login."""
-    names = selectors.usernames_with_type_grants()
-    if not names:
-        return
-    by_role, grants = selectors.nas_by_role(), selectors.user_grants()
-    with transaction.atomic(using=DB):
-        for name in names:
-            _write_effective(name, grants[name], by_role)
-
-
 def resync_devices(nasnames):
     """After these devices were added, removed or changed type: update dbms_user_nas for THESE addresses only.
 
-    resync_type_grants() rewrites every row of every user who was given access by type. With 30,000 NAS that
+    Recalculating every user who was given access by type would rewrite all their rows. With 30,000 NAS that
     is ~10,000 rows per such user, so one device change took minutes and rewrote millions of rows. Here only
     the rows for the changed addresses are added or removed; the result is the same."""
     nasnames = [n for n in dict.fromkeys(nasnames) if n]
@@ -250,7 +237,7 @@ def set_nas_roles(nasnames, role):
 
 def update_nas_role(device, role):
     """Change a device's network role. Users given access by type gain or lose this device at once
-    (resync_type_grants); nothing for FreeRADIUS to reload."""
+    (resync_devices); nothing for FreeRADIUS to reload."""
     role = _checked_role(role)
     with transaction.atomic(using=DB):
         NasRole.objects.update_or_create(nasname=device.nasname, defaults={"role": role})
@@ -277,15 +264,6 @@ def reload_permission_ok():
             ok = False
     _RELOAD_CHECK.update(at=time.monotonic(), ok=ok)
     return ok
-
-
-def nas_added(nasname):
-    """After a switch is added: with dynamic clients a single address works at once (no restart, so the
-    switches never see FreeRADIUS go silent); otherwise, or for a network entry, restart FreeRADIUS.
-    Returns (ok, restarted)."""
-    if getattr(settings, "RADIUS_DYNAMIC_CLIENTS", False) and is_single_ip(nasname):
-        return True, False
-    return reload_radius(), True
 
 
 def reload_radius():

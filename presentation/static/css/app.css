@@ -305,7 +305,6 @@ button.kpi.kpi-link-success:hover .kpi-arrow{background:var(--ok);color:#fff}
 .kpi:nth-child(6n+4)::before{background:linear-gradient(90deg,#7c3aed,#a78bfa)}
 .kpi:nth-child(6n+5)::before{background:linear-gradient(90deg,#d97706,#fbbf24)}
 .kpi:nth-child(6n+6)::before{background:linear-gradient(90deg,#db2777,#f472b6)}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
 
 .card{position:relative;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:20px 22px;margin-bottom:16px;box-shadow:var(--shadow)}
 .card h3{margin:0;font-size:15.5px;font-weight:700;letter-spacing:-.015em}
@@ -497,7 +496,7 @@ input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:var(--primary)
 .device-tree{margin:8px 0 8px 14px;padding:8px 0 10px 14px;border-left:2px solid var(--line)}
 .tree-year,.tree-month{margin:6px 0;padding-left:10px}
 .tree-month{margin-left:9px;border-left:1px dashed var(--line-2)}
-.tree-year>summary,.tree-month>summary,.dp-tree>summary{cursor:pointer;padding:6px 8px;border-radius:8px;font-weight:650;width:max-content;max-width:100%}
+.tree-year>summary,.tree-month>summary{cursor:pointer;padding:6px 8px;border-radius:8px;font-weight:650;width:max-content;max-width:100%}
 .tree-year>summary:hover,.tree-month>summary:hover{background:var(--soft)}
 .tree-day{margin:6px 0 10px 12px;padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-sm)}
 .tree-day-title{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-weight:650}
@@ -515,19 +514,12 @@ input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:var(--primary)
 #devpage .card{padding:14px 0 6px}
 #devpage .card>h3{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:14px 16px 4px}
 #devpage .card>.d{margin:0;padding:0 16px 10px}
-#devpage .dp-tree{padding:10px 16px}
-.dp-pick{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;padding:0 16px 12px}
-.dp-pick label{gap:3px;font-size:12.5px;min-width:0}
-.dp-sum{display:inline-flex;gap:10px;font-size:13px}
-.dp-add{color:var(--ok);font-weight:650}.dp-del{color:var(--bad);font-weight:650}
 pre{margin:0;padding:16px;overflow:auto;max-height:62vh;background:#0b1222;color:#d4deec;font:12.5px/1.6 var(--mono);tab-size:4}
 pre .a,.l.a{color:#7be0a8;background:rgba(16,185,129,.12)}
 pre .r,.l.r{color:#ff9aa2;background:rgba(239,68,68,.12)}
 .l{display:block;padding:0 6px}
 .l.h{color:#9fb6cf;font-weight:650}
 .l.k{color:#7fb2ff;background:rgba(59,130,246,.12)}
-.dp-diff{margin:0 16px 14px;max-height:460px;overflow:auto;padding:10px 0;background:#0b1222;color:#cbd5e1;border-radius:var(--r-sm);font:12.5px/1.55 var(--mono)}
-.dp-diff .l{padding:0 12px;white-space:pre}
 .card pre{max-height:none;margin-top:8px;font-size:12px;border-radius:var(--r-xs);white-space:pre-wrap}
 
 /* ---------- 9. Logs, users, RADIUS ---------- */
@@ -595,11 +587,6 @@ pre .r,.l.r{color:#ff9aa2;background:rgba(239,68,68,.12)}
 .schedule-mark{display:grid;place-items:center;flex:0 0 46px;height:46px;border-radius:13px;background:var(--info-bg);color:var(--blue);font-size:24px;border:1px solid color-mix(in srgb,var(--blue) 20%,transparent);transition:transform .35s var(--ease)}
 .card:hover .schedule-mark{transform:rotate(-8deg) scale(1.04)}
 .schedule-card::before{content:"";position:absolute;inset:0 auto 0 0;width:4px;border-radius:var(--r) 0 0 var(--r);background:var(--grad)}
-.schedule-toggle{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--soft);color:var(--ink);cursor:pointer}
-.schedule-toggle input{margin-top:2px}
-.schedule-toggle span{display:grid;gap:3px}
-.schedule-toggle strong{font-size:13.5px}
-.schedule-toggle small{font-size:12.5px;color:var(--mute);font-weight:400}
 .fg{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;margin-bottom:12px}
 .schedule-config-grid{grid-template-columns:repeat(auto-fit,minmax(260px,1fr));align-items:start;margin:16px 0}   /* wide enough for "Monthly — selected dates" */
 .schedule-config-grid>label{font-weight:600}
@@ -696,9 +683,7 @@ textarea{min-height:130px;font-family:var(--mono);font-size:13px;resize:vertical
 .cfm-t{margin-top:14px}
 .cfm-txt .cfm-err{margin-top:10px;color:var(--bad);font-size:13px}
 .cfm-act{display:flex;justify-content:flex-end;gap:8px;padding:16px 22px 20px}
-.bkdlg{width:min(920px,calc(100vw - 24px))}
-.bkdlg[open],.vdlg[open]{display:flex;flex-direction:column}
-.bkdlg #devBkBody{flex:1;overflow:auto;padding:10px 18px 18px}
+.vdlg[open]{display:flex;flex-direction:column}
 .vdlg{width:min(1120px,calc(100vw - 24px));overflow:hidden}
 .vhead{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 14px 12px 18px;border-bottom:1px solid var(--line)}
 .vt2{display:grid;flex:1 1 240px;min-width:0}
@@ -939,12 +924,11 @@ main>section:not([hidden]){animation:fadeUp .2s var(--ease) both}
   .cfm{width:100%}
   .cfm-body{padding:20px 16px 4px}
   .cfm-act{padding:14px 16px calc(16px + env(safe-area-inset-bottom))}
-  .vdlg,.bkdlg{width:100vw;height:100dvh;max-height:100dvh;margin:0;border-radius:0;border:0}
+  .vdlg{width:100vw;height:100dvh;max-height:100dvh;margin:0;border-radius:0;border:0}
   .vhead{position:relative;padding:10px 54px 10px 14px}
   .vt2{flex-basis:100%}
   .vhead .b{flex:1}
   .vhead .x{position:absolute;top:8px;right:8px}
-  .bkdlg .dh{flex-wrap:wrap}
   #toasts{left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));width:auto;align-items:stretch}
   @keyframes toastIn{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
   input,select,textarea{font-size:16px}  /* stops iOS zooming into fields */
@@ -1344,7 +1328,6 @@ details.lvl-map[open]{padding-bottom:14px}
 /* ---- Command History (/radius/commands) ---- */
 .kpi strong.warn{color:var(--warn)}
 .pill.k-change{background:var(--warn-bg);color:var(--warn)}
-.pill.k-login{background:var(--ok-bg);color:var(--ok)}
 .pill.k-fail{background:var(--bad-bg);color:var(--bad-ink)}
 .pill.k-command,.pill.k-logout{min-width:84px}
 .pill.k-command{background:var(--warn-bg);color:var(--warn)}   /* "No logout": an irregular end, worth a glance - not the plain grey of a normal "Logged out" */
@@ -1466,10 +1449,6 @@ button.cmd-user:focus-visible{outline:2px solid var(--blue);outline-offset:2px;b
   .cmd-tl .rep-when{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-width:0}.cmd-tl .rep-when b,.cmd-tl .rep-when span{white-space:nowrap}
 }
 /* links between pages instead of the same list twice (Session Log -> Authentication Audit, RADIUS changes -> Activity Logs) */
-.kpi a.kpi-go{display:inline-flex;align-items:center;gap:4px;color:var(--blue);font-weight:650;text-decoration:none}
-.kpi a.kpi-go span{transition:transform .2s var(--ease)}
-.kpi a.kpi-go:hover{text-decoration:underline;text-underline-offset:3px}
-.kpi a.kpi-go:hover span{transform:translateX(3px)}
 .rad-moved{display:flex;align-items:center;gap:14px;margin:4px 0 0;padding:14px 16px;border:1px dashed color-mix(in srgb,var(--info) 40%,var(--line));border-radius:var(--r);background:color-mix(in srgb,var(--info-bg) 45%,var(--panel));font-size:13px;color:var(--mute)}
 .rad-moved>span{flex:1;min-width:0}.rad-moved b{color:var(--ink)}
 .rad-moved .b{flex:none;display:inline-flex;align-items:center;gap:6px;text-decoration:none}

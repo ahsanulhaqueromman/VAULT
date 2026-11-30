@@ -45,7 +45,6 @@ command -v psql >/dev/null || die "the PostgreSQL client is needed (apt install 
 # root-only: the libpq connection (no password) and a .pgpass file with the password
 CNF_DIR=/etc/vault; CONN="$CNF_DIR/radius-firewall.conn"; PASS="$CNF_DIR/radius-firewall.pgpass"
 install -d -m 700 -o root -g root "$CNF_DIR"
-rm -f "$CNF_DIR/radius-firewall.cnf"                        # the old MySQL option file
 tmp="$(mktemp)"; chmod 600 "$tmp"
 printf 'host=%s port=%s dbname=%s user=%s sslmode=%s connect_timeout=10\n' "$RHOST" "$RPORT" "$RDB" "$RUSER" "$RSSL" > "$tmp"
 install -m 600 -o root -g root "$tmp" "$CONN"

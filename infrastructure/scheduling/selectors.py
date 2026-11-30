@@ -1,9 +1,8 @@
-"""Scheduling - read layer for the backup engine and the other features: stored settings, the retry queue,
-the retention cutoff and when the next automatic backup runs. The rules are in domain/scheduling/rules.py;
-the Settings page goes through application/scheduling/use_cases.py. Selectors only read.
+"""Scheduling - read layer for the backup engine and the other features: stored settings, the retry queue and
+the retention cutoff. The rules are in domain/scheduling/rules.py; the Settings page goes through
+application/scheduling/use_cases.py. Selectors only read.
 """
 import json
-from datetime import datetime
 
 from django.conf import settings
 from django.utils import timezone
@@ -74,8 +73,3 @@ def retry_info():
 def all_settings():
     stored = dict(AppSetting.objects.filter(key__in=DEFAULTS.keys()).values_list("key", "value"))
     return {key: stored.get(key, default) for key, default in DEFAULTS.items()}
-
-
-def next_scheduled_run(values, now=None):
-    """Next run as 'YYYY-MM-DD HH:MM' in the project time zone, or '' when the schedule is off."""
-    return rules.next_run(values, now or datetime.now(timezone.get_current_timezone()))
