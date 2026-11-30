@@ -92,7 +92,7 @@ def commit_result(device, name, status, message, *, staged=None, abort=None):
             if _stopped(abort):
                 raise BackupStopped()
             BackupLog.objects.create(ip=device.ip, name=name, status=status, message=message)
-            _devices().record_backup_status(device.pk, status, name)
+            _devices().record_backup_status(device.id, status, name)
             if staged is not None:
                 storage.publish_staged(staged)          # last step: a failed rename rolls the rows back
     except BaseException as exc:
@@ -113,7 +113,7 @@ def record_failure(device, label, message):
     try:
         with transaction.atomic():
             BackupLog.objects.create(ip=device.ip, name=(label or "")[:100], status=Status.FAILED, message=message)
-            _devices().record_backup_status(device.pk, Status.FAILED)
+            _devices().record_backup_status(device.id, Status.FAILED)
     except Exception:
         logger.exception("Could not write the failure log for %s", device.ip)
 
@@ -131,7 +131,7 @@ def finalize_failure(device, label, message, kind, reason=""):
 
 
 def _result(device, name, status, **extra):
-    return {"device_id": device.pk, "ip": device.ip, "name": name, "status": status, **extra}
+    return {"device_id": device.id, "ip": device.ip, "name": name, "status": status, **extra}
 
 
 def _stopped_result(device, label):

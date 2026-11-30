@@ -126,13 +126,13 @@ def start_job(devices, reason="", started_by=""):
             # A new device's first backup waits only for a job that is running now (not for the retry
             # queue, which may hold devices that stay offline for days).
             if job_running():
-                queued = list(dict.fromkeys([*get_id_list(_QUEUE_KEY), *[d.pk for d in devices]]))
+                queued = list(dict.fromkeys([*get_id_list(_QUEUE_KEY), *[d.id for d in devices]]))
                 put_settings({_QUEUE_KEY: json.dumps(queued)})
                 return "queued"
         elif job_running():
             return None
         job = BackupJob.objects.create(id=uuid.uuid4().hex[:8], total=len(devices),
-                                       device_ids=[int(d.pk) for d in devices], reason=str(reason)[:40],
+                                       device_ids=[int(d.id) for d in devices], reason=str(reason)[:40],
                                        started_by=str(started_by or "")[:150])
         _beat(job.pk)
         # Backup Jobs page: keep the last 200 jobs. Only the newest 20 keep every device result; older ones
@@ -146,7 +146,7 @@ def start_job(devices, reason="", started_by=""):
 
 def _backup_task(device, reason, preflight=None, abort=None):
     if abort is not None and abort.is_set():          # queued but never started before Stop backup
-        return {"device_id": device.pk, "ip": device.ip, "hostname": getattr(device, "name", "") or device.ip,
+        return {"device_id": device.id, "ip": device.ip, "hostname": getattr(device, "name", "") or device.ip,
                 "status": "CANCELLED", "message": STOPPED_MESSAGE}
     began = time.monotonic()
     try:
@@ -158,15 +158,15 @@ def _backup_task(device, reason, preflight=None, abort=None):
         # Normalize missing identifiers/status so recovery bookkeeping remains reliable.
         if not isinstance(result, dict):
             result = {"status": "FAILED", "message": "Backup returned an invalid result"}
-        result.setdefault("device_id", device.pk)
+        result.setdefault("device_id", device.id)
         result.setdefault("ip", device.ip)
         result.setdefault("hostname", getattr(device, "name", "") or device.ip)
         result.setdefault("status", "FAILED")
         return result
     except Exception as exc:
         # A single unexpected device/driver exception must not abort the entire batch.
-        logger.exception("Backup task failed for device %s", device.pk)
-        return {"device_id": device.pk, "ip": device.ip,
+        logger.exception("Backup task failed for device %s", device.id)
+        return {"device_id": device.id, "ip": device.ip,
                 "hostname": getattr(device, "name", "") or device.ip,
                 "status": "FAILED", "message": f"Backup task error: {type(exc).__name__}"}
     finally:
@@ -201,7 +201,7 @@ def _preflight_task(device):
 
 
 def _unfinished_row(device, status, message):
-    return {"device_id": device.pk, "ip": device.ip, "hostname": getattr(device, "name", "") or device.ip,
+    return {"device_id": device.id, "ip": device.ip, "hostname": getattr(device, "name", "") or device.ip,
             "status": status, "message": message}
 
 
@@ -214,7 +214,7 @@ class JobControl(threading.Event):
 def _finalize_deferred(results, devices, reason):
     """Write the failures that were held back for the second pass but are final now (no second try ran, it was
     stopped, or it failed too). Nothing about a device reaches the database before its outcome is final."""
-    by_id = {int(d.pk): d for d in devices}
+    by_id = {int(d.id): d for d in devices}
     for row in results:
         if isinstance(row, dict) and row.pop("deferred", False) and str(row.get("device_id", "")).isdigit():
             device = by_id.get(int(row["device_id"]))
@@ -269,7 +269,7 @@ def _run_pass(job_id, batch, reason, workers, ping_workers, force, record, stall
                 except Exception as exc:
                     # Defensive boundary: one future must never terminate the batch.
                     value = ({"approved_ip": None, "ping": {"up": False, "ms": None}} if kind == "pre" else
-                             {"device_id": device.pk, "ip": device.ip,
+                             {"device_id": device.id, "ip": device.ip,
                               "hostname": getattr(device, "name", "") or device.ip,
                               "status": "FAILED", "message": f"Worker error: {type(exc).__name__}",
                               "failure": "transient"})
@@ -313,7 +313,7 @@ def _second_pass(job_id, results, devices, reason, workers, ping_workers, force,
     retry_ids = [int(row["device_id"]) for row in results
                  if isinstance(row, dict) and row.get("status") == "FAILED"
                  and row.get("failure") in ("transient", "auth") and str(row.get("device_id", "")).isdigit()]
-    by_id = {int(d.pk): d for d in devices}
+    by_id = {int(d.id): d for d in devices}
     batch = [by_id[i] for i in dict.fromkeys(retry_ids) if i in by_id]
     if not batch:
         return ""
@@ -340,7 +340,7 @@ def _second_pass(job_id, results, devices, reason, workers, ping_workers, force,
         result["retried"] = True
         if result.get("status") in ("SUCCESS", "UNCHANGED"):
             result["message"] = ("Succeeded on the automatic second try. " + str(result.get("message") or "")).strip()
-        i = index.get(int(device.pk))
+        i = index.get(int(device.id))
         if i is None:
             results.append(result)
         else:
@@ -409,7 +409,7 @@ def run_job(job_id, devices, reason=""):
         # Every job (manual or automatic) updates the retry queue: offline devices wait for their ping,
         # temporary failures are retried with back-off, successes and permanent failures leave the queue.
         try:
-            update_retry_queue(results, intended=[d.pk for d in devices], cancelled=stopped == "cancelled")
+            update_retry_queue(results, intended=[d.id for d in devices], cancelled=stopped == "cancelled")
         except Exception:
             logger.exception("Could not update the retry queue")
         _set_phase(job_id, "")
