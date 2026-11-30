@@ -79,10 +79,15 @@ def radius_queries():
     return guarded(selectors, RADIUS_DOWN)
 
 
-def radius_services():
+@lru_cache(maxsize=1)
+def radius():
+    """RADIUS users, NAS Clients and Authentication Audit (domain/radius/ports.py: the FreeRADIUS database,
+    guarded so a database that is down raises Unavailable)."""
+    from application.radius.use_cases import RadiusUseCases
     from infrastructure.radius import services
     from infrastructure.shared.guarded import guarded
-    return guarded(services, RADIUS_DOWN)
+    return RadiusUseCases(directory=radius_queries(), admin=guarded(services, RADIUS_DOWN),
+                          session_log=session_log())
 
 
 @lru_cache(maxsize=1)

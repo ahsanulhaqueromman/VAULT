@@ -1,5 +1,7 @@
 from django.db import models
 
+from domain.radius.rules import ROLE_MAX_LEN
+
 
 class RadCheck(models.Model):
     username = models.CharField(max_length=64, db_index=True)
@@ -61,14 +63,7 @@ class RadPostAuth(models.Model):
 NO_DEVICE = "none"
 
 # Starting suggestions for a NAS client's network role (free text, not a fixed list - see NasRole below).
-ROLE_SUGGESTIONS = ["Core router", "Distribution router", "Core switch", "Access switch", "Other"]
-ROLE_MAX_LEN = 50
-
-
-def clean_role(role):
-    """A device type is free text: trimmed, capped, "" falls back to "Other"."""
-    role = (role or "").strip()[:ROLE_MAX_LEN]
-    return role or "Other"
+# ROLE_SUGGESTIONS / ROLE_MAX_LEN / clean_role: domain/radius/rules.py
 
 
 class NasRole(models.Model):
