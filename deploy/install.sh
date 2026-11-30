@@ -165,7 +165,6 @@ else ok "kept the existing .env"; fi
 sed -i 's/\r$//' "$APP_DIR/.env" 2>/dev/null || true
 
 # database (PostgreSQL on this server) for a new installation
-[ "$(env_get DBMS_DB_ENGINE)" = mysql ] && die "This .env is for MySQL / MariaDB. VAULT now uses PostgreSQL only: install it on a fresh server."
 env_set DBMS_DB_ENGINE postgresql                 # VAULT uses PostgreSQL only
 pg_ensure_server() {  # the local PostgreSQL server and client
   if ! command -v psql >/dev/null 2>&1 || ! systemctl list-unit-files 2>/dev/null | grep -qE '^postgresql(@.*)?\.service'; then

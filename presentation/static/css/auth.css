@@ -44,12 +44,6 @@ body{
     radial-gradient(ellipse 55% 60% at 50% 50%,rgba(5,12,26,.5),transparent 70%),
     linear-gradient(180deg,rgba(4,10,22,.45),transparent 28% 70%,rgba(4,10,22,.6));
 }
-.bg__scan{ /* slow horizontal light sweep */
-  position:absolute;inset:0;
-  background:linear-gradient(100deg,transparent 40%,rgba(120,210,255,.07) 50%,transparent 60%);
-  background-size:250% 100%;
-  animation:scan 9s linear infinite;
-}
 
 /* ---------- header ---------- */
 .top{
@@ -227,7 +221,6 @@ footer .tag::before{content:"· ";color:#a3b3c7}
 @keyframes fadeUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 @keyframes drift{from{transform:scale(1) translate(0,0)}to{transform:scale(1.06) translate(-1.2%,-1%)}}
 @keyframes pulse{0%,100%{opacity:.45;transform:scale(.92)}50%{opacity:1;transform:scale(1.08)}}
-@keyframes scan{from{background-position:150% 0}to{background-position:-100% 0}}
 @keyframes float{0%{opacity:0;transform:translateY(0)}10%{opacity:.9}90%{opacity:.6}100%{opacity:0;transform:translateY(-105vh)}}
 @keyframes glint{0%,70%{transform:translateX(-120%)}100%{transform:translateX(120%)}}
 @keyframes shine{0%{background-position:100% 0}60%,100%{background-position:-150% 0}}

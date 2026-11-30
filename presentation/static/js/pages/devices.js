@@ -14,7 +14,6 @@ const vBadge=(t,d)=>{const v=vInfo(t),g=v.group||t,st=d?(devBad(d)?"st-bad":"st-
 let devs=[];
 /* the five numbers above the table */
 let devFilter="all",devSort={k:"priority",dir:1};
-const isOk=d=>d.last_status==="SUCCESS"||d.last_status==="UNCHANGED";
 const pUp=d=>pingMap[d.id]&&pingMap[d.id].up,pDown=d=>pingMap[d.id]&&!pingMap[d.id].up;
 /* status square: red when the device is down (ping) or its last backup failed, green otherwise */
 /* The dot by the vendor name shows reachability only: a failed backup is already shown by the red pill and the row bar. */
@@ -31,7 +30,6 @@ function paintChips(){
   FILTERS.forEach(([k,,fn])=>{const el=box.querySelector(`[data-c="${k}"]`);if(el){const v=k==="all"?devs.length:(k==="online"||k==="offline")&&!Object.keys(pingMap).length?"":devs.filter(fn).length;if(el.textContent!==String(v))el.textContent=v}});
 }
 const SORTERS={name:d=>(d.name||"\uffff").toLowerCase(),ip:d=>devs.indexOf(d),ping:d=>pingMap[d.id]?(pingMap[d.id].up?pingMap[d.id].ms||0:-1):-2,status:d=>d.last_status||"",when:d=>d.last_run||""};
-const SRV='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg>';
 const th=(k,l)=>`<th class="sortable" data-sort="${k}" aria-sort="${devSort.k===k?(devSort.dir>0?"ascending":"descending"):"none"}">${l}</th>`;
 /* draw the devices table (search + filter chip + sort) */
 function renderDevices(){

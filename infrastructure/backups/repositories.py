@@ -111,7 +111,7 @@ def versions(folder, stamp=None):
 
     Prefer the timestamp embedded in current filenames so copying/restoring a backup
     does not accidentally make an old snapshot appear newer just because its mtime changed.
-    Legacy filenames fall back to filesystem mtime. Device folders are served from the version index.
+    A file name without a timestamp falls back to the file's mtime. Device folders are served from the version index.
     """
     folder = Path(folder)
     if os.path.dirname(str(folder)) != str(root()):             # quick check first: called once per device
@@ -275,18 +275,6 @@ def _write_text_atomic(path, text):
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
-
-
-def save_backup(name, text, when=None):
-    """Save a changed configuration in the date folder in one step (no database involved); return its relative path."""
-    staged = stage_backup(name, text, when)
-    try:
-        publish_staged(staged)
-    except BaseException:
-        discard_staged(staged)
-        raise
-    finalize_backup(staged)
-    return staged.rel
 
 
 def _prune(name):
