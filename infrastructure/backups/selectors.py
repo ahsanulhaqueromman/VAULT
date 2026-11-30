@@ -24,7 +24,8 @@ GOOD = ("SUCCESS", "UNCHANGED")
 LOG_PERIODS = {"24H": 1, "7D": 7, "30D": 30, "90D": 90}
 JOB_REASONS = {"manual": "Manual backup", "manual-force": "Manual backup (forced SSH)", "scheduled": "Scheduled backup",
                "device-added": "New device", "device-added-queue": "New device (queued)",
-               "initial-rollout": "Initial rollout", "retry-after-reconnect": "Retry after reconnect"}
+               "initial-rollout": "Initial rollout", "retry-after-reconnect": "Retry after reconnect",
+               "config-change": "Configuration change"}
 
 
 # ---------- jobs ----------
@@ -333,10 +334,13 @@ def recent_changes(limit=6):
             for r in BackupLog.objects.filter(status="SUCCESS").order_by("-ts")[:limit]]
 
 
-def newest_good_backups():
-    """{ip: time of that device's newest saved or unchanged backup} - one grouped query (Dashboard: backup age)."""
-    return dict(BackupLog.objects.filter(status__in=GOOD).order_by().values("ip").annotate(last=Max("ts"))
-                .values_list("ip", "last"))
+def newest_good_backups(ips=None):
+    """{ip: time of that device's newest saved or unchanged backup} - one grouped query (Dashboard: backup age;
+    backup on change, for the changed addresses only)."""
+    rows = BackupLog.objects.filter(status__in=GOOD)
+    if ips is not None:
+        rows = rows.filter(ip__in=list(ips))
+    return dict(rows.order_by().values("ip").annotate(last=Max("ts")).values_list("ip", "last"))
 
 
 def last_failure_messages(ips):

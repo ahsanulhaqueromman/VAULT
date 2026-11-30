@@ -1770,3 +1770,11 @@ select{height:38px;min-height:38px;padding:0 30px 0 11px;font-size:13.5px;line-h
   .rtt-st>div:last-child{grid-column:1/-1}
   .rtt-bar{width:40px}
 }
+
+/* ---- System Settings: Backup on configuration change ---- */
+.change-card:not(.is-on) .schedule-dot{background:var(--idle-bg)}
+.change-card:not(.is-on) .schedule-dot::after{background:var(--idle);animation:none}
+.change-rules{list-style:none;margin:14px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.change-rules li{padding:11px 13px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--soft);font-size:13px;line-height:1.45;color:var(--mute)}
+.change-rules b{display:block;margin-bottom:2px;font-size:13px;color:var(--ink)}
+@media (max-width:760px){.change-rules{grid-template-columns:1fr}}

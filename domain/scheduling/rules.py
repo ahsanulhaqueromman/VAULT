@@ -8,10 +8,17 @@ from domain.shared.errors import ValidationError
 
 DEFAULTS = {"workers": None, "sched_on": "0", "sched_mode": "semimonthly", "sched_every": "60",
             "sched_at": "02:00", "sched_days": "1,15", "sched_catchup": "1", "sched_last": "0",
-            "log_retention_months": "0"}
+            "log_retention_months": "0",
+            # backup on configuration change: the switch, when it was turned on, and its newest run (time, devices)
+            "change_backup": "0", "change_backup_since": "0", "change_backup_last": "0", "change_backup_last_count": "0"}
 MODES = ("interval", "daily", "days", "semimonthly")   # every N minutes / every day at HH:MM / every N days / days 1,15
 LOG_RETENTION_CHOICES = ("0", "12", "24", "48")         # months; "0" = keep logs forever
 # retry back-off per failure kind (docs/architecture/BACKUP_RELIABILITY.md)
+# backup on configuration change (Session Log)
+CHANGE_QUIET_S = 300            # wait until the device was quiet this long: one backup after a burst of commands
+CHANGE_RETRY_S = 1800           # a device whose change backup did not succeed is tried again after this long
+CHANGE_LOOKBACK_S = 24 * 3600   # changes older than this are left to the scheduled backup
+CHANGE_MAX_DEVICES = 50         # devices in one change-backup job; the rest go in the next one
 RETRY_BACKOFF = {"transient": (600, 1800, 7200),     # 10 min, 30 min, 2 h, then give up
                  "auth": (900,)}                       # once after 15 min: never a loop that could lock the account
 
@@ -58,6 +65,8 @@ def clean_settings(data, current, max_workers):
     if months not in LOG_RETENTION_CHOICES:
         raise ValidationError("Choose how long to keep logs and backup files: forever, 12, 24 or 48 months")
     out["log_retention_months"] = months
+    out["change_backup"] = "1" if str(data.get("change_backup", current.get("change_backup", "0"))) in (
+        "1", "true", "True", "on") else "0"
     return out
 
 
@@ -66,6 +75,34 @@ def starts_counting(new, current_on, now_ts):
     if new["sched_on"] == "1" and current_on != "1" and new["sched_mode"] != "semimonthly":
         return {"sched_last": str(now_ts)}
     return {}
+
+
+def change_backup_starts(new, current_on, now_ts):
+    """Turning backup-on-change on counts only changes made from now on: {change_backup_since} or {}."""
+    if new.get("change_backup") == "1" and current_on != "1":
+        return {"change_backup_since": str(now_ts)}
+    return {}
+
+
+# ---------- backup on configuration change ----------
+def change_backups_due(changes, newest_good, tried, now_ts, since_ts):
+    """Device addresses to back up because their configuration changed, oldest change first.
+
+    changes: {ip: time of its newest change (Session Log)}; newest_good: {ip: time of its newest saved or unchanged
+    backup}; tried: {ip: time of its last change backup}; times are Unix seconds. A device is due when its newest
+    change came after the switch was turned on (since_ts) and within CHANGE_LOOKBACK_S, after its last good backup,
+    at least CHANGE_QUIET_S ago (the engineer has finished), and it was not tried in the last CHANGE_RETRY_S."""
+    start = max(since_ts, now_ts - CHANGE_LOOKBACK_S)
+    due = [(ts, ip) for ip, ts in changes.items()
+           if start <= ts <= now_ts - CHANGE_QUIET_S
+           and (newest_good.get(ip) is None or ts > newest_good[ip])
+           and now_ts - tried.get(ip, 0) >= CHANGE_RETRY_S]
+    return [ip for _, ip in sorted(due)]
+
+
+def prune_tried(tried, now_ts):
+    """Forget change-backup attempts older than CHANGE_RETRY_S (they no longer hold a device back)."""
+    return {ip: ts for ip, ts in tried.items() if now_ts - ts < CHANGE_RETRY_S}
 
 
 # ---------- when ----------

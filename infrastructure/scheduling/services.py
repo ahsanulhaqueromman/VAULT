@@ -3,14 +3,15 @@ The rules are in domain/scheduling/rules.py; the Settings page goes through appl
 import json
 import time
 from datetime import datetime
+from datetime import timezone as dt_timezone
 
 from django.conf import settings
 from django.utils import timezone
 
 from domain.scheduling import rules
 from infrastructure.scheduling.models import AppSetting
-from infrastructure.scheduling.selectors import (RETRY_INFO_KEY, all_settings, get_id_list, get_json_list,
-                                                 get_setting, retry_info)
+from infrastructure.scheduling.selectors import (RETRY_INFO_KEY, all_settings, get_id_list, get_json_dict,
+                                                 get_json_list, get_setting, retry_info)
 
 
 # ---------- retry queue (docs/architecture/BACKUP_RELIABILITY.md); reading it: selectors.retry_info ----------
@@ -119,3 +120,41 @@ def scheduler_tick():
     due_devices = list(devices.devices_by_id()) if due_global else []
     if due_devices and start_job(due_devices, "scheduled"):
         put_settings({"sched_last": str(time.time())})
+
+
+# ---------- backup on configuration change (System Settings switch "change_backup") ----------
+CHANGE_TRIED_KEY = "change_backup_tried"     # {ip: time of its last change backup} - keeps a failing device from looping
+
+
+def change_backup_tick():
+    """Once a minute: when the switch is on, back up the devices whose configuration changed (Session Log) after
+    their last good backup, once the engineer has been quiet for rules.CHANGE_QUIET_S. Read-only, like every
+    backup; waits while another backup job runs."""
+    from infrastructure.backups.backup_jobs import job_running, start_job
+    from infrastructure.backups.selectors import newest_good_backups
+    from infrastructure.commandlog.store import DjangoSessionLogStore
+    from infrastructure.devices import queries as devices
+
+    values = all_settings()
+    if values["change_backup"] != "1" or job_running():
+        return
+    now = time.time()
+    try:
+        since = float(values["change_backup_since"] or 0)
+    except ValueError:
+        since = 0
+    start = max(since, now - rules.CHANGE_LOOKBACK_S)
+    changes = {ip: ts.timestamp() for ip, (ts, _user) in
+               DjangoSessionLogStore().last_changes(datetime.fromtimestamp(start, dt_timezone.utc)).items()}
+    if not changes:
+        return
+    good = {ip: ts.timestamp() for ip, ts in newest_good_backups(changes.keys()).items()}
+    tried = rules.prune_tried({ip: float(t) for ip, t in get_json_dict(CHANGE_TRIED_KEY).items()}, now)
+    due = rules.change_backups_due(changes, good, tried, now, since)
+    by_ip = {d.ip: d for d in devices.devices_with_ips(due)}      # only devices in Device Inventory
+    targets = [by_ip[ip] for ip in due if ip in by_ip][:rules.CHANGE_MAX_DEVICES]
+    if not targets or not start_job(targets, "config-change"):
+        return
+    tried.update({d.ip: now for d in targets})
+    put_settings({CHANGE_TRIED_KEY: json.dumps(tried), "change_backup_last": str(now),
+                  "change_backup_last_count": str(len(targets))})
