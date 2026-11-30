@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1320" height="780" viewBox="0 0 1320 780" role="img" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
   <title>BdREN VAULT - system architecture</title>
-  <desc>Users reach nginx over HTTPS 443; nginx passes requests to the VAULT application (web portal and API, background tasks). The background tasks read device configuration over SSH and ping devices. Network devices send RADIUS requests to FreeRADIUS and syslog to the VAULT syslog receiver. Data lives in PostgreSQL dbms, PostgreSQL radius and the saved configuration files.</desc>
+  <desc>Users reach nginx over HTTPS 443; nginx passes requests to the web portal of the VAULT application. The web portal keeps its data in PostgreSQL dbms and manages RADIUS users and NAS clients in PostgreSQL radius. The background tasks read device configuration over SSH, ping devices and save new configuration versions. Network devices send RADIUS requests to FreeRADIUS and syslog over TCP or UDP 514 to the syslog receiver, which accepts NAS clients only and writes the Session Log to dbms.</desc>
   <defs>
     <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#344054"/></marker>
     <marker id="ahd" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#B54708"/></marker>
@@ -16,32 +16,35 @@
 
   <!-- ===== connectors ===== -->
   <g fill="none" stroke="#344054" stroke-width="1.6">
-    <path d="M222 197H328" marker-end="url(#ah)"/>
-    <path d="M528 197H588" marker-end="url(#ah)"/>
-    <path d="M928 197H1018" marker-end="url(#ah)"/>
-    <path d="M928 297H1018" marker-end="url(#ah)"/>
-    <path d="M768 340V458" marker-end="url(#ah)"/>
-    <path d="M558 503H618" marker-end="url(#ah)"/>
-    <path d="M558 633H1288V218H1262" marker-end="url(#ah)"/>
+    <path d="M222 197H328" marker-end="url(#ah)"/>                 <!-- users -> nginx -->
+    <path d="M528 197H606" marker-end="url(#ah)"/>                 <!-- nginx -> web portal -->
+    <path d="M870 197H1018" marker-end="url(#ah)"/>                <!-- web portal -> dbms -->
+    <path d="M870 226H895V458" marker-end="url(#ah)"/>             <!-- web portal -> radius -->
+    <path d="M608 297H530" marker-end="url(#ah)"/>                 <!-- background tasks -> saved configurations -->
+    <path d="M558 503H618" marker-end="url(#ah)"/>                 <!-- FreeRADIUS -> radius -->
+    <path d="M558 606H770V548" marker-end="url(#ah)"/>             <!-- syslog receiver -> radius (NAS list) -->
+    <path d="M558 653H1288V218H1264" marker-end="url(#ah)"/>       <!-- syslog receiver -> dbms -->
   </g>
   <g fill="none" stroke="#B54708" stroke-width="2.2">
-    <path d="M628 340V402H131V446" marker-end="url(#ahd)"/>
+    <path d="M640 324V402H131V446" marker-end="url(#ahd)"/>        <!-- background tasks -> devices -->
     <path d="M222 503H328" marker-end="url(#ahd)"/>
     <path d="M222 633H328" marker-end="url(#ahd)"/>
   </g>
 
   <!-- arrow labels -->
   <text x="275" y="186" font-size="11.5" fill="#344054" text-anchor="middle">HTTPS · 443</text>
-  <text x="380" y="392" font-size="11.5" fill="#B54708" text-anchor="middle">SSH 22 (read only) · ping</text>
+  <text x="380" y="394" font-size="11.5" fill="#B54708" text-anchor="middle">SSH 22 (read only) · ping</text>
   <text x="275" y="485" font-size="11.5" fill="#B54708" text-anchor="middle">RADIUS</text>
   <text x="275" y="499" font-size="11" fill="#B54708" text-anchor="middle">UDP 1812/1813</text>
   <text x="275" y="615" font-size="11.5" fill="#B54708" text-anchor="middle">syslog</text>
-  <text x="275" y="629" font-size="11" fill="#B54708" text-anchor="middle">UDP 514</text>
-  <text x="776" y="420" font-size="11.5" fill="#344054">users, NAS</text>
-  <text x="972" y="186" font-size="11.5" fill="#344054" text-anchor="middle">read / write</text>
-  <text x="972" y="286" font-size="11.5" fill="#344054" text-anchor="middle">new versions</text>
+  <text x="275" y="629" font-size="11" fill="#B54708" text-anchor="middle">TCP / UDP 514</text>
+  <text x="905" y="404" font-size="11.5" fill="#344054">RADIUS users, NAS</text>
+  <text x="905" y="419" font-size="11.5" fill="#344054">read / write</text>
+  <text x="944" y="186" font-size="11.5" fill="#344054" text-anchor="middle">read / write</text>
+  <text x="569" y="287" font-size="11.5" fill="#344054" text-anchor="middle">new versions</text>
   <text x="588" y="492" font-size="11.5" fill="#344054" text-anchor="middle">logins</text>
-  <text x="920" y="622" font-size="11.5" fill="#344054" text-anchor="middle">sessions and commands</text>
+  <text x="660" y="597" font-size="11.5" fill="#344054" text-anchor="middle">NAS list</text>
+  <text x="920" y="642" font-size="11.5" fill="#344054" text-anchor="middle">sessions and commands</text>
 
   <!-- ===== outside ===== -->
   <rect x="40" y="152" width="182" height="90" rx="10" fill="#FFFFFF" stroke="#475467" stroke-width="1.5"/>
@@ -59,15 +62,21 @@
   <text x="429" y="206" font-size="12" fill="#0E7090" text-anchor="middle">HTTPS, TLS certificate</text>
   <text x="429" y="224" font-size="12" fill="#0E7090" text-anchor="middle">sign-in rate limit</text>
 
+  <!-- ===== saved configuration files ===== -->
+  <rect x="330" y="262" width="198" height="90" rx="10" fill="#ECFDF3" stroke="#067647" stroke-width="1.5"/>
+  <text x="429" y="294" font-size="15" font-weight="600" fill="#054F31" text-anchor="middle">Saved configurations</text>
+  <text x="429" y="315" font-size="12" fill="#067647" text-anchor="middle">data/backups/</text>
+  <text x="429" y="332" font-size="12" fill="#067647" text-anchor="middle">every version, SHA-256</text>
+
   <!-- ===== VAULT application ===== -->
   <rect x="590" y="140" width="338" height="200" rx="12" fill="#EEF4FF" stroke="#3538CD" stroke-width="1.5"/>
   <text x="608" y="164" font-size="12" font-weight="600" fill="#3538CD" letter-spacing="1">VAULT APPLICATION · service vault</text>
-  <rect x="608" y="176" width="302" height="66" rx="8" fill="#FFFFFF" stroke="#3538CD"/>
-  <text x="759" y="202" font-size="14" font-weight="600" fill="#101828" text-anchor="middle">Web portal and JSON API</text>
-  <text x="759" y="224" font-size="12" fill="#475467" text-anchor="middle">Django 5.2 · Waitress · 4 tiers</text>
-  <rect x="608" y="258" width="302" height="66" rx="8" fill="#FFFFFF" stroke="#3538CD"/>
-  <text x="759" y="284" font-size="14" font-weight="600" fill="#101828" text-anchor="middle">Background tasks</text>
-  <text x="759" y="306" font-size="12" fill="#475467" text-anchor="middle">schedule · backup jobs · ping · clean-up</text>
+  <rect x="608" y="176" width="262" height="66" rx="8" fill="#FFFFFF" stroke="#3538CD"/>
+  <text x="739" y="202" font-size="14" font-weight="600" fill="#101828" text-anchor="middle">Web portal and JSON API</text>
+  <text x="739" y="224" font-size="12" fill="#475467" text-anchor="middle">Django 5.2 · Waitress · 4 tiers</text>
+  <rect x="608" y="258" width="262" height="66" rx="8" fill="#FFFFFF" stroke="#3538CD"/>
+  <text x="739" y="284" font-size="14" font-weight="600" fill="#101828" text-anchor="middle">Background tasks</text>
+  <text x="739" y="306" font-size="12" fill="#475467" text-anchor="middle">schedule · backups · ping · clean-up</text>
 
   <!-- ===== access control and logging ===== -->
   <rect x="330" y="458" width="228" height="90" rx="10" fill="#FFFFFF" stroke="#6941C6" stroke-width="1.5"/>
@@ -78,9 +87,9 @@
   <rect x="330" y="588" width="228" height="90" rx="10" fill="#FFFFFF" stroke="#6941C6" stroke-width="1.5"/>
   <text x="444" y="621" font-size="15" font-weight="600" fill="#101828" text-anchor="middle">Syslog receiver</text>
   <text x="444" y="642" font-size="12" fill="#6941C6" text-anchor="middle">service vault-syslog</text>
-  <text x="444" y="660" font-size="12" fill="#475467" text-anchor="middle">builds the Session Log</text>
+  <text x="444" y="660" font-size="12" fill="#475467" text-anchor="middle">NAS Clients only · Session Log</text>
 
-  <!-- ===== data ===== -->
+  <!-- ===== databases ===== -->
   <rect x="620" y="460" width="300" height="86" rx="10" fill="#ECFDF3" stroke="#067647" stroke-width="1.5"/>
   <text x="770" y="492" font-size="15" font-weight="600" fill="#054F31" text-anchor="middle">PostgreSQL · radius</text>
   <text x="770" y="514" font-size="12" fill="#067647" text-anchor="middle">RADIUS users, levels, NAS clients,</text>
@@ -90,11 +99,6 @@
   <text x="1141" y="184" font-size="15" font-weight="600" fill="#054F31" text-anchor="middle">PostgreSQL · dbms</text>
   <text x="1141" y="205" font-size="12" fill="#067647" text-anchor="middle">devices, jobs, logs, users,</text>
   <text x="1141" y="222" font-size="12" fill="#067647" text-anchor="middle">settings, audit, Session Log</text>
-
-  <rect x="1020" y="262" width="242" height="90" rx="10" fill="#ECFDF3" stroke="#067647" stroke-width="1.5"/>
-  <text x="1141" y="294" font-size="15" font-weight="600" fill="#054F31" text-anchor="middle">Saved configurations</text>
-  <text x="1141" y="315" font-size="12" fill="#067647" text-anchor="middle">data/backups/</text>
-  <text x="1141" y="332" font-size="12" fill="#067647" text-anchor="middle">every version, SHA-256</text>
 
   <!-- legend -->
   <g font-size="12" fill="#475467">
