@@ -1,0 +1,219 @@
+"""Scheduling - rules: the Settings form, when the automatic backup is due, when it runs next, how long logs
+are kept, and how failed devices are retried. Pure Python: every clock and limit comes in as an argument."""
+import calendar
+import re
+from datetime import datetime, timedelta
+
+from domain.shared.errors import ValidationError
+
+DEFAULTS = {"workers": None, "sched_on": "0", "sched_mode": "semimonthly", "sched_every": "60",
+            "sched_at": "02:00", "sched_days": "1,15", "sched_catchup": "1", "sched_last": "0",
+            "log_retention_months": "0"}
+MODES = ("interval", "daily", "days", "semimonthly")   # every N minutes / every day at HH:MM / every N days / days 1,15
+LOG_RETENTION_CHOICES = ("0", "12", "24", "48")         # months; "0" = keep logs forever
+# retry back-off per failure kind (docs/architecture/BACKUP_RELIABILITY.md)
+RETRY_BACKOFF = {"transient": (600, 1800, 7200),     # 10 min, 30 min, 2 h, then give up
+                 "auth": (900,)}                       # once after 15 min: never a loop that could lock the account
+
+
+# ---------- the Settings form ----------
+def clean_settings(data, current, max_workers):
+    """Validate the Settings form -> text values ready to store. `current` holds the stored values (used when a
+    field is missing). Raises ValidationError with a message for the person."""
+    out = {}
+    try:
+        workers = int(data.get("workers", current.get("workers")))
+    except (TypeError, ValueError):
+        raise ValidationError("Parallel sessions must be a number")
+    if not 1 <= workers <= max_workers:
+        raise ValidationError(f"Parallel sessions must be between 1 and {max_workers} "
+                              "(start with 10 on an 8 GB RAM PC)")
+    out["workers"] = str(workers)
+    out["sched_on"] = "1" if str(data.get("sched_on", "0")) in ("1", "true", "True") else "0"
+    out["sched_mode"] = data.get("sched_mode") if data.get("sched_mode") in MODES else "interval"
+    try:
+        every = int(data.get("sched_every", DEFAULTS["sched_every"]))
+    except (TypeError, ValueError):
+        raise ValidationError("Schedule interval must be a whole number")
+    if out["sched_mode"] == "days":
+        if not 1 <= every <= 3650:
+            raise ValidationError("Schedule interval must be between 1 and 3650 days")
+    elif not 5 <= every <= 10080:
+        raise ValidationError("Schedule interval must be between 5 and 10080 minutes")
+    out["sched_every"] = str(every)
+    at = data.get("sched_at") or "02:00"
+    if not isinstance(at, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
+        raise ValidationError("Daily time must look like 02:00")
+    out["sched_at"] = at
+    raw_days = str(data.get("sched_days", current.get("sched_days", DEFAULTS["sched_days"]))).strip()
+    try:
+        days = sorted({int(x.strip()) for x in raw_days.split(",") if x.strip()})
+    except ValueError:
+        raise ValidationError("Backup days must be comma-separated numbers, e.g. 1,15")
+    if not days or any(day < 1 or day > 31 for day in days):
+        raise ValidationError("Choose one or more backup days from 1 to 31")
+    out["sched_days"] = ",".join(map(str, days))
+    out["sched_catchup"] = "1" if str(data.get("sched_catchup", "0")) in ("1", "true", "True", "on") else "0"
+    months = str(data.get("log_retention_months", current.get("log_retention_months", "0")))
+    if months not in LOG_RETENTION_CHOICES:
+        raise ValidationError("Choose how long to keep logs and backup files: forever, 12, 24 or 48 months")
+    out["log_retention_months"] = months
+    return out
+
+
+def starts_counting(new, current_on, now_ts):
+    """Turning an interval / daily / every-N-days schedule on starts counting from now: {sched_last} or {}."""
+    if new["sched_on"] == "1" and current_on != "1" and new["sched_mode"] != "semimonthly":
+        return {"sched_last": str(now_ts)}
+    return {}
+
+
+# ---------- when ----------
+def schedule_days(values):
+    """The configured days of month; a damaged stored value falls back to 1 and 15."""
+    try:
+        days = sorted({int(x.strip()) for x in str(values.get("sched_days", "1,15")).split(",") if x.strip()})
+        return days if days and all(1 <= day <= 31 for day in days) else [1, 15]
+    except (TypeError, ValueError):
+        return [1, 15]
+
+
+def last_run(values):
+    """time.time() of the last automatic backup, 0 when it never ran."""
+    try:
+        return float(values.get("sched_last") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def next_run(values, now):
+    """Next automatic backup as 'YYYY-MM-DD HH:MM' in now's time zone, or '' when the schedule is off.
+    `now` is an aware datetime in the project time zone."""
+    if values["sched_on"] != "1":
+        return ""
+    last = last_run(values)
+    last_day = datetime.fromtimestamp(last, now.tzinfo).date() if last > 0 else None
+    if values["sched_mode"] == "semimonthly":
+        at = datetime.strptime(values["sched_at"], "%H:%M").time()
+        days = schedule_days(values)
+        candidates = []
+        for offset in range(0, 14):
+            month_index = now.month - 1 + offset
+            year, month = now.year + month_index // 12, month_index % 12 + 1
+            for day in days:
+                if day > calendar.monthrange(year, month)[1]:
+                    continue
+                candidate = datetime(year, month, day, at.hour, at.minute, tzinfo=now.tzinfo)
+                if candidate >= now and candidate.date() != last_day:
+                    candidates.append(candidate)
+        if not candidates:
+            month_index = now.month + 1
+            year, month = now.year + (month_index - 1) // 12, (month_index - 1) % 12 + 1
+            candidates = [datetime(year, month, day, at.hour, at.minute, tzinfo=now.tzinfo)
+                          for day in days if day <= calendar.monthrange(year, month)[1]]
+        return min(candidates).strftime("%Y-%m-%d %H:%M")
+    if values["sched_mode"] == "daily":
+        at = datetime.strptime(values["sched_at"], "%H:%M").time()
+        candidate = datetime.combine(now.date(), at, tzinfo=now.tzinfo)
+        if candidate <= now:
+            candidate = now if last_day != now.date() else candidate + timedelta(days=1)
+        return candidate.strftime("%Y-%m-%d %H:%M")
+    seconds = int(values["sched_every"]) * (86400 if values["sched_mode"] == "days" else 60)
+    due = max(now.timestamp(), last + seconds)
+    return datetime.fromtimestamp(due, now.tzinfo).strftime("%Y-%m-%d %H:%M")
+
+
+def is_due(values, now):
+    """True when the schedule says a backup of every device should start now (aware `now`, project zone)."""
+    if values["sched_on"] != "1":
+        return False
+    last = last_run(values)
+    mode = values["sched_mode"]
+    last_day = datetime.fromtimestamp(last, now.tzinfo).date() if last > 0 else None
+    if mode in ("semimonthly", "daily"):
+        scheduled_days = schedule_days(values) if mode == "semimonthly" else list(range(1, 32))
+        if now.day in scheduled_days and now.strftime("%H:%M") >= values["sched_at"] and last_day != now.date():
+            return True
+        # Catch-up: the service was down at the scheduled time -> run the missed backup within 24 hours,
+        # but never repeat an occurrence already recorded as run.
+        if values.get("sched_catchup", "1") == "1":
+            previous = now.date() - timedelta(days=1)
+            if previous.day in scheduled_days:
+                at = datetime.strptime(values["sched_at"], "%H:%M").time()
+                occurrence = datetime.combine(previous, at, tzinfo=now.tzinfo)
+                return (now >= occurrence and now - occurrence <= timedelta(hours=24)
+                        and (last <= 0 or last < occurrence.timestamp()))
+        return False
+    seconds = int(values["sched_every"]) * (86400 if mode == "days" else 60)
+    return now.timestamp() - last >= seconds
+
+
+# ---------- how long ----------
+def retention_months(value):
+    """Settings > "Keep logs and backup files for", in months; 0 = Forever."""
+    try:
+        return max(int(value or 0), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def retention_cutoff(months, now):
+    """Everything older is deleted by the daily clean-up; None = Forever. 12 months = 365 days, 48 = 1461."""
+    return now - timedelta(days=round(months * 365.25 / 12)) if months else None
+
+
+# ---------- retries ----------
+def apply_job_results(pending, info, results, intended, cancelled, now, reconnect_seconds, max_days):
+    """One job's results applied to the retry queue -> (pending ids, info). Nothing is stored here.
+
+    success or a permanent failure -> leaves the queue (a person must fix a permanent one);
+    offline -> waits for its ping (every reconnect_seconds) for at most max_days;
+    transient / auth -> retried after RETRY_BACKOFF, then dropped;
+    devices the job never reached (crash, power cut) -> retried like offline ones, unless an operator stopped it.
+    info: {"<id>": {"kind", "n" (queued attempts), "since", "next", "msg"}}."""
+    pending, info, attempted = set(pending), dict(info), set()
+    for row in results if isinstance(results, list) else []:
+        if not isinstance(row, dict) or not str(row.get("device_id", "")).isdigit():
+            continue
+        dev = int(row["device_id"])
+        key, status = str(dev), row.get("status")
+        attempted.add(dev)
+        prev = info.get(key) or {}
+        if status in ("SUCCESS", "UNCHANGED"):
+            pending.discard(dev)
+            info.pop(key, None)
+            continue
+        if status != "FAILED":                      # CANCELLED: an operator stopped it; leave its queue state as is
+            continue
+        kind = row.get("failure") or ("offline" if row.get("offline") is True else "permanent")
+        msg = str(row.get("message", ""))[:200]
+        if kind == "offline":
+            since = prev.get("since", now) if prev.get("kind") == "offline" else now
+            if now - since > max_days * 86400:
+                pending.discard(dev)
+                info.pop(key, None)
+                continue
+            pending.add(dev)
+            info[key] = {"kind": "offline", "n": int(prev.get("n", 0)), "since": since,
+                         "next": now + reconnect_seconds, "msg": msg}
+        elif kind in RETRY_BACKOFF:
+            n = int(prev.get("n", 0)) + 1 if prev.get("kind") == kind else 1
+            delays = RETRY_BACKOFF[kind]
+            if n > len(delays):                     # tried enough: stays FAILED for a person to look at
+                pending.discard(dev)
+                info.pop(key, None)
+                continue
+            pending.add(dev)
+            info[key] = {"kind": kind, "n": n, "since": prev.get("since", now) if prev else now,
+                         "next": now + delays[n - 1], "msg": msg}
+        else:                                       # permanent: needs a person, no automatic retry
+            pending.discard(dev)
+            info.pop(key, None)
+    if not cancelled:
+        for dev in {int(i) for i in intended if str(i).isdigit()} - attempted:
+            prev = info.get(str(dev)) or {}
+            pending.add(dev)
+            info[str(dev)] = {"kind": prev.get("kind", "offline"), "n": int(prev.get("n", 0)),
+                              "since": prev.get("since", now), "next": now,
+                              "msg": "The backup job stopped before it reached this device."}
+    return pending, {k: v for k, v in info.items() if int(k) in pending}
