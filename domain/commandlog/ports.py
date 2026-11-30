@@ -1,0 +1,36 @@
+"""Session Log - ports: the syslog events VAULT stores, and the FreeRADIUS data they are joined with.
+Infrastructure implements them; a source that cannot be read raises domain.shared.errors.Unavailable."""
+from typing import Callable, Iterable, Optional, Protocol
+
+
+class SessionLogStore(Protocol):
+    # {"totals", "events" (newest first, at most limit), "top_changers"}; q also matches device names (name_of)
+    def history(self, since, until, q: str, kind: str, limit: int, name_of: Callable) -> dict: ...
+
+    # [{"id", "ts", "username", "device_ip", "kind", "command", "result", "source_ip"}], oldest first: the newest
+    # `limit` events from `since` (to `until`), of one user / one device when given
+    def session_events(self, since, until, user: str, device: str, limit: int) -> list: ...
+
+    def syslog_devices(self) -> set: ...                     # addresses that ever sent syslog
+
+    def hostnames(self) -> dict: ...                         # {ip: host name the device sends in syslog}
+
+    def receiver_state(self) -> Optional[dict]: ...          # heartbeat, port, rejected, rejected_at, ... or None
+
+    def syslog_sources(self, limit: int) -> list: ...        # [{ip, first_seen, last_seen, received, ...}] newest
+
+    def dismiss_note(self, note: str) -> bool: ...
+
+    # [(username, device_ip, time, source address, is_login_line)] near these logins (Authentication Audit From)
+    def login_lines(self, devices: Iterable[str], usernames: Iterable[str], since, until) -> list: ...
+
+
+class RadiusLogins(Protocol):
+    def nas_addresses(self) -> list: ...                     # [(address or network, vendor)] of NAS Clients
+
+    def accepted_logins(self, since, nas_ips, username: str, until) -> list: ...    # [(u, ip, time, calling id)]
+
+    def accounting_stops(self, since, nas_ips, username: str, until, usernames) -> list: ...
+
+    # ip -> device name (NAS Clients / Device Inventory, else the syslog host name); never raises
+    def namer(self, hostnames: dict) -> Callable: ...

@@ -208,7 +208,7 @@ def audit(request):
     result = request.GET.get("result", "")
     logins, logging_on = q.recent_logins(q=request.GET.get("q", ""), limit=20000, since=period["since"],
                                          until=period["until"], result=result if result in ("accept", "reject") else "")
-    container.session_log_queries().fill_login_sources(logins)   # From: the device's syslog when RADIUS has none
+    container.session_log().fill_login_sources(logins)   # From: the device's syslog when RADIUS has none
     for row in logins:
         row["ts"] = _when(row.pop("authdate"))
     summary = q.login_summary(period["hours"] or 24, since=period["since"], until=period["until"])

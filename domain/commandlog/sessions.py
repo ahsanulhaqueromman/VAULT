@@ -3,7 +3,7 @@ which address, and what they did.
 
 An event is a dict: ts (aware datetime), username, device_ip, kind ("login", "logout", "command", "change",
 "login-failed"), command, source_ip, result, id; RADIUS rows also have radius=True and, for an accounting
-Stop, started (the accounting session's start). infrastructure/commandlog/selectors.py reads the events from
+Stop, started (the accounting session's start). application/commandlog/use_cases.py reads the events from
 the database and RADIUS and hands them to assemble().
 """
 import re
