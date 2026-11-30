@@ -16,10 +16,11 @@ from django.db import transaction
 from django.db.models import Q
 
 from core.nthash import nt_hash
+from domain.radius import rules
 
 from infrastructure.radius import selectors
-from infrastructure.radius.models import (NO_DEVICE, ROLE_MAX_LEN, AuditLog, Nas, NasRole, RadCheck, RadGroupReply, RadUserGroup,
-                     UserDevice, UserGrant, clean_role, RadPostAuth)
+from infrastructure.radius.models import (NO_DEVICE, AuditLog, Nas, NasRole, RadCheck, RadGroupReply, RadUserGroup,
+                     UserDevice, UserGrant, RadPostAuth)
 from infrastructure.radius.repositories import DB
 from infrastructure.radius.selectors import PASSWORD_ATTRS, is_single_ip
 
@@ -35,42 +36,8 @@ logger = logging.getLogger("dbms")
 # another module that already put e.g. Huawei-Exec-Privilege = 15 in the reply would otherwise win, because
 # "=" only adds an attribute that is not there yet (a read-only user then got super-admin on Huawei).
 # Cisco-AVPair stays "+=": it is multi-valued and a device may need several pairs.
-PROFILES = {
-    "super-admin": [
-        ("Cisco-AVPair", "+=", "shell:priv-lvl=15"),
-        ("Huawei-Exec-Privilege", ":=", "15"),
-        ("Mikrotik-Group", ":=", "full"),
-        ("Juniper-Local-User-Name", ":=", "super-user"),
-        ("Fortinet-Group-Name", ":=", "super_admin"),
-    ],
-    "read-write": [
-        ("Cisco-AVPair", "+=", "shell:priv-lvl=7"),
-        # Huawei: 0 visit, 1 monitor, 2 configuration, 3 management (3 = almost everything), so
-        # "limited changes" is level 2. Super-admin 15 is capped to 3 on switches whose NAS Clients type
-        # is "Huawei (levels 0-3)" by the dbms_huawei_levels FreeRADIUS policy.
-        ("Huawei-Exec-Privilege", ":=", "2"),
-        ("Mikrotik-Group", ":=", "write"),
-        ("Juniper-Local-User-Name", ":=", "operator"),
-        ("Fortinet-Group-Name", ":=", "rw_admin"),
-    ],
-    "read-only": [
-        ("Cisco-AVPair", "+=", "shell:priv-lvl=1"),
-        ("Huawei-Exec-Privilege", ":=", "1"),
-        ("Mikrotik-Group", ":=", "read"),
-        ("Juniper-Local-User-Name", ":=", "read-only"),
-        ("Fortinet-Group-Name", ":=", "ro_admin"),
-    ],
-}
-
-LEVELS = list(PROFILES)
-
-VENDORS = [("cisco", "Cisco"), ("huawei", "Huawei (levels 0-15)"), ("huawei-3", "Huawei (levels 0-3 only)"),
-           ("mikrotik", "MikroTik"),
-           ("juniper", "Juniper"), ("fortinet", "Fortinet"), ("bdcom", "BDCOM"), ("vsol", "V-SOL"),
-           ("other", "Other")]
-
-# ROLE_SUGGESTIONS / ROLE_MAX_LEN / clean_role live in models.py (selectors.distinct_roles() needs them
-# too, and selectors must not import services - see core/architecture.py).
+PROFILES, LEVELS, VENDORS = rules.PROFILES, rules.LEVELS, rules.VENDORS     # domain/radius/rules.py
+MAX_NAS_BATCH = rules.MAX_NAS_BATCH
 
 
 def audit(actor, action, target="", detail="", ip=None):
@@ -272,10 +239,7 @@ def create_nas(nasname, shortname, vendor, secret, description=""):
 
 
 def _checked_role(role):
-    from core.exceptions import ApiError
-    if len(role) > ROLE_MAX_LEN:
-        raise ApiError(400, f"Device Group can be at most {ROLE_MAX_LEN} characters")
-    return selectors.canonical_role(clean_role(role))
+    return rules.checked_role(role, selectors.distinct_roles())
 
 
 def set_nas_roles(nasnames, role):
@@ -391,13 +355,7 @@ def delete_nas(device):
     return reload_radius()
 
 # ---------- add one or many NAS clients at once ----------
-MAX_NAS_BATCH = 200
-
-
-def split_list(text):
-    """"10.0.0.1, 10.0.0.2" (commas, semicolons or new lines) -> ["10.0.0.1", "10.0.0.2"]."""
-    import re
-    return [part.strip() for part in re.split(r"[,;\n]+", text or "") if part.strip()]
+split_list = rules.split_list
 
 
 def add_nas_devices(addresses_text, names_text, vendor, secret="", description="", role=""):
@@ -407,40 +365,12 @@ def add_nas_devices(addresses_text, names_text, vendor, secret="", description="
     All devices of one batch share one secret, vendor and network role (free text; empty = "Other").
     FreeRADIUS is restarted at most once, and only when needed (a network entry, or dynamic clients turned off).
     Returns {"added": [...], "skipped": [...], "secret", "reloaded", "restarted"}."""
-    import ipaddress
-    from core.exceptions import ApiError
-    if vendor not in {key for key, _ in VENDORS}:
-        raise ApiError(400, "Choose a valid vendor")
+    entries = rules.nas_batch(addresses_text, names_text, vendor, secret, description)
     role = _checked_role(role)
-    addresses, names = split_list(addresses_text), split_list(names_text)
-    if not addresses:
-        raise ApiError(400, "Enter the device IP address, or several separated by commas")
-    if len(addresses) > MAX_NAS_BATCH:
-        raise ApiError(400, f"Add at most {MAX_NAS_BATCH} devices at once")
-    if names and len(names) != len(addresses):
-        raise ApiError(400, f"You entered {len(addresses)} address{'es' if len(addresses) != 1 else ''} and "
-                            f"{len(names)} name{'s' if len(names) != 1 else ''}. Give one name per address, in the "
-                            "same order, or leave Name empty to use the addresses as names.")
-    names = names or [a[:32] for a in addresses]
-    for addr, name in zip(addresses, names):
-        if len(addr) > 128:
-            raise ApiError(400, f"Address is too long: {addr[:40]}...")
-        try:
-            ipaddress.ip_network(addr, strict=False)
-        except ValueError:
-            raise ApiError(400, f"Not a valid device IP or network: {addr}")
-        if len(name) > 32:
-            raise ApiError(400, f"Name can be at most 32 characters: {name}")
-    if secret and len(secret) < 12:
-        raise ApiError(400, "Shared secret needs at least 12 characters (leave it empty to generate a strong one)")
-    if secret and any(ch in secret for ch in ('"', "'", "\\", "\n", "\r", "\t")) or any(ord(ch) < 32 for ch in secret):
-        raise ApiError(400, "Shared secret cannot contain quotes, backslashes, or control characters")
-    if len(secret) > 60 or len(description) > 200:
-        raise ApiError(400, "Shared secret or description is too long")
 
     added, skipped, seen = [], [], set()
     with transaction.atomic(using=DB):
-        for addr, name in zip(addresses, names):
+        for addr, name in entries:
             if addr in seen:
                 skipped.append({"nasname": addr, "name": name, "reason": "listed twice"})
                 continue

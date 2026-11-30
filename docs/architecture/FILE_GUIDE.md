@@ -43,7 +43,7 @@ Run `manage.py` and the tests from the project folder.
 | The audit trail (who did what, sign-in history) | `application/audit/use_cases.py`, `domain/audit/rules.py`, `infrastructure/audit/` |
 | Devices (inventory, credentials, import) | `application/devices/use_cases.py`, `domain/devices/`, `infrastructure/devices/` |
 | Secrets hidden from non-administrators | `domain/backups/secret_masking.py` |
-| RADIUS users, levels, NAS, audit | `infrastructure/radius/services.py`, `presentation/radius/views.py` |
+| RADIUS users, levels, NAS, audit | `domain/radius/rules.py`, `application/radius/use_cases.py`, `infrastructure/radius/services.py` |
 | FreeRADIUS policies and setup scripts | `deploy/radius/` |
 | Session Log: syslog receiver, vendor message formats | `infrastructure/commandlog/syslog_receiver.py`, `domain/commandlog/syslog_parsers.py` |
 | Server settings (environment) | `config/settings/base.py` and `.env` |
@@ -85,7 +85,8 @@ domain/                  INNER: pure rules, no Django / database / network
   commandlog/radius_events.py   RADIUS logins / logouts -> Session Log events (NAT, user address)
   commandlog/sessions.py        Events -> sessions: login to logout, refreshes, shared accounts, risky commands
   devices/ports.py             DeviceRepository (devices feature) and DeviceDirectory (what other features read)
-  radius/entities.py           NasClient: one FreeRADIUS NAS client, handed to the RADIUS views
+  radius/entities.py           NasClient: one FreeRADIUS NAS client, handed to the RADIUS use cases
+  radius/rules.py, ports.py    Access levels per vendor, NAS vendors, device groups, RADIUS form checks
   commandlog/rules.py, ports.py  Periods, allowed syslog senders, receiver state, Authentication Audit From
   scheduling/rules.py, ports.py  Settings form, when a backup is due / runs next, retention, retry back-off
   monitoring/rules.py, ports.py  Dashboard: disk warning levels, uptime chart, vendor and result counts
@@ -98,6 +99,7 @@ application/             Use cases (domain only)
   scheduling/use_cases.py  The Settings page (schedule, parallel sessions, retention)
   commandlog/use_cases.py  Command History, sessions (syslog + RADIUS), receiver, senders, Audit From
   monitoring/use_cases.py  The Ping column and the Dashboard (combines the other features through ports)
+  radius/use_cases.py    RADIUS users, NAS Clients, one shared secret, Authentication Audit (+ their audit lines)
 
 infrastructure/          OUTER: one folder per app; Django apps (models.py, migrations/, apps.py, admin.py)
   accounts/ devices/     adapters.py / repositories.py (implement the ports), queries.py (reads)
@@ -108,7 +110,7 @@ infrastructure/          OUTER: one folder per app; Django apps (models.py, migr
   backups/ssh_client.py      SSH login to ONE device and read its configuration
   audit/repositories.py      The audit table (AuditStore port); hands out AuditEntry values, never rows
   backups/summary_report.py  The PDF summary report
-  radius/                selectors.py, services.py (users, levels, NAS, FreeRADIUS restart)
+  radius/                selectors.py, services.py (the RadiusDirectory / RadiusAdmin ports: FreeRADIUS SQL, restart, firewall)
   radius/repositories.py Sends the FreeRADIUS tables to the second database (`radius`)
   commandlog/            store.py (the Session Log ports), services.py (receiver writes, clean-up), syslog_receiver.py (manage.py syslog_receive)
   monitoring/            adapters.py (the Dashboard ports), services.py (ping), cache_keys.py

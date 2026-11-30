@@ -1,0 +1,196 @@
+"""RADIUS - rules: the access levels and what each grants per vendor, the NAS vendors, device groups, and what
+the RADIUS forms may contain (user names, passwords, levels, devices, NAS batches). Pure Python; a bad value
+raises domain.shared.errors.ValidationError with a message for the person."""
+import ipaddress
+import re
+
+from domain.shared.errors import ValidationError
+
+# Reply attributes per access level. ":=" replaces whatever is there; "=" only adds an attribute that is not
+# there yet (a read-only user then got super-admin on Huawei). Cisco-AVPair stays "+=": it is multi-valued and
+# a device may need several pairs.
+PROFILES = {
+    "super-admin": [
+        ("Cisco-AVPair", "+=", "shell:priv-lvl=15"),
+        ("Huawei-Exec-Privilege", ":=", "15"),
+        ("Mikrotik-Group", ":=", "full"),
+        ("Juniper-Local-User-Name", ":=", "super-user"),
+        ("Fortinet-Group-Name", ":=", "super_admin"),
+    ],
+    "read-write": [
+        ("Cisco-AVPair", "+=", "shell:priv-lvl=7"),
+        # Huawei: 0 visit, 1 monitor, 2 configuration, 3 management (3 = almost everything), so
+        # "limited changes" is level 2. Super-admin 15 is capped to 3 on switches whose NAS Clients type
+        # is "Huawei (levels 0-3)" by the dbms_huawei_levels FreeRADIUS policy.
+        ("Huawei-Exec-Privilege", ":=", "2"),
+        ("Mikrotik-Group", ":=", "write"),
+        ("Juniper-Local-User-Name", ":=", "operator"),
+        ("Fortinet-Group-Name", ":=", "rw_admin"),
+    ],
+    "read-only": [
+        ("Cisco-AVPair", "+=", "shell:priv-lvl=1"),
+        ("Huawei-Exec-Privilege", ":=", "1"),
+        ("Mikrotik-Group", ":=", "read"),
+        ("Juniper-Local-User-Name", ":=", "read-only"),
+        ("Fortinet-Group-Name", ":=", "ro_admin"),
+    ],
+}
+LEVELS = list(PROFILES)
+VENDORS = [("cisco", "Cisco"), ("huawei", "Huawei (levels 0-15)"), ("huawei-3", "Huawei (levels 0-3 only)"),
+           ("mikrotik", "MikroTik"), ("juniper", "Juniper"), ("fortinet", "Fortinet"), ("bdcom", "BDCOM"),
+           ("vsol", "V-SOL"), ("other", "Other")]
+VENDOR_KEYS = {key for key, _ in VENDORS}
+ROLE_SUGGESTIONS = ["Core router", "Distribution router", "Core switch", "Access switch", "Other"]
+ROLE_MAX_LEN = 50
+MAX_NAS_BATCH = 200
+_USERNAME = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
+
+
+# ---------- form values ----------
+def text(data, key, limit):
+    """A trimmed text field; ValidationError when longer than `limit`."""
+    value = data.get(key, "")
+    value = value.strip() if isinstance(value, str) else ""
+    if len(value) > limit:
+        raise ValidationError(f"{key.capitalize()} can be at most {limit} characters")
+    return value
+
+
+def username(value):
+    if not _USERNAME.match(value or "") or not value.strip("."):
+        raise ValidationError("Username: letters, digits and . _ @ - only (1-64 characters)")
+    return value
+
+
+def password(data, required):
+    """The typed password; "" when it may be left empty (keep the current one)."""
+    value = data.get("password", "")
+    value = value if isinstance(value, str) else ""
+    if not value and not required:
+        return ""
+    if len(value) < 8:
+        raise ValidationError("Password needs at least 8 characters")
+    if len(value) > 253:
+        raise ValidationError("Password can be at most 253 characters")
+    return value
+
+
+def level(data):
+    value = data.get("level", "")
+    if value not in PROFILES:
+        raise ValidationError("Choose a valid access level")
+    return value
+
+
+def vendor(value):
+    if value not in VENDOR_KEYS:
+        raise ValidationError("Choose a valid vendor")
+    return value
+
+
+def is_single_ip(value):
+    """One IPv4 address (not a network)."""
+    try:
+        return ipaddress.ip_address(value).version == 4
+    except ValueError:
+        return False
+
+
+def devices(data, known):
+    """The switch addresses picked in the form, sorted; [] = every switch. `known`: the single-address NAS
+    Clients entries that may be picked."""
+    raw = data.get("devices", [])
+    if not isinstance(raw, list) or not all(isinstance(ip, str) for ip in raw):
+        raise ValidationError("Choose the switches from the list")
+    ips = sorted(set(raw), key=lambda ip: tuple(int(p) for p in ip.split(".")) if is_single_ip(ip) else ())
+    unknown = [ip for ip in ips if ip not in known]
+    if unknown:
+        raise ValidationError(f"Not a single-address RADIUS device: {unknown[0]}")
+    return ips
+
+
+def device_groups(data):
+    """The device groups picked in the form (free text, compared without case); [] = none."""
+    raw = data.get("types", [])
+    if not isinstance(raw, list) or not all(isinstance(t, str) for t in raw):
+        raise ValidationError("Choose the Device Groups from the list")
+    out, seen = [], set()
+    for t in raw:
+        t = t.strip()
+        if not t or t.lower() in seen:
+            continue
+        if len(t) > ROLE_MAX_LEN:
+            raise ValidationError(f"Device Group can be at most {ROLE_MAX_LEN} characters")
+        seen.add(t.lower())
+        out.append(t)
+    return out
+
+
+def scope(devices_, groups=()):
+    """How the audit line names a user's access: "all devices" or "only type Core router, 10.0.0.1"."""
+    if not devices_ and not groups:
+        return "all devices"
+    return "only " + ", ".join([f"type {t}" for t in groups] + list(devices_))
+
+
+# ---------- device groups ----------
+def clean_role(role):
+    """A device group is free text: trimmed, capped, "" falls back to "Other"."""
+    return (role or "").strip()[:ROLE_MAX_LEN] or "Other"
+
+
+def checked_role(role, known):
+    """The group as stored: its existing spelling when one matches without case (`known`), else the text with a
+    capital first letter - one group never appears twice in different cases."""
+    if len(role or "") > ROLE_MAX_LEN:
+        raise ValidationError(f"Device Group can be at most {ROLE_MAX_LEN} characters")
+    role = clean_role(role)
+    return next((k for k in known if k.lower() == role.lower()), role[:1].upper() + role[1:])
+
+
+def role_choices(stored):
+    """Drop-down suggestions: the built-in list plus every custom group already typed (one per spelling)."""
+    out, seen = list(ROLE_SUGGESTIONS), {r.lower() for r in ROLE_SUGGESTIONS}
+    for role in sorted(set(stored), key=lambda r: (r.lower(), r)):     # "Lab" before "lab", every time
+        if role and role.lower() not in seen:
+            seen.add(role.lower())
+            out.append(role)
+    return out
+
+
+# ---------- NAS Clients ----------
+def split_list(text_):
+    """"10.0.0.1, 10.0.0.2" (commas, semicolons or new lines) -> ["10.0.0.1", "10.0.0.2"]."""
+    return [part.strip() for part in re.split(r"[,;\n]+", text_ or "") if part.strip()]
+
+
+def nas_batch(addresses_text, names_text, vendor_, secret="", description=""):
+    """Check a NAS Clients form (one device or several) -> [(address, name)]. One bad entry saves nothing.
+    With no names the addresses are the names; an empty secret is generated later."""
+    vendor(vendor_)
+    addresses, names = split_list(addresses_text), split_list(names_text)
+    if not addresses:
+        raise ValidationError("Enter the device IP address, or several separated by commas")
+    if len(addresses) > MAX_NAS_BATCH:
+        raise ValidationError(f"Add at most {MAX_NAS_BATCH} devices at once")
+    if names and len(names) != len(addresses):
+        raise ValidationError(f"You entered {len(addresses)} address{'es' if len(addresses) != 1 else ''} and "
+                              f"{len(names)} name{'s' if len(names) != 1 else ''}. Give one name per address, in "
+                              "the same order, or leave Name empty to use the addresses as names.")
+    names = names or [a[:32] for a in addresses]
+    for addr, name in zip(addresses, names):
+        if len(addr) > 128:
+            raise ValidationError(f"Address is too long: {addr[:40]}...")
+        try:
+            ipaddress.ip_network(addr, strict=False)
+        except ValueError:
+            raise ValidationError(f"Not a valid device IP or network: {addr}")
+        if len(name) > 32:
+            raise ValidationError(f"Name can be at most 32 characters: {name}")
+    if secret and len(secret) < 12:
+        raise ValidationError("Shared secret needs at least 12 characters (leave it empty to generate a strong one)")
+    if any(ch in secret for ch in ('"', "'", "\\")) or any(ord(ch) < 32 for ch in secret):
+        raise ValidationError("Shared secret cannot contain quotes, backslashes, or control characters")
+    if len(secret) > 60 or len(description) > 200:
+        raise ValidationError("Shared secret or description is too long")
+    return list(zip(addresses, names))

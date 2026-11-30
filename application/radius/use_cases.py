@@ -1,0 +1,115 @@
+"""RADIUS - use cases: RADIUS users (who may log in on the network devices, at which level, on which devices),
+NAS Clients (the devices FreeRADIUS answers), showing one shared secret, and Authentication Audit.
+
+Every change writes a line to RADIUS's own audit log (shown in Activity Logs beside the panel's own). The form
+rules are domain/radius/rules.py; the FreeRADIUS database comes through the RadiusDirectory and RadiusAdmin
+ports; the From column of Authentication Audit comes from the Session Log use cases. Presentation gets an
+instance from config/container.py.
+"""
+from domain.radius import rules
+from domain.shared.errors import Conflict, NotFound, ValidationError
+
+
+class RadiusUseCases:
+    def __init__(self, directory, admin, session_log):
+        self.directory, self.admin, self.session_log = directory, admin, session_log
+
+    # ---------- RADIUS users ----------
+    def users_page(self, query=""):
+        return {"users": self.directory.list_users((query or "").strip()), "levels": rules.LEVELS,
+                "devices": self.directory.selectable_devices(), "roles": self.directory.distinct_roles(),
+                "limit_violations": self.directory.limit_violations()}
+
+    def _pickable(self):
+        return {d["ip"] for d in self.directory.selectable_devices() if d["single"]}
+
+    def create_user(self, actor, ip, data):
+        """Add a RADIUS user: name, password, level and - optionally - the devices / device groups they may use."""
+        username = rules.username(rules.text(data, "username", 64))
+        password, level = rules.password(data, required=True), rules.level(data)
+        devices, groups = rules.devices(data, self._pickable()), rules.device_groups(data)
+        if self.directory.user_exists(username):
+            raise Conflict("A RADIUS user with this name already exists")
+        self.admin.create_user(username, password, level, devices, groups)
+        self.admin.audit(actor, "user.create", username, f"{level}; {rules.scope(devices, groups)}", ip)
+        return {"username": username, "level": level, "devices": devices, "types": groups}
+
+    def _existing(self, username):
+        if not self.directory.user_exists(username):
+            raise NotFound("RADIUS user not found")
+
+    def update_user(self, actor, ip, username, data):
+        """Change the level, and the password and / or the devices when the form sends them (both "devices" and
+        "types" absent = keep the current access)."""
+        self._existing(username)
+        level, password = rules.level(data), rules.password(data, required=False)
+        access = "devices" in data or "types" in data
+        devices = rules.devices(data, self._pickable()) if access else None
+        groups = rules.device_groups(data) if access else None
+        self.admin.update_user(username, level, password or None, devices, groups)
+        detail = level + (f"; {rules.scope(devices, groups)}" if access else "") + (" +password" if password else "")
+        self.admin.audit(actor, "user.update", username, detail, ip)
+        return {"username": username, "level": level}
+
+    def delete_user(self, actor, ip, username):
+        self._existing(username)
+        self.admin.delete_user(username)
+        self.admin.audit(actor, "user.delete", username, "", ip)
+
+    # ---------- NAS Clients ----------
+    def nas_page(self):
+        """The NAS Clients list without shared secrets (one is sent only when asked for: nas_secret)."""
+        return {"devices": self.directory.nas_rows(), "vendors": [{"key": k, "label": v} for k, v in rules.VENDORS],
+                "roles": self.directory.distinct_roles(), "reload_ok": self.admin.reload_permission_ok()}
+
+    def add_nas(self, actor, ip, data):
+        """Add one device or several ("nasname" and "name" may be comma-separated lists in the same order).
+        Conflict when nothing could be added (all already there or listed twice)."""
+        result = self.admin.add_nas_devices(
+            rules.text(data, "nasname", 6000), rules.text(data, "name", 8000), data.get("vendor", ""),
+            rules.text(data, "secret", 60), rules.text(data, "description", 200),
+            rules.text(data, "role", rules.ROLE_MAX_LEN))
+        for d in result["added"]:
+            self.admin.audit(actor, "nas.create", d["nasname"], data.get("vendor", ""), ip)
+        if not result["added"]:
+            reasons = "; ".join(f"{x['nasname']}: {x['reason']}" for x in result["skipped"][:5])
+            raise Conflict(f"Nothing was added. {reasons}")
+        return {**result, "id": result["added"][0]["id"]}
+
+    def change_nas(self, actor, ip, pk, data):
+        """Change the vendor and / or the device group; either may be sent on its own. The vendor takes effect on
+        the next login (the FreeRADIUS policies read nas.type on every request); the group is VAULT's own."""
+        device = self.directory.get_nas(pk)
+        changed = []
+        if "vendor" in data:
+            vendor = rules.vendor(data.get("vendor", ""))
+            self.admin.update_nas_type(device, vendor)
+            changed.append(f"type {device.type} -> {vendor}")
+        if "role" in data:
+            role = self.admin.update_nas_role(device, rules.text(data, "role", rules.ROLE_MAX_LEN))
+            changed.append(f"role -> {role}")
+        if not changed:
+            raise ValidationError("Nothing to change")
+        self.admin.audit(actor, "nas.update", device.nasname, "; ".join(changed), ip)
+
+    def delete_nas(self, actor, ip, pk):
+        """Remove a device and restart FreeRADIUS so its access stops at once. True when the restart worked."""
+        device = self.directory.get_nas(pk)
+        self.admin.audit(actor, "nas.delete", device.nasname, "", ip)
+        return self.admin.delete_nas(device)
+
+    def nas_secret(self, actor, ip, pk):
+        """One shared secret, for an administrator who asked for it; the request is audited."""
+        device = self.directory.get_nas(pk)
+        self.admin.audit(actor, "nas.secret.view", device.nasname, "", ip)
+        return device.secret
+
+    # ---------- Authentication Audit ----------
+    def audit_page(self, q="", since=None, until=None, hours=24, result=""):
+        """Every device login of the period (newest first; From filled from the Session Log when RADIUS has
+        none), whether the devices log their address, and the period's summary."""
+        logins, logging_on = self.directory.recent_logins(q=q, limit=20000, since=since, until=until,
+                                                          result=result if result in ("accept", "reject") else "")
+        self.session_log.fill_login_sources(logins)
+        return {"logins": logins, "device_logging": logging_on,
+                "summary": self.directory.login_summary(hours or 24, since=since, until=until)}

@@ -37,7 +37,7 @@ presentation/<app>/  ──>  config/container.py  ──>  application/<app>/  
 
 `config/container.py` is the only place that names an adapter: it builds the `devices` and `accounts` use cases
 with their Django / Fernet / SSH adapters, and hands presentation the services of the apps whose work is I/O
-throughout (`backup_services()`, `radius_queries()`, `session_log_queries()` ...). Tests build the use cases
+throughout (`backup_services()`, `backup_queries()` ...). Tests build the use cases
 with in-memory fakes instead (`tests/unit/devices/fakes.py`).
 
 **Where each app stands.** `devices` and `accounts` are split completely: pure rules and use cases, with ports
