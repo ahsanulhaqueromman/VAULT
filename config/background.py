@@ -1,5 +1,5 @@
 """
-Background threads: the backup scheduler, the ping monitor and the SNMP power monitor.
+Background threads: the backup scheduler and the ping monitor.
 
 They run inside the process started by `python manage.py serve` (or alone with `manage.py run_background`
 when the web server is gunicorn/uwsgi). Backup job progress lives in the database, so several
@@ -74,7 +74,6 @@ def start_background():
     from infrastructure.backups.backup_jobs import close_stale_jobs
     from infrastructure.backups.services import run_retention
     from infrastructure.commandlog.services import prune_old_events
-    from infrastructure.monitoring.power import power_tick
     from infrastructure.monitoring.services import ping_monitor_tick
     from infrastructure.radius.services import prune_old_logins
     from infrastructure.scheduling.services import scheduler_tick
@@ -93,6 +92,5 @@ def start_background():
     _run_forever("retention", run_retention, 24 * 3600, first_delay=120)
     _run_forever("command-history-retention", prune_old_events, 24 * 3600, first_delay=180)
     _run_forever("radius-login-retention", prune_old_logins, 3600, first_delay=240)
-    _run_forever("power-monitor", power_tick, 60, first_delay=90)   # SNMP power supplies, when on in Settings
     if settings.PING_SECONDS > 0:
         _run_forever("ping-monitor", ping_monitor_tick, max(15, settings.PING_SECONDS), first_delay=10)
