@@ -111,8 +111,10 @@ V-SOL · any other device through generic SSH
 ### Monitoring and operations
 - Continuous ICMP reachability monitoring (fping for large inventories) with an uptime dashboard
 - **Dashboard:** devices online and average ping time, 24-hour uptime, last backup result and last run,
-  the automatic schedule, a **Needs attention** list (devices offline now, devices whose last backup failed
-  with the error), recent configuration changes, device logins of the last 24 hours (administrators), and
+  the automatic schedule, a **Needs attention** list (devices offline now and for how long, devices whose last
+  backup failed with the error, devices changed after their last backup with who changed them), **Backup age**
+  (how old each device's last good backup is, oldest first), **Response time** (median, 95th percentile and the
+  slowest devices of the last ping check), recent configuration changes, device logins of the last 24 hours (administrators), and
   system health (disk, database, backup storage, log retention, Session Log receiver)
 - Backup Jobs page with live progress, Activity Logs and one audit trail of every administrative action (panel and RADIUS)
 - Notification bell for failed backups and other problems; optional Telegram or email alerts when a backup fails

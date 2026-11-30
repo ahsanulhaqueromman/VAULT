@@ -46,7 +46,9 @@ class DashboardUseCases:
         if latest:
             down = sorted(int(k) for k, r in latest.items() if not (r or {}).get("up"))
             offline_count = len(down)
-            offline = [{"id": d.id, "name": d.name, "ip": d.ip}
+            fails = self.pings.fail_sweeps()
+            offline = [{"id": d.id, "name": d.name, "ip": d.ip,
+                        "down_s": rules.down_for(fails.get(d.id, 0), self.ping_seconds)}
                        for d in self.devices.devices_with_pks(down[:rules.SHOW])]
         failing = self.devices.failing_devices()
         shown = failing[:rules.SHOW]
@@ -61,6 +63,38 @@ class DashboardUseCases:
         rows = self.backups.recent_changes(rules.SHOW)
         ids = {d.ip: d.id for d in self.devices.devices_with_ips({r["ip"] for r in rows})}
         return [{**r, "id": ids.get(r["ip"])} for r in rows]
+
+    def _newest_good(self):
+        """{ip: newest good backup}; one grouped query, kept 2 minutes."""
+        return self.cache.remember("dash-newest-good", 120, self.backups.newest_good)
+
+    def backup_age(self):
+        """How old the last good backup of every device is, and the devices with the oldest one."""
+        def compute():
+            devices = [(d.id, d.name, d.ip) for d in self.devices.devices_by_id()]
+            return rules.backup_age(devices, self._newest_good(), self.clock())
+        return self.cache.remember("dash-age", 120, compute)
+
+    def response_times(self):
+        """Median and slowest ping replies of the last sweep (None before the first sweep)."""
+        rt = rules.response_times(self.pings.latest())
+        if rt and rt["slowest"]:
+            by_id = {d.id: d for d in self.devices.devices_with_pks([i for i, _ in rt["slowest"]])}
+            rt["slowest"] = [{"id": i, "name": by_id[i].name, "ip": by_id[i].ip, "ms": ms}
+                             for i, ms in rt["slowest"] if i in by_id]
+        return rt
+
+    def unsaved_changes(self):
+        """Devices changed (Session Log, last 7 days) after their last good backup; None when it cannot be read."""
+        try:
+            rows = rules.changed_after_backup(self.session_log.last_changes(), self._newest_good())
+        except Exception:
+            logger.info("Dashboard: Session Log changes unavailable", exc_info=True)
+            return None
+        ids = {d.ip: d for d in self.devices.devices_with_ips({r["ip"] for r in rows[:rules.SHOW]})}
+        return {"count": len(rows),
+                "rows": [{**r, "id": ids[r["ip"]].id if r["ip"] in ids else None,
+                          "name": ids[r["ip"]].name if r["ip"] in ids else ""} for r in rows[:rules.SHOW]]}
 
     def device_access(self):
         """Device logins through RADIUS in the last 24 hours and logins outside a user's allowed devices; None when
@@ -98,7 +132,7 @@ class DashboardUseCases:
 
     def dashboard(self, show_internals):
         """Every Dashboard number. show_internals=False (non-administrators) hides the database engine and name,
-        the syslog receiver, device logins and active sessions."""
+        the syslog receiver, device logins, active sessions and who changed a device."""
         self.backups.close_stale_jobs()
         today = self.clock().date()
         per_day = self.backups.results_per_day([today - timedelta(days=i) for i in range(13, -1, -1)])
@@ -113,8 +147,10 @@ class DashboardUseCases:
                   "syslog": self.syslog_receiver() if show_internals else None}
         return {"days": [{"d": k, **v} for k, v in per_day.items()], "ping": self.uptime(), "status": status,
                 "vendors": vendors, "total": total, "sched_on": values["sched_on"] == "1",
-                "next_run": schedule.next_run(values, self.clock()), "ping_seconds": self.ping_seconds,
+                "next_run": schedule.next_run(values, self.clock()), "ping_seconds": self.ping_seconds, "slow_ms": rules.SLOW_MS,
                 "job_running": self.backups.job_is_running(), "health": health, "last_job": self.backups.last_job(),
                 "attention": self.attention(), "changes": self.recent_changes(),
                 "access": self.device_access() if show_internals else None,
-                "ssh": self.active_sessions() if show_internals else None}
+                "ssh": self.active_sessions() if show_internals else None,
+                "age": self.backup_age(), "rtt": self.response_times(),
+                "unsaved": self.unsaved_changes() if show_internals else None}

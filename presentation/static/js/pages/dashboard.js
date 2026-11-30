@@ -50,11 +50,38 @@ function lineChart(ping,monitorOn){
 const devRow=(d,kind,right,why)=>{const label=esc(d.name||d.ip),href=d.id?`/devices/${d.id}`:"/devices";
   return `<li><a href="${href}"><i class="dot ${kind}" aria-hidden="true"></i><span class="nm"><b>${label}</b><span>${d.name?esc(d.ip):""}${why?`${d.name?" · ":""}<em title="${esc(why)}">${esc(why)}</em>`:""}</span></span><span class="when">${right}</span></a></li>`};
 const more=(n,shown,href,what)=>n>shown?`<a class="dl-more" href="${href}">+ ${fmtNum(n-shown)} more ${what}</a>`:"";
+/* 3700 -> "1 h 1 m"; seconds as a short duration */
+const ago=s=>s<90?"1 min":s<3600?Math.round(s/60)+" min":s<86400?Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" m":Math.floor(s/86400)+" d "+Math.floor(s%86400/3600)+" h";
+/* Backup age: one stacked bar (24 h / 7 d / 30 d / older / never) and the devices with the oldest backup */
+function ageHTML(x,total){
+  if(!total)return noData("No devices yet");
+  const parts=[["day","Last 24 h","ok"],["week","1 to 7 days","info"],["month","8 to 30 days","warn"],["older","Over 30 days","bad"],["never","Never","idle"]];
+  const b=x.buckets,fresh=b.day+b.week;
+  const bar=parts.map(([k,l,c])=>b[k]?`<i class="ag-${c}" style="width:${b[k]/total*100}%" title="${l}: ${fmtNum(b[k])}"></i>`:"").join("");
+  const lg=parts.map(([k,l,c])=>`<li><i class="ag-${c}"></i><span>${l}</span><b>${fmtNum(b[k])}</b></li>`).join("");
+  const rows=x.oldest.length?`<h4><span>Oldest backups</span></h4><ul class="dl">${x.oldest.map(r=>devRow(r,r.days==null||r.days>30?"bad":"warn",
+    r.days==null?`<span class="tagx bad">Never</span>`:`${fmtNum(r.days)} day${r.days===1?"":"s"}`)).join("")}</ul>`:"";
+  return `<div class="age"><div class="age-top"><strong>${Math.round(fresh/total*100)}%</strong><span>backed up in the last 7 days</span></div>
+    <div class="age-bar" role="img" aria-label="Backup age of ${fmtNum(total)} devices">${bar}</div><ul class="age-lg">${lg}</ul></div>${rows}`;
+}
+/* Response time: median, 95th percentile, how many are slow, and the slowest devices */
+function rttHTML(r,monitorOn){
+  if(!r)return noData(monitorOn?"Waiting for the first ping check.":"The ping monitor is off: set DBMS_PING_SECONDS in .env to turn it on.");
+  if(!r.answered)return noData("No device answered the last ping check.");
+  const st=(l,v,c,s)=>`<div><small>${l}</small><strong class="${c}">${v}</strong><span>${s}</span></div>`;
+  const mx=Math.max(1,...r.slowest.map(d=>d.ms));
+  const tone=ms=>ms>=r.slow_ms?"bad":ms>=r.slow_ms/2?"warn":"ok";
+  return `<div class="rtt-st">${st("Median",r.median_ms+" ms","","half answer faster")}${st("95th percentile",r.p95_ms+" ms",r.p95_ms>=r.slow_ms?"r":"","19 in 20 answer faster")}
+    ${st(`${r.slow_ms} ms or more`,fmtNum(r.slow),r.slow?"r":"g",`of ${fmtNum(r.answered)} answering`)}</div>
+    ${r.slowest.length?`<h4><span>Slowest devices</span></h4><ul class="dl rtt-l">${r.slowest.map(d=>`<li><a href="/devices/${d.id}"><i class="dot ${tone(d.ms)}" aria-hidden="true"></i><span class="nm"><b>${esc(d.name||d.ip)}</b><span>${d.name?esc(d.ip):""}</span></span><span class="when"><span class="rtt-bar"><i class="ag-${tone(d.ms)==="ok"?"ok":tone(d.ms)}" style="width:${d.ms/mx*100}%"></i></span>${d.ms} ms</span></a></li>`).join("")}</ul>`:""}`;
+}
 function attentionHTML(a){
   if(!a)return noData("No data");
   const parts=[];
-  if(a.offline.length)parts.push(`<h4><span>Offline now</span><b class="r">${fmtNum(a.offline_count)}</b></h4><ul class="dl">${a.offline.map(d=>devRow(d,"bad",`<span class="tagx bad">Offline</span>`)).join("")}</ul>${more(a.offline_count,a.offline.length,"/devices","offline")}`);
+  if(a.offline.length)parts.push(`<h4><span>Offline now</span><b class="r">${fmtNum(a.offline_count)}</b></h4><ul class="dl">${a.offline.map(d=>devRow(d,"bad",`<span class="tagx bad">${d.down_s?"Down "+ago(d.down_s):"Offline"}</span>`)).join("")}</ul>${more(a.offline_count,a.offline.length,"/devices","offline")}`);
   if(a.failed.length)parts.push(`<h4><span>Last backup failed</span><b class="r">${fmtNum(a.failed_count)}</b></h4><ul class="dl">${a.failed.map(d=>devRow(d,"warn",d.ts?esc(fmtBdDateTime(d.ts)):"",d.message)).join("")}</ul>${more(a.failed_count,a.failed.length,"/devices","failed")}`);
+  const u=a.unsaved;
+  if(u&&u.count)parts.push(`<h4><span>Changed since the last backup</span><b class="r w">${fmtNum(u.count)}</b></h4><ul class="dl">${u.rows.map(r=>devRow({id:r.id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.ts)),"by "+r.user)).join("")}</ul><p class="dl-note">Changed on the device (Session Log) after its last good backup: back it up so the saved copy is current.</p>`);
   if(a.retry_count)parts.push(`<p class="dl-note">${fmtNum(a.retry_count)} device${a.retry_count===1?"":"s"} will be retried automatically. <a class="link" href="/jobs">Backup Jobs</a></p>`);
   if(!parts.length)return `<div class="allgood"><i aria-hidden="true"></i><b>All clear</b><span>${a.offline_count==null?"Every last backup succeeded. Online status appears once the ping monitor has run.":"Every device answers ping and every last backup succeeded."}</span></div>`;
   return parts.join("");
@@ -116,10 +143,13 @@ function renderDashboard(d){
    <button type="button" class="kpi kpi-link kpi-link-success" data-go="backups" aria-label="View backups"><span class="kpi-top"><small>Last backup OK</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong class="${failed?"":"g"}">${ofTotal(completed,d.total)}</strong><span class="d">${failed||neverRun?`${fmtNum(failed)} failed · ${fmtNum(neverRun)} not run`:"Saved or unchanged"}</span></button>
    <button type="button" class="kpi kpi-link" data-go="jobs" aria-label="View backup jobs"><span class="kpi-top"><small>Last backup run</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong class="sm2">${lastRun}</strong><span class="d">${lastRunSub}</span></button>
    <div class="kpi"><small>Auto backup</small><strong class="sm2">${d.job_running?"Running now":d.sched_on?"Next: "+esc(fmtBdDateTime(d.next_run)):"Off"}</strong><span class="d">Scheduled status</span></div>`);
-  const att=d.attention;
+  const att=d.attention;if(att)att.unsaved=d.unsaved;
+  setHTML("#age",ageHTML(d.age,d.total));
+  if(d.rtt)d.rtt.slow_ms=d.slow_ms||200;
+  setHTML("#rtt",rttHTML(d.rtt,d.ping_seconds));
   setHTML("#attention",attentionHTML(att));
   const st=$("#dashStatus");
-  if(st){const issues=att?(att.offline_count||0)+(att.failed_count||0):0;
+  if(st){const issues=att?(att.offline_count||0)+(att.failed_count||0)+(d.unsaved?d.unsaved.count:0):0;
     const online=last&&last.total?` · ${fmtNum(last.up)} of ${fmtNum(last.total)} online`:"";
     st.className="dash-status "+(!d.total?"idle":issues?"bad":"ok");
     st.textContent=!d.total?"No devices yet":issues?`${fmtNum(issues)} need attention${online}`:`All systems normal${online}`;

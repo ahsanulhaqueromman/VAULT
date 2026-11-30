@@ -15,6 +15,9 @@ GB = 1024 ** 3
 class Devices:
     rows = [SimpleNamespace(id=1, name="sw1", ip="10.0.0.1"), SimpleNamespace(id=2, name="sw2", ip="10.0.0.2")]
 
+    def devices_by_id(self):
+        return list(self.rows)
+
     def devices_with_pks(self, ids):
         return [d for d in self.rows if d.id in ids]
 
@@ -49,6 +52,9 @@ class Backups:
     def retry_count(self):
         return 1
 
+    def newest_good(self):
+        return {"10.0.0.1": NOW - timedelta(hours=30)}               # sw2 was never backed up
+
     def recent_changes(self, limit):
         return [{"ip": "10.0.0.1", "name": "sw1", "ts": "2026-11-30 10:00:00"}, {"ip": "10.9.9.9", "name": "x", "ts": ""}]
 
@@ -76,6 +82,9 @@ class Pings:
 
     def ping(self, ids):
         return {"asked": sorted(ids)}
+
+    def fail_sweeps(self):
+        return {2: 5}
 
 
 class Radius:
@@ -113,6 +122,9 @@ class SessionLog:
     def receiver_status(self):
         return {"running": True, "seen": True, "heartbeat": NOW}
 
+    def last_changes(self):
+        return {"10.0.0.1": (NOW - timedelta(hours=2), "alice"), "10.0.0.2": (NOW - timedelta(hours=1), "bob")}
+
 
 def make(latest=None, radius_down=False):
     return DashboardUseCases(Devices(), Backups(), Health(), Pings(latest), Radius(radius_down), Cache(),
@@ -140,6 +152,36 @@ class RuleTests(unittest.TestCase):
         self.assertEqual((vendors, status["NONE"], status["FAILED"], total), ([("A", 2), ("B", 1)], 1, 1, 3))
 
 
+    def test_backup_age_buckets_and_oldest(self):
+        devices = [(1, "a", "10.0.0.1"), (2, "b", "10.0.0.2"), (3, "c", "10.0.0.3"), (4, "d", "10.0.0.4"),
+                   (5, "e", "10.0.0.5")]
+        good = {"10.0.0.1": NOW - timedelta(hours=3), "10.0.0.2": NOW - timedelta(days=5),
+                "10.0.0.3": NOW - timedelta(days=20), "10.0.0.4": NOW - timedelta(days=90)}
+        out = rules.backup_age(devices, good, NOW)
+        self.assertEqual(out["buckets"], {"day": 1, "week": 1, "month": 1, "older": 1, "never": 1})
+        self.assertEqual([(r["name"], r["days"]) for r in out["oldest"]],
+                         [("e", None), ("d", 90), ("c", 20), ("b", 5)])   # a (3 hours) is not old
+
+    def test_response_times(self):
+        self.assertIsNone(rules.response_times(None))
+        latest = {str(i): {"up": True, "ms": float(i * 10)} for i in range(1, 41)}
+        latest["99"] = {"up": False, "ms": None}
+        out = rules.response_times(latest)
+        self.assertEqual((out["answered"], out["median_ms"], out["p95_ms"], out["slow"]), (40, 210.0, 390.0, 21))
+        self.assertEqual(out["slowest"][0], (40, 400.0))
+        self.assertEqual(len(out["slowest"]), rules.SHOW)
+        self.assertEqual(rules.response_times({"1": {"up": False}})["answered"], 0)
+
+    def test_changed_after_backup(self):
+        changes = {"a": (NOW, "u1"), "b": (NOW - timedelta(days=2), "u2"), "c": (NOW - timedelta(hours=1), "u3")}
+        good = {"a": NOW - timedelta(hours=1), "b": NOW - timedelta(days=1)}
+        out = rules.changed_after_backup(changes, good)
+        self.assertEqual([(r["ip"], r["user"]) for r in out], [("a", "u1"), ("c", "u3")])   # b was backed up after
+
+    def test_down_for(self):
+        self.assertEqual((rules.down_for(5, 60), rules.down_for(0, 60), rules.down_for(3, 0)), (300, None, None))
+
+
 class UseCaseTests(unittest.TestCase):
     def test_dashboard_for_an_administrator(self):
         uc = make(latest={"1": {"up": True}, "2": {"up": False}})
@@ -158,10 +200,17 @@ class UseCaseTests(unittest.TestCase):
         self.assertEqual((data["ssh"]["count"], data["ssh"]["rows"][0]["for_s"], data["ssh"]["rows"][0]["id"]),
                          (1, 180, 1))
         self.assertEqual(data["health"]["syslog"]["running"], True)
+        self.assertEqual(att["offline"][0]["down_s"], 300)
+        self.assertEqual(data["age"]["buckets"], {"day": 0, "week": 1, "month": 0, "older": 0, "never": 1})
+        self.assertEqual([(r["ip"], r["user"], r["id"]) for r in data["unsaved"]["rows"]],
+                         [("10.0.0.2", "bob", 2), ("10.0.0.1", "alice", 1)])
+        self.assertEqual(data["rtt"]["answered"], 0)                   # the fake sweep has no times
 
     def test_dashboard_hides_internals_from_others(self):
         data = make().dashboard(show_internals=False)
-        self.assertEqual((data["access"], data["ssh"], data["health"]["syslog"]), (None, None, None))
+        self.assertEqual((data["access"], data["ssh"], data["health"]["syslog"], data["unsaved"]),
+                         (None, None, None, None))
+        self.assertIsNone(data["rtt"])                                  # no sweep yet
         self.assertEqual((data["health"]["database_engine"], data["health"]["database_name"]), ("Database", ""))
         self.assertIsNone(data["attention"]["offline_count"])        # no sweep yet
 

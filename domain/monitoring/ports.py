@@ -18,6 +18,8 @@ class BackupStats(Protocol):
 
     def recent_changes(self, limit: int) -> list: ...             # [{ip, name, ts}] newest first
 
+    def newest_good(self) -> dict: ...                            # {ip: time of its newest saved / unchanged backup}
+
 
 class ServerHealth(Protocol):
     def disk_usage(self) -> Optional[tuple]: ...                  # (total, used, free) bytes where backups live
@@ -33,6 +35,8 @@ class PingMonitor(Protocol):
     def sweeps(self, hours: int) -> list: ...                     # [(ts, total, up, avg_ms)] oldest first
 
     def ping(self, ids: Iterable[int]) -> dict: ...               # {device id: {up, ms}}; no ids = latest sweep
+
+    def fail_sweeps(self) -> dict: ...                            # {device id: failed sweeps in a row}
 
 
 class RadiusAccess(Protocol):

@@ -1741,3 +1741,32 @@ select{height:38px;min-height:38px;padding:0 30px 0 11px;font-size:13.5px;line-h
   select{height:40px;min-height:40px;font-size:16px}   /* 16px: iPhone zooms into smaller fields */
   .pager select{height:36px;min-height:36px}
 }
+
+/* ---- Dashboard: Backup age and Response time ---- */
+#dashboard h4 b.r.w{color:var(--warn)}
+.ag-ok{--c:var(--ok)}.ag-info{--c:var(--info)}.ag-warn{--c:var(--warn)}.ag-bad{--c:var(--bad)}.ag-idle{--c:var(--idle)}
+.age{margin-bottom:10px}
+.age-top{display:flex;align-items:baseline;gap:8px;margin-bottom:10px}
+.age-top strong{font-size:26px;font-weight:700;letter-spacing:-.02em;color:var(--ink)}
+.age-top span{font-size:13px;color:var(--mute)}
+.age-bar{display:flex;height:12px;border-radius:7px;overflow:hidden;background:var(--idle-bg)}
+.age-bar i{display:block;height:100%;background:var(--c)}
+.age-bar i+i{border-left:2px solid var(--panel)}
+.age-lg{list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:6px 14px;font-size:12.5px;color:var(--mute)}
+.age-lg li{display:flex;align-items:center;gap:7px}
+.age-lg li i{width:10px;height:10px;border-radius:3px;background:var(--c);flex:none}
+.age-lg li b{margin-left:auto;color:var(--ink);font-weight:600}
+.rtt-st{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.rtt-st>div{padding:10px 12px;border-radius:10px;background:var(--soft);min-width:0}
+.rtt-st small{display:block;font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rtt-st strong{display:block;margin:2px 0;font-size:19px;font-weight:700;color:var(--ink)}
+.rtt-st strong.r{color:var(--bad)}.rtt-st strong.g{color:var(--ok)}
+.rtt-st span{display:block;font-size:11.5px;color:var(--mute)}
+.rtt-l .when{display:flex;align-items:center;gap:8px;max-width:none;font:12.5px var(--mono);color:var(--ink)}
+.rtt-bar{display:block;width:64px;height:6px;border-radius:4px;background:var(--idle-bg);overflow:hidden}
+.rtt-bar i{display:block;height:100%;background:var(--c)}
+@media (max-width:520px){
+  .rtt-st{grid-template-columns:1fr 1fr}
+  .rtt-st>div:last-child{grid-column:1/-1}
+  .rtt-bar{width:40px}
+}
