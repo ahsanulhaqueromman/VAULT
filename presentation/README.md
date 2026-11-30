@@ -14,16 +14,16 @@ the browser files (CSS, JavaScript, images).
 After changing a CSS or JS file, raise its `?v=` number in `templates/base.html` so browsers load the new
 version.  
 
-Rules: no database query here (no `.objects.`) and no `infrastructure.*` import. Get use cases and
-services from `config.container` (for example `container.backup_queries()`, `container.devices()`);
+Rules: no database query here (no `.objects.`) and no `infrastructure.*` import. Get use cases from
+`config.container` (for example `container.backups()`, `container.devices()`);
 pure rules from `domain/` may be imported directly (for example `domain.backups.secret_masking`).
 
 ## Example: an operator presses "Backup now"
 
 ![Backup now: one request through the layers](../docs/architecture/diagrams/backup-now-flow.svg)
 
-1. `presentation/backups/views.py` checks the role (`@api(POST="operator")`), records the audit entry and calls
-   `container.backup_services()`.
+1. `presentation/backups/views.py` checks the role (`@api(POST="operator")`), calls `container.backups().start()`
+   (`application/backups/use_cases.py`, which checks the device list) and records the audit entry.
 2. `infrastructure/backups/services.py` picks the devices and `infrastructure/backups/backup_jobs.py` starts a background job.
 3. `infrastructure/backups/ssh_client.py` logs in to the device over SSH and reads the configuration.
 4. `infrastructure/backups/services.py` compares it with the last version: changed or unchanged.

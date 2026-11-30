@@ -81,6 +81,7 @@ domain/                  INNER: pure rules, no Django / database / network
   backups/secret_masking.py  Passwords, keys, communities hidden from non-administrators
   backups/folder_ownership.py  Which device owns a backup folder name
   backups/job_summary.py       A finished backup job in a few numbers (Backup Jobs page)
+  backups/rules.py, ports.py   Device lists, report periods, who sees config lines, audit trail, notifications
   commandlog/syslog_parsers.py  One syslog line -> user action (Huawei, Cisco, Juniper, MikroTik, Fortinet)
   commandlog/radius_events.py   RADIUS logins / logouts -> Session Log events (NAT, user address)
   commandlog/sessions.py        Events -> sessions: login to logout, refreshes, shared accounts, risky commands
@@ -99,6 +100,7 @@ application/             Use cases (domain only)
   scheduling/use_cases.py  The Settings page (schedule, parallel sessions, retention)
   commandlog/use_cases.py  Command History, sessions (syslog + RADIUS), receiver, senders, Audit From
   monitoring/use_cases.py  The Ping column and the Dashboard (combines the other features through ports)
+  backups/use_cases.py   Back up now / Stop, jobs, Activity Logs, audit trail, notifications, versions, reports
   radius/use_cases.py    RADIUS users, NAS Clients, one shared secret, Authentication Audit (+ their audit lines)
 
 infrastructure/          OUTER: one folder per app; Django apps (models.py, migrations/, apps.py, admin.py)

@@ -1,0 +1,199 @@
+"""Backups: the rules and use cases, with in-memory ports (no database, no SSH, no backup files)."""
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+from application.backups.use_cases import BackupUseCases
+from domain.backups import rules
+from domain.shared.errors import Unavailable, ValidationError
+
+BD = timezone(timedelta(hours=6))
+NOW = datetime(2026, 11, 30, 12, 0, tzinfo=BD)
+
+
+def entry(id_, minutes_ago, action):
+    return SimpleNamespace(id=id_, ts=NOW - timedelta(minutes=minutes_ago), username="admin", action=action,
+                           target="t", detail="", remote_addr="203.0.113.1")
+
+
+def report():
+    return {"devices": [{"device": "sw1", "timeline": [{"preview": ["+ snmp-agent community read s3cret"]}]}]}
+
+
+class Queries:
+    def __init__(self):
+        self.asked = []
+
+    def log_rows(self, status, period, q, limit):
+        self.asked.append(limit)
+        return []
+
+    def job_history(self, limit=200):
+        self.asked.append(limit)
+        return {"jobs": []}
+
+    def notifications(self):
+        return [{"key": "info", "severity": "info"}, {"key": "failed", "severity": "critical"}]
+
+    def version_path(self, device, filename):
+        return Path("/data") / device / filename
+
+    def version_text(self, device, filename, masked=False):
+        return f"text masked={masked}"
+
+    def version_diff(self, device, a, b, masked=False):
+        return f"{a}..{b}"
+
+    def zip_selected(self, names, every_version, masked=False):
+        return names, every_version
+
+
+class Actions:
+    def __init__(self):
+        self.calls = []
+
+    def start_manual_backup(self, ids, force_ssh, started_by):
+        self.calls.append((ids, force_ssh, started_by))
+        return "job1", len(ids) or 9
+
+    def delete_selected_backups(self, names):
+        return len(names), 3
+
+
+class Reports:
+    def change_report(self, months=None, start=None, end=None):
+        self.window = {"months": months, "start": start, "end": end}
+        return report()
+
+
+class Summary:
+    def build_pdf(self, period):
+        return b"%PDF", f"{period}.pdf"
+
+
+class Audit:
+    def recent(self, limit):
+        return [entry(1, 5, "device.add"), entry(2, 1, "backup.stop")]
+
+
+class Radius:
+    def __init__(self, down=False, violations=()):
+        self.down, self.violations = down, list(violations)
+
+    def admin_events(self, limit=500):
+        if self.down:
+            raise Unavailable("down")
+        return [entry(7, 3, "radius.user.create")]
+
+    def limit_violations(self, hours=24):
+        if self.down:
+            raise Unavailable("down")
+        return self.violations
+
+
+def make(radius=None):
+    return BackupUseCases(Queries(), Actions(), None, Reports(), Summary(), Audit(), radius or Radius(),
+                          clock=lambda: NOW)
+
+
+class RuleTests(unittest.TestCase):
+    def test_limit(self):
+        self.assertEqual((rules.limit(None, 200, 200), rules.limit("5000", 1, 1000), rules.limit("0", 1, 9)),
+                         (200, 1000, 1))
+        for bad in ("", "ten"):
+            with self.assertRaises(ValidationError):
+                rules.limit(bad, 1, 9)
+
+    def test_device_ids_and_names(self):
+        self.assertEqual((rules.device_ids(None), rules.device_ids([3, 1])), ([], [3, 1]))
+        for bad in ("1,2", [1, "2"], [True]):
+            with self.assertRaises(ValidationError):
+                rules.device_ids(bad)
+        self.assertEqual((rules.names(["a", 1, "b"]), rules.names("a"), rules.names(None)), (["a", "b"], [], []))
+
+    def test_month_range(self):
+        start, end = rules.month_range("2026-11", "2026-12", BD)
+        self.assertEqual((start, end), (datetime(2026, 11, 1, tzinfo=BD), datetime(2026, 12, 31, 23, 59, 59, tzinfo=BD)))
+        with self.assertRaisesRegex(ValidationError, "start month must not be after"):
+            rules.month_range("2026-03", "2026-01", BD)
+        with self.assertRaisesRegex(ValidationError, "both a start month and an end month"):
+            rules.month_range("2026-03", "", BD)
+
+    def test_report_window(self):
+        self.assertEqual(rules.report_window(None, None, None, NOW), {"months": 1})
+        self.assertEqual(rules.report_window("12", "", "", NOW), {"months": 12})
+        self.assertEqual(rules.report_window(None, "2026-10", "2026-10", NOW)["start"], datetime(2026, 10, 1, tzinfo=BD))
+        for args in (("2", None, None), ("x", None, None), (None, "2027-01", "2027-02")):
+            with self.assertRaises(ValidationError):
+                rules.report_window(*args, NOW)
+
+    def test_protect_previews(self):
+        self.assertEqual(rules.protect_previews(report(), True, False)["devices"][0]["timeline"][0]["preview"],
+                         ["+ snmp-agent community read s3cret"])
+        masked = rules.protect_previews(report(), True, True)["devices"][0]["timeline"][0]["preview"][0]
+        self.assertNotIn("s3cret", masked)
+        hidden = rules.protect_previews(report(), False, True)
+        self.assertEqual((hidden["preview_hidden"], hidden["devices"][0]["timeline"][0]["preview"]), (True, []))
+
+    def test_limit_notice(self):
+        self.assertIsNone(rules.limit_notice([]))
+        notice = rules.limit_notice([{"username": u} for u in "abcdefg"] + [{"username": "a"}])
+        self.assertEqual((notice["count"], notice["detail"]), (7, "a, b, c, d, e and 2 more"))
+        self.assertEqual(rules.limit_notice([{"username": "x"}])["title"], "Device limits not enforced for 1 RADIUS user")
+
+
+class UseCaseTests(unittest.TestCase):
+    def test_start_checks_the_ids(self):
+        uc = make()
+        self.assertEqual(uc.start(None, "yes", "op"), ("job1", 9))
+        self.assertEqual(uc.actions.calls, [([], False, "op")])
+        with self.assertRaises(ValidationError):
+            uc.start("all", True, "op")
+
+    def test_limits_are_applied(self):
+        uc = make()
+        uc.logs("ALL", "ALL", "", None)
+        uc.history("999")
+        self.assertEqual(uc.queries.asked, [1000, 200])
+
+    def test_audit_trail_merges_and_survives_radius_down(self):
+        self.assertEqual([r["id"] for r in make().audit_trail()], ["p2", "r7", "p1"])
+        self.assertEqual([r["area"] for r in make(Radius(down=True)).audit_trail("1")], ["Panel"])
+
+    def test_notifications(self):
+        items = make(Radius(violations=[{"username": "bob"}])).notifications(show_radius=True)["items"]
+        self.assertEqual([i["key"] for i in items], ["failed", "radius-limit", "info"])
+        self.assertEqual(len(make(Radius(violations=[{"username": "bob"}])).notifications(False)["items"]), 2)
+        self.assertEqual(len(make(Radius(down=True)).notifications(True)["items"]), 2)
+
+    def test_download_masks_for_non_administrators(self):
+        uc = make()
+        self.assertEqual(uc.download("sw1", "a.cfg", True), ("text", "a.cfg", "text masked=True"))
+        self.assertEqual(uc.download("sw1", "a.cfg", False), ("file", Path("/data/sw1/a.cfg")))
+
+    def test_diff_needs_two_versions(self):
+        self.assertEqual(make().diff("sw1", "a", "b", False), "a..b")
+        with self.assertRaises(ValidationError):
+            make().diff("sw1", "a", "", False)
+
+    def test_zip_and_delete_clean_the_names(self):
+        uc = make()
+        self.assertEqual(uc.zip_selected(["sw1", 5], 1, False), (["sw1"], True))
+        self.assertEqual(uc.delete_selected(None), (0, 3))
+
+    def test_change_report(self):
+        uc = make()
+        data = uc.change_report("3", None, None, can_read=False, masked=True)
+        self.assertEqual((uc.reports.window["months"], data["preview_hidden"]), (3, True))
+        uc.change_report(None, "2026-01", "2026-02", can_read=True, masked=False)
+        self.assertEqual(uc.reports.window["end"], datetime(2026, 2, 28, 23, 59, 59, tzinfo=BD))
+
+    def test_summary_pdf(self):
+        self.assertEqual(make().summary_pdf("monthly"), (b"%PDF", "monthly.pdf"))
+        with self.assertRaises(ValidationError):
+            make().summary_pdf("daily")
+
+
+if __name__ == "__main__":
+    unittest.main()

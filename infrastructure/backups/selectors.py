@@ -213,9 +213,7 @@ def version_text(device, filename, masked=False):
 
 
 def version_diff(device, a, b, masked=False):
-    """Unified diff of two versions of one device."""
-    if not a or not b:
-        raise ApiError(400, "Two backup versions are required")
+    """Unified diff of two versions of one device (both names given: the use case checks)."""
     lines_a = version_text(device, a, masked).splitlines()
     lines_b = version_text(device, b, masked).splitlines()
     return "\n".join(difflib.unified_diff(lines_a, lines_b, a, b, lineterm="", n=2)) or "(no differences)"

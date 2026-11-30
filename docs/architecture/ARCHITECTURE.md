@@ -35,17 +35,18 @@ presentation/<app>/  ──>  config/container.py  ──>  application/<app>/  
 | Infrastructure | `infrastructure/<app>/` | Django apps (`models.py`, `migrations/`, `apps.py`, `admin.py`), queries (`selectors.py`, `queries.py`), stores (`repositories.py`), services that do I/O (`services.py`, `backup_jobs.py`, `syslog_receiver.py`), SSH (`ssh_client.py`) | everything except `presentation/` |
 | Presentation | `presentation/<app>/` | `views.py`, `urls.py`, `serializers.py`. Receives the request, sends the answer; passwords never leave the server | `domain/`, `core/`, and the rest only through `config/container.py` |
 
-`config/container.py` is the only place that names an adapter: it builds the `devices` and `accounts` use cases
-with their Django / Fernet / SSH adapters, and hands presentation the services of the apps whose work is I/O
-throughout (`backup_services()`, `backup_queries()` ...). Tests build the use cases
-with in-memory fakes instead (`tests/unit/devices/fakes.py`).
+`config/container.py` is the only place that names an adapter: it builds every feature's use cases
+(`devices()`, `accounts()`, `audit()`, `backups()`, `radius()`, `scheduling()`, `session_log()`, `monitoring()`)
+with their Django / Fernet / SSH / FreeRADIUS adapters. Tests build the use cases with in-memory fakes
+instead (`tests/unit/devices/fakes.py`, and the fakes at the top of each `tests/unit/<app>/` test).
 
-**Where each app stands.** `devices` and `accounts` are split completely: pure rules and use cases, with ports
-the adapters implement. `backups`, `commandlog`, `radius`, `scheduling` and `monitoring` are mostly Django,
-SSH, FreeRADIUS SQL and OS work, so that code lives in `infrastructure/<app>/`; their pure rules have been
-taken out into `domain/` (`domain/backups/secret_masking.py`, `domain/backups/folder_ownership.py`,
-`domain/backups/job_summary.py`, `domain/commandlog/syslog_parsers.py`, `domain/commandlog/radius_events.py`,
-`domain/commandlog/sessions.py`) and are unit-tested without Django. New rules go to `domain/` first.
+**Where each app stands.** Every app has its pure rules in `domain/<app>/` (`rules.py`, plus
+`secret_masking.py`, `folder_ownership.py`, `job_summary.py`, `syslog_parsers.py`, `radius_events.py`,
+`sessions.py` ...), its ports in `domain/<app>/ports.py` and its use cases in `application/<app>/`; views only
+read the request, record who did what and answer. `backups`, `commandlog`, `radius`, `scheduling` and
+`monitoring` are mostly Django, SSH, FreeRADIUS SQL and OS work, so their adapters in `infrastructure/<app>/`
+are larger (selectors.py, services.py, backup_jobs.py ...) and implement the ports directly. New rules go
+to `domain/` first.
 
 The Django app labels did not change when the code moved (`backups`, `radius`, ...), so the table names and
 the migration history are the same.
@@ -57,13 +58,14 @@ the migration history are the same.
 | Step | Layer | File | What happens |
 |---|---|---|---|
 | 1 | Presentation | `presentation/backups/views.py` | `start_backup()` checks the Operator role; `record_audit()` (`presentation/shared/audit.py` -> the `audit` feature) records who pressed it and from where |
-| 2 | Infrastructure | `infrastructure/backups/services.py` (via `container.backup_services()`) | `start_manual_backup()` picks the devices and starts one job |
-| 3 | Infrastructure | `infrastructure/backups/backup_jobs.py` | `run_job()` pings every device, then backs up many devices in parallel |
-| 4 | Infrastructure | `infrastructure/backups/ssh_client.py` | `fetch_config()` logs in over SSH and runs the vendor command from `domain/devices/vendors.py` (read only) |
-| 5 | Infrastructure | `infrastructure/backups/services.py` | `backup_device()` compares with the last version: changed or unchanged |
-| 6 | Infrastructure | `infrastructure/backups/repositories.py` | `stage_backup()` saves the file under `data/backups/` (all or nothing, SHA-256) |
-| 7 | Infrastructure | `infrastructure/backups/models.py` | `BackupLog` records the result in PostgreSQL |
-| 8 | Domain | `domain/backups/secret_masking.py` | hides passwords, keys and communities when a non-administrator views the file |
+| 2 | Application | `application/backups/use_cases.py` (via `container.backups()`) | `start()` checks the device list (`domain/backups/rules.py`) |
+| 3 | Infrastructure | `infrastructure/backups/services.py` | `start_manual_backup()` picks the devices and starts one job |
+| 4 | Infrastructure | `infrastructure/backups/backup_jobs.py` | `run_job()` pings every device, then backs up many devices in parallel |
+| 5 | Infrastructure | `infrastructure/backups/ssh_client.py` | `fetch_config()` logs in over SSH and runs the vendor command from `domain/devices/vendors.py` (read only) |
+| 6 | Infrastructure | `infrastructure/backups/services.py` | `backup_device()` compares with the last version: changed or unchanged |
+| 7 | Infrastructure | `infrastructure/backups/repositories.py` | `stage_backup()` saves the file under `data/backups/` (all or nothing, SHA-256) |
+| 8 | Infrastructure | `infrastructure/backups/models.py` | `BackupLog` records the result in PostgreSQL |
+| 9 | Domain | `domain/backups/secret_masking.py` | hides passwords, keys and communities when a non-administrator views the file |
 
 | App | presentation: views.py | domain | infrastructure |
 |---|---|---|---|

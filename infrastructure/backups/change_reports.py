@@ -19,8 +19,9 @@ from infrastructure.devices import queries as devices
 
 from infrastructure.backups import repositories as storage
 from infrastructure.backups.services import normalize
+from domain.backups import rules
 
-PERIODS = {1: 30, 3: 91, 6: 182, 12: 365}       # months -> days
+PERIODS = rules.REPORT_MONTHS                   # months -> days
 PREVIEW_LINES = 8                               # changed lines shown per change in the report
 MAX_CHANGES = 200                               # per device, newest kept
 
@@ -63,18 +64,6 @@ def _compare(old_text, new_text):
         if len(preview) < PREVIEW_LINES and line[1:].strip():
             preview.append(line[0] + " " + line[1:].strip()[:160])
     return added, removed, preview
-
-
-def month_range(from_month, to_month):
-    """("2026-01", "2026-03") -> (1 Jan 2026 00:00, 31 Mar 2026 23:59:59) in local time; raises ValueError."""
-    tz = timezone.get_current_timezone()
-    start = datetime.strptime(from_month, "%Y-%m").replace(tzinfo=tz)
-    last = datetime.strptime(to_month, "%Y-%m").replace(tzinfo=tz)
-    nxt = last.replace(year=last.year + 1, month=1) if last.month == 12 else last.replace(month=last.month + 1)
-    end = nxt - timedelta(seconds=1)
-    if end < start:
-        raise ValueError("The end month is before the start month")
-    return start, end
 
 
 # Saved backups never change once written, so a comparison is cached by (file, modification time).
