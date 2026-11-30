@@ -1793,3 +1793,4 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .form-alert span{overflow-wrap:anywhere}
 @keyframes feIn{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.field-err,.form-alert{animation:none}}
+.schedule-mode-help:empty{display:none}

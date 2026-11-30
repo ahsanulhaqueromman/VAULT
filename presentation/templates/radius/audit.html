@@ -3,15 +3,15 @@
    device and the address it came from (admin changes: Activity Logs). Data: pages/radius.js (loadRadAudit) #}
 {% block content %}
 <section id="radius-audit">
-    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Who logged in to which network device, from where, and which logins failed." %}</div>
+    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Device logins: who, where from, and which failed." %}</div>
       <div class="tacts"><select id="radAuditHours" aria-label="Summary period"><option value="24">Last 24 hours</option><option value="168">Last 7 days</option><option value="720">Last 30 days</option><option value="2160">Last 90 days</option><option value="8760">Last year</option><option value="custom">Custom dates…</option></select><button class="b" id="radAuditRefresh" type="button">Refresh</button></div></div>
     <div class="kpis" id="radAuditKpis"><div class="loading-block" role="status"><span class="spin"></span>Loading summary…</div></div>
-    <div class="card"><h3>Device logins</h3><p class="d">Accepted logins in the chosen period, newest first, as recorded by FreeRADIUS; choose All results or Rejected to see the failed attempts too (failed logins are kept for 24 hours only). Every login that matches the chosen period is shown.</p>
+    <div class="card"><h3>Device logins</h3><p class="d">Newest first. Failed logins are kept for 24 hours.</p>
       <div class="bar flt rad-login-bar"><div class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="radLoginQ" autocomplete="off" spellcheck="false" placeholder="Search user, device, device IP or source IP" aria-label="Search device logins"></div>
         <select id="radLoginRes" aria-label="Filter by result"><option value="accept" selected>Accepted</option><option value="ALL">All results</option><option value="reject">Rejected (last 24 hours)</option></select>
         <span class="sp"></span><span class="d" id="radLoginCount" aria-live="polite"></span></div>
       <div id="radLoginNote"></div><div id="radLoginList"><div class="loading-block" role="status"><span class="spin"></span>Loading logins…</div></div></div>
-    <div class="rad-moved"><span><b>Looking for changes made on the RADIUS pages?</b> Added, changed or removed RADIUS users and NAS devices are listed with every other administrative action in Activity Logs.</span>
+    <div class="rad-moved"><span>Changes to RADIUS users and NAS are in Activity Logs.</span>
       <a class="b" href="/logs#auditPanel">Open audit trail <span aria-hidden="true">→</span></a></div>
   </section>
 {% endblock %}
