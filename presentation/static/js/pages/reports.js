@@ -89,8 +89,8 @@ function renderReport(){
     `<div class="kpi"><small>Devices checked</small><strong>${fmtNum(s.devices)}</strong><span class="d">With at least one saved backup</span></div>
      <div class="kpi"><small>Devices changed</small><strong class="${s.changed?"w":"g"}">${fmtNum(s.changed)}</strong><span class="d">${fmtNum(s.unchanged)} without any change</span></div>
      <div class="kpi"><small>Configuration changes</small><strong>${fmtNum(s.changes)}</strong><span class="d">Saved versions in the period</span></div>
-     <div class="kpi"><small>Lines added</small><strong class="g">+${fmtNum(s.added)}</strong><span class="d">Across all changes</span></div>
-     <div class="kpi"><small>Lines removed</small><strong class="r">−${fmtNum(s.removed)}</strong><span class="d">Across all changes</span></div>`);
+     <div class="kpi"><small>Lines added</small><strong class="g">${s.added?"+":""}${fmtNum(s.added)}</strong><span class="d">Across all changes</span></div>
+     <div class="kpi"><small>Lines removed</small><strong class="r">${s.removed?"−":""}${fmtNum(s.removed)}</strong><span class="d">Across all changes</span></div>`);
   $("#repCount").textContent=`${list.length} of ${repData.devices.length} devices`;
   if(!list.length){
     $("#repList").innerHTML=`<div class="empty"><b>${repData.devices.length?(s.changed?"No matching devices":"No configuration changes in this period"):"No backups yet"}</b>${repData.devices.length?(s.changed?"Try another search.":`None of the ${repData.devices.length} devices changed between ${esc(repPeriodText())}. Untick "Only devices with changes" to list them all.`):"Run a backup first; changes appear here once a device's configuration is saved twice."}</div>`;
@@ -199,7 +199,7 @@ $o("#repPdf").onclick=()=>{
   <header><div><h1>Configuration Change Report</h1><p>VAULT · ${esc(period)}</p></div>
     <div class="ids">Generated <b>${esc(stamp)}</b> (Bangladesh time)${who?`<br>By <b>${esc(who)}</b>`:""}<br>Devices in report <b>${n(rows.length)}</b>${$("#repQ").value.trim()?`<br>Search “${esc($("#repQ").value.trim())}”`:""}</div></header>
   <div class="kpis"><div class="kpi"><small>Devices checked</small><b>${n(s.devices)}</b></div><div class="kpi"><small>Devices changed</small><b>${n(s.changed)}</b></div>
-    <div class="kpi"><small>Configuration changes</small><b>${n(s.changes)}</b></div><div class="kpi"><small>Lines added</small><b class="add">+${n(s.added)}</b></div><div class="kpi"><small>Lines removed</small><b class="del">−${n(s.removed)}</b></div></div>
+    <div class="kpi"><small>Configuration changes</small><b>${n(s.changes)}</b></div><div class="kpi"><small>Lines added</small><b class="add">${s.added?"+":""}${n(s.added)}</b></div><div class="kpi"><small>Lines removed</small><b class="del">${s.removed?"−":""}${n(s.removed)}</b></div></div>
   <h2>Summary by device</h2>
   ${rows.length?`<table><thead><tr><th>#</th><th>Device</th><th>IP address</th><th>Vendor</th><th class="c">Changes</th><th class="c">Added</th><th class="c">Removed</th><th>Last change</th></tr></thead><tbody>${table}</tbody></table>`:"<p>No devices match the current filters.</p>"}
   ${details?`<h2>Change details</h2>${details}`:`<p class="note">No configuration changes were recorded for these devices between ${esc(period)}.</p>`}

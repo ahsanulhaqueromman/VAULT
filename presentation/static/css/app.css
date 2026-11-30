@@ -1733,3 +1733,11 @@ dialog::backdrop{background:rgba(8,12,22,.55)}
 /* empty and loading states */
 .empty{border-color:var(--line-2);border-radius:var(--r)}
 .empty::before{border-radius:12px}
+
+/* ---------- select boxes: compact, the same height everywhere (pager and table toolbars keep their own) ---------- */
+select{height:38px;min-height:38px;padding:0 30px 0 11px;font-size:13.5px;line-height:normal;background-position:right 10px center;background-size:12px}
+.pager select{height:34px;min-height:34px;padding:0 26px 0 10px}
+@media (max-width:760px){
+  select{height:40px;min-height:40px;font-size:16px}   /* 16px: iPhone zooms into smaller fields */
+  .pager select{height:36px;min-height:36px}
+}

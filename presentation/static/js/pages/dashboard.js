@@ -34,7 +34,8 @@ function donut(st,total){
     <text x="70" y="68" text-anchor="middle" class="dn1">${Math.round(done/total*100)}%</text><text x="70" y="86" text-anchor="middle" class="ax">healthy</text></svg>
     <ul>${parts.map(([k,l,c])=>`<li><i style="background:${c}"></i>${l}<b>${st[k]}</b></li>`).join("")}</ul></div>`;
 }
-function lineChart(ping){
+function lineChart(ping,monitorOn){
+  if(!monitorOn&&ping.length<2)return noData("The ping monitor is off: set DBMS_PING_SECONDS in .env to turn it on.");
   if(ping.length<2)return noData("Collecting data. The first points appear after a couple of minutes.");
   const W=640,H=210,L=40,B=26,T=10,n=ping.length,pts=ping.map((p,i)=>[L+i/(n-1)*(W-L-6),T+(H-T-B)*(1-(p.total?p.up/p.total:0))]);
   let g="";
@@ -131,7 +132,7 @@ function renderDashboard(d){
   if(d.access)setHTML("#access",accessHTML(d.access));
   setHTML("#chDays",barChart(d.days));
   setHTML("#chDonut",donut(d.status,d.total));
-  setHTML("#chUp",lineChart(d.ping));
+  setHTML("#chUp",lineChart(d.ping,d.ping_seconds));
   $("#upSub").textContent=d.ping_seconds?`Devices answering ping (ICMP), last 24 hours, checked every ${d.ping_seconds} s`:"The background ping monitor is off";
   const mx=Math.max(1,...d.vendors.map(v=>v[1]));
   setHTML("#chVendor",d.vendors.length?`<div class="hb">`+d.vendors.map(([n,c])=>`<div><span>${esc(n)}</span><div class="bar2"><i class="v-${slug(n)}" style="width:${c/mx*100}%"></i></div><b>${c}</b></div>`).join("")+`</div>`:noData("No devices yet"));
