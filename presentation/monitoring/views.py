@@ -1,30 +1,42 @@
 """Monitoring - HTTP layer: /api/ping (ping column), /api/dashboard (Dashboard numbers) and
-/api/dashboard/ssh (the Active Sessions card, refreshed on its own every 10 s)."""
+/api/dashboard/ssh (the Active Sessions card, refreshed on its own every 10 s). The use cases are
+application/monitoring; this module only turns their datetimes into text."""
 from django.http import JsonResponse
 
 from config import container
 from core.api import api
+from core.utils import fmt_dt
 
-backup_jobs = container.backup_jobs()
-selectors = container.monitoring_queries()
-services = container.monitoring_services()
+monitoring = container.monitoring()
+
+
+def _ssh(card):
+    """The Active Sessions card with its times as text (None stays None)."""
+    if card:
+        card = {**card, "rows": [{**r, "since": fmt_dt(r["since"]), "last": fmt_dt(r["last"])} for r in card["rows"]]}
+    return card
 
 
 @api(GET="viewer")
 def ping_all(request):
     """Ping devices in parallel -> {device id: {up, ms}}. ?ids=1,2,3 pings only those (rows on screen)."""
     wanted = {int(x) for x in (request.GET.get("ids") or "").split(",") if x.strip().isdigit()}
-    return JsonResponse(services.ping_devices(wanted))
+    return JsonResponse(monitoring.ping(wanted))
 
 
 @api(GET="viewer")
 def dashboard(request):
     """Numbers for the Dashboard graphs: backups per day, uptime history, vendors, next scheduled run."""
-    backup_jobs.close_stale_jobs()          # a job whose process died is not shown as running
-    return JsonResponse(selectors.dashboard(show_internals=request.user.has_role("admin")))
+    data = monitoring.dashboard(show_internals=request.user.has_role("admin"))
+    data["ping"] = [{**p, "ts": fmt_dt(p["ts"])} for p in data["ping"]]
+    data["attention"]["failed"] = [{**f, "ts": fmt_dt(f["ts"])} for f in data["attention"]["failed"]]
+    if data["health"]["syslog"]:
+        data["health"]["syslog"]["heartbeat"] = fmt_dt(data["health"]["syslog"]["heartbeat"])
+    data["ssh"] = _ssh(data["ssh"])
+    return JsonResponse(data)
 
 
 @api(GET="admin")
 def dashboard_ssh(request):
     """Administrators: who is signed in to a device right now (the Dashboard's Active Sessions card)."""
-    return JsonResponse({"ssh": selectors.active_sessions()})
+    return JsonResponse({"ssh": _ssh(monitoring.active_sessions())})

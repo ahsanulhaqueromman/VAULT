@@ -1,0 +1,43 @@
+"""Monitoring - ports: what the Dashboard reads from the other features and the server. Infrastructure implements
+them (infrastructure/monitoring/adapters.py). Devices come through domain/devices/ports.py DeviceDirectory."""
+from typing import Callable, Iterable, Optional, Protocol
+
+
+class BackupStats(Protocol):
+    def results_per_day(self, days) -> dict: ...                  # {"YYYY-MM-DD": {"ok", "same", "bad"}}
+
+    def job_is_running(self) -> bool: ...
+
+    def close_stale_jobs(self) -> None: ...                       # a job whose process died is not shown as running
+
+    def last_job(self) -> Optional[dict]: ...                      # the newest run, None before the first
+
+    def last_failure_messages(self, ips: Iterable[str]) -> dict: ...   # {ip: message of its newest failure}
+
+    def retry_count(self) -> int: ...                             # devices waiting for an automatic retry
+
+    def recent_changes(self, limit: int) -> list: ...             # [{ip, name, ts}] newest first
+
+
+class ServerHealth(Protocol):
+    def disk_usage(self) -> Optional[tuple]: ...                  # (total, used, free) bytes where backups live
+
+    def database(self) -> dict: ...                               # {engine, name, bytes or None}
+
+    def backup_dir_exists(self) -> bool: ...
+
+
+class PingMonitor(Protocol):
+    def latest(self) -> Optional[dict]: ...                       # {device id: {up, ms}} of the last sweep, or None
+
+    def sweeps(self, hours: int) -> list: ...                     # [(ts, total, up, avg_ms)] oldest first
+
+    def ping(self, ids: Iterable[int]) -> dict: ...               # {device id: {up, ms}}; no ids = latest sweep
+
+
+class RadiusAccess(Protocol):
+    def summary(self, hours: int) -> dict: ...                    # device logins + "violations"; Unavailable if down
+
+
+class Cache(Protocol):
+    def remember(self, key: str, seconds: int, compute: Callable): ...   # cached value, else compute() and keep it
