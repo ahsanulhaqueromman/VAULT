@@ -448,7 +448,7 @@ def get_nas(pk):
     """One NAS client as a NasClient (secret included: the caller decides whether to show it); 404 when missing."""
     device = Nas.objects.filter(pk=pk).first()
     if device is None:
-        raise NotFound("Device not found")
+        raise NotFound("NAS client not found")
     return NasClient(id=device.pk, nasname=device.nasname, shortname=device.shortname, type=device.type,
                      secret=device.secret, description=device.description or "")
 

@@ -376,7 +376,7 @@ def add_nas_devices(addresses_text, names_text, vendor, secret="", description="
                 continue
             seen.add(addr)
             if selectors.nas_exists(addr):
-                skipped.append({"nasname": addr, "name": name, "reason": "already in NAS (left unchanged)"})
+                skipped.append({"nasname": addr, "name": name, "reason": "already on NAS Clients (left unchanged)"})
                 continue
             device_secret = secret or generate_secret()
             device = create_nas(addr, name, vendor, device_secret, description)

@@ -49,7 +49,7 @@ function paintRadViolations(){
     <ul>${radViolations.map(v=>`<li><b>${esc(v.username)}</b> on ${esc(v.device||"unknown device")} <span class="m">(${esc(v.ip)})</span> - ${v.count} login${v.count===1?"":"s"}, last at ${esc(v.last)}</li>`).join("")}</ul>
     (An entry disappears as soon as FreeRADIUS refuses that user on that device, and after 24 hours at the latest.)<br>
     Usually the "where this user can log in" rule is not installed in FreeRADIUS. Install it once on the server (this also checks and restarts FreeRADIUS):
-    <code>sudo bash /opt/vault/deploy/install.sh</code>If the rule is installed, the device sends its requests from a different address than the one in NAS: register that address.</div>`:"");
+    <code>sudo bash /opt/vault/deploy/install.sh</code>If the rule is installed, the device sends its requests from a different address than the one on NAS Clients: register that address.</div>`:"");
 }
 function renderRadUsers(){
   paintRadViolations();
@@ -90,7 +90,7 @@ function radPickList(access){
   $("#ruTypeList").innerHTML=types.map(t=>{const n=radDevsOfType(t).length;
     return `<label class="ck" data-q="${esc(t.toLowerCase())}"><input type="checkbox" data-type="${esc(t)}"${wantT.has(radTypeKey(t))?" checked":""}> <span>${esc(t)}</span><small>${n?radPlural(n,"device"):"none yet"}</small></label>`}).join("");
   $("#ruDevList").innerHTML=radDevices.length?radDevices.map(d=>`<label class="ck${d.single?"":" off"}" data-q="${esc(`${d.name} ${d.ip} ${d.role||""}`.toLowerCase())}"><input type="checkbox" value="${esc(d.ip)}" data-role="${esc(d.role||"Other")}" data-explicit="${wantD.has(d.ip)?1:0}"${d.single?"":" disabled"}> <span>${esc(d.name)}</span><small>${esc(d.ip)}${d.single?"":" (network entry)"}</small></label>`).join("")
-    :'<p class="pk-none">No RADIUS devices yet. Add them under Devices (NAS) first.</p>';
+    :'<p class="pk-none">No NAS clients yet. Add them on NAS Clients first.</p>';
   $("#ruPick").open=false;radPickFilter();radPickPaint();
 }
 const radPickedTypes=()=>[...$("#ruTypeList").querySelectorAll("input[data-type]:checked")].map(i=>i.dataset.type);
@@ -119,7 +119,7 @@ function radPickPaint(){
   $("#ruPickTx").textContent=all?"All devices":parts.join(", ");
   const note=$("#ruAccessNote");
   note.classList.toggle("warn",!all&&!live.size);
-  note.textContent=all?"No limit: this user can log in on every RADIUS device, including ones added later."
+  note.textContent=all?"No limit: this user can log in on every NAS client, including ones added later."
     :!live.size?"No device of the chosen group is registered yet, so this user cannot log in anywhere until one is added."
     :`Can log in on ${radPlural(live.size,"device")} now`+(types.length?`; new ${types.join(" / ")} devices are included automatically.`:".");
 }
@@ -173,14 +173,14 @@ async function loadRadNas(){
     const d=await api("/api/radius/nas");radDown="";radNas=d.devices;radVendors=d.vendors;radRoles=d.roles||radRoles;
     /* new / removed switches only take effect after FreeRADIUS restarts: warn if the app is not allowed to restart it */
     let warn=$("#radReloadWarn");if(!warn){warn=document.createElement("div");warn.id="radReloadWarn";$("#radNasList").before(warn)}
-    warn.innerHTML=d.reload_ok===false?`<div class="rad-note"><b>New switches will not work until FreeRADIUS is restarted by hand.</b>
+    warn.innerHTML=d.reload_ok===false?`<div class="rad-note"><b>New NAS clients will not work until FreeRADIUS is restarted by hand.</b>
       FreeRADIUS reads this list only when it starts, and this application is not allowed to restart it. Allow it once on the server:
-      <code>sudo bash /opt/vault/deploy/install.sh</code>(or install deploy/radius/sudoers-dbms.example as /etc/sudoers.d/vault-radius). Until then run <i>sudo systemctl restart freeradius</i> after adding or removing a switch.</div>`:"";
+      <code>sudo bash /opt/vault/deploy/install.sh</code>(or install deploy/radius/sudoers-dbms.example as /etc/sudoers.d/vault-radius). Until then run <i>sudo systemctl restart freeradius</i> after adding or removing a NAS client.</div>`:"";
     $("#rnfrm").elements.vendor.innerHTML=radOptions(radVendors);
     paintRadRoleList();
     renderRadNas();
     rnFromLink();
-  }catch(e){radFail("#radNasList","RADIUS devices",e)}
+  }catch(e){radFail("#radNasList","NAS clients",e)}
 }
 function renderRadNas(){
   const vendor=k=>(radVendors.find(v=>v.key===k)||{}).label||k||"-";
@@ -194,7 +194,7 @@ function renderRadNas(){
      <td class="rad-sec">${on?`<code>${esc(radSecrets.get(d.id)||"")}</code>`:`<span class="dots" aria-label="Hidden">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span>`}<button class="link" type="button" data-rad-show="${d.id}">${on?"Hide":"Show"}</button><button class="link" type="button" data-rad-copy="${d.id}">Copy</button></td>
      <td>${d.description?esc(d.description):'<span class="none">-</span>'}</td>
      <td class="acts">${actMenu(esc(d.name),`<button class="link" type="button" data-rad-copy="${d.id}">Copy shared secret</button><button class="link d" type="button" data-rad-nasdel="${d.id}">Remove</button>`)}</td></tr>`}).join("")+`</tbody></table></div>`+bar
-    :`<div class="empty"><b>${radNas.length?"No matching devices":"No RADIUS devices yet"}</b>${radNas.length?"Try changing the search.":"Use Add NAS to register the first switch, router or firewall."}${radNas.length?"":emptyAct("Add NAS","#radAddNas")}</div>`;
+    :`<div class="empty"><b>${radNas.length?"No matching devices":"No NAS clients yet"}</b>${radNas.length?"Try changing the search.":"Use Add NAS client to register the first switch, router, OLT or firewall."}${radNas.length?"":emptyAct("Add NAS client","#radAddNas")}</div>`;
 }
 /* vendor / device type are changed in place; vendor applies from the next login (FreeRADIUS reads nas.type on
    every request, e.g. Huawei levels 0-3); device type is a VAULT-only grouping, nothing to reload either way */
@@ -253,7 +253,7 @@ rnfrm.onsubmit=async e=>{
     sfx.play(r.reloaded?"add":"warn");rndlg.close();
     const what=n===1?"The device":`All ${n} devices`;
     toast(!r.reloaded?`${n===1?"Device":n+" devices"} added, `+RAD_RESTART_FAILED:
-          (r.restarted?"FreeRADIUS restarted; ":"")+`${what} can log users in right away. Configure the shared secret shown in the list on ${n===1?"the switch":"each switch"}.`,
+          (r.restarted?"FreeRADIUS restarted; ":"")+`${what} can log users in right away. Configure the shared secret shown in the list on ${n===1?"the device":"each device"}.`,
           {type:r.reloaded?"success":"warning",title:r.reloaded?(n===1?"Device added":`${n} devices added`):"Added - action needed"});
     if(r.skipped&&r.skipped.length)toast(r.skipped.slice(0,6).map(x=>`${x.nasname}: ${x.reason}`).join("; ")+(r.skipped.length>6?` and ${r.skipped.length-6} more`:"")+".",
           {type:"warning",title:`${r.skipped.length} skipped`});
@@ -270,7 +270,7 @@ document.addEventListener("click",async e=>{
   if(ds.radEdit!==undefined){const u=radUsers.find(x=>x.username===ds.radEdit);if(u)openRadUser(u);return}
   if(ds.radDel!==undefined){
     const name=ds.radDel;
-    if(await confirmAction({title:"Delete this RADIUS user?",message:"They will no longer be able to log in to the network devices.",detail:name,confirm:"Delete user",run:()=>api("/api/radius/users/"+encodeURIComponent(name),{method:"DELETE"})})){toast("The login was removed; it can no longer sign in to network devices.",{title:"RADIUS user deleted"});sfx.play("del");loadRadUsers()}
+    if(await confirmAction({title:"Delete this RADIUS user?",message:"They will no longer be able to log in to the network devices.",detail:name,confirm:"Delete user",run:()=>api("/api/radius/users/"+encodeURIComponent(name),{method:"DELETE"})})){toast("The login was removed; it can no longer log in to the network devices.",{title:"RADIUS user deleted"});sfx.play("del");loadRadUsers()}
     return;
   }
   const d=radNas.find(x=>x.id===Number(ds.radShow??ds.radCopy??ds.radNasdel));if(!d)return;
@@ -281,8 +281,8 @@ document.addEventListener("click",async e=>{
   }
   if(ds.radCopy!==undefined){try{radCopy(await radSecret(d.id))}catch(err){toast(err.message,{type:"error"})}return}
   let res=null;
-  if(await confirmAction({title:"Remove this RADIUS device?",message:"It will no longer be able to authenticate logins against this server. FreeRADIUS restarts.",detail:`${d.name} (${d.nasname})`,confirm:"Remove device",run:async()=>{res=await api("/api/radius/nas/"+d.id,{method:"DELETE"})}})){
-    radShown.delete(d.id);radSecrets.delete(d.id);sfx.play("del");toast(res&&res.reloaded===false?"Device removed, "+RAD_RESTART_FAILED:"Device removed. FreeRADIUS restarted.");loadRadNas();
+  if(await confirmAction({title:"Remove this NAS client?",message:"FreeRADIUS will stop answering its requests, so RADIUS logins on this device fail; its local accounts still work. FreeRADIUS restarts.",detail:`${d.name} (${d.nasname})`,confirm:"Remove NAS client",run:async()=>{res=await api("/api/radius/nas/"+d.id,{method:"DELETE"})}})){
+    radShown.delete(d.id);radSecrets.delete(d.id);sfx.play("del");toast(res&&res.reloaded===false?"NAS client removed, "+RAD_RESTART_FAILED:"NAS client removed. FreeRADIUS restarted.");loadRadNas();
   }
 });
 
@@ -309,7 +309,7 @@ aaa accounting exec default start-stop group VAULT-GRP
 line vty 0 15
  login authentication default
  authorization exec default`],
-    ["Send RADIUS from the registered address",`Only when the switch has several addresses: requests must come from ${v.ip}, the address in NAS. Put the interface that holds it in place of Vlan1.`,
+    ["Send RADIUS from the registered address",`Only when the switch has several addresses: requests must come from ${v.ip}, the address on NAS Clients. Put the interface that holds it in place of Vlan1.`,
 `ip radius source-interface Vlan1`],
     ["Let Read-only and Read-write see the full configuration","By default show running-config only gives the full output at privilege 15 - levels 1 and 7 see an abridged, less useful copy, even though they can read other show commands fine. view full removes that limit for exactly these two levels; configuration mode itself still needs privilege 15 (Super-admin) or 7 (Read-write - who can also change it), never 1 (Read-only, view only).",
 `privilege exec level 1 show running-config view full
@@ -341,10 +341,10 @@ show aaa servers`]]},
 user-interface vty 0 4
  authentication-mode aaa
  quit`],
-    ["Test",`Super-admin gets level 15, Read-write 2, Read-only 1. A switch that only has levels 0-3: set its vendor to "Huawei (levels 0-3 only)" in NAS.`,
+    ["Test",`Super-admin gets level 15, Read-write 2, Read-only 1. A switch that only has levels 0-3: set its vendor to "Huawei (levels 0-3 only)" on NAS Clients.`,
 `test-aaa user password radius-template VAULT`]]},
   {key:"huawei_ne",label:"Huawei NetEngine",match:[],check:true,steps:v=>[
-    ["RADIUS server group","NetEngine 8000 / NE40E and other VRP 8 routers. Run in system-view. user-name original sends the name without a @domain. Put the interface that holds "+v.ip+" (the address in NAS) in place of LoopBack 0. Some versions use radius-server shared-key-cipher instead of shared-key.",
+    ["RADIUS server group","NetEngine 8000 / NE40E and other VRP 8 routers. Run in system-view. user-name original sends the name without a @domain. Put the interface that holds "+v.ip+" (the address on NAS Clients) in place of LoopBack 0. Some versions use radius-server shared-key-cipher instead of shared-key.",
 `radius-server group vault
  radius-server user-name original
  radius-server shared-key ${v.secret}
@@ -378,11 +378,11 @@ display users`]]},
     ["RADIUS server and login","VAULT sends the group full, write or read; these groups exist on every RouterOS.",
 `/radius add address=${v.server} secret="${v.secret}" service=login timeout=3s
 /user aaa set use-radius=yes default-group=read`],
-    ["Good to know","RouterOS logs in with MS-CHAPv2, answered by the NT hash VAULT stores with every password. RouterOS checks its local users first: a local user with the same name as a VAULT user hides the RADIUS one. Behind NAT, register the NAT address in NAS. If the server log shows no error but the login still fails, the router is waiting for a Message-Authenticator in the answer:",
+    ["Good to know","RouterOS logs in with MS-CHAPv2, answered by the NT hash VAULT stores with every password. RouterOS checks its local users first: a local user with the same name as a VAULT user hides the RADIUS one. Behind NAT, register the NAT address on NAS Clients. If the server log shows no error but the login still fails, the router is waiting for a Message-Authenticator in the answer:",
 `/radius set [find address=${v.server}] require-message-auth=no`],
     ["Test","Log in with a VAULT RADIUS user (SSH, Winbox or web), then:",`/user active print`]]},
   {key:"fortigate",label:"FortiGate",match:["fortinet"],steps:v=>[
-    ["RADIUS server",`source-ip = the address in NAS (${v.ip}).`,
+    ["RADIUS server",`source-ip = the address on NAS Clients (${v.ip}).`,
 `config user radius
     edit "VAULT"
         set server "${v.server}"
@@ -567,7 +567,7 @@ async function loadRadSetup(){
   try{
     const d=await api("/api/radius/nas");radDown="";radNas=d.devices;radVendors=d.vendors;radRoles=d.roles||radRoles;
     const sel=$("#suDev"),keep=sel.value;
-    sel.innerHTML=`<option value="">Choose a device from NAS...</option>`+radNas.map(n=>`<option value="${n.id}">${esc(n.name)} (${esc(n.nasname)})</option>`).join("");
+    sel.innerHTML=`<option value="">Choose a device from NAS Clients…</option>`+radNas.map(n=>`<option value="${n.id}">${esc(n.name)} (${esc(n.nasname)})</option>`).join("");
     sel.value=radNas.some(n=>String(n.id)===keep)?keep:"";
     if(!$("#suServer").value)$("#suServer").value=location.hostname;
     $("#suTabs").innerHTML=SU_VENDORS.map(x=>`<button type="button" class="chip" role="tab" data-su-tab="${x.key}">${esc(x.label)}</button>`).join("");
@@ -588,7 +588,7 @@ function suRender(){
   const server=$("#suServer").value.trim()||"<RADIUS-SERVER>",secret=$("#suSecret").value.trim()||SU_SECRET;
   const ip=SU.dev?SU.dev.nasname:"<DEVICE-IP>",vendor=SU_VENDORS.find(x=>x.key===SU.tab)||SU_VENDORS[0];
   $("#suTabs").querySelectorAll("[data-su-tab]").forEach(b=>{const on=b.dataset.suTab===vendor.key;b.classList.toggle("on",on);b.setAttribute("aria-selected",on)});
-  $("#suNote").textContent=!SU.dev?"Choose the device first: it must be in NAS with the address its requests come from (behind NAT: the NAT address).":
+  $("#suNote").textContent=!SU.dev?"Choose the device first: it must be on NAS Clients with the address its requests come from (behind NAT: the NAT address).":
     secret===SU_SECRET?`Press Insert to put ${SU.dev.name}'s shared secret into the commands, or leave ${SU_SECRET} and paste it yourself.`:"";
   SU.codes=[];
   const lang=vendor.key==="vsol"?"Values":`${vendor.label} CLI`;
