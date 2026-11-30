@@ -1,0 +1,113 @@
+"""Session Log - the ports of domain/commandlog/ports.py: SessionLogStore on the CommandEvent / SyslogSource /
+ReceiverState tables, RadiusLogins on the FreeRADIUS database. Rows leave as dicts and tuples, and a database that
+cannot be read raises domain.shared.errors.Unavailable."""
+from django.db import Error as DatabaseError
+from django.db.models import Count, Q
+
+from domain.commandlog import rules
+from domain.shared.errors import Unavailable
+from infrastructure.commandlog.models import CommandEvent, ReceiverState, SyslogSource
+from infrastructure.commandlog.services import DISMISSABLE, dismiss_note
+from infrastructure.devices import queries as devices
+from infrastructure.radius import selectors as radius
+
+
+def _between(since, until):
+    rows = CommandEvent.objects.filter(received_at__gte=since)
+    return rows.filter(received_at__lt=until) if until is not None else rows
+
+
+class DjangoSessionLogStore:
+    def history(self, since, until, q, kind, limit, name_of):
+        period = _between(since, until)
+        totals = period.aggregate(total=Count("id"), changes=Count("id", filter=Q(kind="change")),
+                                  commands=Count("id", filter=Q(kind="command")),
+                                  logins=Count("id", filter=Q(kind="login")),
+                                  failed=Count("id", filter=Q(kind="login-failed")),
+                                  users=Count("username", distinct=True), devices=Count("device_ip", distinct=True))
+        rows = period.filter(kind=kind) if kind else period
+        if q:
+            match = (Q(username__icontains=q) | Q(device_ip__icontains=q) | Q(source_ip__icontains=q) |
+                     Q(command__icontains=q))
+            named = [ip for ip in period.values_list("device_ip", flat=True).distinct()[:5000]
+                     if q.lower() in name_of(ip).lower()]
+            if named:
+                match |= Q(device_ip__in=named)
+            rows = rows.filter(match)
+        events = [{"id": e.id, "ts": e.received_at, "device_ip": e.device_ip, "device": name_of(e.device_ip),
+                   "username": e.username, "source_ip": rules.user_source(e.source_ip), "kind": e.kind,
+                   "command": e.command, "result": e.result, "vendor": e.vendor} for e in rows[:limit]]
+        top = list(period.filter(kind="change").order_by().values("username").annotate(n=Count("id"))
+                   .order_by("-n")[:5])
+        return {"totals": totals, "events": events, "top_changers": top}
+
+    def session_events(self, since, until, user, device, limit):
+        rows = _between(since, until)
+        if user:
+            rows = rows.filter(username=user)
+        if device:
+            rows = rows.filter(device_ip=device)
+        events = [{"id": r["id"], "ts": r["received_at"], "username": r["username"], "device_ip": r["device_ip"],
+                   "kind": r["kind"], "command": r["command"], "result": r["result"],
+                   "source_ip": rules.user_source(r["source_ip"])}
+                  for r in rows.order_by("-received_at", "-id").values(
+                      "id", "received_at", "username", "device_ip", "kind", "command", "source_ip", "result")[:limit]]
+        events.reverse()
+        return events
+
+    def syslog_devices(self):
+        return set(SyslogSource.objects.values_list("ip", flat=True))
+
+    def hostnames(self):
+        return dict(SyslogSource.objects.exclude(hostname="").values_list("ip", "hostname")[:5000])
+
+    def receiver_state(self):
+        row = ReceiverState.objects.filter(pk=1).values("heartbeat", "port", "rejected", "rejected_at",
+                                                        "rejected_last_ip", "dropped").first()
+        return dict(row) if row else None
+
+    def syslog_sources(self, limit):
+        return [{"ip": s.ip, "first_seen": s.first_seen, "last_seen": s.last_seen, "received": s.received,
+                 "recognized": s.recognized, "sample": s.last_unrecognized}
+                for s in SyslogSource.objects.order_by("-last_seen")[:limit]]
+
+    def dismiss_note(self, note):
+        return note in DISMISSABLE and dismiss_note(note)
+
+    def login_lines(self, devices_, usernames, since, until):
+        try:
+            rows = (CommandEvent.objects
+                    .filter(device_ip__in=set(devices_), username__in=set(usernames),
+                            received_at__gte=since, received_at__lte=until)
+                    .exclude(source_ip="").values_list("username", "device_ip", "received_at", "source_ip", "kind")
+                    [:20000])
+            return [(u, ip, t, src, kind == "login") for u, ip, t, src, kind in rows]
+        except DatabaseError as exc:
+            raise Unavailable("The Session Log could not be read.") from exc
+
+
+RADIUS_DOWN = "The RADIUS database is not reachable."
+
+
+class DjangoRadiusLogins:
+    def _read(self, fn, *args, **kwargs):
+        try:
+            return list(fn(*args, **kwargs))
+        except DatabaseError as exc:
+            raise Unavailable(RADIUS_DOWN) from exc
+
+    def nas_addresses(self):
+        return self._read(radius.nas_addresses)
+
+    def accepted_logins(self, since, nas_ips, username, until):
+        return self._read(radius.accepted_logins, since, nas_ips, username, until=until)
+
+    def accounting_stops(self, since, nas_ips, username, until, usernames):
+        return self._read(radius.accounting_stops, since, nas_ips, username, until=until, usernames=usernames)
+
+    def namer(self, hostnames):
+        try:
+            return radius.device_namer(hostnames)
+        except DatabaseError:
+            names = {**hostnames, **devices.names_by_ip()}
+            return lambda ip: names.get(ip, "")

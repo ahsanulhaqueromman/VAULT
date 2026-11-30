@@ -18,8 +18,7 @@ from core import period as periods
 from core.api import api
 from core.utils import DT_FORMAT
 
-q = container.session_log_queries()
-services = container.session_log_services()
+session_log = container.session_log()
 
 CSV_LIMIT = 50000
 
@@ -43,13 +42,13 @@ def commands(request):
     search, kind = request.GET.get("q", ""), request.GET.get("kind", "")
     when, shown = _period(request)
     if request.GET.get("format") == "csv":
-        return _csv(q.history(q=search, kind=kind, limit=CSV_LIMIT, **when))
-    data = q.history(q=search, kind=kind, **when)
+        return _csv(session_log.history(q=search, kind=kind, limit=CSV_LIMIT, **when))
+    data = session_log.history(q=search, kind=kind, **when)
     for e in data["events"]:
         e["ts"] = _when(e["ts"])
-    status = q.receiver_status()
+    status = session_log.receiver_status()
     status["heartbeat"], status["rejected_at"] = _when(status.get("heartbeat")), _when(status.get("rejected_at"))
-    sources = q.sources()
+    sources = session_log.sources()
     for s in sources:
         s["first_seen"], s["last_seen"] = _when(s["first_seen"]), _when(s["last_seen"])
     return JsonResponse({**data, "receiver": status, "sources": sources, "period": shown})
@@ -57,7 +56,7 @@ def commands(request):
 
 @api(POST="admin")
 def dismiss_note(request, note):
-    if not services.dismiss_note(note):
+    if not session_log.dismiss_note(note):
         raise Http404
     return JsonResponse({"ok": True})
 
@@ -70,7 +69,7 @@ def sessions(request):
     # ?export=1 (the Session Log "Export PDF" button): every matching session's commands, not just one
     # user's or one device's - the same cost as the normal list (events are already built), just not stripped.
     with_events = bool(user or device or request.GET.get("export"))
-    data = q.sessions(q=request.GET.get("q", ""), user=user, device=device, with_events=with_events, **when)
+    data = session_log.sessions(q=request.GET.get("q", ""), user=user, device=device, with_events=with_events, **when)
     for s in data["sessions"]:
         for key in ("start", "end", "last"):
             s[key] = _when(s[key])

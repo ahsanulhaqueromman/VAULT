@@ -60,14 +60,13 @@ def summary_report():
     return module
 
 
-def session_log_queries():
-    from infrastructure.commandlog import selectors
-    return selectors
-
-
-def session_log_services():
-    from infrastructure.commandlog import services
-    return services
+@lru_cache(maxsize=1)
+def session_log():
+    """Session Log: Command History, sessions, the syslog receiver and senders, Authentication Audit's From."""
+    from django.utils import timezone
+    from application.commandlog.use_cases import SessionLogUseCases
+    from infrastructure.commandlog.store import DjangoRadiusLogins, DjangoSessionLogStore
+    return SessionLogUseCases(store=DjangoSessionLogStore(), radius=DjangoRadiusLogins(), clock=timezone.now)
 
 
 RADIUS_DOWN = "The RADIUS database is not reachable. Check the RADIUS_DB_* settings."
