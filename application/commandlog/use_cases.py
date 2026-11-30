@@ -81,6 +81,10 @@ class SessionLogUseCases:
         """Sessions with no logout and recent activity (the Dashboard's Active Sessions card)."""
         return [s for s in self.sessions(hours=24)["sessions"] if s["status"] == "active"]
 
+    def last_changes(self, hours=24 * 7):
+        """{device ip: (time, username)} of each device's newest configuration change in the last `hours`."""
+        return self.store.last_changes(self.clock() - timedelta(hours=hours))
+
     # ---------- the receiver and the senders ----------
     def _allowed(self):
         """(exact, networks) of NAS Clients, or None when it cannot be read."""
