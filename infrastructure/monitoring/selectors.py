@@ -114,19 +114,24 @@ def device_access():
     return summary or None
 
 
+def _session_log():
+    from application.commandlog.use_cases import SessionLogUseCases
+    from infrastructure.commandlog.store import DjangoRadiusLogins, DjangoSessionLogStore
+    return SessionLogUseCases(DjangoSessionLogStore(), DjangoRadiusLogins(), timezone.now)
+
+
 def active_sessions():
     """Administrators: who is signed in to a device over SSH right now, from the Session Log (a session with no
     logout and activity in the last 5 minutes). Read at most every 5 s (the card asks every 10 s).
     None when it cannot be read."""
     from django.core.cache import cache
 
-    from infrastructure.commandlog import selectors as commandlog
     cached = cache.get("dash-ssh")
     if cached is not None:
         return cached or None
     try:
         now = timezone.now()
-        live = [s for s in commandlog.sessions(hours=24)["sessions"] if s["status"] == "active"]
+        live = _session_log().active_sessions()
         ids = {d.ip: d.id for d in devices.devices_with_ips({s["device_ip"] for s in live})}
         rows = [{"key": s["key"], "user": s["username"], "device": s["device"], "ip": s["device_ip"],
                  "id": ids.get(s["device_ip"]),
@@ -154,8 +159,7 @@ def last_job():
 
 def syslog_receiver():
     """Administrators: is the Session Log's syslog receiver running, and when did it last report."""
-    from infrastructure.commandlog import selectors as commandlog
-    st = commandlog.receiver_status()
+    st = _session_log().receiver_status()
     return {"running": st["running"], "seen": st.get("seen", False),
             "heartbeat": fmt_dt(st["heartbeat"]) if st.get("heartbeat") else ""}
 

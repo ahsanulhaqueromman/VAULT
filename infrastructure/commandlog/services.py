@@ -9,7 +9,7 @@ from infrastructure.radius import services as radius
 from infrastructure.scheduling.selectors import retention_cutoff
 
 from infrastructure.commandlog.models import CommandEvent, ReceiverState, SyslogSource
-from infrastructure.commandlog.selectors import REJECTED_FOR
+from domain.commandlog.rules import REJECTED_FOR
 
 logger = logging.getLogger("dbms")
 
@@ -52,7 +52,7 @@ def heartbeat(port, rejected=0, rejected_ip="", dropped=0, started=False, now=No
     row, _ = ReceiverState.objects.get_or_create(pk=1)
     changes = {"heartbeat": now, "port": port, "dropped": F("dropped") + dropped}
     if rejected:
-        # count refused messages per spell: after a quiet day the count starts again (see selectors.REJECTED_FOR)
+        # count refused messages per spell: after a quiet day the count starts again (domain/commandlog/rules.py REJECTED_FOR)
         fresh = row.rejected_at is None or now - row.rejected_at > REJECTED_FOR
         changes.update(rejected=rejected if fresh else F("rejected") + rejected, rejected_at=now)
     if started:

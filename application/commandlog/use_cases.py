@@ -1,0 +1,135 @@
+"""Session Log - use cases: Command History, the sessions (who was on which device, from where, from when to when,
+and what they did), the syslog receiver's state, the syslog senders, and the From column of Authentication Audit.
+
+The syslog events come through the SessionLogStore port, the FreeRADIUS logins and logouts through RadiusLogins.
+The rules are domain/commandlog (sessions.py builds the sessions, radius_events.py reads RADIUS, rules.py the
+rest). A RADIUS database that cannot be read only makes the sessions less complete: they then start at the
+first command and have no RADIUS logout. Presentation gets an instance from config/container.py.
+"""
+import logging
+from datetime import timedelta
+
+from domain.commandlog import radius_events, rules
+from domain.commandlog import sessions as sessions_rules
+from domain.commandlog.syslog_parsers import KINDS
+from domain.shared.errors import Unavailable
+
+logger = logging.getLogger("dbms")
+
+
+class SessionLogUseCases:
+    def __init__(self, store, radius, clock):
+        """clock() -> aware datetime now."""
+        self.store, self.radius, self.clock = store, radius, clock
+
+    def namer(self):
+        """ip -> device name: NAS Clients / Device Inventory first, else the host name the device sends in syslog."""
+        return self.radius.namer(self.store.hostnames())
+
+    # ---------- Command History ----------
+    def history(self, hours=24, q="", kind="", limit=500, since=None, until=None):
+        """Events of the last `hours` - or from `since` to `until` (aware datetimes) - newest first, at most `limit`,
+        matching the search, plus the period's totals. q matches a user, a device address or name, the user's
+        address or the command text."""
+        hours = rules.window(hours)
+        since = since or self.clock() - timedelta(hours=hours)
+        data = self.store.history(since, until, (q or "").strip()[:100], kind if kind in KINDS else "", limit,
+                                  self.namer())
+        return {"hours": hours, **data, "limit": limit}
+
+    # ---------- sessions: one user's stay on one device, from login to logout ----------
+    def sessions(self, hours=24, q="", user="", device="", with_events=False, limit=500, since=None, until=None):
+        """Sessions of the last `hours`, newest activity first. Built from the syslog events plus the RADIUS logins
+        (Access-Accept) and logouts (accounting Stop) of every NAS Clients device, so a session has its start
+        time even when the device does not log logins, and a device whose syslog does not arrive still shows
+        who logged in. user = exactly one user, device = exactly one device address."""
+        hours = rules.window(hours)
+        now = self.clock()
+        since = since or now - timedelta(hours=hours)
+        read_from = since - rules.LOOK_BACK
+        events = self.store.session_events(read_from, until, user, device, rules.MAX_EVENTS)
+        truncated = len(events) >= rules.MAX_EVENTS
+        devices = set(self.store.syslog_devices())
+        try:
+            devices |= {a for a, _ in self.radius.nas_addresses() if rules.is_single_ip(a)}
+        except Unavailable:
+            logger.warning("Session Log: NAS Clients could not be read; only devices that sent syslog are shown")
+        if device:
+            devices &= {device}
+        logins = []
+        try:   # Calling-Station-Id, when it is an address, is where the user came from
+            logins = [(u, ip, t, radius_events.user_address(calling))
+                      for u, ip, t, calling in self.radius.accepted_logins(read_from, devices, user, until)]
+        except Unavailable:
+            logger.warning("Session Log: RADIUS logins could not be read; sessions start at the first command")
+        for username, ip, t, source in logins:
+            events.append({"id": 0, "ts": t, "username": username, "device_ip": ip, "kind": "login",
+                           "command": "", "source_ip": source, "result": "", "radius": True})
+        try:   # logouts from RADIUS accounting (Stop), for devices whose syslog logout message does not arrive
+            stops = self.radius.accounting_stops(read_from, devices, user, until, {u for u, *_ in logins})
+            for username, ip, t, started in radius_events.place_stops(stops, logins, devices):
+                events.append({"id": 0, "ts": t, "username": username, "device_ip": ip, "kind": "logout",
+                               "command": "", "source_ip": "", "result": "", "radius": True, "started": started})
+        except Unavailable:
+            logger.debug("Session Log: no RADIUS accounting (radacct) to read logouts from")
+        events.sort(key=lambda e: (e["ts"], e["id"]))
+        out, totals = sessions_rules.assemble(events, since, now, q=q, name_of=self.namer(), limit=limit,
+                                              with_events=with_events)
+        return {"hours": hours, "sessions": out, "totals": totals, "truncated": truncated}
+
+    def active_sessions(self):
+        """Sessions with no logout and recent activity (the Dashboard's Active Sessions card)."""
+        return [s for s in self.sessions(hours=24)["sessions"] if s["status"] == "active"]
+
+    # ---------- the receiver and the senders ----------
+    def _allowed(self):
+        """(exact, networks) of NAS Clients, or None when it cannot be read."""
+        try:
+            return rules.parse_allowed(self.radius.nas_addresses())
+        except Unavailable:
+            return None
+
+    def receiver_status(self):
+        """{"running", "seen", "port", "heartbeat", "rejected", "rejected_last_ip", "rejected_at", "dropped"}."""
+        def allowed(ip):
+            lists = self._allowed()
+            return bool(lists) and rules.is_allowed(ip, *lists)
+        return rules.receiver_view(self.store.receiver_state(), self.clock(), allowed)
+
+    def sources(self):
+        """Devices that send syslog, newest first, with how many of their messages were user actions. Only devices
+        still on NAS Clients (a deleted one is no longer accepted by the receiver); every sender when NAS Clients
+        cannot be read."""
+        name_of, lists = self.namer(), self._allowed()
+        return [{**s, "device": name_of(s["ip"])} for s in self.store.syslog_sources(500)
+                if lists is None or rules.is_allowed(s["ip"], *lists)]
+
+    def dismiss_note(self, note):
+        """Clear one Session Log note ("rejected" or "dropped"). False for an unknown note."""
+        return self.store.dismiss_note(note)
+
+    # ---------- Authentication Audit ----------
+    def fill_login_sources(self, logins):
+        """Authentication Audit rows whose device sent no Calling-Station-Id (Huawei, for one) get the address the
+        user came from out of that device's syslog (rules.login_source). Rows: dicts with username, nas_ip,
+        authdate (aware) and from_ip; changed in place, "from_syslog" set on the rows filled."""
+        need = [r for r in logins if not r.get("from_ip") and r.get("authdate") and r.get("nas_ip")
+                and r.get("username")]
+        if not need:
+            return
+        times = [r["authdate"] for r in need]
+        try:
+            lines = self.store.login_lines({r["nas_ip"] for r in need}, {r["username"] for r in need},
+                                           min(times) - rules.FROM_BEFORE, max(times) + rules.FROM_AFTER)
+        except Unavailable:
+            logger.warning("Authentication Audit: Session Log could not be read for the From column")
+            return
+        found = {}
+        for user, ip, t, src, is_login in lines:
+            src = rules.user_source(src)
+            if src:
+                found.setdefault((user, ip), []).append((t, src, is_login))
+        for r in need:
+            src = rules.login_source(r, found.get((r["username"], r["nas_ip"]), ()))
+            if src:
+                r["from_ip"], r["from_syslog"] = src, True
