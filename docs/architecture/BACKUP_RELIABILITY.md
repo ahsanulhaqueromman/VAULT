@@ -60,7 +60,7 @@ the Session Log and starts one "config-change" job for the devices that are due.
 `change_backups_due` in domain/scheduling/rules.py; a device is due when:
 - the switch is on and the change came after it was turned on, within the last 24 hours;
 - the change is newer than the device's last saved or unchanged backup;
-- the device has been quiet for 5 minutes (`CHANGE_QUIET_S`), so a session of many commands gives one backup;
+- the device has been quiet for 10 minutes (`CHANGE_QUIET_S`), so a session of many commands gives one backup;
 - it was not tried in the last 30 minutes (`CHANGE_RETRY_S`), so a failing device never loops.
 It waits while another job runs, takes at most 50 devices per job, and only devices in Device Inventory. Turning
 the switch on or off is recorded in the audit trail. The device must send its configuration changes in syslog

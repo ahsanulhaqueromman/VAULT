@@ -34,7 +34,7 @@
         <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="chgOnLbl">Back up a device after its configuration changes</strong><small>Counts changes made after you turn it on. Off: only the schedule and manual backups run.</small></div>
           <label class="switch-control"><input type="checkbox" name="change_backup" aria-labelledby="chgOnLbl"><span class="switch-slider"></span></label></div>
         <ul class="change-rules">
-          <li><b>Waits 5 minutes</b><span>after the last change on the device, so a session of many commands gives one backup.</span></li>
+          <li><b>Waits 10 minutes</b><span>after the last change on the device, so a session of many commands gives one backup.</span></li>
           <li><b>One job at a time</b><span>it waits while another backup runs; at most 50 devices in one job.</span></li>
           <li><b>No loops</b><span>a device whose backup failed is tried again after 30 minutes at the earliest.</span></li>
           <li><b>Needs</b><span>the device in Device Inventory with its login saved, on NAS Clients, and command logging set up (Device Setup).</span></li>
