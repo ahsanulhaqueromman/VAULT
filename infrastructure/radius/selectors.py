@@ -209,7 +209,9 @@ def recent_logins(q="", limit=20000, since=None, until=None, result=""):
     q = (q or "").strip()[:64]
     if q:
         ql = q.lower()
-        parts, like = ["username ILIKE %s"], f"%{q}%"
+        # ILIKE's escape character is "\": the text is matched literally, "_" and "%" are not wildcards.
+        literal = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        parts, like = ["username ILIKE %s"], f"%{literal}%"
         params.append(like)
         if has_ip:
             parts.append("nasipaddress ILIKE %s")

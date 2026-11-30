@@ -206,6 +206,16 @@ class NasTests(unittest.TestCase):
         self.assertTrue(uc.delete_nas("admin", None, 7))
         self.assertEqual([x[0] for x in uc.admin.lines], ["nas.secret.view", "nas.delete"])
 
+    def test_a_failed_delete_is_not_audited(self):
+        uc = make()
+
+        def broken(device):
+            raise RuntimeError("database gone")
+        uc.admin.delete_nas = broken
+        with self.assertRaises(RuntimeError):
+            uc.delete_nas("admin", None, 7)
+        self.assertEqual(uc.admin.lines, [])
+
 
 class AuditTests(unittest.TestCase):
     def test_audit_page_fills_from_and_ignores_a_bad_result(self):
