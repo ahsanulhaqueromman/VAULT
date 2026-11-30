@@ -26,14 +26,14 @@ function schedUi(){
   const help=$("#schedModeHelp");
   if(m==="days"){
     label.firstChild.textContent="Repeat every (days)";input.min="1";input.max="3650";input.value=Math.max(1,Number(input.value)||1);
-    help.textContent="Run a backup at a fixed interval measured in days.";
+    help.textContent="";
   } else if(m==="interval"){
     label.firstChild.textContent="Repeat every (minutes)";input.min="5";input.max="10080";input.value=Math.max(5,Number(input.value)||60);
-    help.textContent="Use a minute-based interval for frequent backup checks. Minimum interval: 5 minutes.";
+    help.textContent="Minimum 5 minutes.";
   } else if(m==="daily"){
-    help.textContent="Run one scheduled backup every day at the selected local time.";
+    help.textContent="";
   } else {
-    input.value="60";help.textContent="Choose one or more calendar dates. The backup runs at the selected local time on each chosen date.";
+    input.value="60";help.textContent="";
   }
 }
 if($("#sfrm")){buildSchedDatePicker();sfrm.elements.sched_mode.onchange=schedUi}
@@ -45,10 +45,9 @@ async function loadSettings(){
   $("#chgState").textContent=s.change_backup==="1"?"On · watching the Session Log":"Off";
   $(".change-card").classList.toggle("is-on",s.change_backup==="1");
   $("#chgLast").textContent=s.change_backup_last_text?`${fmtBdDateTime(s.change_backup_last_text,true)} · ${fmtNum(+s.change_backup_last_count||0)} device${s.change_backup_last_count==="1"?"":"s"}`:"None yet";
-  $("#schedLast").textContent=s.sched_last_text?"Last scheduled run: "+fmtBdDateTime(s.sched_last_text,true)+(s.running?" (a backup is running now)":""):"Schedule is ready. The interval starts when you enable it.";
   $("#schedState").textContent=s.sched_on==="1"?(s.running?"Enabled · backup in progress":"Enabled · waiting for next run"):"Disabled";
-  $("#schedNextText").textContent=(s.next_run?fmtBdDateTime(s.next_run):"Enable scheduling to calculate the next run");
-  $("#schedLastText").textContent=(s.sched_last_text?fmtBdDateTime(s.sched_last_text,true):"No scheduled run yet");
+  $("#schedNextText").textContent=(s.next_run?fmtBdDateTime(s.next_run):"Off");
+  $("#schedLastText").textContent=(s.sched_last_text?fmtBdDateTime(s.sched_last_text,true):"None yet");
   schedUi();
   loadCapacity();
 }
@@ -75,7 +74,7 @@ function paintCapacity(){
   box.innerHTML=n?`<div class="pl-head"><b>Capacity planner</b><span>${capMeasured?`measured ${avg} s per device (recent jobs)`:"estimate: 25 s per device until the first job runs"}</span></div>
     <div class="pl-grid"><span><small>Devices</small><b>${n.toLocaleString("en-US")}</b></span><span><small>Parallel sessions</small><b>${w}</b></span>
     <span><small>Full backup takes about</small><b>${est(dur(w))}</b></span><span><small>Suggested for under 30 min</small><b>${rec}${rec>=50&&dur(50)>target?" (maximum)":""}</b></span></div>
-    <p>${over?`With ${w} session${w===1?"":"s"}, backing up all ${n} devices takes about ${est(dur(w))}. Set <b>${rec}</b> to finish in about ${est(dur(rec))}. Check that the server and the devices' AAA can handle that many logins at once.`:
+    <p>${over?`With ${w} session${w===1?"":"s"}, backing up all ${n} devices takes about ${est(dur(w))}. Set <b>${rec}</b> to finish in about ${est(dur(rec))}.`:
       `With ${w} sessions a full run of ${n} devices finishes in about ${est(dur(w))}. More sessions finish sooner but open more SSH logins at the same time.`}</p>`
     :`<p>Add devices to see how long a full backup will take.</p>`;
 }
@@ -88,7 +87,7 @@ sfrm.onsubmit=async e=>{
     const b={workers:f.workers.value,sched_on:f.sched_on.checked?"1":"0",sched_mode:f.sched_mode.value,sched_every:f.sched_every.value,sched_at:parse12hTime(f.sched_at.value),sched_days:f.sched_days.value,sched_catchup:f.sched_catchup.checked?"1":"0",log_retention_months:f.log_retention_months.value,change_backup:f.change_backup.checked?"1":"0"};
     const keep=b.log_retention_months,shorter=keep!=="0"&&(savedKeep==="0"||+keep<+savedKeep);
     if(shorter){      /* a shorter file retention deletes saved configurations: ask first */
-      if(!await confirmAction({title:`Keep logs and backup files for ${keep} month${keep==="1"?"":"s"} only?`,message:`Activity Logs entries, saved configuration versions, Session Log entries and accepted logins older than ${keep} month${keep==="1"?"":"s"} will be deleted at the next daily clean-up (within 24 hours). The newest configuration of every device is always kept. Deleted files cannot be recovered.`,confirm:"Save and delete old files",run:()=>api("/api/settings",J("PUT",b))}))return;
+      if(!await confirmAction({title:`Keep logs and backup files for ${keep} month${keep==="1"?"":"s"} only?`,message:`Logs and backup files older than ${keep} month${keep==="1"?"":"s"} will be deleted within 24 hours. The newest backup of each device is kept. This cannot be undone.`,confirm:"Save and delete old files",run:()=>api("/api/settings",J("PUT",b))}))return;
     }else await api("/api/settings",J("PUT",b));
     toast("Your settings were saved and are now in effect.",{title:"Settings saved"});loadSettings();
   }catch(err){formError(sfrm,err)}

@@ -216,7 +216,7 @@ const rndlg=$("#rndlg"),rnfrm=$("#rnfrm");
 $o("#radAddNas").onclick=()=>{if(radDown)return toast(radDown);rnfrm.reset();rnCount();rndlg.showModal()};
 /* one device or several: comma-separated IPs and names, in the same order (the server checks them again) */
 const rnList=v=>String(v||"").split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean);
-const RN_HELP="One device: one IP and one name. Several: separate them with commas, names in the same order as the IPs. Leave Name empty to use the IPs as names.";
+const RN_HELP="Separate several with commas. Empty Name uses the IPs.";
 function rnCount(){
   const f=rnfrm.elements,ips=rnList(f.nasname.value),names=rnList(f.name.value),box=$("#rnCount"),btn=$("#rnSubmit");
   const dup=ips.length-new Set(ips).size;

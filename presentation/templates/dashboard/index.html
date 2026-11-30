@@ -2,28 +2,28 @@
 {# Dashboard (/dashboard): KPIs and charts. Data: pages/dashboard.js #}
 {% block content %}
 <section id="dashboard">
-    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="What is down, what is not backed up, what changed and who is on a device." %}</div>
+    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Network status at a glance." %}</div>
       <div class="dash-acts"><span class="dash-status" id="dashStatus" role="status" hidden></span><button class="b" id="dashRefresh" type="button">Refresh</button></div></div>
     <div class="kpis" id="kpis"></div>
     <div class="grid2 even">
-      <div class="card"><div class="title"><div><h3>Needs attention</h3><p class="d" id="attSub">Unreachable devices and failed backups, right now</p></div></div><div id="attention"></div></div>
-      <div class="card ssh-card" id="sshCard" hidden><div class="title"><div><h3>Active Sessions <span class="ssh-live" id="sshLive" hidden><i aria-hidden="true"></i><span></span></span></h3><p class="d" id="sshSub">Who is logged in to a network device right now</p></div><a class="link" href="/radius/commands">Session Log</a></div><div id="ssh"></div></div>
-      <div class="card" id="changesCard"><div class="title"><div><h3>Recent configuration changes</h3><p class="d">The newest backups that saved a new configuration</p></div><a class="link" href="/backups">All backups</a></div><div id="changes"></div></div>
+      <div class="card"><div class="title"><div><h3>Needs attention</h3><p class="d" id="attSub">Down devices and failed backups</p></div></div><div id="attention"></div></div>
+      <div class="card ssh-card" id="sshCard" hidden><div class="title"><div><h3>Active Sessions <span class="ssh-live" id="sshLive" hidden><i aria-hidden="true"></i><span></span></span></h3><p class="d" id="sshSub">Logged in to a device now</p></div><a class="link" href="/radius/commands">Session Log</a></div><div id="ssh"></div></div>
+      <div class="card" id="changesCard"><div class="title"><div><h3>Recent configuration changes</h3><p class="d">Newest saved changes</p></div><a class="link" href="/backups">All backups</a></div><div id="changes"></div></div>
     </div>
     <div class="grid2 even">
-      <div class="card"><div class="title"><div><h3>Backup age</h3><p class="d">How old each device's last good backup is</p></div><a class="link" href="/backups">Configuration Backups</a></div><div id="age"></div></div>
-      <div class="card"><div class="title"><div><h3>Response time</h3><p class="d" id="rttSub">Ping round-trip time, last check</p></div><a class="link" href="/devices">Device Inventory</a></div><div id="rtt"></div></div>
+      <div class="card"><div class="title"><div><h3>Backup age</h3><p class="d">Since the last good backup</p></div><a class="link" href="/backups">Configuration Backups</a></div><div id="age"></div></div>
+      <div class="card"><div class="title"><div><h3>Response time</h3><p class="d" id="rttSub">Ping, last check</p></div><a class="link" href="/devices">Device Inventory</a></div><div id="rtt"></div></div>
     </div>
-    <div class="card" id="accessCard" hidden><div class="title"><div><h3>Device logins, last 24 hours</h3><p class="d">Logins to switches, routers and OLTs, authenticated by RADIUS</p></div><a class="link" href="/radius/audit">Authentication Audit</a></div><div id="access" class="kpis"></div></div>
+    <div class="card" id="accessCard" hidden><div class="title"><div><h3>Device logins, last 24 hours</h3><p class="d">Through RADIUS</p></div><a class="link" href="/radius/audit">Authentication Audit</a></div><div id="access" class="kpis"></div></div>
     <div class="grid2">
       <div class="card"><h3>Backups per day</h3><p class="d">Last 14 days</p><div id="chDays"></div>
         <div class="lg"><span class="k ok">Saved</span><span class="k same">Unchanged</span><span class="k bad">Failed</span></div></div>
       <div class="card"><h3>Last backup result</h3><p class="d">Per device</p><div id="chDonut"></div></div>
     </div>
     <div class="grid2">
-      <div class="card"><h3>Device reachability</h3><p class="d" id="upSub">Devices answering ping (ICMP), last 24 hours</p><div id="chUp"></div></div>
+      <div class="card"><h3>Device reachability</h3><p class="d" id="upSub">Answering ping, last 24 hours</p><div id="chUp"></div></div>
       <div class="card"><h3>Devices by vendor</h3><p class="d">Share of all devices</p><div id="chVendor"></div></div>
     </div>
-    <div class="card" style="margin-top:16px"><div class="title"><div><h3>System health</h3><p class="d">Disk, database, backup storage, log retention and the syslog receiver</p></div><span class="d" id="healthChecked">Refreshed with the dashboard</span></div><div id="systemHealth" class="kpis"></div></div>
+    <div class="card" style="margin-top:16px"><div class="title"><div><h3>System health</h3><p class="d">Disk, database, storage and syslog</p></div></div><div id="systemHealth" class="kpis"></div></div>
   </section>
 {% endblock %}

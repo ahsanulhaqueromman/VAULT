@@ -84,7 +84,7 @@ function repVisible(){
 function renderReport(){
   if(!repData)return;
   const s=repData.summary,list=repVisible();
-  $("#repRange").innerHTML=`Showing changes from <b>${esc(fmtBdDateTime(repData.from).split(",")[0])}</b> to <b>${esc(fmtBdDateTime(repData.to).split(",")[0])}</b>. Only configurations that changed are saved, so every version below is one real change.`;
+  $("#repRange").innerHTML=`Showing changes from <b>${esc(fmtBdDateTime(repData.from).split(",")[0])}</b> to <b>${esc(fmtBdDateTime(repData.to).split(",")[0])}</b>. Each version below is one real change.`;
   morph($("#repKpis"),
     `<div class="kpi"><small>Devices checked</small><strong>${fmtNum(s.devices)}</strong><span class="d">With at least one saved backup</span></div>
      <div class="kpi"><small>Devices changed</small><strong class="${s.changed?"w":"g"}">${fmtNum(s.changed)}</strong><span class="d">${fmtNum(s.unchanged)} without any change</span></div>
