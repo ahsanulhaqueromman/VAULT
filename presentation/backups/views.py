@@ -77,21 +77,21 @@ def jobs_history(request):
 
 
 # ---------- activity log ----------
-def _filtered_logs(request):
-    """?status=, ?period=24H|7D|30D|90D|ALL, ?q= -> filtered log lines (see selectors.filtered_logs)."""
-    return selectors.filtered_logs(request.GET.get("status"), request.GET.get("period"), request.GET.get("q"))
+def _log_filter(request):
+    """?status=, ?period=24H|7D|30D|90D|ALL, ?q= -> (status, period, q) for the log selectors."""
+    return request.GET.get("status"), request.GET.get("period"), request.GET.get("q")
 
 
 @api(GET="viewer")
 def logs(request):
     """Log lines, newest first: up to ?limit= (default 1000, max 5000)."""
-    return JsonResponse(selectors.log_rows(_filtered_logs(request), _limit(request, 1000, 5000)), safe=False)
+    return JsonResponse(selectors.log_rows(*_log_filter(request), _limit(request, 1000, 5000)), safe=False)
 
 
 @api(GET="viewer")
 def logs_summary(request):
     """Counts for the Activity Logs tiles."""
-    return JsonResponse(selectors.log_summary(_filtered_logs(request)))
+    return JsonResponse(selectors.log_summary(*_log_filter(request)))
 
 
 @api(GET="admin")
@@ -104,9 +104,8 @@ def audit_events(request):
     rows = [{"when": r.ts, "id": f"p{r.id}", "username": r.username, "action": r.action, "target": r.target,
              "detail": r.detail, "remote_addr": r.remote_addr, "area": "Panel"} for r in container.audit().recent(limit)]
     try:
-        rows += [{"when": r.created_at, "id": f"r{r.id}", "username": r.actor, "action": "radius." + r.action,
-                  "target": r.target, "detail": r.detail, "remote_addr": r.ip, "area": "RADIUS"}
-                 for r in radius.admin_events(limit)]
+        rows += [{"when": r.ts, "id": f"r{r.id}", "username": r.username, "action": r.action, "target": r.target,
+                  "detail": r.detail, "remote_addr": r.remote_addr, "area": "RADIUS"} for r in radius.admin_events(limit)]
     except Unavailable:
         logger.warning("Audit trail: the RADIUS changes could not be read; showing the panel's own only")
     rows.sort(key=lambda r: r["when"], reverse=True)
@@ -294,9 +293,10 @@ def compliance_report(request):
     response.write("﻿")
     writer = csv.writer(response)
     writer.writerow(["Device ID", "Hostname", "IP", "Vendor/Type", "Last Status", "Last Backup Time", "Latest Log Message"])
-    for device, log in selectors.compliance_rows():
-        writer.writerow([csv_safe(v) for v in (device.pk, device.name, device.ip, device.device_type, device.last_status,
-                                               fmt_dt_ampm(device.last_run),
-                                               log.message[:500] if log else "No backup recorded")])
+    for row in selectors.compliance_rows():
+        message = row["last_message"]
+        writer.writerow([csv_safe(v) for v in (row["id"], row["name"], row["ip"], row["device_type"], row["last_status"],
+                                               fmt_dt_ampm(row["last_run"]),
+                                               message[:500] if message is not None else "No backup recorded")])
     record_audit(request, "report.compliance_export", "device inventory", "CSV compliance report exported")
     return response

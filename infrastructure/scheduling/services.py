@@ -206,14 +206,14 @@ def scheduler_tick():
     if pending_ids and time.time() >= retry_after:
         from infrastructure.monitoring.services import ping_many
         candidates = devices.devices_with_pks(pending_ids)
-        gone = {int(i) for i in pending_ids if str(i).isdigit()} - {int(d.pk) for d in candidates}
+        gone = {int(i) for i in pending_ids if str(i).isdigit()} - {int(d.id) for d in candidates}
         if gone:                                        # deleted devices leave the queue
             info = {k: v for k, v in retry_info().items() if int(k) not in gone}
-            put_settings({"pending_backup_device_ids": json.dumps(sorted({int(d.pk) for d in candidates})),
+            put_settings({"pending_backup_device_ids": json.dumps(sorted({int(d.id) for d in candidates})),
                           RETRY_INFO_KEY: json.dumps(info)})
         # Only devices whose back-off has passed (offline ones: every RECONNECT_RETRY_SECONDS).
         info, now = retry_info(), time.time()
-        candidates = [d for d in candidates if float((info.get(str(d.pk)) or {}).get("next", 0)) <= now]
+        candidates = [d for d in candidates if float((info.get(str(d.id)) or {}).get("next", 0)) <= now]
         # Recheck only the due devices concurrently (default every 60 seconds).
         # Never open SSH until ICMP is successful; the backup job performs a fresh
         # preflight immediately before SSH to avoid racing a device power-off.

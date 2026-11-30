@@ -113,7 +113,7 @@ def job_history(limit=200):
 
 
 # ---------- activity log ----------
-def filtered_logs(status="ALL", period="ALL", q=""):
+def _filtered_logs(status="ALL", period="ALL", q=""):
     """Log lines filtered IN THE DATABASE, newest first. With 500-1000 devices one scheduled run alone writes
     1000 lines, so filtering only the newest rows in the browser would hide every older event."""
     rows = BackupLog.objects.all()
@@ -129,14 +129,17 @@ def filtered_logs(status="ALL", period="ALL", q=""):
     return rows
 
 
-def log_rows(rows, limit):
+def log_rows(status, period, q, limit):
+    """Matching log lines (see _filtered_logs), newest first, as plain dicts."""
     return [{"id": r.id, "ts": fmt_dt(r.ts), "ip": r.ip, "name": r.name, "status": r.status, "message": r.message}
-            for r in rows[:limit]]
+            for r in _filtered_logs(status, period, q)[:limit]]
 
 
-def log_summary(rows):
+def log_summary(status, period, q):
     """Counts for the Activity Logs tiles: all matching events, today's, and per result (computed in SQL)."""
-    by_status = dict(rows.values_list("status").annotate(n=Count("id")).values_list("status", "n"))
+    rows = _filtered_logs(status, period, q)
+    # order_by(): without it the model's "-id" ordering joins the GROUP BY and every row is its own group
+    by_status = dict(rows.order_by().values_list("status").annotate(n=Count("id")).values_list("status", "n"))
     start_today = timezone.make_aware(datetime.combine(timezone.localdate(), dtime.min), timezone.get_current_timezone())
     return {"total": sum(by_status.values()), "today": rows.filter(ts__gte=start_today).count(),
             "saved": by_status.get("SUCCESS", 0), "unchanged": by_status.get("UNCHANGED", 0),
@@ -149,7 +152,7 @@ def backup_overview():
     devices without any backup yet are listed too."""
     rows = storage.summaries()
     # Load the small lookup sets once (no query per folder).
-    device_list = list(devices.devices_by_id().only("id", "ip", "name"))
+    device_list = list(devices.devices_by_id())
     by_ip = {d.ip: d for d in device_list}
     by_name = {}
     for d in device_list:
@@ -242,11 +245,13 @@ def backup_counts_between(start, end):
 
 
 def compliance_rows():
-    """(device, latest log line or None) for the compliance CSV, in inventory order.
+    """One dict per device for the compliance CSV, in inventory order: id, name, ip, device_type, last_status,
+    last_run and last_message (the newest log line's message, None when it was never backed up).
     Two queries in all (newest line per address), not one per device."""
     newest_ids = BackupLog.objects.order_by().values("ip").annotate(last=Max("id")).values("last")
-    latest = {log.ip: log for log in BackupLog.objects.filter(id__in=newest_ids)}
-    return [(device, latest.get(device.ip)) for device in devices.devices_by_id()]
+    latest = dict(BackupLog.objects.filter(id__in=newest_ids).values_list("ip", "message"))
+    return [{"id": d.id, "name": d.name, "ip": d.ip, "device_type": d.device_type, "last_status": d.last_status,
+             "last_run": d.last_run, "last_message": latest.get(d.ip)} for d in devices.devices_by_id()]
 
 
 def _names_line(names, keep=5):
