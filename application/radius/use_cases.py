@@ -95,8 +95,9 @@ class RadiusUseCases:
     def delete_nas(self, actor, ip, pk):
         """Remove a device and restart FreeRADIUS so its access stops at once. True when the restart worked."""
         device = self.directory.get_nas(pk)
+        restarted = self.admin.delete_nas(device)     # audited only once the NAS is really gone
         self.admin.audit(actor, "nas.delete", device.nasname, "", ip)
-        return self.admin.delete_nas(device)
+        return restarted
 
     def nas_secret(self, actor, ip, pk):
         """One shared secret, for an administrator who asked for it; the request is audited."""

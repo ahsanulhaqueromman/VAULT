@@ -2,10 +2,14 @@
 PDF on request (Change Reports > "Weekly summary" / "Monthly summary"). Nothing is scheduled or emailed;
 it is generated fresh each time someone downloads it."""
 import io
+import logging
 
+from django.db import Error as DatabaseError
 from django.utils import timezone
 
 from domain.backups.rules import SUMMARY_PERIODS as PERIODS   # label -> days back from now
+
+logger = logging.getLogger("dbms")
 
 
 def build_summary(period):
@@ -21,8 +25,13 @@ def build_summary(period):
     start = end - timezone.timedelta(days=days)
     changes = change_reports.change_report(start=start, end=end)
     backup_counts = backups.backup_counts_between(start, end)
-    logins = login_summary(since=start, until=end)
-    login_rows, _ = recent_logins(since=start, until=end, limit=2000)
+    try:
+        logins = login_summary(since=start, until=end)
+        login_rows, _ = recent_logins(since=start, until=end, limit=2000)
+    except DatabaseError:
+        # RADIUS is a separate database: when it is down the backup part of the report is still worth having.
+        logger.exception("RADIUS database not reachable while building the summary report")
+        logins, login_rows = {"total": None, "accepted": None, "rejected": None}, []
     accepted_users = sorted({r["username"] for r in login_rows if r["reply"] == "Access-Accept" and r["username"]})
     top_changed = sorted((r for r in changes["devices"] if r["changes"]), key=lambda r: -r["changes"])[:10]
     return {
@@ -162,10 +171,15 @@ def build_pdf(period):
                  ("Saved (changed)", f"{s['backups_saved']:,}", _OK, _OK_BG),
                  ("Unchanged", f"{s['backups_unchanged']:,}", _MUTE, _NEUTRAL_BG),
                  ("Failed", f"{s['backups_failed']:,}", _BAD, _BAD_BG if s["backups_failed"] else _NEUTRAL_BG)]),
-             *section("RADIUS logins", [
+             *(section("RADIUS logins", [
                  ("Accepted", f"{s['logins_accepted']:,}", _OK, _OK_BG),
                  ("Rejected (last 24 h)", f"{s['logins_rejected']:,}", _BAD, _BAD_BG if s["logins_rejected"] else _NEUTRAL_BG),
-                 ("Different users", f"{len(s['login_users']):,}", _BLUE_D, _NEUTRAL_BG)])]
+                 ("Different users", f"{len(s['login_users']):,}", _BLUE_D, _NEUTRAL_BG)])
+               if s["logins_total"] is not None else
+               section("RADIUS logins (database not reachable)", [
+                   ("Accepted", "-", _MUTE, _NEUTRAL_BG),
+                   ("Rejected (last 24 h)", "-", _MUTE, _NEUTRAL_BG),
+                   ("Different users", "-", _MUTE, _NEUTRAL_BG)]))]
 
     if s["top_changed"]:
         story += [Spacer(1, 7 * mm), Paragraph("Most-changed devices", h2),
