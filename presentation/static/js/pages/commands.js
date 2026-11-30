@@ -77,7 +77,7 @@ function cmdNote(title,text,steps,dismiss){
     ${dismiss?`<div class="rad-acts"><button class="b rad-act" type="button" data-cmd-dismiss="${dismiss}">Done, dismiss</button></div>`
              :`<p class="rad-help-end">This note goes away by itself once it is fixed.</p>`}</details></div>`;
 }
-const CMD_DISMISSED={rejected:"It comes back only if a device that is not on NAS Clients sends again.",
+const CMD_DISMISSED={rejected:"It comes back only if a device that is not in NAS sends again.",
                      dropped:"It comes back only if a device sends too many messages again."};
 function renderCmdStatus(){
   const r=cmdData.receiver||{},box=$("#cmdStatus");
@@ -90,13 +90,13 @@ function renderCmdStatus(){
     `See why it stopped:<code>sudo systemctl status vault-syslog --no-pager</code><code>sudo journalctl -u vault-syslog -n 30 --no-pager</code>`,
     `Start it again:<code>sudo systemctl restart vault-syslog</code>`]));
   else if(!(cmdData.sources||[]).length)notes.push(cmdNote("Waiting for the first device.",`The receiver is listening on UDP ${esc(r.port||514)}, but no device has sent a log yet.`,[
-    `Add the device to NAS Clients: only devices on NAS Clients are accepted.`,
+    `Add the device to NAS: only devices in NAS are accepted.`,
     `Turn on command logging on it: ${setup}, step "Command logging".`]));
   if(r.rejected){
-    const ip=r.rejected_last_ip,add=ip&&PAGE_URL["radius-nas"]?` <a class="b rad-act" href="${esc(PAGE_URL["radius-nas"]+"?add="+encodeURIComponent(ip))}">Add ${esc(ip)} to NAS Clients</a>`:"";
+    const ip=r.rejected_last_ip,add=ip&&PAGE_URL["radius-nas"]?` <a class="b rad-act" href="${esc(PAGE_URL["radius-nas"]+"?add="+encodeURIComponent(ip))}">Add ${esc(ip)} to NAS</a>`:"";
     notes.push(cmdNote(`${fmtNum(r.rejected)} log message${r.rejected===1?" was":"s were"} ignored`,
-      `because the sender is not on NAS Clients${ip?` (last one from <span class="m">${esc(ip)}</span>)`:""}.`,[
-      `If ${ip?`<span class="m">${esc(ip)}</span>`:"the sender"} is one of your devices, add that address to NAS Clients (often its loopback or management interface).${add}`,
+      `because the sender is not in NAS${ip?` (last one from <span class="m">${esc(ip)}</span>)`:""}.`,[
+      `If ${ip?`<span class="m">${esc(ip)}</span>`:"the sender"} is one of your devices, add that address to NAS (often its loopback or management interface).${add}`,
       `If it is an old address the device no longer sends from, or not your device, nothing has to change.`,
       `Then dismiss this note.`],"rejected"));
   }
@@ -144,7 +144,7 @@ function renderCmdSessions(){
   const list=cmdGroups(),all=cmdSess.sessions||[],filtered=cmdSearch()||$("#cmdSFilter").value,noun=CMD_VIEW[cmdTab].noun;
   const n=list.reduce((a,g)=>a+g.sessions+g.failed,0);
   $("#cmdSCount").textContent=list.length?`${cmdPlural(list.length,noun)} · ${cmdPlural(n,"session")}`:"";
-  if(!list.length){$("#cmdSessList").innerHTML=`<div class="empty"><b>${filtered&&all.length?"No matching sessions":"No sessions "+esc(cmdPer(cmdSess))}</b>${filtered?"Try another user, device, address or command, or a longer period.":"A session appears when a user logs in to a device on NAS Clients (RADIUS login), or when the device sends its logs to VAULT."}</div>`;return}
+  if(!list.length){$("#cmdSessList").innerHTML=`<div class="empty"><b>${filtered&&all.length?"No matching sessions":"No sessions "+esc(cmdPer(cmdSess))}</b>${filtered?"Try another user, device, address or command, or a longer period.":"A session appears when a user logs in to a device in NAS (RADIUS login), or when the device sends its logs to VAULT."}</div>`;return}
   const jump=cmdJump&&cmdJump.kind===cmdTab?cmdJump.key:"";
   if(jump){const i=list.findIndex(g=>g.key===jump);if(i>=0)PAGES.cmdSess=Math.floor(i/SIZES.cmdSess)+1}
   const open=new Set([...cmdOpenCards().filter(c=>c.kind===cmdTab).map(c=>c.key),...(jump?[jump]:[])]);
@@ -184,7 +184,7 @@ function cmdCard(g,isOpen){
 function renderCmdSessionCards(){
   const all=cmdNumber(cmdSess.sessions||[]),list=all.filter(cmdKeep),filtered=cmdSearch()||$("#cmdSFilter").value;
   $("#cmdSCount").textContent=list.length?cmdPlural(list.length,"session"):"";
-  if(!list.length){$("#cmdSessList").innerHTML=`<div class="empty"><b>${filtered&&all.length?"No matching sessions":"No sessions "+esc(cmdPer(cmdSess))}</b>${filtered?"Try another user, device, address or command, or a longer period.":"A session appears when a user logs in to a device on NAS Clients (RADIUS login), or when the device sends its logs to VAULT."}</div>`;return}
+  if(!list.length){$("#cmdSessList").innerHTML=`<div class="empty"><b>${filtered&&all.length?"No matching sessions":"No sessions "+esc(cmdPer(cmdSess))}</b>${filtered?"Try another user, device, address or command, or a longer period.":"A session appears when a user logs in to a device in NAS (RADIUS login), or when the device sends its logs to VAULT."}</div>`;return}
   /* #session=<key> (from the Dashboard): open that session; if its key moved (the login was not seen, so the
      key follows the newest action), open the same user's active session on that device instead */
   let jump=cmdJump&&cmdJump.kind==="session"?cmdJump.key:"";
