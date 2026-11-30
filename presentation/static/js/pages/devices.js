@@ -173,7 +173,7 @@ function ipCountNote(frm){
   const note=frm.querySelector("[data-ipcount]");if(!note)return;
   const n=splitIps(frm.elements.ip.value).length,name=frm.elements.name;
   note.textContent=n>1?`${n} devices will be added with the same type and login. Names are read from each device's configuration.`:"";
-  note.hidden=n<2;if(name){name.disabled=n>1;name.placeholder=n>1?"Read from each device":"Detected from config"}
+  note.hidden=n<2;if(name){name.disabled=n>1;name.placeholder=n>1?"Read from each device":"Read from the device hostname"}
 }
 let creds=[];        /* saved credential profile metadata; passwords are fetched only on explicit selection */
 const groupOf=k=>vInfo(k).group;

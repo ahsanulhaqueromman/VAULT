@@ -2,10 +2,10 @@
 {# User Management (/users, administrators): web users and sign-in history. Data: pages/users.js #}
 {% block content %}
 <section id="users">
-    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Who can sign in to this panel, and what each role is allowed to do." %}</div><button class="b p" id="addUser">Add user</button></div>
+    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Who can sign in to the VAULT portal, and what each role is allowed to do." %}</div><button class="b p" id="addUser">Add user</button></div>
     <div id="userList"><div class="loading-block" role="status"><span class="spin"></span>Loading users…</div></div>
     <section class="card" id="signinPanel" style="margin-top:18px">
-      <div class="title"><div><h3>Sign-in history</h3><p class="d">Every sign-in, failed attempt and sign-out of this website, with the address it came from.</p></div>
+      <div class="title"><div><h3>Sign-in history</h3><p class="d">Every sign-in, failed attempt and sign-out of the VAULT portal, with the address it came from.</p></div>
         <button class="b" id="signinRefresh" type="button">Refresh</button></div>
       <div class="kpis" id="signinKpis"></div>
       <div class="bar flt rad-login-bar">
