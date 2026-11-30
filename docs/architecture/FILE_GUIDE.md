@@ -45,7 +45,7 @@ Run `manage.py` and the tests from the project folder.
 | Secrets hidden from non-administrators | `domain/backups/secret_masking.py` |
 | RADIUS users, levels, NAS, audit | `domain/radius/rules.py`, `application/radius/use_cases.py`, `infrastructure/radius/services.py` |
 | FreeRADIUS policies and setup scripts | `deploy/radius/` |
-| Session Log: syslog receiver, vendor message formats | `infrastructure/commandlog/syslog_receiver.py`, `domain/commandlog/syslog_parsers.py` |
+| Session Log: syslog receiver, vendor message formats | `infrastructure/commandlog/syslog_receiver.py`, `domain/commandlog/syslog_parsers.py`, `domain/commandlog/syslog_framing.py` |
 | Server settings (environment) | `config/settings/base.py` and `.env` |
 
 ## Project layout
@@ -83,6 +83,7 @@ domain/                  INNER: pure rules, no Django / database / network
   backups/job_summary.py       A finished backup job in a few numbers (Backup Jobs page)
   backups/rules.py, ports.py   Device lists, report periods, who sees config lines, audit trail, notifications
   commandlog/syslog_parsers.py  One syslog line -> user action (Huawei, Cisco, Juniper, MikroTik, Fortinet)
+  commandlog/syslog_framing.py  Syslog over TCP (RFC 6587): cut a connection's bytes into messages
   commandlog/radius_events.py   RADIUS logins / logouts -> Session Log events (NAT, user address)
   commandlog/sessions.py        Events -> sessions: login to logout, refreshes, shared accounts, risky commands
   devices/ports.py             DeviceRepository (devices feature) and DeviceDirectory (what other features read)
