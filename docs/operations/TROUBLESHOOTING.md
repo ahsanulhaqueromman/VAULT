@@ -53,8 +53,12 @@ sudo ufw status                                 # 443/tcp must be allowed
 
 ## 2. Cannot sign in to the portal
 
-- **"Too many attempts"**: 5 wrong passwords lock that address and username for 5 minutes. Wait, or
-  restart the app to clear it: `sudo systemctl restart vault`.
+- **"Too many attempts"**: 4 wrong passwords block that address for 5 minutes (5 per address and username,
+  15 per username from anywhere). A browser that signed in as that user before is not stopped by an address
+  block. Wait 5 minutes, or clear every block at once with `sudo systemctl restart vault`. Signing in on the
+  server itself (127.0.0.1) is never blocked.
+- **The address shown in the sign-in history is 127.0.0.1 for everyone**: nginx is not passing the visitor's
+  address. Run `sudo bash deploy/install.sh` again from your clone to restore the nginx site.
 - **Forgot the administrator password:**
 
   ```bash
@@ -258,7 +262,14 @@ address (for example the same address for everyone), not the person's own public
 
 ## 7. Session Log shows nothing (syslog)
 
-Session Log is filled by the **vault-syslog** service, which receives the devices' syslog on UDP 514.
+Session Log is filled by the **vault-syslog** service, which receives the devices' syslog on TCP and UDP 514.
+
+The quickest check for one device does every step below in order and changes nothing:
+
+```bash
+sudo bash /opt/vault/deploy/maintenance/check_syslog.sh <device-ip>     # listens 30 seconds: send a log from the device
+```
+
 The page itself says what is wrong at the top (receiver not installed, not running, or messages ignored).
 Press **What to do** on the warning for the steps; a warning about ignored or dropped messages can be
 cleared with **Done, dismiss** once it is handled (it comes back only with the next such message).
@@ -268,7 +279,7 @@ cleared with **Done, dismiss** once it is handled (it comes back only with the n
 ```bash
 systemctl status vault-syslog --no-pager
 sudo journalctl -u vault-syslog -n 50 --no-pager
-sudo ss -ulnp | grep ':514 '                    # must show python (the receiver)
+sudo ss -ulntp | grep ':514 '                   # must show python on udp and tcp (the receiver)
 ```
 
 Not installed or not running: `sudo bash /opt/vault/deploy/maintenance/enable_syslog.sh`. If it says the port is used
@@ -279,15 +290,16 @@ script again and send the device logs to that port.
 **b) Do the logs reach the server?**
 
 ```bash
-sudo tcpdump -ni any udp port 514 -c 10        # run, then log in to the device and type a command
-sudo ufw status | grep 514                      # with the firewall on, the device needs its own rule
+sudo tcpdump -ni any port 514 -c 10            # run, then log in to the device and type a command
+sudo ufw status | grep 514                      # with the firewall on, each device needs a tcp and a udp rule
 ```
 
 | What you see | Cause and fix |
 |---|---|
 | Nothing in tcpdump | The device does not send: check its syslog settings (Device Setup, step "Command logging") and that it can reach the server (`ping` from the device) |
 | Packets arrive, page says "messages were ignored" | They come from an address that is not on NAS Clients (often a loopback or management address). Make the device send from its NAS address (`info-center loghost source`, `logging source-interface`, `source-address`), or add that address on NAS Clients |
-| Packets arrive, no ufw rule for the device | `sudo /usr/local/sbin/vault-radius-firewall` (adds UDP 514 for every NAS Clients address) |
+| Packets arrive, no ufw rule for the device | `sudo /usr/local/sbin/vault-radius-firewall` (adds TCP and UDP 514 for every NAS Clients address) |
+| UDP packets arrive but are ignored, and the device once sent over TCP | Expected: once a device has used TCP, UDP with its address is refused (it could be forged). Send everything over TCP, or restart `vault-syslog` after moving the device back to UDP |
 | A device deleted from NAS Clients is still in "Devices sending logs" | Update VAULT: the list shows only devices on NAS Clients |
 | Device listed under "Devices sending logs" but "No user actions yet" | The device sends other logs but not its commands. Open **Last message received** to see its format, then turn on command logging (Huawei: `info-center enable` and `info-center loghost <server>`; Cisco: `archive` / `log config` / `notify syslog`) |
 
@@ -299,7 +311,7 @@ sudo ufw status | grep 514                      # with the firewall on, the devi
 | `show running-config \| include x` arrives as `show running-config` | Cisco removes the part after the pipe before the applet sees the command; only TACACS+ command accounting sends it |
 | The session shows "No logout" | Cisco sends its logout message at level 6 (informational), below `logging trap notifications`. The session shows "No logout" 5 minutes after the last command, or at once with RADIUS accounting: `aaa accounting exec default start-stop group radius` |
 | The device shows by address, not by name | Add `logging origin-id hostname`, or give the device a name on NAS Clients or in Device Inventory |
-| The router sends from a different address per path | Each VAULT server sees the address the packets leave from (a VRF or management interface may differ). Check with `sudo tcpdump -ni any udp port 514` and put that address on NAS Clients, or set `logging source-interface` |
+| The router sends from a different address per path | Each VAULT server sees the address the packets leave from (a VRF or management interface may differ). Check with `sudo tcpdump -ni any port 514` and put that address on NAS Clients, or set `logging source-interface` |
 
 **d) Test the receiver from the server itself** (only works when 127.0.0.1 is on NAS Clients; remove it afterwards):
 
