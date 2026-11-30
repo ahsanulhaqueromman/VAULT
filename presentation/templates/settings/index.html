@@ -6,11 +6,11 @@
       <div>{% include "components/_page_heading.html" with title=page.title subtitle="Configure backup operations, automation, data retention and browser notifications." %}</div>
       <button class="b p settings-save" type="submit" form="sfrm">Save settings</button>
     </div>
-    <div class="settings-notice"><span class="settings-notice-icon" aria-hidden="true">ⓘ</span><div><strong>Configuration guidance</strong><p>Review the sections from top to bottom. Operational settings are shown first; user-experience preferences are shown last.</p></div></div>
+    <div class="settings-notice"><span class="settings-notice-icon" aria-hidden="true">ⓘ</span><div><strong>Server-wide settings</strong><p>Schedule, parallel sessions and retention apply to every user and run on the server. Notification sounds apply only to this browser.</p></div></div>
     <form id="sfrm" class="settings-stack">
       <div class="settings-section-label"><span>01</span><div><strong>Backup automation</strong><small>Define when backups run and how missed schedules are recovered.</small></div></div>
       <div class="card schedule-card"><div class="schedule-heading"><div><span class="eyebrow">AUTOMATION</span><h3>Scheduled backup</h3><p class="d">Choose how often the system should back up every configured device. Choose specific days of the month, such as the 1st and 15th, or any dates from 1 to 31. A configuration file is saved only when the configuration changes.</p></div><span class="schedule-mark" aria-hidden="true">↻</span></div>
-        <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="schedOnLbl">Enable scheduled backup</strong><small>Run automatically in the background while the server service is running.</small></div>
+        <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="schedOnLbl">Enable scheduled backup</strong><small>Runs on the server; nobody needs to be signed in.</small></div>
           <label class="switch-control"><input type="checkbox" name="sched_on" aria-labelledby="schedOnLbl"><span class="switch-slider"></span></label></div>
         <div class="fg schedule-config-grid" style="margin-top:14px">
           <label>Backup frequency<select name="sched_mode" aria-describedby="schedModeHelp"><option value="semimonthly">Monthly — selected dates</option><option value="daily">Every day</option><option value="days">Every N days</option><option value="interval">Every N minutes</option></select></label>
@@ -20,7 +20,7 @@
           <p class="schedule-mode-help" id="schedModeHelp" aria-live="polite">Choose the calendar dates and run time for recurring monthly backups.</p>
         </div>
         <div class="schedule-policy">
-          <div class="schedule-policy-copy"><strong>Missed-run recovery</strong><small>If the server is temporarily offline at the scheduled time, run the missed backup when service returns, for up to 24 hours. Device-level retries remain separate.</small></div>
+          <div class="schedule-policy-copy"><strong>Missed-run recovery</strong><small>If the server is temporarily offline at the scheduled time, run the missed backup when service returns, for up to 24 hours. Devices that fail during a run are retried on their own (see Backup Jobs).</small></div>
           <label class="switch-control"><input type="checkbox" name="sched_catchup"><span class="switch-slider"></span><span class="sr-only">Run missed scheduled backups after restart</span></label>
         </div>
         <div class="schedule-summary" aria-live="polite" aria-label="Scheduled backup status">
@@ -30,8 +30,8 @@
         </div>
         <p class="hint" id="schedLast" style="margin:0"></p></div>
 
-      <div class="settings-section-label"><span>02</span><div><strong>Backup performance</strong><small>Set safe concurrency for device connections and backup processing.</small></div></div>
-      <div class="card"><h3>Performance</h3><p class="d">How many devices are backed up at the same time. For 500 devices, the system checks ICMP first, then uses a limited number of SSH sessions. Total time depends on device response and configuration size. Only one backup job runs at a time.</p>
+      <div class="settings-section-label"><span>02</span><div><strong>Backup performance</strong><small>How many devices VAULT logs in to at the same time.</small></div></div>
+      <div class="card"><h3>Performance</h3><p class="d">Each run pings every device first (ICMP); only devices that answer get an SSH session, and at most this many sessions are open at once. Total time depends on device response and configuration size. Only one backup job runs at a time.</p>
         <div class="fg"><label>Parallel SSH sessions (1 to {{ max_workers }})<input name="workers" type="number" min="1" max="{{ max_workers }}"></label></div>
         <div class="planner" id="capPlan" aria-live="polite"></div>
 </div>

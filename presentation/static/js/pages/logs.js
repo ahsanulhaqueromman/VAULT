@@ -35,7 +35,7 @@ $("#auditRefresh")?.addEventListener("click",loadAudit);
 function logFiltered(){return logData}      /* already filtered by the server (status, period, search) */
 function renderLogKpis(){
   const s=logSum||{today:0,saved:0,unchanged:0,failed:0};
-  morph($("#logKpis"),[["Events today",s.today,"Matching the filters"],["Saved configurations",s.saved,"A change was stored"],["Unchanged",s.unchanged,"No new file required"],["Failed attempts",s.failed,"Review message details"]].map((x,i)=>`<div class="kpi"><span>${x[0]}</span><strong class="${i===3&&x[1]?"bad":""}">${Number(x[1]).toLocaleString("en-US")}</strong><small>${x[2]}</small></div>`).join(""));
+  morph($("#logKpis"),[["Events today",s.today,"Matching the filters"],["Saved configurations",s.saved,"Changed: new version stored"],["Unchanged",s.unchanged,"Same as last version, no file"],["Failed backups",s.failed,"Unreachable, login refused or command error"]].map((x,i)=>`<div class="kpi"><span>${x[0]}</span><strong class="${i===3&&x[1]?"bad":""}">${Number(x[1]).toLocaleString("en-US")}</strong><small>${x[2]}</small></div>`).join(""));
 }
 /* shown when a log entry was stored without its own message */
 const LOG_DEFAULT={

@@ -65,7 +65,7 @@ function changesHTML(rows){
 }
 /* Active Sessions (administrators): one row per open session, user initials, device, where from, how long */
 function sshHTML(x){
-  if(!x.rows.length)return `<div class="ssh-empty"><i aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></i><b>No one is signed in</b><span>Nobody has a session open on a device right now.</span></div>`;
+  if(!x.rows.length)return `<div class="ssh-empty"><i aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></i><b>No one is logged in</b><span>No user has an open session on a network device right now.</span></div>`;
   const dur=s=>s<60?"just now":s<3600?Math.floor(s/60)+" min":Math.floor(s/3600)+" h "+String(Math.floor(s%3600/60)).padStart(2,"0")+" m";
   const ini=u=>esc((u.match(/[a-z0-9]/gi)||["?"]).slice(0,2).join("").toUpperCase());
   return `<ul class="ssh-list">${x.rows.map(r=>`<li><a href="/radius/commands#session=${encodeURIComponent(r.key)}" title="Open this session in the Session Log: every command ${esc(r.user)} runs">
@@ -77,7 +77,7 @@ function sshHTML(x){
 function renderSsh(x){
   setHTML("#ssh",sshHTML(x));
   const lv=$("#sshLive");lv.hidden=!x.count;lv.querySelector("span").textContent=fmtNum(x.count)+" live";
-  $("#sshSub").textContent=x.count?`${fmtNum(x.users)} user${x.users===1?"":"s"} on ${fmtNum(x.devices)} device${x.devices===1?"":"s"}, right now`:"Who is signed in to a device right now";
+  $("#sshSub").textContent=x.count?`${fmtNum(x.users)} user${x.users===1?"":"s"} on ${fmtNum(x.devices)} device${x.devices===1?"":"s"}, right now`:"Who is logged in to a network device right now";
 }
 /* the card asks for itself every 10 s (the rest of the Dashboard every 30 s), so a new login shows quickly */
 let sshTimer=0;
@@ -94,7 +94,7 @@ function accessHTML(x){
     +kpi("Accepted",fmtNum(x.accepted),"g",x.total?Math.round(x.accepted/x.total*100)+"% of attempts":"No attempts")
     +kpi("Rejected",fmtNum(x.rejected),x.rejected?"r":"g","Wrong password or no access")
     +kpi("Users",fmtNum(x.users),"","Different usernames")
-    +(x.device_logging?kpi("Devices",fmtNum(x.devices),"","Signed in to"):"")
+    +(x.device_logging?kpi("Devices",fmtNum(x.devices),"","Logged in to"):"")
     +kpi("Outside allowed devices",fmtNum(x.violations),x.violations?"r":"g",x.violations?"Check Authentication Audit":"None");
 }
 let wasRunning=null;
@@ -110,8 +110,8 @@ function renderDashboard(d){
   const lastRunSub=!j?"No backup has run yet":!j.finished?`${fmtNum(j.done)} of ${fmtNum(j.total)} devices done`
     :`${fmtNum((jc.SUCCESS||0)+(jc.UNCHANGED||0))} ok · ${fmtNum(jc.FAILED||0)} failed${j.duration_s!=null?" · "+dur(j.duration_s):""}`;
   setHTML("#kpis",`<button type="button" class="kpi kpi-link" data-go="devices" aria-label="View all devices"><span class="kpi-top"><small>Total devices</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong>${fmtNum(d.total)}</strong><span class="d">All configured devices</span></button>
-   <div class="kpi"><small>Online (last check)</small><strong class="g">${last?ofTotal(last.up,last.total):"-"}</strong><span class="d">${last&&last.avg_ms!=null?"Average ping "+last.avg_ms+" ms":"Reachable by ping"}</span></div>
-   <div class="kpi"><small>Uptime, 24 h</small><strong>${up24}</strong><span class="d">Average monitored availability</span></div>
+   <div class="kpi"><small>Reachable (last ping)</small><strong class="g">${last?ofTotal(last.up,last.total):"-"}</strong><span class="d">${last&&last.avg_ms!=null?"Average ping "+last.avg_ms+" ms":"Reachable by ping"}</span></div>
+   <div class="kpi"><small>Reachability, 24 h</small><strong>${up24}</strong><span class="d">Share of pings answered</span></div>
    <button type="button" class="kpi kpi-link kpi-link-success" data-go="backups" aria-label="View backups"><span class="kpi-top"><small>Last backup OK</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong class="${failed?"":"g"}">${ofTotal(completed,d.total)}</strong><span class="d">${failed||neverRun?`${fmtNum(failed)} failed · ${fmtNum(neverRun)} not run`:"Saved or unchanged"}</span></button>
    <button type="button" class="kpi kpi-link" data-go="jobs" aria-label="View backup jobs"><span class="kpi-top"><small>Last backup run</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong class="sm2">${lastRun}</strong><span class="d">${lastRunSub}</span></button>
    <div class="kpi"><small>Auto backup</small><strong class="sm2">${d.job_running?"Running now":d.sched_on?"Next: "+esc(fmtBdDateTime(d.next_run)):"Off"}</strong><span class="d">Scheduled status</span></div>`);
@@ -123,7 +123,7 @@ function renderDashboard(d){
     st.className="dash-status "+(!d.total?"idle":issues?"bad":"ok");
     st.textContent=!d.total?"No devices yet":issues?`${fmtNum(issues)} need attention${online}`:`All systems normal${online}`;
     st.hidden=false;}
-  if(att)$("#attSub").textContent=att.offline_count==null?"Failed backups now; online status appears once the ping monitor has run":"Offline devices and failed backups, right now";
+  if(att)$("#attSub").textContent=att.offline_count==null?"Failed backups now; unreachable devices appear once the ping monitor has run":"Unreachable devices and failed backups, right now";
   $("#sshCard").hidden=!d.ssh;$("#changesCard").hidden=!!d.ssh;
   if(d.ssh)renderSsh(d.ssh);else setHTML("#changes",changesHTML(d.changes));
   sshPoll(!!d.ssh);
@@ -132,7 +132,7 @@ function renderDashboard(d){
   setHTML("#chDays",barChart(d.days));
   setHTML("#chDonut",donut(d.status,d.total));
   setHTML("#chUp",lineChart(d.ping));
-  $("#upSub").textContent=d.ping_seconds?`Last 24 hours, checked every ${d.ping_seconds} s in the background`:"Background ping monitor is off";
+  $("#upSub").textContent=d.ping_seconds?`Devices answering ping (ICMP), last 24 hours, checked every ${d.ping_seconds} s`:"The background ping monitor is off";
   const mx=Math.max(1,...d.vendors.map(v=>v[1]));
   setHTML("#chVendor",d.vendors.length?`<div class="hb">`+d.vendors.map(([n,c])=>`<div><span>${esc(n)}</span><div class="bar2"><i class="v-${slug(n)}" style="width:${c/mx*100}%"></i></div><b>${c}</b></div>`).join("")+`</div>`:noData("No devices yet"));
   const h=d.health||{},disk=h.disk||{};
