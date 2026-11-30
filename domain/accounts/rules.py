@@ -7,8 +7,18 @@ from domain.shared.errors import PermissionDenied, ValidationError
 PASSWORD_MAX = 128
 # sign-in lockout (5 minutes): per client + username, per client address, per username across addresses
 MAX_FAILS, LOCK_SECONDS = 5, 300
-MAX_FAILS_PER_IP = 20            # password spraying from one address
+MAX_FAILS_PER_IP = 4             # 4 wrong passwords from one address block that address (any username)
 MAX_FAILS_PER_ACCOUNT = 15       # distributed brute force on one account
+
+
+def address_can_be_blocked(address):
+    """False for 127.0.0.1 / ::1 (the server itself, or a proxy that hid the visitor): blocking it would lock
+    everyone out, so it keeps only the per-username limits. Also False for text that is not an address."""
+    import ipaddress
+    try:
+        return not ipaddress.ip_address((address or "").strip()).is_loopback
+    except ValueError:
+        return False
 
 
 def username_problem(username):

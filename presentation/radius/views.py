@@ -15,12 +15,13 @@ from config import container
 from core import period as periods
 from core.api import api
 from core.utils import fmt_dt, parse_json
+from presentation.shared.client_ip import client_ip
 
 radius = container.radius()
 
 
 def _actor(request):
-    return request.user.username, request.META.get("REMOTE_ADDR") or None
+    return request.user.username, client_ip(request) or None
 
 
 @api(GET="admin", POST="admin")
