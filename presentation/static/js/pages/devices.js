@@ -19,7 +19,8 @@ const pUp=d=>pingMap[d.id]&&pingMap[d.id].up,pDown=d=>pingMap[d.id]&&!pingMap[d.
 /* status square: red when the device is down (ping) or its last backup failed, green otherwise */
 /* The dot by the vendor name shows reachability only: a failed backup is already shown by the red pill and the row bar. */
 const devBad=d=>!!pDown(d);
-const FILTERS=[["all","All",()=>true],["online","Online",pUp],["offline","Offline",pDown],["failed","Backup failed",d=>d.last_status==="FAILED"]];
+const pwBad=d=>powerMap[d.id]&&powerMap[d.id].status==="fault";
+const FILTERS=[["all","All",()=>true],["online","Online",pUp],["offline","Offline",pDown],["failed","Backup failed",d=>d.last_status==="FAILED"],["power","Power fault",pwBad]];
 /* totals are in the filter chips (All / Online / Offline / Backup failed) and on the Dashboard,
    so the page has no separate KPI row; this only refreshes the online counts */
 function renderStats(){paintPing()}
@@ -28,9 +29,9 @@ function paintChips(){
   const box=$("#devChips");if(!box)return;
   if(!box.children.length)box.innerHTML=FILTERS.map(([k,l])=>`<button type="button" class="chip" data-f="${k}">${l}<small data-c="${k}"></small></button>`).join("");
   box.querySelectorAll(".chip").forEach(c=>c.classList.toggle("on",c.dataset.f===devFilter));
-  FILTERS.forEach(([k,,fn])=>{const el=box.querySelector(`[data-c="${k}"]`);if(el){const v=k==="all"?devs.length:(k==="online"||k==="offline")&&!Object.keys(pingMap).length?"":devs.filter(fn).length;if(el.textContent!==String(v))el.textContent=v}});
+  FILTERS.forEach(([k,,fn])=>{const el=box.querySelector(`[data-c="${k}"]`);if(el){const v=k==="all"?devs.length:(k==="online"||k==="offline")&&!Object.keys(pingMap).length?"":k==="power"&&!Object.keys(powerMap).length?"":devs.filter(fn).length;if(el.textContent!==String(v))el.textContent=v}});
 }
-const SORTERS={name:d=>(d.name||"\uffff").toLowerCase(),ip:d=>devs.indexOf(d),ping:d=>pingMap[d.id]?(pingMap[d.id].up?pingMap[d.id].ms||0:-1):-2,status:d=>d.last_status||"",when:d=>d.last_run||""};
+const SORTERS={name:d=>(d.name||"\uffff").toLowerCase(),power:d=>{const p=powerMap[d.id];return p?({fault:0,unknown:1,ok:2,single:3})[p.status]??4:5},ping:d=>pingMap[d.id]?(pingMap[d.id].up?pingMap[d.id].ms||0:-1):-2,status:d=>d.last_status||"",when:d=>d.last_run||""};
 const SRV='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg>';
 const th=(k,l)=>`<th class="sortable" data-sort="${k}" aria-sort="${devSort.k===k?(devSort.dir>0?"ascending":"descending"):"none"}">${l}</th>`;
 /* draw the devices table (search + filter chip + sort) */
@@ -50,17 +51,18 @@ function renderDevices(){
     const sf=SORTERS[devSort.k];found.sort((a,b)=>{const x=sf(a),y=sf(b);return (x<y?-1:x>y?1:0)*devSort.dir});
   }
   const {rows:list,bar}=paginate("devices",found);
-  morph($("#devList"),found.length?`<div class="mcheck"><label class="ck"><input type="checkbox" id="allM"> Select all on this page</label></div><div class="tbl cards"><table class="dt"><thead><tr><th class="c"><input type="checkbox" id="all" aria-label="Select all"></th>${th("name","Device")}${th("ip","IP address")}${th("ping","Ping")}<th>User</th><th>Added by</th>${th("status","Backup status")}${th("when","Last backup")}<th class="ac">Action</th></tr></thead><tbody>`+
+  morph($("#devList"),found.length?`<div class="mcheck"><label class="ck"><input type="checkbox" id="allM"> Select all on this page</label></div><div class="tbl cards"><table class="dt"><thead><tr><th class="c"><input type="checkbox" id="all" aria-label="Select all"></th>${th("name","Device")}${th("ping","Ping")}${th("power","Power")}${th("status","Backup status")}${th("when","Last backup")}<th>User</th><th class="added-by">Added by</th><th class="ac">Action</th></tr></thead><tbody>`+
   list.map(d=>`<tr data-key="${d.id}" class="${d.last_status==="FAILED"?"bad":""}"><td class="c"><input type="checkbox" class="sel" value="${d.id}"${selected.has(d.id)?" checked":""} aria-label="Select ${esc(d.ip)}"></td>
-   <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div>${d.name?`<span class="dn">${esc(d.name)}</span>`:'<span class="none">Awaiting first backup</span>'}<span class="sub">${vBadge(d.device_type,d)}</span></div></div></td>
-   <td class="m ip">${esc(d.ip)}<span class="port">:${d.port}</span></td><td class="ping pg" data-id="${d.id}" data-morph-skip></td>
+   <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div>${d.name?`<span class="dn">${esc(d.name)}</span>`:'<span class="none">Awaiting first backup</span>'}<span class="sub dmeta"><span class="dip" title="IP address and SSH port">${esc(d.ip)}<span class="port">:${d.port}</span></span>${vBadge(d.device_type,d)}</span></div></div></td>
+   <td class="ping pg" data-id="${d.id}" data-morph-skip></td><td class="pw" data-id="${d.id}" data-l="Power" data-morph-skip></td>
+   <td class="st">${pill(d.last_status)}</td><td class="when" data-l="Last backup" title="${esc(d.last_run||"")}">${fmtWhen(d.last_run)}</td>
    <td class="usr" data-l="User">${esc(d.username||"-")}</td>
    <td class="added-by" data-l="Added by" title="${esc(d.created_at||"")}">${esc(d.created_by||"Unknown")}</td>
-   <td class="st">${pill(d.last_status)}</td><td class="when" data-l="Last backup" title="${esc(d.last_run||"")}">${fmtWhen(d.last_run)}</td>
    <td class="acts"><button type="button" class="menu-btn op" data-id="${d.id}" aria-haspopup="menu" aria-label="Actions for ${esc(d.ip)}">Action <i aria-hidden="true">&#9662;</i></button></td></tr>`).join("")+`</tbody></table></div>`+bar
   :`<div class="empty"><b>${devs.length?"No matching devices":"No devices yet"}</b>${devs.length?"Try a different search or filter.":"Add a device: one IP adds one device, several IPs separated by commas add them all."}${devs.length?"":emptyAct("Add device","#addBtn")}</div>`);
   updSel();
   paintPing();
+  paintPower();
   pingVisibleSoon();
 }
 $o("#devChips").addEventListener("click",e=>{const c=e.target.closest(".chip");if(!c)return;devFilter=c.dataset.f;PAGES.devices=1;renderDevices()});
@@ -97,6 +99,7 @@ async function loadDevices(){
   [...selected].forEach(i=>{if(!devs.some(d=>d.id===i))selected.delete(i)});
   if(PAGE!=="devices")return;      /* other screens only need the data (search, capacity planner) */
   renderStats();renderDevices();if(!Object.keys(pingMap).length){pingVisible();pingNow()}
+  loadPower();
 }
 /* Automatically refresh device names/status after background initial backups finish. */
 let deviceAutoRefreshBusy=false;
@@ -106,6 +109,35 @@ setInterval(async()=>{
   try{await loadDevices()}catch(_e){}finally{deviceAutoRefreshBusy=false}
 },15000);  /* refresh inventory less often; avoids repeated full-database reads */
 
+/* ---- Power column (SNMP, Settings > Power monitoring) ----
+   Only devices with two or more power supplies are monitored: a single supply that fails takes the device down,
+   which the Ping column already shows. Data: GET /api/power, refreshed every minute while this page is open. */
+let powerMap={};
+function powerState(id){
+  const p=powerMap[id];
+  if(!p)return{cls:"pw-none",text:"-",title:"Not checked yet. Turn on Power monitoring (SNMP) in System Settings."};
+  const list=(p.psus||[]).map(x=>`${x.name}: ${x.state==="ok"?"OK":x.state==="fault"?"Fault":x.state==="absent"?"Empty slot":"Unknown"}`).join("\n");
+  const when=p.checked?"\nChecked "+fmtBdDateTime(p.checked):"";
+  const err=p.error?"\nLast check: "+p.error:"";
+  if(p.status==="single")return{cls:"pw-single",text:"Single",title:`One power supply: not monitored (a failure takes the device down; see Ping).\n${list}${when}`};
+  if(p.status==="unknown")return{cls:"pw-none",text:"No data",title:(p.error||"No power supply information")+when};
+  const missing=p.expected>p.total?p.expected-p.total:0;
+  if(p.status==="fault")return{cls:"DOWN",text:`${p.ok}/${p.expected||p.total} Fault`,title:`${missing?missing+" power supply missing\n":""}${list}${when}${err}`};
+  return{cls:"UP",text:`${p.ok}/${p.total} OK`,title:`${list}${when}${err}`};
+}
+function paintPower(){
+  document.querySelectorAll("td.pw").forEach(td=>{
+    const s=powerState(td.dataset.id);let sp=td.firstElementChild;
+    if(!sp){sp=document.createElement("span");td.append(sp)}
+    const cls="pill "+s.cls;if(sp.className!==cls)sp.className=cls;if(sp.textContent!==s.text)sp.textContent=s.text;
+    if(sp.title!==s.title)sp.title=s.title;
+  });
+  paintChips();
+}
+async function loadPower(){
+  try{const m=await api("/api/power");const changed=JSON.stringify(m)!==JSON.stringify(powerMap);powerMap=m;if(changed){if(devFilter==="power"||devSort.k==="power")renderDevices();else paintPower()}}catch(e){}
+}
+setInterval(()=>{if(PAGE==="devices"&&!document.hidden)loadPower()},60000);
 /* ---- live ping, designed to feel smooth ----
    1. The rows on screen are pinged every 3 s (a small, fast request); all devices every 15 s for the "Online now" count.
    2. A device that was Online needs two failed checks in a row before it turns Offline (one lost packet is ignored).
