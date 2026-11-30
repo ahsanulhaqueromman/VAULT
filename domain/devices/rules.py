@@ -36,31 +36,35 @@ def validate(data):
     name, username = _text(data, "name"), _text(data, "username")
     device_type = _text(data, "device_type")
     if ip and not HOSTRX.match(ip):
-        raise ValidationError("IP address or hostname is not valid")
+        raise ValidationError("IP address or hostname is not valid", field="ip")
     if ip and is_special_use(ip):
-        raise ValidationError("This address is loopback or special-use and cannot be backed up")
+        raise ValidationError("This address is loopback or special-use and cannot be backed up", field="ip")
     if command and (problem := command_problem(command)):
-        raise ValidationError(f"Custom command {problem}")
+        raise ValidationError(f"Custom command {problem}", field="command")
     device_type = ALIASES.get(device_type, device_type)
     if device_type and device_type not in VENDORS:
-        raise ValidationError("Unknown device type")
+        raise ValidationError("Unknown device type", field="device_type")
     if device_type == "other" and not command:
-        raise ValidationError("Custom command is required for the Other device type")
-    if len(name) > NAME_MAX or len(command) > COMMAND_MAX:
-        raise ValidationError("Name or command is too long")
+        raise ValidationError("Custom command is required for the Other device type", field="command")
+    if len(name) > NAME_MAX:
+        raise ValidationError(f"Name can be at most {NAME_MAX} characters", field="name")
+    if len(command) > COMMAND_MAX:
+        raise ValidationError(f"Custom command can be at most {COMMAND_MAX} characters", field="command")
     try:
         port = int(data.get("port") or 22)
     except (TypeError, ValueError):
-        raise ValidationError("SSH port must be a number")
+        raise ValidationError("SSH port must be a number", field="port")
     if not 1 <= port <= 65535:
-        raise ValidationError("SSH port must be between 1 and 65535")
+        raise ValidationError("SSH port must be between 1 and 65535", field="port")
     return DeviceInput(name=name, ip=ip, device_type=device_type, username=username, command=command,
                        port=port, password=data.get("password") or None, secret=data.get("secret") or None)
 
 
 def require_basics(data):
-    if not data.ip or not data.device_type:
-        raise ValidationError("IP and device type are required")
+    if not data.ip:
+        raise ValidationError("Enter the device IP address or hostname", field="ip")
+    if not data.device_type:
+        raise ValidationError("Choose the device type", field="device_type")
 
 
 def check_saved_login(credential_id, actor):

@@ -46,7 +46,7 @@ def basic_password_problem(password):
 
 def require_role(role):
     if not isinstance(role, str) or role not in ROLE_LEVEL:
-        raise ValidationError("Invalid role")
+        raise ValidationError("Choose a valid role", field="role")
 
 
 def check_update(target, actor, role, active, password_given, first_id):

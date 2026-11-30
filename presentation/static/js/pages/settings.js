@@ -91,7 +91,7 @@ sfrm.onsubmit=async e=>{
       if(!await confirmAction({title:`Keep logs and backup files for ${keep} month${keep==="1"?"":"s"} only?`,message:`Activity Logs entries, saved configuration versions, Session Log entries and accepted logins older than ${keep} month${keep==="1"?"":"s"} will be deleted at the next daily clean-up (within 24 hours). The newest configuration of every device is always kept. Deleted files cannot be recovered.`,confirm:"Save and delete old files",run:()=>api("/api/settings",J("PUT",b))}))return;
     }else await api("/api/settings",J("PUT",b));
     toast("Your settings were saved and are now in effect.",{title:"Settings saved"});loadSettings();
-  }catch(err){toast(err.message,{type:"error"})}
+  }catch(err){formError(sfrm,err)}
 };
 // Event-specific sound preferences are stored locally in this browser.
 const soundGroups={backup:"soundBackup",delete:"soundDelete",add:"soundAdd",system:"soundSystem"};

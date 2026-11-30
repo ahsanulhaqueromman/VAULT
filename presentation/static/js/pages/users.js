@@ -89,5 +89,5 @@ ufrm.onsubmit=async e=>{
   try{
     await api(uEdit?"/api/users/"+uEdit:"/api/users",J(uEdit?"PUT":"POST",b));
     sfx.play(uEdit?"ok":"add");udlg.close();toast(uEdit?"The account changes were saved.":"The new account can sign in now.",{title:uEdit?"User updated":"User added"});loadUsers();
-  }catch(err){toast(err.message,{type:"error"})}
+  }catch(err){formError(ufrm,err)}
 };

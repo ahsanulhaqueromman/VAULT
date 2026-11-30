@@ -17,18 +17,18 @@
 </dialog>
 <dialog id="addDlg">
   <div class="dh"><h2>Add device</h2><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
-  <form method="dialog">{% include "devices/_device_fields.html" with mode="add" %}</form>
+  <form method="dialog" data-validate>{% include "devices/_device_fields.html" with mode="add" %}</form>
 </dialog>
 <dialog id="editDlg">
   <div class="dh"><h2>Edit device</h2><button class="x" type="button" data-close aria-label="Close">&times;</button></div>
-  <form method="dialog">{% include "devices/_device_fields.html" with mode="edit" %}</form>
+  <form method="dialog" data-validate>{% include "devices/_device_fields.html" with mode="edit" %}</form>
 </dialog>
 <dialog id="udlg">
   <div class="dh"><h2 id="uTitle">Add user</h2><button class="x" type="button" data-close-dlg="udlg" aria-label="Close">&times;</button></div>
-  <form method="dialog" id="ufrm">
-    <label>Username<input name="username" autocomplete="off" required></label>
+  <form method="dialog" id="ufrm" data-validate>
+    <label>Username<input name="username" autocomplete="off" required minlength="3" maxlength="32" pattern="[A-Za-z0-9._\-]+" data-msg="Username can use letters, numbers, dot, dash and underscore only." spellcheck="false"></label>
     <label>Role<select name="role"><option value="viewer">Viewer</option><option value="operator">Operator</option><option value="admin">Administrator</option></select></label>
-    <label class="w">Password<div class="pwwrap"><input name="password" type="password" autocomplete="new-password"><button type="button" class="eye">Show</button></div></label>
+    <label class="w">Password<div class="pwwrap"><input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128"><button type="button" class="eye">Show</button></div></label>
     <label class="w ck"><input type="checkbox" name="active" checked> Account is active (can sign in)</label>
     <p class="hint">Passwords need at least 12 characters and must not be common or all digits. Changing a password signs that user out everywhere.</p>
     <div class="act"><button class="b" type="button" data-close-dlg="udlg">Cancel</button><button class="b p" type="submit">Save</button></div>
@@ -36,10 +36,10 @@
 </dialog>
 <dialog id="mdlg">
   <div class="dh"><h2>Change password</h2><button class="x" type="button" data-close-dlg="mdlg" aria-label="Close">&times;</button></div>
-  <form method="dialog" id="mfrm">
-    <label class="w">Current password<input name="current" type="password" autocomplete="current-password" required></label>
-    <label class="w">New password<div class="pwwrap"><input name="newpw" type="password" autocomplete="new-password" required><button type="button" class="eye">Show</button></div></label>
-    <label class="w">Confirm new password<input name="confirm" type="password" autocomplete="new-password" required></label>
+  <form method="dialog" id="mfrm" data-validate>
+    <label class="w">Current password<input name="current" type="password" autocomplete="current-password" required maxlength="128"></label>
+    <label class="w">New password<div class="pwwrap"><input name="newpw" type="password" autocomplete="new-password" required minlength="12" maxlength="128"><button type="button" class="eye">Show</button></div></label>
+    <label class="w">Confirm new password<input name="confirm" type="password" autocomplete="new-password" required maxlength="128" data-label="Confirmation"></label>
     <div class="act"><button class="b" type="button" data-close-dlg="mdlg">Cancel</button><button class="b p" type="submit">Change password</button></div>
   </form>
 </dialog>

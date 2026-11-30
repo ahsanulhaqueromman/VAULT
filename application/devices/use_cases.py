@@ -72,7 +72,7 @@ class DeviceUseCases:
         """One device per pasted line ("ip" or "ip name"), all with the same settings."""
         base = rules.validate(payload)
         if not base.device_type:
-            raise ValidationError("Device type is required")
+            raise ValidationError("Choose the device type", field="device_type")
         if base.password is None:
             rules.check_saved_login(credential_id, actor)
         existing = self.repo.existing_ips()
@@ -145,7 +145,7 @@ class DeviceUseCases:
     # ---------- helpers ----------
     def _unique(self, ip, exclude_id=None):
         if self.repo.ip_in_use(ip, exclude_id=exclude_id):
-            raise Conflict("A device with this IP already exists")
+            raise Conflict("A device with this IP address already exists", field="ip")
 
     def _saved_login(self, credential_id, missing=None):
         login = self.repo.saved_login(credential_id)

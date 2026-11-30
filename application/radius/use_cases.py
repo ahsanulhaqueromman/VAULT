@@ -29,7 +29,7 @@ class RadiusUseCases:
         password, level = rules.password(data, required=True), rules.level(data)
         devices, groups = rules.devices(data, self._pickable()), rules.device_groups(data)
         if self.directory.user_exists(username):
-            raise Conflict("A RADIUS user with this name already exists")
+            raise Conflict("A RADIUS user with this name already exists", field="username")
         self.admin.create_user(username, password, level, devices, groups)
         self.admin.audit(actor, "user.create", username, f"{level}; {rules.scope(devices, groups)}", ip)
         return {"username": username, "level": level, "devices": devices, "types": groups}

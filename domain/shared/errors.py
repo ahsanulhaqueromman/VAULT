@@ -3,12 +3,14 @@
 
 
 class DomainError(Exception):
-    """A rule was broken; `message` is safe to show to the person."""
+    """A rule was broken; `message` is safe to show to the person. `field` (optional) names the form
+    field the message is about, so the page can show it under that field."""
     status = 400
 
-    def __init__(self, message):
+    def __init__(self, message, field=None):
         super().__init__(message)
         self.message = message
+        self.field = field
 
 
 class ValidationError(DomainError):
