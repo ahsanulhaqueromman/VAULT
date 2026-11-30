@@ -1,0 +1,222 @@
+"""RADIUS: the form rules and the use cases, with an in-memory FreeRADIUS database (no PostgreSQL, no restart)."""
+import unittest
+from datetime import datetime
+
+from application.radius.use_cases import RadiusUseCases
+from domain.radius import rules
+from domain.radius.entities import NasClient
+from domain.shared.errors import Conflict, NotFound, ValidationError
+
+GOOD = {"username": "alice", "password": "longenough", "level": "read-only"}
+
+
+class Directory:
+    def __init__(self):
+        self.users = {"bob": {"username": "bob", "level": "read-write"}}
+        self.nas = {7: NasClient(id=7, nasname="10.0.0.1", shortname="sw1", type="huawei", secret="s3cret-value-x")}
+
+    def list_users(self, query=""):
+        return [u for u in self.users.values() if query in u["username"]]
+
+    def user_exists(self, username):
+        return username in self.users
+
+    def selectable_devices(self):
+        return [{"name": "sw1", "ip": "10.0.0.1", "single": True, "role": "Core switch"},
+                {"name": "lan", "ip": "10.1.0.0/24", "single": False, "role": "Other"}]
+
+    def distinct_roles(self):
+        return rules.role_choices(["core switch", "Lab"])
+
+    def limit_violations(self, hours=24):
+        return []
+
+    def nas_rows(self):
+        return [{"id": d.id, "nasname": d.nasname} for d in self.nas.values()]
+
+    def get_nas(self, pk):
+        if pk not in self.nas:
+            raise NotFound("NAS client not found")
+        return self.nas[pk]
+
+    def recent_logins(self, q="", limit=20000, since=None, until=None, result=""):
+        self.asked = result
+        return [{"username": "bob", "authdate": datetime(2026, 11, 30, 10, 0), "from": ""}], True
+
+    def login_summary(self, hours=24, since=None, until=None):
+        return {"hours": hours}
+
+
+class Admin:
+    def __init__(self, directory):
+        self.d, self.lines, self.calls = directory, [], []
+
+    def audit(self, actor, action, target="", detail="", ip=None):
+        self.lines.append((action, target, detail))
+
+    def create_user(self, username, password, level, devices=(), types=()):
+        self.d.users[username] = {"username": username, "level": level}
+
+    def update_user(self, username, level=None, password=None, devices=None, types=None):
+        self.calls.append(("update", username, level, password, devices, types))
+
+    def delete_user(self, username):
+        del self.d.users[username]
+
+    def add_nas_devices(self, addresses_text, names_text, vendor, secret="", description="", role=""):
+        entries = rules.nas_batch(addresses_text, names_text, vendor, secret, description)
+        known = {x.nasname for x in self.d.nas.values()}
+        added = [{"id": 10 + i, "name": n, "nasname": a} for i, (a, n) in enumerate(e for e in entries
+                                                                                    if e[0] not in known)]
+        skipped = [{"nasname": a, "name": n, "reason": "already in NAS (left unchanged)"} for a, n in entries
+                   if a in known]
+        return {"added": added, "skipped": skipped, "secret": secret, "reloaded": True, "restarted": False}
+
+    def update_nas_type(self, device, vendor):
+        self.calls.append(("type", device.id, vendor))
+
+    def update_nas_role(self, device, role):
+        return rules.checked_role(role, self.d.distinct_roles())
+
+    def delete_nas(self, device):
+        del self.d.nas[device.id]
+        return True
+
+    def reload_permission_ok(self):
+        return True
+
+
+class SessionLog:
+    def fill_login_sources(self, logins):
+        for row in logins:
+            row["from"] = row["from"] or "192.0.2.7"
+
+
+def make():
+    d = Directory()
+    return RadiusUseCases(d, Admin(d), SessionLog())
+
+
+class RuleTests(unittest.TestCase):
+    def test_username_and_password(self):
+        self.assertEqual(rules.username("a.b_c@d-1"), "a.b_c@d-1")
+        for bad in ("", "...", "has space", "x" * 65):
+            with self.assertRaises(ValidationError):
+                rules.username(bad)
+        self.assertEqual(rules.password({}, required=False), "")
+        with self.assertRaises(ValidationError):
+            rules.password({"password": "short"}, required=True)
+
+    def test_devices_and_groups(self):
+        self.assertEqual(rules.devices({"devices": ["10.0.0.9", "10.0.0.10", "10.0.0.9"]},
+                                       {"10.0.0.9", "10.0.0.10"}), ["10.0.0.9", "10.0.0.10"])
+        with self.assertRaises(ValidationError):
+            rules.devices({"devices": ["10.9.9.9"]}, {"10.0.0.1"})
+        self.assertEqual(rules.device_groups({"types": ["Core", " core ", "", "Lab"]}), ["Core", "Lab"])
+        self.assertEqual(rules.scope([], []), "all devices")
+        self.assertEqual(rules.scope(["10.0.0.1"], ["Core"]), "only type Core, 10.0.0.1")
+
+    def test_roles(self):
+        self.assertEqual(rules.checked_role("core SWITCH", ["Core switch"]), "Core switch")
+        self.assertEqual(rules.checked_role("", []), "Other")
+        self.assertEqual(rules.checked_role("lab", []), "Lab")
+        self.assertEqual(rules.role_choices(["Lab", "lab", "core router"])[-1], "Lab")
+        self.assertEqual(rules.role_choices(["core router"]), rules.ROLE_SUGGESTIONS)
+
+    def test_nas_batch(self):
+        self.assertEqual(rules.nas_batch("10.0.0.1, 10.0.0.2", "", "cisco"),
+                         [("10.0.0.1", "10.0.0.1"), ("10.0.0.2", "10.0.0.2")])
+        self.assertEqual(rules.nas_batch("10.0.0.1;10.1.0.0/24", "a\nb", "huawei"),
+                         [("10.0.0.1", "a"), ("10.1.0.0/24", "b")])
+        for args in (("", "", "cisco"), ("10.0.0.1", "a,b", "cisco"), ("nope", "", "cisco"),
+                     ("10.0.0.1", "", "acme"), ("10.0.0.1", "", "cisco", "short")):
+            with self.assertRaises(ValidationError):
+                rules.nas_batch(*args)
+
+
+class UserTests(unittest.TestCase):
+    def test_create_audits_the_scope(self):
+        uc = make()
+        out = uc.create_user("admin", "203.0.113.1", {**GOOD, "devices": ["10.0.0.1"], "types": ["Lab"]})
+        self.assertEqual(out, {"username": "alice", "level": "read-only", "devices": ["10.0.0.1"], "types": ["Lab"]})
+        self.assertEqual(uc.admin.lines, [("user.create", "alice", "read-only; only type Lab, 10.0.0.1")])
+
+    def test_create_refuses_a_network_entry_and_a_taken_name(self):
+        uc = make()
+        with self.assertRaises(ValidationError):
+            uc.create_user("admin", None, {**GOOD, "devices": ["10.1.0.0/24"]})
+        with self.assertRaises(Conflict):
+            uc.create_user("admin", None, {**GOOD, "username": "bob"})
+        self.assertEqual(uc.admin.lines, [])
+
+    def test_update_keeps_access_when_not_sent(self):
+        uc = make()
+        uc.update_user("admin", None, "bob", {"level": "super-admin"})
+        uc.update_user("admin", None, "bob", {"level": "read-only", "password": "newpassword", "devices": []})
+        self.assertEqual(uc.admin.calls, [("update", "bob", "super-admin", None, None, None),
+                                          ("update", "bob", "read-only", "newpassword", [], [])])
+        self.assertEqual([x[2] for x in uc.admin.lines], ["super-admin", "read-only; all devices +password"])
+
+    def test_missing_user(self):
+        uc = make()
+        with self.assertRaises(NotFound):
+            uc.update_user("admin", None, "ghost", {"level": "read-only"})
+        with self.assertRaises(NotFound):
+            uc.delete_user("admin", None, "ghost")
+        uc.delete_user("admin", None, "bob")
+        self.assertEqual(uc.admin.lines, [("user.delete", "bob", "")])
+
+    def test_users_page(self):
+        page = make().users_page("  bo ")
+        self.assertEqual([u["username"] for u in page["users"]], ["bob"])
+        self.assertEqual(page["levels"], rules.LEVELS)
+
+
+class NasTests(unittest.TestCase):
+    def test_page_has_no_secrets(self):
+        page = make().nas_page()
+        self.assertNotIn("secret", page["devices"][0])
+        self.assertEqual(page["vendors"][0], {"key": "cisco", "label": "Cisco"})
+        self.assertTrue(page["reload_ok"])
+
+    def test_add_audits_each_device_and_skips_existing(self):
+        uc = make()
+        out = uc.add_nas("admin", None, {"nasname": "10.0.0.1, 10.0.0.2, 10.0.0.3", "vendor": "cisco"})
+        self.assertEqual((out["id"], len(out["skipped"])), (10, 1))
+        self.assertEqual([x[:2] for x in uc.admin.lines], [("nas.create", "10.0.0.2"), ("nas.create", "10.0.0.3")])
+
+    def test_add_nothing_new_is_a_conflict(self):
+        with self.assertRaisesRegex(Conflict, "Nothing was added. 10.0.0.1: already in NAS"):
+            make().add_nas("admin", None, {"nasname": "10.0.0.1", "vendor": "cisco"})
+
+    def test_change(self):
+        uc = make()
+        uc.change_nas("admin", None, 7, {"vendor": "huawei-3", "role": "core switch"})
+        self.assertEqual(uc.admin.lines, [("nas.update", "10.0.0.1", "type huawei -> huawei-3; role -> Core switch")])
+        with self.assertRaises(ValidationError):
+            uc.change_nas("admin", None, 7, {})
+        with self.assertRaises(ValidationError):
+            uc.change_nas("admin", None, 7, {"vendor": "acme"})
+        with self.assertRaises(NotFound):
+            uc.change_nas("admin", None, 99, {"vendor": "cisco"})
+
+    def test_secret_and_delete_are_audited(self):
+        uc = make()
+        self.assertEqual(uc.nas_secret("admin", None, 7), "s3cret-value-x")
+        self.assertTrue(uc.delete_nas("admin", None, 7))
+        self.assertEqual([x[0] for x in uc.admin.lines], ["nas.secret.view", "nas.delete"])
+
+
+class AuditTests(unittest.TestCase):
+    def test_audit_page_fills_from_and_ignores_a_bad_result(self):
+        uc = make()
+        page = uc.audit_page(result="drop table", hours=None)
+        self.assertEqual(uc.directory.asked, "")
+        self.assertEqual((page["logins"][0]["from"], page["device_logging"], page["summary"]),
+                         ("192.0.2.7", True, {"hours": 24}))
+        uc.audit_page(result="reject")
+        self.assertEqual(uc.directory.asked, "reject")
+
+
+if __name__ == "__main__":
+    unittest.main()

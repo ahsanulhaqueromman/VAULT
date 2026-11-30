@@ -6,11 +6,12 @@ import ipaddress
 import logging
 from datetime import timedelta
 
-from core.exceptions import ApiError
+from domain.radius import rules
+from domain.shared.errors import NotFound
 from domain.audit.entities import AuditEntry
 from domain.radius.entities import NasClient
 
-from infrastructure.radius.models import NO_DEVICE, ROLE_SUGGESTIONS, AuditLog, Nas, NasRole, RadCheck, RadUserGroup, UserDevice, UserGrant
+from infrastructure.radius.models import NO_DEVICE, AuditLog, Nas, NasRole, RadCheck, RadUserGroup, UserDevice, UserGrant
 from infrastructure.radius.repositories import DB
 
 logger = logging.getLogger("dbms")
@@ -25,11 +26,7 @@ REJECTED_KEEP = timedelta(hours=24)   # rejected logins are shown, and kept, for
 _LOGIN_COLS = {"at": 0.0, "cols": set(), "offset": 0}
 
 
-def is_single_ip(value):
-    try:
-        return ipaddress.ip_address(value).version == 4
-    except ValueError:
-        return False
+is_single_ip = rules.is_single_ip
 
 
 def user_devices():
@@ -99,23 +96,13 @@ def roles_by_nasname():
 
 
 def distinct_roles():
-    """Device-type suggestions for the drop-down: the built-in starting list plus any custom label an
-    administrator has already typed in, so it is offered again instead of being retyped."""
-    out, seen = list(ROLE_SUGGESTIONS), {r.lower() for r in ROLE_SUGGESTIONS}
-    for role in sorted(set(NasRole.objects.values_list("role", flat=True)), key=str.lower):
-        if role and role.lower() not in seen:           # "access switch" and "Access switch" are one type
-            seen.add(role.lower())
-            out.append(role)
-    return out
+    """Device-group suggestions for the drop-down: the built-in list plus every custom group already typed."""
+    return rules.role_choices(NasRole.objects.values_list("role", flat=True))
 
 
 def canonical_role(role):
-    """The existing spelling of a device type when there is one (compared without case), otherwise the
-    text as typed with a capital first letter - so one type never appears twice in different cases."""
-    for known in distinct_roles():
-        if known.lower() == role.lower():
-            return known
-    return role[:1].upper() + role[1:]
+    """The existing spelling of a device group when there is one (compared without case)."""
+    return rules.checked_role(role, distinct_roles())
 
 
 def selectable_devices():
@@ -461,7 +448,7 @@ def get_nas(pk):
     """One NAS client as a NasClient (secret included: the caller decides whether to show it); 404 when missing."""
     device = Nas.objects.filter(pk=pk).first()
     if device is None:
-        raise ApiError(404, "Device not found")
+        raise NotFound("Device not found")
     return NasClient(id=device.pk, nasname=device.nasname, shortname=device.shortname, type=device.type,
                      secret=device.secret, description=device.description or "")
 
