@@ -611,8 +611,17 @@ A file-by-file guide is in [docs/architecture/FILE_GUIDE.md](docs/architecture/F
 
 ## Author
 
-**Md Ahsanul Haque**<br>
+<table>
+<tr>
+<td>
+
+**Md. Ahsanul Haque**<br>
+Sub-Assistant Engineer (Core)<br>
 Bangladesh Research and Education Network (BdREN)
+
+</td>
+</tr>
+</table>
 
 Designed and developed BdREN VAULT: network configuration backup, RADIUS / AAA access control and
 Session Log.
