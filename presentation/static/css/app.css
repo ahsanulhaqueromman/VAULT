@@ -1754,29 +1754,3 @@ dialog::backdrop{background:rgba(8,12,22,.55)}
 /* empty and loading states */
 .empty{border-color:var(--line-2);border-radius:var(--r)}
 .empty::before{border-radius:12px}
-
-/* ---- Device Inventory: IP:port under the device name, Power column (SNMP) beside Ping ---- */
-.dcell .dmeta{display:flex;align-items:center;flex-wrap:wrap;gap:2px 12px;margin-top:3px}
-.dip{font:12.5px/1.4 var(--mono);color:var(--mute);white-space:nowrap}
-.dip .port{color:color-mix(in srgb,var(--mute) 75%,transparent)}
-.pill.pw-single,.pill.pw-none{background:var(--idle-bg);color:var(--idle-ink)}
-.pill.pw-none::before{background:color-mix(in srgb,var(--idle) 55%,transparent)}
-.chip[data-f="power"]::before{background:var(--bad)}
-.chip[data-f="power"]:has(small:empty){display:none}      /* no SNMP data yet: no Power fault chip */
-@media (max-width:1280px){.dt thead th:nth-child(6){display:table-cell}.dt th.added-by{display:none}}
-@media (max-width:760px){
-  .dt tr{grid-template-areas:"c dv acts" ". pg pw" ". st when"}
-  .dt td.pg{padding-top:9px;border-top:1px dashed var(--line);align-self:stretch;display:flex;align-items:center}
-  .dt td.pw{grid-area:pw;justify-self:end;padding-top:9px;border-top:1px dashed var(--line);align-self:stretch;display:flex;align-items:center;justify-content:flex-end}
-  .dt td.pw::before{display:none!important}
-  .dt td.st{grid-area:st;justify-self:start;padding-top:0;border-top:0;text-align:left;justify-content:flex-start}
-  .dt td.usr,.dt td.added-by{display:none}
-}
-/* System Settings > Power monitoring (SNMP) */
-.snmp-grid{grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin:16px 0 0}
-.power-card .hint{margin:14px 0 0}
-.power-card .schedule-summary{margin:16px 0 12px}
-.pw-fault-ic{background:var(--bad-bg);color:var(--bad);font-weight:800}
-.power-acts{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
-p.bad-t{color:var(--bad-ink)}
-@media (max-width:760px){.power-acts .b{flex:1 1 auto}}
