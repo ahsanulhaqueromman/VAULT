@@ -106,6 +106,12 @@ def monitoring_services():
     return services
 
 
+def power_monitoring():
+    """SNMP power supply monitoring: settings, the sweep and the Power column."""
+    from infrastructure.monitoring import power
+    return power
+
+
 @lru_cache(maxsize=1)
 def devices():
     from application.devices.use_cases import DeviceUseCases
