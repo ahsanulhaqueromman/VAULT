@@ -191,6 +191,7 @@ class UseCaseTests(unittest.TestCase):
         self.assertEqual(data["total"], 3)
         self.assertEqual(data["status"], {"SUCCESS": 1, "UNCHANGED": 0, "FAILED": 1, "NONE": 1})
         self.assertEqual(data["next_run"], "2026-12-01 02:00")
+        self.assertEqual((data["sched_on"], data["change_on"], data["change_wait_min"]), (True, False, 10))
         self.assertEqual((data["health"]["disk"]["status"], data["health"]["retention_months"]), ("warning", 12))
         att = data["attention"]
         self.assertEqual((att["offline_count"], [d["name"] for d in att["offline"]]), (1, ["sw2"]))

@@ -125,6 +125,15 @@ function accessHTML(x){
     +(x.device_logging?kpi("Devices",fmtNum(x.devices),"","Logged in to"):"")
     +kpi("Outside allowed devices",fmtNum(x.violations),x.violations?"r":"g",x.violations?"Check Authentication Audit":"None");
 }
+/* Auto backup tile: the schedule and backup on configuration change, each shown when it is on */
+function autoBackupKpi(d){
+  const on=[];
+  if(d.sched_on)on.push(["Scheduled",d.next_run?"next "+fmtBdDateTime(d.next_run):"waiting for the next run"]);
+  if(d.change_on)on.push(["On change",`${d.change_wait_min} min after a configuration change`]);
+  if(!on.length)return `<strong class="sm2">Off</strong><span class="d">Scheduled and on-change backup are off</span>`;
+  const head=d.job_running?"Running now":on.map(o=>o[0]).join(" + ");
+  return `<strong class="sm2 g">${esc(head)}</strong><span class="d ab-lines">${on.map(([k,v])=>`<span><b>${k}:</b> ${esc(v)}</span>`).join("")}</span>`;
+}
 let wasRunning=null;
 function renderDashboard(d){
   if(wasRunning&&!d.job_running&&!manualJob)sfx.play("done");wasRunning=d.job_running;
@@ -142,7 +151,9 @@ function renderDashboard(d){
    <div class="kpi"><small>Reachability, 24 h</small><strong>${up24}</strong><span class="d">Share of pings answered</span></div>
    <button type="button" class="kpi kpi-link kpi-link-success" data-go="backups" aria-label="View backups"><span class="kpi-top"><small>Last backup OK</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong class="${failed?"":"g"}">${ofTotal(completed,d.total)}</strong><span class="d">${failed||neverRun?`${fmtNum(failed)} failed · ${fmtNum(neverRun)} not run`:"Saved or unchanged"}</span></button>
    <button type="button" class="kpi kpi-link" data-go="jobs" aria-label="View backup jobs"><span class="kpi-top"><small>Last backup run</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong class="sm2">${lastRun}</strong><span class="d">${lastRunSub}</span></button>
-   <div class="kpi"><small>Auto backup</small><strong class="sm2">${d.job_running?"Running now":d.sched_on?"Next: "+esc(fmtBdDateTime(d.next_run)):"Off"}</strong><span class="d">Scheduled status</span></div>`);
+   ${document.body.classList.contains("r-admin")
+     ?`<button type="button" class="kpi kpi-link" data-go="settings" aria-label="Automatic backup settings"><span class="kpi-top"><small>Auto backup</small><span class="kpi-arrow" aria-hidden="true">↗</span></span>${autoBackupKpi(d)}</button>`
+     :`<div class="kpi"><small>Auto backup</small>${autoBackupKpi(d)}</div>`}`);
   const att=d.attention;if(att)att.unsaved=d.unsaved;
   setHTML("#age",ageHTML(d.age,d.total));
   if(d.rtt)d.rtt.slow_ms=d.slow_ms||200;

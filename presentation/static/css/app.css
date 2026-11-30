@@ -1778,3 +1778,6 @@ select{height:38px;min-height:38px;padding:0 30px 0 11px;font-size:13.5px;line-h
 .change-rules li{padding:11px 13px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--soft);font-size:13px;line-height:1.45;color:var(--mute)}
 .change-rules b{display:block;margin-bottom:2px;font-size:13px;color:var(--ink)}
 @media (max-width:760px){.change-rules{grid-template-columns:1fr}}
+/* Dashboard Auto backup tile: one line per automatic backup that is on */
+.ab-lines span{display:block}
+.ab-lines b{font-weight:600;color:var(--ink)}
