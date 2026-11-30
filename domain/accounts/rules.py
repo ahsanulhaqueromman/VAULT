@@ -9,6 +9,10 @@ PASSWORD_MAX = 128
 MAX_FAILS, LOCK_SECONDS = 5, 300
 MAX_FAILS_PER_IP = 4             # 4 wrong passwords from one address block that address (any username)
 MAX_FAILS_PER_ACCOUNT = 15       # distributed brute force on one account
+# A browser that once signed in as a user is "known" for that user: the address block above does not stop it
+# (colleagues behind one office NAT address are not locked out by someone else's guessing), and its own
+# mistakes do not count towards the address block. The per-username limits still apply to it.
+KNOWN_BROWSER_DAYS = 180
 
 
 def address_can_be_blocked(address):
