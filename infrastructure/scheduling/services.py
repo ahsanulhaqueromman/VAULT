@@ -1,19 +1,16 @@
-"""Settings page and the automatic-backup timer."""
+"""Scheduling - changes: stored settings, the retry queue and the automatic-backup timer (scheduler_tick).
+The rules are in domain/scheduling/rules.py; the Settings page goes through application/scheduling."""
 import json
-import re
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from django.conf import settings
 from django.utils import timezone
 
-from core.exceptions import ApiError
-
+from domain.scheduling import rules
 from infrastructure.scheduling.models import AppSetting
-from infrastructure.scheduling.selectors import (DEFAULTS, LOG_RETENTION_CHOICES, RETRY_INFO_KEY, _schedule_days,
-                                              all_settings, get_id_list, get_json_list, get_setting, retry_info)
-
-MODES = ("interval", "daily", "days", "semimonthly")          # every N minutes / every day at HH:MM / every N days
+from infrastructure.scheduling.selectors import (RETRY_INFO_KEY, all_settings, get_id_list, get_json_list,
+                                                 get_setting, retry_info)
 
 
 def set_pending_devices(ids):
@@ -25,67 +22,13 @@ def set_pending_devices(ids):
 
 # ---------- retry queue (docs/architecture/BACKUP_RELIABILITY.md); reading it: selectors.retry_info ----------
 # Membership: "pending_backup_device_ids" (a list of device ids). Per device, "retry_info" keeps why it waits
-# and when it is tried next: {"<id>": {"kind", "n" (queued attempts), "since", "next", "msg"}}.
-RETRY_BACKOFF = {"transient": (600, 1800, 7200),     # 10 min, 30 min, 2 h, then give up
-                 "auth": (900,)}                       # once after 15 min: never a loop that could lock the account
-
-
+# and when it is tried next. The rules: domain/scheduling/rules.py apply_job_results.
 def update_retry_queue(results, intended=(), cancelled=False):
-    """Apply one job's results to the retry queue. Returns the ids that now wait for a retry.
-
-    success or a permanent failure -> leaves the queue (a person must fix a permanent one);
-    offline -> waits for its ping (checked every RECONNECT_RETRY_SECONDS) for at most RETRY_MAX_DAYS;
-    transient / auth -> retried after the back-off above, then dropped;
-    devices the job never reached (crash, power cut) -> retried like offline ones, unless an operator stopped it."""
+    """Apply one job's results to the retry queue and store it. Returns the ids that now wait for a retry."""
     now = time.time()
-    pending = set(get_id_list("pending_backup_device_ids"))
-    info = retry_info()
-    attempted = set()
-    for row in results if isinstance(results, list) else []:
-        if not isinstance(row, dict) or not str(row.get("device_id", "")).isdigit():
-            continue
-        dev = int(row["device_id"])
-        key, status = str(dev), row.get("status")
-        attempted.add(dev)
-        prev = info.get(key) or {}
-        if status in ("SUCCESS", "UNCHANGED"):
-            pending.discard(dev)
-            info.pop(key, None)
-            continue
-        if status != "FAILED":                      # CANCELLED: an operator stopped it; leave its queue state as is
-            continue
-        kind = row.get("failure") or ("offline" if row.get("offline") is True else "permanent")
-        msg = str(row.get("message", ""))[:200]
-        if kind == "offline":
-            since = prev.get("since", now) if prev.get("kind") == "offline" else now
-            if now - since > settings.RETRY_MAX_DAYS * 86400:
-                pending.discard(dev)
-                info.pop(key, None)
-                continue
-            pending.add(dev)
-            info[key] = {"kind": "offline", "n": int(prev.get("n", 0)), "since": since,
-                         "next": now + settings.RECONNECT_RETRY_SECONDS, "msg": msg}
-        elif kind in RETRY_BACKOFF:
-            n = int(prev.get("n", 0)) + 1 if prev.get("kind") == kind else 1
-            delays = RETRY_BACKOFF[kind]
-            if n > len(delays):                     # tried enough: stays FAILED for a person to look at
-                pending.discard(dev)
-                info.pop(key, None)
-                continue
-            pending.add(dev)
-            info[key] = {"kind": kind, "n": n, "since": prev.get("since", now) if prev else now,
-                         "next": now + delays[n - 1], "msg": msg}
-        else:                                       # permanent: needs a person, no automatic retry
-            pending.discard(dev)
-            info.pop(key, None)
-    if not cancelled:
-        for dev in {int(i) for i in intended if str(i).isdigit()} - attempted:
-            prev = info.get(str(dev)) or {}
-            pending.add(dev)
-            info[str(dev)] = {"kind": prev.get("kind", "offline"), "n": int(prev.get("n", 0)),
-                              "since": prev.get("since", now), "next": now,
-                              "msg": "The backup job stopped before it reached this device."}
-    info = {k: v for k, v in info.items() if int(k) in pending}
+    pending, info = rules.apply_job_results(get_id_list("pending_backup_device_ids"), retry_info(), results,
+                                            intended, cancelled, now, settings.RECONNECT_RETRY_SECONDS,
+                                            settings.RETRY_MAX_DAYS)
     put_settings({"pending_backup_device_ids": json.dumps(sorted(pending)), RETRY_INFO_KEY: json.dumps(info),
                   "pending_retry_after": str(now + settings.RECONNECT_RETRY_SECONDS) if pending else "0"})
     return pending
@@ -98,84 +41,9 @@ def put_settings(values):
             AppSetting.objects.update_or_create(key=key, defaults={"value": value})
 
 
-def clean_settings(data):
-    """Validate the Settings form and return it as text values ready to store (raises ApiError 400)."""
-    out = {}
-    try:
-        workers = int(data.get("workers", get_setting("workers")))
-    except (TypeError, ValueError):
-        raise ApiError(400, "Parallel sessions must be a number")
-    if not 1 <= workers <= settings.MAX_WORKERS:
-        raise ApiError(400, f"Parallel sessions must be between 1 and {settings.MAX_WORKERS} "
-                            "(start with 10 on an 8 GB RAM PC)")
-    out["workers"] = str(workers)
-    out["sched_on"] = "1" if str(data.get("sched_on", "0")) in ("1", "true", "True") else "0"
-    out["sched_mode"] = data.get("sched_mode") if data.get("sched_mode") in MODES else "interval"
-    try:
-        every = int(data.get("sched_every", DEFAULTS["sched_every"]))
-    except (TypeError, ValueError):
-        raise ApiError(400, "Schedule interval must be a whole number")
-    if out["sched_mode"] == "days":
-        if not 1 <= every <= 3650:
-            raise ApiError(400, "Schedule interval must be between 1 and 3650 days")
-    elif not 5 <= every <= 10080:
-        raise ApiError(400, "Schedule interval must be between 5 and 10080 minutes")
-    out["sched_every"] = str(every)
-    at = data.get("sched_at") or "02:00"
-    if not isinstance(at, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
-        raise ApiError(400, "Daily time must look like 02:00")
-    out["sched_at"] = at
-    raw_days = str(data.get("sched_days", get_setting("sched_days"))).strip()
-    try:
-        days = sorted({int(x.strip()) for x in raw_days.split(",") if x.strip()})
-    except ValueError:
-        raise ApiError(400, "Backup days must be comma-separated numbers, e.g. 1,15")
-    if not days or any(day < 1 or day > 31 for day in days):
-        raise ApiError(400, "Choose one or more backup days from 1 to 31")
-    out["sched_days"] = ",".join(map(str, days))
-    out["sched_catchup"] = "1" if str(data.get("sched_catchup", "0")) in ("1", "true", "True", "on") else "0"
-    months = str(data.get("log_retention_months", get_setting("log_retention_months")))
-    if months not in LOG_RETENTION_CHOICES:
-        raise ApiError(400, "Choose how long to keep logs and backup files: forever, 12, 24 or 48 months")
-    out["log_retention_months"] = months
-    return out
-
-
-def save_settings(data):
-    """Validate and store the Settings form. Turning the schedule on starts counting from now."""
-    out = clean_settings(data)
-    if out["sched_on"] == "1" and get_setting("sched_on") != "1" and out["sched_mode"] != "semimonthly":
-        out["sched_last"] = str(time.time())            # interval/daily modes begin counting from now
-    put_settings(out)
-
-
 def is_due(values, now=None):
     """True when the schedule says a backup of every device should start now."""
-    if values["sched_on"] != "1":
-        return False
-    now = now or datetime.now(timezone.get_current_timezone())
-    last = float(values["sched_last"] or 0)
-    mode = values["sched_mode"]
-    last_day = datetime.fromtimestamp(last, now.tzinfo).date() if last > 0 else None
-    if mode in ("semimonthly", "daily"):
-        scheduled_days = _schedule_days(values) if mode == "semimonthly" else list(range(1, 32))
-        due_today = (now.day in scheduled_days and now.strftime("%H:%M") >= values["sched_at"]
-                     and last_day != now.date())
-        if due_today:
-            return True
-        # Optional catch-up: if the service was down at the scheduled time,
-        # run the missed backup after startup for up to 24 hours, but never
-        # repeat an occurrence already recorded as run.
-        if values.get("sched_catchup", "1") == "1":
-            previous = now.date() - timedelta(days=1)
-            if previous.day in scheduled_days:
-                at = datetime.strptime(values["sched_at"], "%H:%M").time()
-                occurrence = datetime.combine(previous, at, tzinfo=now.tzinfo)
-                return (now >= occurrence and now - occurrence <= timedelta(hours=24)
-                        and (last <= 0 or last < occurrence.timestamp()))
-        return False
-    seconds = int(values["sched_every"]) * (86400 if mode == "days" else 60)
-    return now.timestamp() - last >= seconds
+    return rules.is_due(values, now or datetime.now(timezone.get_current_timezone()))
 
 
 def scheduler_tick():

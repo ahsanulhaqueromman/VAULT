@@ -30,7 +30,7 @@ def web_sessions():
     return WebSessions()
 
 
-# ---- Backups, Session Log, RADIUS, Scheduling, Monitoring ---------------------------------------------
+# ---- Backups, Session Log, RADIUS, Monitoring -----------------------------------------------------
 # These apps talk to Django, SSH, the FreeRADIUS database and the OS throughout, so their services live in
 # infrastructure/<app>/ (their pure rules in domain/<app>/). Presentation reaches them only through these
 # functions, the same way it reaches the devices and accounts use cases.
@@ -86,14 +86,16 @@ def radius_services():
     return guarded(services, RADIUS_DOWN)
 
 
-def scheduling_queries():
-    from infrastructure.scheduling import selectors
-    return selectors
-
-
-def scheduling_services():
-    from infrastructure.scheduling import services
-    return services
+@lru_cache(maxsize=1)
+def scheduling():
+    """The Settings page: schedule, parallel sessions, how long logs are kept."""
+    from django.conf import settings
+    from django.utils import timezone
+    from application.scheduling.use_cases import SchedulingUseCases
+    from infrastructure.backups import backup_jobs as jobs
+    from infrastructure.scheduling.store import DjangoSettingsStore
+    return SchedulingUseCases(store=DjangoSettingsStore(), jobs=jobs, clock=timezone.localtime,
+                              max_workers=settings.MAX_WORKERS, default_workers=settings.WORKERS)
 
 
 def monitoring_queries():

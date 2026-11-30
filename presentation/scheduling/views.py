@@ -1,12 +1,14 @@
+"""Scheduling - HTTP layer: /api/settings (the Settings page). The use cases are application/scheduling."""
+from datetime import datetime, timezone as dt_timezone
+
 from django.http import JsonResponse
 
 from config import container
-from presentation.shared.audit import record_audit
 from core.api import api
-from core.utils import parse_json
+from core.utils import fmt_dt, parse_json
+from presentation.shared.audit import record_audit
 
-services = container.scheduling_services()
-selectors = container.scheduling_queries()
+scheduling = container.scheduling()
 
 
 @api(GET="admin", PUT="admin")
@@ -14,11 +16,10 @@ def settings_view(request):
     """GET: settings + scheduler status for the Settings page. PUT: validate and save the form."""
     if request.method == "PUT":
         data = parse_json(request)
-        services.save_settings(data)
+        scheduling.save_settings(data)
         record_audit(request, "settings.update", "scheduler settings", ", ".join(sorted(str(k) for k in data)[:20]))
         return JsonResponse({"ok": True})
-    job_running = container.backup_jobs().job_running
-    values = selectors.all_settings()
-    values.update(sched_last_text=selectors.last_run_text(values),
-                  next_run=selectors.next_scheduled_run(values), running=job_running())
-    return JsonResponse(values)
+    page = scheduling.settings_page()
+    last = page.pop("last_run")
+    page["sched_last_text"] = fmt_dt(datetime.fromtimestamp(last, dt_timezone.utc)) if last > 0 else ""
+    return JsonResponse(page)
