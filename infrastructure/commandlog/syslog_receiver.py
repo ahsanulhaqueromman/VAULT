@@ -1,4 +1,4 @@
-"""The syslog receiver: listens on UDP (514 by default) and keeps what users did on the network devices.
+"""The syslog receiver: listens on UDP and TCP (514 by default) and keeps what users did on the network devices.
 
 Run by `manage.py syslog_receive` (systemd unit deploy/systemd/vault-syslog.service), in its own process so the web
 server never needs the privileged port. Rules:
@@ -8,10 +8,14 @@ server never needs the privileged port. Rules:
   * at most RATE_PER_SECOND messages per device per second (a device in a log storm cannot fill the database)
   * messages are parsed in memory (syslog_parsers.py) and written in batches every FLUSH_SECONDS
   * only user actions are stored; other messages (link up/down, routing ...) are only counted per device
+  * the sender address of a UDP message can be forged; a TCP one cannot (the handshake needs the real
+    address). So once a device has sent over TCP, UDP messages carrying its address are refused, and
+    DBMS_SYSLOG_UDP=0 turns UDP off completely when every device sends over TCP
 """
 import ipaddress
 import logging
 import re
+import selectors as io_select
 import socket
 import time
 
@@ -20,6 +24,7 @@ from django.db import connections
 from django.utils import timezone
 
 from domain.commandlog import syslog_parsers
+from domain.commandlog.syslog_framing import FramingError, split_frames
 from infrastructure.commandlog import selectors
 from infrastructure.commandlog import services
 
@@ -31,30 +36,57 @@ REFRESH_SECONDS = 60
 RATE_PER_SECOND = 200
 MAX_PENDING = 20000                      # kept in memory while the database is down, then the oldest go
 SAME_MOMENT = 5                          # seconds: a second login / logout message for the same user is a repeat
+TCP_PER_DEVICE = 4                       # open TCP connections one device address may hold
+TCP_TOTAL = 4000                         # open TCP connections in all (vault-syslog.service: LimitNOFILE)
+TCP_IDLE_SECONDS = 3600                  # a silent connection is closed; the device opens a new one
+
+
+def _plain(ip):
+    return ip[7:] if ip.startswith("::ffff:") else ip
 
 
 class Receiver:
-    def __init__(self, host="0.0.0.0", port=514, out=None):
-        self.host, self.port, self.out = host, port, out or (lambda msg: None)
+    def __init__(self, host="0.0.0.0", port=514, out=None, udp=True):
+        self.host, self.port, self.out, self.udp = host, port, out or (lambda msg: None), udp
         self.exact, self.networks, self.net_cache = {}, [], {}
         self.events, self.stats = [], {}
         self.rejected, self.rejected_ip, self.dropped = 0, "", 0
         self.rate_second, self.rate = 0, {}
         self.recent = {}                     # (device, user, login|logout) -> (monotonic time, event)
-        self.sock = None
+        self.sock = None                     # UDP
+        self.listener = None                 # TCP
+        self.tcp_devices = set()             # addresses that sent over TCP: UDP with their address is refused
+        self.conns = {}                      # TCP socket -> {"ip", "buf", "seen"}
+        self.poll = None
 
     # ---- setup -------------------------------------------------------------------------------------------
     def bind(self):
+        """UDP (unless turned off) and TCP on the same port. TCP that cannot start is reported, not fatal,
+        while UDP runs."""
         family = socket.AF_INET6 if ":" in self.host else socket.AF_INET
-        sock = socket.socket(family, socket.SOCK_DGRAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if self.udp:
+            sock = socket.socket(family, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
+            except OSError:
+                pass
+            sock.bind((self.host, self.port))
+            sock.setblocking(False)
+            self.sock = sock
+        listener = socket.socket(family, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
-        except OSError:
-            pass
-        sock.bind((self.host, self.port))
-        sock.settimeout(1.0)
-        self.sock = sock
+            listener.bind((self.host, self.port))
+            listener.listen(128)
+        except OSError as exc:
+            listener.close()
+            if not self.udp:
+                raise
+            self.out(f"TCP {self.port} is not available ({exc}): receiving over UDP only")
+            return
+        listener.setblocking(False)
+        self.listener = listener
 
     def refresh(self):
         """Re-read the allowed devices (NAS Clients); keeps the old list on a database error."""
@@ -86,14 +118,16 @@ class Receiver:
             self.net_cache[ip] = found
         return self.net_cache[ip]
 
+    def reject(self, ip):
+        self.rejected += 1
+        self.rejected_ip = ip
+
     # ---- one message -----------------------------------------------------------------------------------------
-    def handle(self, data, ip):
-        if ip.startswith("::ffff:"):
-            ip = ip[7:]
+    def handle(self, data, ip, tcp=False):
+        ip = _plain(ip)
         vendor = self.vendor_of(ip)
-        if vendor is None:
-            self.rejected += 1
-            self.rejected_ip = ip
+        if vendor is None or (not tcp and ip in self.tcp_devices):
+            self.reject(ip)                    # not a NAS, or a forged UDP copy of a device that sends over TCP
             return
         second = int(time.monotonic())
         if second != self.rate_second:
@@ -134,6 +168,76 @@ class Receiver:
         self.recent[key] = (now, event)
         return False
 
+    # ---- TCP ---------------------------------------------------------------------------------------------------
+    def accept(self):
+        try:
+            conn, addr = self.listener.accept()
+        except OSError:
+            return
+        ip = _plain(addr[0])
+        per_device = sum(1 for c in self.conns.values() if c["ip"] == ip)
+        if self.vendor_of(ip) is None or per_device >= TCP_PER_DEVICE or len(self.conns) >= TCP_TOTAL:
+            self.reject(ip)
+            conn.close()
+            return
+        conn.setblocking(False)
+        self.conns[conn] = {"ip": ip, "buf": b"", "seen": time.monotonic()}
+        if self.poll is not None:
+            self.poll.register(conn, io_select.EVENT_READ)
+
+    def receive(self, conn):
+        state = self.conns.get(conn)
+        if state is None:
+            return
+        try:
+            chunk = conn.recv(65536)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError:
+            chunk = b""
+        if not chunk:
+            self.drop(conn)
+            return
+        state["seen"] = time.monotonic()
+        self.feed(state, chunk, conn)
+
+    def feed(self, state, chunk, conn=None):
+        """Bytes from one TCP connection: complete messages are handled, the rest waits for more."""
+        try:
+            frames, state["buf"] = split_frames(state["buf"] + chunk)
+        except FramingError:
+            logger.warning("Syslog receiver: %s sent something that is not syslog over TCP; connection closed",
+                           state["ip"])
+            if conn is not None:
+                self.drop(conn)
+            return
+        if frames:
+            self.tcp_devices.add(state["ip"])
+        for frame in frames:
+            self.handle(frame, state["ip"], tcp=True)
+
+    def drop(self, conn):
+        self.conns.pop(conn, None)
+        if self.poll is not None:
+            try:
+                self.poll.unregister(conn)
+            except (KeyError, ValueError):
+                pass
+        conn.close()
+
+    def close_idle(self, now):
+        for conn in [c for c, st in self.conns.items() if now - st["seen"] > TCP_IDLE_SECONDS]:
+            self.drop(conn)
+
+    # ---- UDP ---------------------------------------------------------------------------------------------------
+    def read_udp(self):
+        for _ in range(1000):                  # drain what is queued, then let TCP have its turn
+            try:
+                data, addr = self.sock.recvfrom(MAX_DATAGRAM)
+            except (BlockingIOError, InterruptedError):
+                return
+            self.handle(data, addr[0])
+
     # ---- writing -----------------------------------------------------------------------------------------------
     def flush(self, beat=False):
         if not (self.events or self.stats or beat):
@@ -156,7 +260,7 @@ class Receiver:
 
     # ---- main loop ---------------------------------------------------------------------------------------------
     def run(self, should_stop=lambda: False):
-        if self.sock is None:
+        if self.sock is None and self.listener is None:
             self.bind()
         n = self.refresh()
         try:
@@ -165,14 +269,22 @@ class Receiver:
             logger.warning("Syslog receiver: database not reachable at start", exc_info=True)
         finally:
             connections.close_all()
-        self.out(f"VAULT syslog receiver on udp://{self.host}:{self.port} - {n} device address(es) allowed")
+        self.poll = io_select.DefaultSelector()
+        for sock in (self.sock, self.listener):
+            if sock is not None:
+                self.poll.register(sock, io_select.EVENT_READ)
+        ways = " and ".join(name for name, sock in (("UDP", self.sock), ("TCP", self.listener)) if sock is not None)
+        self.out(f"VAULT syslog receiver on {ways} {self.host}:{self.port} - {n} device address(es) allowed")
         last_flush = last_refresh = last_beat = time.monotonic()
         while not should_stop():
             try:
-                data, addr = self.sock.recvfrom(MAX_DATAGRAM)
-                self.handle(data, addr[0])
-            except socket.timeout:
-                pass
+                for key, _ in self.poll.select(timeout=1.0):
+                    if key.fileobj is self.sock:
+                        self.read_udp()
+                    elif key.fileobj is self.listener:
+                        self.accept()
+                    else:
+                        self.receive(key.fileobj)
             except OSError:
                 logger.warning("Syslog receiver: socket error", exc_info=True)
                 time.sleep(1)
@@ -184,6 +296,12 @@ class Receiver:
                 last_flush = now
             if now - last_refresh >= REFRESH_SECONDS:
                 self.refresh()
+                self.close_idle(now)
                 last_refresh = now
         self.flush(beat=True)
-        self.sock.close()
+        for conn in list(self.conns):
+            self.drop(conn)
+        for sock in (self.sock, self.listener):
+            if sock is not None:
+                sock.close()
+        self.poll.close()

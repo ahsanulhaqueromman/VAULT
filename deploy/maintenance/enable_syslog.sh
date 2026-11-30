@@ -4,7 +4,7 @@
 #
 # Usage:  sudo bash /opt/vault/deploy/maintenance/enable_syslog.sh        (safe to run again; install.sh runs it too)
 #
-# Port: UDP 514, or SYSLOG_PORT in .env. The receiver runs as the app's own user; systemd gives it only the
+# Port: 514 (UDP and TCP), or SYSLOG_PORT in .env. The receiver runs as the app's own user; systemd gives it only the
 # right to use a port below 1024 (CAP_NET_BIND_SERVICE), nothing else. It accepts messages only from
 # addresses on NAS Clients and throws everything else away.
 set -euo pipefail
@@ -27,10 +27,10 @@ PORT="$(envv SYSLOG_PORT)"; PORT="${PORT:-514}"
 [[ "$PORT" =~ ^[0-9]+$ ]] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "SYSLOG_PORT in $ENV_FILE is not a port number"
 
 # 1. the port must be free (or already ours): another syslog server (rsyslog with imudp, syslog-ng) cannot share it
-holder="$(ss -H -ulnp "sport = :$PORT" 2>/dev/null || true)"
+holder="$(ss -H -ulnpt "sport = :$PORT" 2>/dev/null || true)"
 if [ -n "$holder" ] && ! systemctl is-active --quiet vault-syslog; then
   who="$(printf '%s\n' "$holder" | grep -oE 'users:\(\("[^"]+"' | head -n1 | sed -E 's/users:\(\("//')"
-  die "UDP $PORT is already used by ${who:-another program}. Either stop its network listener (rsyslog: comment out the imudp lines in /etc/rsyslog.conf, then: sudo systemctl restart rsyslog) or set another port, for example SYSLOG_PORT=5514 in $ENV_FILE, and send the device logs to that port. Then run this script again."
+  die "Port $PORT is already used by ${who:-another program}. Either stop its network listener (rsyslog: comment out the imudp and imtcp lines in /etc/rsyslog.conf, then: sudo systemctl restart rsyslog) or set another port, for example SYSLOG_PORT=5514 in $ENV_FILE, and send the device logs to that port. Then run this script again."
 fi
 
 # 2. the service, filled in for this server
@@ -44,20 +44,21 @@ systemctl restart vault-syslog
 for _ in 1 2 3 4 5 6; do systemctl is-active --quiet vault-syslog && break; sleep 1; done
 sleep 2
 if systemctl is-active --quiet vault-syslog; then
-  ok "syslog receiver running on UDP $PORT (service vault-syslog)"
+  ok "syslog receiver running on UDP and TCP $PORT (service vault-syslog)"
 else
   journalctl -u vault-syslog -n 15 --no-pager >&2 || true
   die "the syslog receiver did not start (above: its last log lines). Check: sudo journalctl -u vault-syslog -n 50"
 fi
 
-# 3. firewall: UDP $PORT open only for NAS Clients (the same rule set that keeps RADIUS closed to everyone else)
+# 3. firewall: UDP and TCP $PORT open only for NAS Clients (the same rule set that keeps RADIUS closed to everyone else)
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
   if [ -f "$APP_DIR/deploy/radius/enable_firewall_sync.sh" ] && \
      APP_DIR="$APP_DIR" ENV_FILE="$ENV_FILE" SVC_USER="$SVC_USER" bash "$APP_DIR/deploy/radius/enable_firewall_sync.sh" >/dev/null 2>&1; then
-    ok "firewall: UDP $PORT open only for the devices on NAS Clients (follows NAS changes automatically)"
+    ok "firewall: UDP and TCP $PORT open only for the devices on NAS Clients (follows NAS changes automatically)"
   else
     warn "could not set the firewall rules automatically. Allow each device by hand:"
     warn "  sudo ufw allow proto udp from <device-ip> to any port $PORT comment vault-syslog"
+    warn "  sudo ufw allow proto tcp from <device-ip> to any port $PORT comment vault-syslog"
   fi
 else
   ok "ufw is not active: nothing to open (the receiver itself still ignores addresses that are not on NAS Clients)"
