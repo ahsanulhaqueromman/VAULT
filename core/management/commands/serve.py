@@ -12,8 +12,7 @@ class Command(BaseCommand):
     help = "Run the web server (waitress) together with the scheduler and ping monitor."
 
     def add_arguments(self, parser):
-        # Safe default: only this PC. Put a reverse proxy (Caddy/nginx, see deploy/) in front for other
-        # machines, or set HOST=0.0.0.0 in .env for plain LAN access.
+        # Only this server listens; nginx sits in front (vault.service passes --host 127.0.0.1 --port 8495).
         parser.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
         parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
         parser.add_argument("--threads", type=int, default=8)
