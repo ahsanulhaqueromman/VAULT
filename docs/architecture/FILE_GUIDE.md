@@ -8,7 +8,7 @@ Run `manage.py` and the tests from the project folder.
 | Layer | Folder | Files | Main job |
 |---|---|---|---|
 | Domain | `domain/<app>/` | `entities.py`, `rules.py`, `ports.py`, `vendors.py`, `command_policy.py`, `secret_masking.py`, `job_summary.py`, `syslog_parsers.py`, `radius_events.py`, `sessions.py` | The rules, pure Python (no Django, no database), unit-tested |
-| Application | `application/<app>/` | `use_cases.py` | Use cases of `devices` and `accounts`, working through the ports |
+| Application | `application/<app>/` | `use_cases.py` | Use cases (`devices`, `accounts`, `audit`, `scheduling`, `commandlog`, `monitoring`), working through the ports |
 | Infrastructure | `infrastructure/<app>/` | `models.py`, `migrations/`, `apps.py`, `admin.py`, `selectors.py` / `queries.py`, `services.py`, `repositories.py`, `adapters.py` (+ `ssh_client.py`, `backup_jobs.py`, `change_reports.py`, `syslog_receiver.py`, `cache_keys.py`) | Tables, reads, changes, backup files, the FreeRADIUS database, SSH, the OS |
 | Presentation | `presentation/` | `<app>/views.py`, `<app>/urls.py`, `serializers.py`, `templates/` (HTML), `static/` (CSS, JS, images) | Receive the request, send the response; passwords never leave the server |
 
@@ -37,8 +37,8 @@ Run `manage.py` and the tests from the project folder.
 | Where backup files are stored on disk | `infrastructure/backups/repositories.py` |
 | Background backup jobs (parallel, progress) | `infrastructure/backups/backup_jobs.py` |
 | Ping and the background ping monitor | `infrastructure/monitoring/services.py` |
-| Dashboard numbers (Needs attention, recent changes, logins, health) | `infrastructure/monitoring/selectors.py`, `presentation/static/js/pages/dashboard.js` |
-| Settings page, automatic backup timer | `infrastructure/scheduling/services.py` |
+| Dashboard numbers (Needs attention, recent changes, logins, health) | `application/monitoring/use_cases.py`, `domain/monitoring/rules.py`, `infrastructure/monitoring/adapters.py`, `presentation/static/js/pages/dashboard.js` |
+| Settings page, automatic backup timer | `application/scheduling/use_cases.py`, `domain/scheduling/rules.py`, `infrastructure/scheduling/services.py` (the timer) |
 | Web users, roles, sign-in lockout | `application/accounts/use_cases.py`, `domain/accounts/rules.py`, `infrastructure/accounts/models.py` |
 | The audit trail (who did what, sign-in history) | `application/audit/use_cases.py`, `domain/audit/rules.py`, `infrastructure/audit/` |
 | Devices (inventory, credentials, import) | `application/devices/use_cases.py`, `domain/devices/`, `infrastructure/devices/` |
@@ -86,12 +86,18 @@ domain/                  INNER: pure rules, no Django / database / network
   commandlog/sessions.py        Events -> sessions: login to logout, refreshes, shared accounts, risky commands
   devices/ports.py             DeviceRepository (devices feature) and DeviceDirectory (what other features read)
   radius/entities.py           NasClient: one FreeRADIUS NAS client, handed to the RADIUS views
+  commandlog/rules.py, ports.py  Periods, allowed syslog senders, receiver state, Authentication Audit From
+  scheduling/rules.py, ports.py  Settings form, when a backup is due / runs next, retention, retry back-off
+  monitoring/rules.py, ports.py  Dashboard: disk warning levels, uptime chart, vendor and result counts
   shared/                actor, errors, common ports
 
 application/             Use cases (domain only)
   accounts/use_cases.py  Sign in, lockout, user changes
   devices/use_cases.py   Add / edit / delete devices, saved logins
   audit/use_cases.py     Record an action; the administrative trail; sign-in history and its numbers
+  scheduling/use_cases.py  The Settings page (schedule, parallel sessions, retention)
+  commandlog/use_cases.py  Command History, sessions (syslog + RADIUS), receiver, senders, Audit From
+  monitoring/use_cases.py  The Ping column and the Dashboard (combines the other features through ports)
 
 infrastructure/          OUTER: one folder per app; Django apps (models.py, migrations/, apps.py, admin.py)
   accounts/ devices/     adapters.py / repositories.py (implement the ports), queries.py (reads)
@@ -104,9 +110,9 @@ infrastructure/          OUTER: one folder per app; Django apps (models.py, migr
   backups/summary_report.py  The PDF summary report
   radius/                selectors.py, services.py (users, levels, NAS, FreeRADIUS restart)
   radius/repositories.py Sends the FreeRADIUS tables to the second database (`radius`)
-  commandlog/            selectors.py (reads the events for sessions), services.py, syslog_receiver.py (manage.py syslog_receive)
-  monitoring/            selectors.py (Dashboard), services.py (ping), cache_keys.py
-  scheduling/            selectors.py, services.py (settings, the backup timer)
+  commandlog/            store.py (the Session Log ports), services.py (receiver writes, clean-up), syslog_receiver.py (manage.py syslog_receive)
+  monitoring/            adapters.py (the Dashboard ports), services.py (ping), cache_keys.py
+  scheduling/            store.py (SettingsStore), selectors.py, services.py (the backup timer, retry queue)
   shared/secret_box.py   Fernet encryption of device passwords
   shared/guarded.py      Database errors -> Unavailable (HTTP 503), lazy queries run here (used by the container)
 

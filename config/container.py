@@ -30,7 +30,7 @@ def web_sessions():
     return WebSessions()
 
 
-# ---- Backups, Session Log, RADIUS, Monitoring -----------------------------------------------------
+# ---- Backups, RADIUS ------------------------------------------------------------------------------
 # These apps talk to Django, SSH, the FreeRADIUS database and the OS throughout, so their services live in
 # infrastructure/<app>/ (their pure rules in domain/<app>/). Presentation reaches them only through these
 # functions, the same way it reaches the devices and accounts use cases.
@@ -97,14 +97,25 @@ def scheduling():
                               max_workers=settings.MAX_WORKERS, default_workers=settings.WORKERS)
 
 
-def monitoring_queries():
-    from infrastructure.monitoring import selectors
-    return selectors
+@lru_cache(maxsize=1)
+def device_directory():
+    """Read-only device inventory for the other features (domain/devices/ports.py DeviceDirectory)."""
+    from infrastructure.devices import queries
+    return queries
 
 
-def monitoring_services():
-    from infrastructure.monitoring import services
-    return services
+@lru_cache(maxsize=1)
+def monitoring():
+    """The Ping column and the Dashboard."""
+    from django.conf import settings
+    from django.utils import timezone
+    from application.monitoring.use_cases import DashboardUseCases
+    from infrastructure.monitoring import adapters
+    return DashboardUseCases(devices=device_directory(), backups=adapters.DjangoBackupStats(),
+                             health=adapters.ServerHealth(), pings=adapters.PingMonitor(),
+                             radius=adapters.RadiusAccess(), cache=adapters.DjangoCache(), scheduling=scheduling(),
+                             session_log=session_log(), clock=timezone.localtime,
+                             ping_seconds=settings.PING_SECONDS)
 
 
 @lru_cache(maxsize=1)
