@@ -1,6 +1,6 @@
 """SNMP reads (pysnmp): walk a few table columns on many devices at once.
 
-Read-only GETBULK walks, SNMP v2c (community) or v3 (authPriv: SHA-2 + AES). One asyncio loop polls the
+Read-only GETBULK walks, SNMP v2c (community) or v3 (authPriv: SHA-2 + AES, or authNoPriv: one password). One asyncio loop polls the
 whole inventory with a bounded number of devices in flight, so 1,000 devices do not need 1,000 threads.
 """
 import asyncio
@@ -37,6 +37,8 @@ class Credentials:
     def auth_data(self):
         if self.version == "2c":
             return CommunityData(self.community, mpModel=1)
+        if self.priv_proto == "NONE":          # authNoPriv: signed with the password, not encrypted
+            return UsmUserData(self.user, authKey=self.auth_pass, authProtocol=AUTH[self.auth_proto])
         return UsmUserData(self.user, authKey=self.auth_pass, privKey=self.priv_pass,
                            authProtocol=AUTH[self.auth_proto], privProtocol=PRIV[self.priv_proto])
 
