@@ -52,13 +52,13 @@ def text(data, key, limit):
     value = data.get(key, "")
     value = value.strip() if isinstance(value, str) else ""
     if len(value) > limit:
-        raise ValidationError(f"{key.capitalize()} can be at most {limit} characters")
+        raise ValidationError(f"{key.capitalize()} can be at most {limit} characters", field=key)
     return value
 
 
 def username(value):
     if not _USERNAME.match(value or "") or not value.strip("."):
-        raise ValidationError("Username: letters, digits and . _ @ - only (1-64 characters)")
+        raise ValidationError("Username: letters, digits and . _ @ - only (1-64 characters)", field="username")
     return value
 
 
@@ -69,22 +69,22 @@ def password(data, required):
     if not value and not required:
         return ""
     if len(value) < 8:
-        raise ValidationError("Password needs at least 8 characters")
+        raise ValidationError("Password needs at least 8 characters", field="password")
     if len(value) > 253:
-        raise ValidationError("Password can be at most 253 characters")
+        raise ValidationError("Password can be at most 253 characters", field="password")
     return value
 
 
 def level(data):
     value = data.get("level", "")
     if value not in PROFILES:
-        raise ValidationError("Choose a valid access level")
+        raise ValidationError("Choose a valid access level", field="level")
     return value
 
 
 def vendor(value):
     if value not in VENDOR_KEYS:
-        raise ValidationError("Choose a valid vendor")
+        raise ValidationError("Choose a valid vendor", field="vendor")
     return value
 
 
@@ -143,7 +143,7 @@ def checked_role(role, known):
     """The group as stored: its existing spelling when one matches without case (`known`), else the text with a
     capital first letter - one group never appears twice in different cases."""
     if len(role or "") > ROLE_MAX_LEN:
-        raise ValidationError(f"Device Group can be at most {ROLE_MAX_LEN} characters")
+        raise ValidationError(f"Device Group can be at most {ROLE_MAX_LEN} characters", field="role")
     role = clean_role(role)
     return next((k for k in known if k.lower() == role.lower()), role[:1].upper() + role[1:])
 
@@ -170,27 +170,29 @@ def nas_batch(addresses_text, names_text, vendor_, secret="", description=""):
     vendor(vendor_)
     addresses, names = split_list(addresses_text), split_list(names_text)
     if not addresses:
-        raise ValidationError("Enter the device IP address, or several separated by commas")
+        raise ValidationError("Enter the device IP address, or several separated by commas", field="nasname")
     if len(addresses) > MAX_NAS_BATCH:
-        raise ValidationError(f"Add at most {MAX_NAS_BATCH} devices at once")
+        raise ValidationError(f"Add at most {MAX_NAS_BATCH} devices at once", field="nasname")
     if names and len(names) != len(addresses):
         raise ValidationError(f"You entered {len(addresses)} address{'es' if len(addresses) != 1 else ''} and "
                               f"{len(names)} name{'s' if len(names) != 1 else ''}. Give one name per address, in "
-                              "the same order, or leave Name empty to use the addresses as names.")
+                              "the same order, or leave Name empty to use the addresses as names.", field="name")
     names = names or [a[:32] for a in addresses]
     for addr, name in zip(addresses, names):
         if len(addr) > 128:
-            raise ValidationError(f"Address is too long: {addr[:40]}...")
+            raise ValidationError(f"Address is too long: {addr[:40]}...", field="nasname")
         try:
             ipaddress.ip_network(addr, strict=False)
         except ValueError:
-            raise ValidationError(f"Not a valid device IP or network: {addr}")
+            raise ValidationError(f"Not a valid device IP or network: {addr}", field="nasname")
         if len(name) > 32:
-            raise ValidationError(f"Name can be at most 32 characters: {name}")
+            raise ValidationError(f"Name can be at most 32 characters: {name}", field="name")
     if secret and len(secret) < 12:
-        raise ValidationError("Shared secret needs at least 12 characters (leave it empty to generate a strong one)")
+        raise ValidationError("Shared secret needs at least 12 characters (leave it empty to generate a strong one)", field="secret")
     if any(ch in secret for ch in ('"', "'", "\\")) or any(ord(ch) < 32 for ch in secret):
-        raise ValidationError("Shared secret cannot contain quotes, backslashes, or control characters")
-    if len(secret) > 60 or len(description) > 200:
-        raise ValidationError("Shared secret or description is too long")
+        raise ValidationError("Shared secret cannot contain quotes, backslashes, or control characters", field="secret")
+    if len(secret) > 60:
+        raise ValidationError("Shared secret can be at most 60 characters", field="secret")
+    if len(description) > 200:
+        raise ValidationError("Description can be at most 200 characters", field="description")
     return list(zip(addresses, names))

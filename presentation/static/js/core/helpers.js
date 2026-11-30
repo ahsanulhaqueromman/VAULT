@@ -230,16 +230,112 @@ async function api(u,o){
   catch(e){const m="Cannot reach the server. Check your network connection and that the service is running.";rememberApiError(m,0);throw Object.assign(new Error(m),{status:0})}
   if(r.status===401){location.href="/login?next="+encodeURIComponent(location.pathname);return new Promise(()=>{})}   /* session ended: come back here after signing in */
   if(!r.ok){
-    let m="";try{m=(await r.json()).error}catch(e){}
+    let m="",field="";try{const j=await r.json();m=j.error;field=typeof j.field==="string"?j.field:""}catch(e){}
     /* make short server messages self-explanatory */
     if(r.status===403&&/role does not allow/i.test(m||""))m="Your role does not allow this action. Ask an administrator if you need it.";
     m=m||HTTP_TEXT[r.status]||`The server answered with an unexpected error (HTTP ${r.status}). Please try again.`;
     rememberApiError(m,r.status);
-    throw Object.assign(new Error(m),{status:r.status});
+    throw Object.assign(new Error(m),{status:r.status,field});
   }
   const ct=r.headers.get("content-type")||"";return ct.includes("json")?r.json():r.text()
 }
 const J=(m,b)=>({method:m,body:JSON.stringify(b)});
+/* ---- Form validation, the same on every form marked data-validate ----
+   The browser's own bubbles are turned off (novalidate). On submit every field is checked; a problem is shown
+   under its field in plain words (red border, aria-invalid, message linked with aria-describedby) and the first
+   bad field gets the focus. Typing in a field clears its message. An error from the server is shown the same
+   way: under the field it names (err.field), otherwise as an alert at the top of the form. */
+let FIELD_ERR_SEQ=0;
+function fieldName(el){
+  if(el.dataset.label)return el.dataset.label;
+  const lab=el.closest("label")||(el.id&&document.querySelector(`label[for="${el.id}"]`));
+  let t=lab?[...lab.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join(" "):(el.getAttribute("aria-label")||el.name||"This field");
+  t=t.replace(/\s+/g," ").split(/ [—–-] | \(/)[0].trim();
+  return t||"This field";
+}
+function fieldProblem(el){
+  const v=el.validity,n=fieldName(el),len=typeof el.value==="string"?el.value.length:0;
+  /* the browser checks min/max length only after typing; a pasted or filled-in value is checked here too */
+  if(len&&el.minLength>0&&len<el.minLength&&!v.valueMissing)return `${n} needs at least ${el.minLength} characters (now ${len}).`;
+  if(el.maxLength>0&&len>el.maxLength)return `${n} can be at most ${el.maxLength} characters.`;
+  if(v.valid)return "";
+  if(v.valueMissing)return el.tagName==="SELECT"||el.type==="checkbox"||el.type==="radio"?`Choose ${n.toLowerCase()}.`:`${n} is required.`;
+  if(v.patternMismatch||v.typeMismatch)return el.dataset.msg||`${n} is not in the expected format.`;
+  if(v.tooShort)return `${n} needs at least ${el.minLength} characters (now ${el.value.length}).`;
+  if(v.tooLong)return `${n} can be at most ${el.maxLength} characters.`;
+  if(v.badInput)return `${n} must be a number.`;
+  if(v.rangeUnderflow||v.rangeOverflow)return el.min&&el.max?`${n} must be between ${el.min} and ${el.max}.`:v.rangeUnderflow?`${n} must be at least ${el.min}.`:`${n} can be at most ${el.max}.`;
+  if(v.stepMismatch)return `${n} must be a whole number.`;
+  return el.validationMessage||`${n} is not valid.`;
+}
+function fieldErrHost(el){return el.closest(".pwwrap,.combo,.mpick")||el}
+function setFieldError(el,msg){
+  clearFieldError(el);
+  el.classList.add("is-invalid");el.setAttribute("aria-invalid","true");
+  const s=document.createElement("small");s.className="field-err";s.id="fe"+(++FIELD_ERR_SEQ);s.setAttribute("role","alert");
+  s.innerHTML='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg><span></span>';
+  msg=String(msg||"").trim();s.lastChild.textContent=/[.!?)]$/.test(msg)?msg:msg+".";   /* one style: a full sentence */
+  fieldErrHost(el).after(s);
+  el.dataset.errId=s.id;
+  el.setAttribute("aria-describedby",[el.getAttribute("aria-describedby"),s.id].filter(Boolean).join(" "));
+}
+function clearFieldError(el){
+  if(!el.dataset.errId)return;
+  const id=el.dataset.errId;document.getElementById(id)?.remove();delete el.dataset.errId;
+  el.classList.remove("is-invalid");el.removeAttribute("aria-invalid");
+  const rest=(el.getAttribute("aria-describedby")||"").split(" ").filter(x=>x&&x!==id).join(" ");
+  rest?el.setAttribute("aria-describedby",rest):el.removeAttribute("aria-describedby");
+}
+function formAlert(form,msg){
+  let a=form.querySelector(":scope>.form-alert");
+  if(!msg){a&&a.remove();return}
+  if(!a){a=document.createElement("div");a.className="form-alert";a.setAttribute("role","alert");
+    a.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg><span></span>';
+    form.prepend(a)}
+  a.lastChild.textContent=msg;
+}
+function clearFormErrors(form){form.querySelectorAll("[data-err-id]").forEach(clearFieldError);formAlert(form,"")}
+/* the controls that are shown: hidden sections (a field for another mode) are not checked */
+const shownControls=form=>[...form.elements].filter(el=>el.willValidate&&!el.closest("[hidden]")&&el.getClientRects().length);
+function validateForm(form){
+  clearFormErrors(form);
+  let first=null;
+  for(const el of shownControls(form)){
+    if(typeof el.value==="string"&&el.type!=="password"&&el.tagName!=="SELECT"&&el.value!==el.value.trim()&&!el.value.trim())el.value="";   /* only spaces = empty */
+    const m=fieldProblem(el);
+    if(m){setFieldError(el,m);first=first||el}
+  }
+  if(first){first.focus({preventScroll:true});first.scrollIntoView({block:"nearest",behavior:"smooth"});sfx?.play?.("warn")}
+  return !first;
+}
+/* Show an error from api() on its form. `alias` maps a server field name to the form's name ({new:"newpw"}).
+   Returns true when it was shown under a field. */
+function formError(form,err,alias={}){
+  const name=err&&err.field?(alias[err.field]||err.field):"",el=name&&form.elements[name];
+  const target=el&&(el.length&&!el.tagName?el[0]:el);
+  if(target&&target.getClientRects().length){
+    formAlert(form,"");setFieldError(target,err.message);target.focus({preventScroll:true});target.scrollIntoView({block:"nearest",behavior:"smooth"});
+    return true;
+  }
+  formAlert(form,err&&err.message||"Something went wrong. Please try again.");
+  const box=form.querySelector(":scope>.form-alert"),sc=form.closest("dialog");
+  if(sc&&box)sc.scrollTop=0;else box?.scrollIntoView({block:"nearest"});
+  return false;
+}
+/* wire every form[data-validate]: no browser bubbles, check before the page's own submit handler runs */
+(()=>{
+  const ready=()=>document.querySelectorAll("form[data-validate]").forEach(f=>f.noValidate=true);
+  document.readyState==="loading"?document.addEventListener("DOMContentLoaded",ready):ready();
+  document.addEventListener("submit",e=>{
+    const f=e.target;if(!(f instanceof HTMLFormElement)||!f.hasAttribute("data-validate"))return;
+    if(!validateForm(f)){e.preventDefault();e.stopImmediatePropagation()}
+  },true);
+  const clear=e=>{const el=e.target;if(el&&el.dataset&&el.dataset.errId){clearFieldError(el)}
+    const f=el&&el.form;if(f&&f.hasAttribute("data-validate")&&!f.querySelector("[data-err-id]"))formAlert(f,"")};
+  document.addEventListener("input",clear,true);document.addEventListener("change",clear,true);
+  /* a pop-up opened again starts clean */
+  document.addEventListener("close",e=>{if(e.target.tagName==="DIALOG")e.target.querySelectorAll("form[data-validate]").forEach(clearFormErrors)},true);
+})();
 /* one CSV cell, safe to open in Excel: quoted, and a leading = + - @ (or tab / CR) is neutralised so a
    device name or log message can never run as a formula ("CSV injection") */
 const csvCell=v=>{let s=String(v??"");if(/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};

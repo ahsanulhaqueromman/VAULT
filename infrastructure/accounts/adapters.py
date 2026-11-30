@@ -42,11 +42,11 @@ class DjangoUserRepository:
 
     def create(self, username, password, role):
         if User.objects.filter(username__iexact=username).exists():
-            raise Conflict("That username already exists")
+            raise Conflict("That username already exists", field="username")
         try:
             return to_entity(User.objects.create_user(username=username, password=password, role=role))
         except IntegrityError:
-            raise Conflict("That username already exists")
+            raise Conflict("That username already exists", field="username")
 
     def lock(self, user_id):
         row = User.objects.select_for_update().filter(pk=user_id).first()

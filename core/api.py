@@ -21,8 +21,11 @@ from domain.shared.errors import DomainError
 logger = logging.getLogger("dbms")
 
 
-def error_response(status, message):
-    return JsonResponse({"error": message}, status=status)
+def error_response(status, message, field=None):
+    body = {"error": message}
+    if field:
+        body["field"] = field                # the form field the message is about
+    return JsonResponse(body, status=status)
 
 
 def actor_of(request):
@@ -52,7 +55,7 @@ def api(**method_roles):
             try:
                 return view(request, *args, **kwargs)
             except DomainError as e:                 # ApiError is a DomainError with its own status
-                return error_response(e.status, e.message)
+                return error_response(e.status, e.message, getattr(e, "field", None))
             except Http404:
                 return error_response(404, "Not found")
             except Exception:

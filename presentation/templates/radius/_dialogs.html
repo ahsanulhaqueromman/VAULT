@@ -3,10 +3,10 @@
 <datalist id="radRoleList"></datalist>
 <dialog id="rudlg">
   <div class="dh"><h2 id="ruTitle">Add RADIUS user</h2><button class="x" type="button" data-close-dlg="rudlg" aria-label="Close">&times;</button></div>
-  <form method="dialog" id="rufrm">
-    <label>Username<input name="username" autocomplete="off" maxlength="64" required></label>
+  <form method="dialog" id="rufrm" data-validate>
+    <label>Username<input name="username" autocomplete="off" maxlength="64" required pattern="[A-Za-z0-9._@\-]+" data-msg="Username can use letters, digits and . _ @ - only." spellcheck="false"></label>
     <label>Access level<select name="level"></select></label>
-    <label class="w">Password<div class="pwwrap"><input name="password" type="password" autocomplete="new-password" maxlength="253"><button type="button" class="eye">Show</button></div></label>
+    <label class="w">Password<div class="pwwrap"><input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="253"><button type="button" class="eye">Show</button></div></label>
     <div class="cw">
       <div class="cl" id="ruPickLabel">Where this user can log in</div>
       <details class="pick" id="ruPick">
@@ -29,13 +29,13 @@
 </dialog>
 <dialog id="rndlg">
   <div class="dh"><h2>Add NAS devices</h2><button class="x" type="button" data-close-dlg="rndlg" aria-label="Close">&times;</button></div>
-  <form method="dialog" id="rnfrm">
-    <label class="w">Device IP / network<input name="nasname" autocomplete="off" maxlength="6000" required placeholder="10.0.0.1   or   10.0.0.1, 10.0.0.2, 10.0.0.3   or   10.0.0.0/24"></label>
+  <form method="dialog" id="rnfrm" data-validate>
+    <label class="w">Device IP / network<input name="nasname" autocomplete="off" maxlength="6000" required data-label="Device IP" spellcheck="false" placeholder="10.0.0.1   or   10.0.0.1, 10.0.0.2, 10.0.0.3   or   10.0.0.0/24"></label>
     <label class="w">Name<input name="name" autocomplete="off" maxlength="8000" placeholder="core-sw-01   or   core-sw-01, core-sw-02, core-sw-03"></label>
     <p class="hint w rn-count" id="rnCount" aria-live="polite">One device: one IP and one name. Several: separate them with commas, names in the same order as the IPs. Leave Name empty to use the IPs as names.</p>
     <label>Vendor<select name="vendor"></select></label>
     <label>Device Group<input name="role" list="radRoleList" autocomplete="off" maxlength="50" placeholder="Core Router, Distribution Router, ... or type your own"></label>
-    <label class="w">Shared secret<input name="secret" autocomplete="off" maxlength="60" placeholder="Empty = generate a strong one"></label>
+    <label class="w">Shared secret<input name="secret" autocomplete="off" minlength="12" maxlength="60" spellcheck="false" placeholder="Empty = generate a strong one"></label>
     <p class="hint">All devices added together use the same shared secret, vendor and Device Group. IPs already in NAS are skipped and left unchanged. Single IPs work immediately; a network (CIDR) entry restarts FreeRADIUS once (about a second).</p>
     <div class="act"><button class="b" type="button" data-close-dlg="rndlg">Cancel</button><button class="b p" type="submit" id="rnSubmit">Add device</button></div>
   </form>

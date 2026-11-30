@@ -164,7 +164,7 @@ rufrm.onsubmit=async e=>{
   try{
     await api(radEdit?"/api/radius/users/"+encodeURIComponent(radEdit):"/api/radius/users",J(radEdit?"PUT":"POST",b));
     sfx.play(radEdit?"ok":"add");rudlg.close();toast(radEdit?"The changes apply to the next device login.":"The new login can be used on the selected devices.",{title:radEdit?"RADIUS user updated":"RADIUS user added"});loadRadUsers();
-  }catch(err){toast(err.message,{type:"error"})}
+  }catch(err){formError(rufrm,err)}
 };
 
 /* ---- RADIUS devices (NAS) ---- */
@@ -244,7 +244,7 @@ rnfrm.onsubmit=async e=>{
   e.preventDefault();const f=rnfrm.elements;
   const b={name:f.name.value.trim(),nasname:f.nasname.value.trim(),vendor:f.vendor.value,role:f.role.value,secret:f.secret.value.trim()};
   const ips=rnList(b.nasname),names=rnList(b.name);
-  if(names.length&&names.length!==ips.length)return toast(`You entered ${ips.length} IP addresses and ${names.length} names. Give one name per IP, in the same order, or leave Name empty.`,{type:"warning",title:"Names do not match the IPs"});
+  if(names.length&&names.length!==ips.length){setFieldError(f.name,`You entered ${ips.length} IP address${ips.length===1?"":"es"} and ${names.length} name${names.length===1?"":"s"}. Give one name per IP, in the same order, or leave Name empty.`);return f.name.focus()}
   try{
     const r=await api("/api/radius/nas",J("POST",b));
     const added=r.added||[{id:r.id}],n=added.length;
@@ -257,7 +257,7 @@ rnfrm.onsubmit=async e=>{
     if(r.skipped&&r.skipped.length)toast(r.skipped.slice(0,6).map(x=>`${x.nasname}: ${x.reason}`).join("; ")+(r.skipped.length>6?` and ${r.skipped.length-6} more`:"")+".",
           {type:"warning",title:`${r.skipped.length} skipped`});
     loadRadNas();
-  }catch(err){toast(err.message,{type:"error"})}
+  }catch(err){formError(rnfrm,err)}
 };
 async function radCopy(text){
   try{await navigator.clipboard.writeText(text);toast("Paste it into the RADIUS settings of the device.",{type:"info",title:"Shared secret copied"})}
