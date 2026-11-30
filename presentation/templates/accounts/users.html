@@ -2,10 +2,10 @@
 {# User Management (/users, administrators): web users and sign-in history. Data: pages/users.js #}
 {% block content %}
 <section id="users">
-    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Who can sign in to the VAULT portal, and what each role is allowed to do." %}</div><button class="b p" id="addUser">Add user</button></div>
+    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Portal accounts and their roles." %}</div><button class="b p" id="addUser">Add user</button></div>
     <div id="userList"><div class="loading-block" role="status"><span class="spin"></span>Loading users…</div></div>
     <section class="card" id="signinPanel" style="margin-top:18px">
-      <div class="title"><div><h3>Sign-in history</h3><p class="d">Every sign-in, failed attempt and sign-out of the VAULT portal, with the address it came from.</p></div>
+      <div class="title"><div><h3>Sign-in history</h3><p class="d">Portal sign-ins, failed attempts and sign-outs.</p></div>
         <button class="b" id="signinRefresh" type="button">Refresh</button></div>
       <div class="kpis" id="signinKpis"></div>
       <div class="bar flt rad-login-bar">
@@ -16,6 +16,6 @@
       </div>
       <div id="signinNote"></div><div id="signinList"><div class="loading-block" role="status"><span class="spin"></span>Loading sign-in history…</div></div>
     </section>
-    <div class="legend"><span><b>Administrator</b> has full access, including deleting data and managing users.</span><span><b>Operator</b> can add and edit devices and run backups, but cannot delete.</span><span><b>Viewer</b> has read-only access and cannot see saved passwords.</span></div>
+    <div class="legend"><span><b>Administrator</b> full access.</span><span><b>Operator</b> add, edit and back up; no delete.</span><span><b>Viewer</b> read-only.</span></div>
   </section>
 {% endblock %}

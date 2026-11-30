@@ -81,7 +81,7 @@ function attentionHTML(a){
   if(a.offline.length)parts.push(`<h4><span>Offline now</span><b class="r">${fmtNum(a.offline_count)}</b></h4><ul class="dl">${a.offline.map(d=>devRow(d,"bad",`<span class="tagx bad">${d.down_s?"Down "+ago(d.down_s):"Offline"}</span>`)).join("")}</ul>${more(a.offline_count,a.offline.length,"/devices","offline")}`);
   if(a.failed.length)parts.push(`<h4><span>Last backup failed</span><b class="r">${fmtNum(a.failed_count)}</b></h4><ul class="dl">${a.failed.map(d=>devRow(d,"warn",d.ts?esc(fmtBdDateTime(d.ts)):"",d.message)).join("")}</ul>${more(a.failed_count,a.failed.length,"/devices","failed")}`);
   const u=a.unsaved;
-  if(u&&u.count)parts.push(`<h4><span>Changed since the last backup</span><b class="r w">${fmtNum(u.count)}</b></h4><ul class="dl">${u.rows.map(r=>devRow({id:r.id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.ts)),"by "+r.user)).join("")}</ul><p class="dl-note">Changed on the device (Session Log) after its last good backup: back it up so the saved copy is current.</p>`);
+  if(u&&u.count)parts.push(`<h4><span>Changed since the last backup</span><b class="r w">${fmtNum(u.count)}</b></h4><ul class="dl">${u.rows.map(r=>devRow({id:r.id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.ts)),"by "+r.user)).join("")}</ul><p class="dl-note">Changed since the last good backup.</p>`);
   if(a.retry_count)parts.push(`<p class="dl-note">${fmtNum(a.retry_count)} device${a.retry_count===1?"":"s"} will be retried automatically. <a class="link" href="/jobs">Backup Jobs</a></p>`);
   if(!parts.length)return `<div class="allgood"><i aria-hidden="true"></i><b>All clear</b><span>${a.offline_count==null?"Every last backup succeeded. Online status appears once the ping monitor has run.":"Every device answers ping and every last backup succeeded."}</span></div>`;
   return parts.join("");
@@ -105,7 +105,7 @@ function sshHTML(x){
 function renderSsh(x){
   setHTML("#ssh",sshHTML(x));
   const lv=$("#sshLive");lv.hidden=!x.count;lv.querySelector("span").textContent=fmtNum(x.count)+" live";
-  $("#sshSub").textContent=x.count?`${fmtNum(x.users)} user${x.users===1?"":"s"} on ${fmtNum(x.devices)} device${x.devices===1?"":"s"}, right now`:"Who is logged in to a network device right now";
+  $("#sshSub").textContent=x.count?`${fmtNum(x.users)} user${x.users===1?"":"s"} on ${fmtNum(x.devices)} device${x.devices===1?"":"s"}`:"Logged in to a device now";
 }
 /* the card asks for itself every 10 s (the rest of the Dashboard every 30 s), so a new login shows quickly */
 let sshTimer=0;
@@ -165,7 +165,7 @@ function renderDashboard(d){
     st.className="dash-status "+(!d.total?"idle":issues?"bad":"ok");
     st.textContent=!d.total?"No devices yet":issues?`${fmtNum(issues)} need attention${online}`:`All systems normal${online}`;
     st.hidden=false;}
-  if(att)$("#attSub").textContent=att.offline_count==null?"Failed backups now; unreachable devices appear once the ping monitor has run":"Unreachable devices and failed backups, right now";
+  if(att)$("#attSub").textContent=att.offline_count==null?"Failed backups (ping not run yet)":"Down devices and failed backups";
   $("#sshCard").hidden=!d.ssh;$("#changesCard").hidden=!!d.ssh;
   if(d.ssh)renderSsh(d.ssh);else setHTML("#changes",changesHTML(d.changes));
   sshPoll(!!d.ssh);
@@ -174,7 +174,7 @@ function renderDashboard(d){
   setHTML("#chDays",barChart(d.days));
   setHTML("#chDonut",donut(d.status,d.total));
   setHTML("#chUp",lineChart(d.ping,d.ping_seconds));
-  $("#upSub").textContent=d.ping_seconds?`Devices answering ping (ICMP), last 24 hours, checked every ${d.ping_seconds} s`:"The background ping monitor is off";
+  $("#upSub").textContent=d.ping_seconds?`Answering ping, last 24 hours, every ${d.ping_seconds} s`:"Ping monitor is off";
   const mx=Math.max(1,...d.vendors.map(v=>v[1]));
   setHTML("#chVendor",d.vendors.length?`<div class="hb">`+d.vendors.map(([n,c])=>`<div><span>${esc(n)}</span><div class="bar2"><i class="v-${slug(n)}" style="width:${c/mx*100}%"></i></div><b>${c}</b></div>`).join("")+`</div>`:noData("No devices yet"));
   const h=d.health||{},disk=h.disk||{};

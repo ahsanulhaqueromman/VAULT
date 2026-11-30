@@ -14,10 +14,10 @@ let cmdData=null,cmdSess=null,cmdTab="session",cmdDetail={},cmdJump=null,cmdJump
 const cmdPer=d=>(d&&d.period&&d.period.label)||"";
 const CMD_STATUS={active:["Active","UP"],closed:["Logged out","k-logout"],"no-logout":["No logout","k-command"],failed:["Failed login","k-fail"]};
 const CMD_VIEW={
-  session:{title:"Session log",help:"One card per login, active sessions first, then newest login first: who, on which device, from when to when and what they did. A new login after a logout is a new card. Open a card to see every command.",noun:"session"},
-  device:{title:"Sessions by device",help:"One card per device. Open it to see who logged in, every command they ran and when they logged out, session by session.",noun:"device",
+  session:{title:"Session log",help:"One card per login, active first. Open a card to see its commands.",noun:"session"},
+  device:{title:"Sessions by device",help:"One card per device. Open it to see its sessions.",noun:"device",
           key:s=>s.device_ip,param:"device"},
-  user:{title:"Sessions by user",help:"One card per user. Open it to see everything that user did on every device, session by session.",noun:"user",
+  user:{title:"Sessions by user",help:"One card per user. Open it to see their sessions.",noun:"user",
         key:s=>s.username,param:"user"}};
 const CMD_IC={
   user:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>',

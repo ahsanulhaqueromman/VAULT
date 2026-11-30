@@ -2,7 +2,7 @@
 {# AAA Users (/radius/users): RADIUS accounts, level, allowed devices. Data: pages/radius.js #}
 {% block content %}
 <section id="radius-users">
-    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Login accounts that FreeRADIUS authenticates on switches, routers and firewalls." %}</div>
+    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Login accounts for switches, routers and firewalls." %}</div>
       <div class="tacts"><button class="b" id="radUserRefresh" type="button">Refresh</button><button class="b p" id="radAddUser" type="button">Add user</button></div></div>
     <div class="kpis" id="radUserKpis"></div>
     <div class="bar flt">
@@ -21,7 +21,7 @@
           <tr><td data-l="Access level"><b>Read-only</b><span class="lvl-d">View only, no configuration</span></td><td data-l="Cisco">privilege 1</td><td data-l="Huawei">level 1 (display only)</td><td data-l="Juniper">read-only</td><td data-l="MikroTik">read</td><td data-l="Fortinet">ro_admin</td></tr>
         </tbody>
       </table></div>
-      <p class="lvl-note">Which commands a level allows is defined on the device itself. By default Cisco and Huawei only show the full configuration at the top level, and Junos's built-in read-only and operator classes cannot view it at all - Device Setup gives the exact commands for every vendor so Read-only and Read-write both see the full configuration (Read-write can still change it; Read-only never enters configuration mode).</p>
+      <p class="lvl-note">What each level may do is set on the device. Device Setup has the commands for every vendor.</p>
     </details>
   </section>
 {% endblock %}

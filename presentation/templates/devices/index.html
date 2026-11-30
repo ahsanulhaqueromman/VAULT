@@ -2,7 +2,7 @@
 {# Device Inventory (/devices): table, filters, ping, Run backup. Data: pages/devices.js #}
 {% block content %}
 <section id="devices">
-    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Every switch, router, firewall and OLT under management: reachability, login and last backup result." %}</div>
+    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Managed devices, reachability and last backup." %}</div>
       <div class="tacts"><button class="b op" id="addBtn" type="button">Add device</button><button class="b op" id="retryFailed" type="button">Retry failed devices</button>
         <div class="more op"><button class="b more-btn" id="moreBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu">More <i aria-hidden="true">&#9662;</i></button>
           <div class="pop-menu" id="moreMenu" role="menu" hidden>

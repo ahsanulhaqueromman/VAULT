@@ -2,7 +2,7 @@
 {# Change Reports (/reports): changes per device for a month range. Data: pages/reports.js #}
 {% block content %}
 <section id="reports">
-    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="What changed on each device's configuration over the chosen period, version by version." %}</div>
+    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Configuration changes per device over a period." %}</div>
       <div class="tacts"><button class="b" id="repRefresh" type="button">Refresh</button><button class="b" id="repExport" type="button">Export CSV</button><button class="b p" id="repPdf" type="button">Export PDF</button>
         <a class="b" href="/api/reports/summary.pdf?period=weekly" title="Devices changed, failed backups and logins in the last 7 days, regardless of the range chosen below">Weekly summary</a>
         <a class="b" href="/api/reports/summary.pdf?period=monthly" title="Devices changed, failed backups and logins in the last 30 days, regardless of the range chosen below">Monthly summary</a></div></div>
