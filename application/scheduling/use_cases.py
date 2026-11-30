@@ -30,9 +30,11 @@ class SchedulingUseCases:
 
     def save_settings(self, data):
         """Validate and store the Settings form (ValidationError on bad input). Turning an interval / daily
-        schedule on starts counting from now."""
+        schedule on starts counting from now; turning backup-on-change on counts changes from now on."""
         current = self.current()
         clean = rules.clean_settings(data, current, self.max_workers)
-        clean.update(rules.starts_counting(clean, current["sched_on"], self.clock().timestamp()))
+        now = self.clock().timestamp()
+        clean.update(rules.starts_counting(clean, current["sched_on"], now))
+        clean.update(rules.change_backup_starts(clean, current["change_backup"], now))
         self.store.put(clean)
         return clean

@@ -57,6 +57,15 @@ def get_json_list(key):
     return value if isinstance(value, list) else []
 
 
+def get_json_dict(key):
+    """A dict kept as JSON in one setting; missing or damaged data gives {}."""
+    try:
+        value = json.loads(get_setting(key) or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 def get_id_list(key):
     """Device ids kept as a JSON list in one setting."""
     return [int(v) for v in get_json_list(key) if str(v).isdigit()]

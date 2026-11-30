@@ -76,7 +76,7 @@ def start_background():
     from infrastructure.commandlog.services import prune_old_events
     from infrastructure.monitoring.services import ping_monitor_tick
     from infrastructure.radius.services import prune_old_logins
-    from infrastructure.scheduling.services import scheduler_tick
+    from infrastructure.scheduling.services import change_backup_tick, scheduler_tick
 
     try:
         close_stale_jobs()
@@ -89,6 +89,7 @@ def start_background():
             pass
     threading.Thread(target=_warm_backup_index, name="backup-index", daemon=True).start()
     _run_forever("scheduler", scheduler_tick, 30, first_delay=30)
+    _run_forever("change-backup", change_backup_tick, 60, first_delay=90)    # System Settings: backup on change
     _run_forever("retention", run_retention, 24 * 3600, first_delay=120)
     _run_forever("command-history-retention", prune_old_events, 24 * 3600, first_delay=180)
     _run_forever("radius-login-retention", prune_old_logins, 3600, first_delay=240)

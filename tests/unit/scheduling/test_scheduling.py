@@ -115,6 +115,38 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(self.apply({6}, {}, [{"device_id": 6, "status": "FAILED", "failure": "permanent"}])[0], set())
 
 
+class ChangeBackupTests(unittest.TestCase):
+    """Backup on configuration change: which changed devices are due (times in Unix seconds)."""
+    T = 1_000_000.0
+
+    def due(self, changes, good=None, tried=None, since=0.0):
+        return rules.change_backups_due(changes, good or {}, tried or {}, self.T, since)
+
+    def test_waits_until_the_device_is_quiet(self):
+        self.assertEqual(self.due({"a": self.T - 60}), [])                       # changed a minute ago
+        self.assertEqual(self.due({"a": self.T - rules.CHANGE_QUIET_S}), ["a"])
+
+    def test_only_when_the_change_is_newer_than_the_last_good_backup(self):
+        changes = {"a": self.T - 900, "b": self.T - 900}
+        good = {"a": self.T - 600, "b": self.T - 3600}                            # a was backed up after its change
+        self.assertEqual(self.due(changes, good), ["b"])
+
+    def test_only_changes_after_the_switch_was_turned_on_and_within_a_day(self):
+        changes = {"old": self.T - 2 * 86400, "before": self.T - 7200, "after": self.T - 1800}
+        self.assertEqual(self.due(changes, since=self.T - 3600), ["after"])
+        self.assertEqual(self.due(changes), ["before", "after"])                 # oldest change first
+
+    def test_a_failed_device_waits_before_the_next_try(self):
+        changes = {"a": self.T - 3600}
+        self.assertEqual(self.due(changes, tried={"a": self.T - 600}), [])
+        self.assertEqual(self.due(changes, tried={"a": self.T - rules.CHANGE_RETRY_S}), ["a"])
+        self.assertEqual(rules.prune_tried({"a": self.T - 600, "b": self.T - 99999}, self.T), {"a": self.T - 600})
+
+    def test_the_switch_is_stored_and_kept_when_missing(self):
+        clean = lambda **d: rules.clean_settings({"workers": 5, **d}, values(change_backup="1"), max_workers=50)
+        self.assertEqual((clean(change_backup="0")["change_backup"], clean()["change_backup"]), ("0", "1"))
+
+
 class UseCaseTests(unittest.TestCase):
     def make(self, **stored):
         self.store, self.jobs = MemoryStore(**stored), Jobs()
@@ -137,6 +169,15 @@ class UseCaseTests(unittest.TestCase):
         uc = self.make()
         uc.save_settings({"workers": 5, "sched_on": "1", "sched_mode": "semimonthly"})
         self.assertNotIn("sched_last", self.store.rows)
+
+    def test_turning_backup_on_change_on_counts_changes_from_now(self):
+        uc = self.make()
+        uc.save_settings({"workers": 5, "change_backup": "1"})
+        self.assertEqual((self.store.rows["change_backup"], self.store.rows["change_backup_since"]),
+                         ("1", str(NOW.timestamp())))
+        self.store.rows["change_backup_since"] = "5"
+        uc.save_settings({"workers": 5, "change_backup": "1"})                  # already on: keeps its start
+        self.assertEqual(self.store.rows["change_backup_since"], "5")
 
     def test_bad_form_stores_nothing(self):
         uc = self.make()

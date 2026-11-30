@@ -54,7 +54,19 @@ Every job, manual or automatic, ends by updating the queue (`pending_backup_devi
 The scheduler (every 30 s) pings only the devices that are due and starts one "retry-after-reconnect" job
 for those that answer. New devices' first backups no longer wait behind this queue.
 
-### 5. Visible to the operator
+### 5. Backup on configuration change (System Settings switch)
+`change_backup_tick` (infrastructure/scheduling/services.py, every 60 s) reads the newest `change` per device from
+the Session Log and starts one "config-change" job for the devices that are due. The rule is
+`change_backups_due` in domain/scheduling/rules.py; a device is due when:
+- the switch is on and the change came after it was turned on, within the last 24 hours;
+- the change is newer than the device's last saved or unchanged backup;
+- the device has been quiet for 5 minutes (`CHANGE_QUIET_S`), so a session of many commands gives one backup;
+- it was not tried in the last 30 minutes (`CHANGE_RETRY_S`), so a failing device never loops.
+It waits while another job runs, takes at most 50 devices per job, and only devices in Device Inventory. Turning
+the switch on or off is recorded in the audit trail. The device must send its configuration changes in syslog
+(Device Setup, "Command logging"); a device that does not is still covered by the schedule.
+
+### 6. Visible to the operator
 Backup Jobs shows **Waiting to retry** (device, why, since when, attempts, next check), failure messages say
 what VAULT will do next, and the job chip shows the second pass.
 
