@@ -10,3 +10,5 @@ paramiko==4.0.0
 psycopg[binary]>=3.1,<4
 # Weekly/monthly summary PDF (Change Reports). Pure Python, no system packages needed.
 reportlab>=4.0
+# SNMP reads for power supply monitoring (Settings > Power monitoring). Pure Python.
+pysnmp>=7.1,<8
