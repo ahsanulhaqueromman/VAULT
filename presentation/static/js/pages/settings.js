@@ -47,6 +47,9 @@ async function loadSettings(){
   f.hardware_alarms.checked=s.hardware_alarms!=="0";
   $("#hwState").textContent=s.hardware_alarms!=="0"?"On · reading the devices' syslog":"Off";
   $(".hw-card").classList.toggle("is-on",s.hardware_alarms!=="0");
+  f.break_glass.checked=s.break_glass!=="0";
+  $("#bgState").textContent=s.break_glass!=="0"?"On · checked every minute":"Off";
+  $(".bg-card").classList.toggle("is-on",s.break_glass!=="0");
   $("#chgLast").textContent=s.change_backup_last_text?`${fmtBdDateTime(s.change_backup_last_text,true)} · ${fmtNum(+s.change_backup_last_count||0)} device${s.change_backup_last_count==="1"?"":"s"}`:"None yet";
   $("#schedState").textContent=s.sched_on==="1"?(s.running?"Enabled · backup in progress":"Enabled · waiting for next run"):"Disabled";
   $("#schedNextText").textContent=(s.next_run?fmtBdDateTime(s.next_run):"Off");
@@ -87,7 +90,7 @@ let savedKeep="0";   /* the stored "Keep logs and backup files for" value */
 sfrm.onsubmit=async e=>{
   e.preventDefault();const f=sfrm.elements;
   try{
-    const b={workers:f.workers.value,sched_on:f.sched_on.checked?"1":"0",sched_mode:f.sched_mode.value,sched_every:f.sched_every.value,sched_at:parse12hTime(f.sched_at.value),sched_days:f.sched_days.value,sched_catchup:f.sched_catchup.checked?"1":"0",log_retention_months:f.log_retention_months.value,change_backup:f.change_backup.checked?"1":"0",hardware_alarms:f.hardware_alarms.checked?"1":"0"};
+    const b={workers:f.workers.value,sched_on:f.sched_on.checked?"1":"0",sched_mode:f.sched_mode.value,sched_every:f.sched_every.value,sched_at:parse12hTime(f.sched_at.value),sched_days:f.sched_days.value,sched_catchup:f.sched_catchup.checked?"1":"0",log_retention_months:f.log_retention_months.value,change_backup:f.change_backup.checked?"1":"0",hardware_alarms:f.hardware_alarms.checked?"1":"0",break_glass:f.break_glass.checked?"1":"0"};
     const keep=b.log_retention_months,shorter=keep!=="0"&&(savedKeep==="0"||+keep<+savedKeep);
     if(shorter){      /* a shorter file retention deletes saved configurations: ask first */
       if(!await confirmAction({title:`Keep logs and backup files for ${keep} month${keep==="1"?"":"s"} only?`,message:`Logs and backup files older than ${keep} month${keep==="1"?"":"s"} will be deleted within 24 hours. The newest backup of each device is kept. This cannot be undone.`,confirm:"Save and delete old files",run:()=>api("/api/settings",J("PUT",b))}))return;

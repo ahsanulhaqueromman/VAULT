@@ -134,8 +134,16 @@ class SessionLog:
                                       "first_at": NOW, "last_at": NOW}][:limit]}
 
 
+    def break_glass(self, limit):
+        return {"count": 1, "rows": [{"id": 4, "device_ip": "10.0.0.1", "name": "sw1", "username": "admin",
+                                      "source_ip": "192.0.2.9", "at": NOW}]}
+
+
 class BrokenAlarms(SessionLog):
     def hardware_alarms(self, limit):
+        raise RuntimeError("database down")
+
+    def break_glass(self, limit):
         raise RuntimeError("database down")
 
 
@@ -240,6 +248,12 @@ class UseCaseTests(unittest.TestCase):
         self.assertEqual([(r["label"], r["id"], r["device_id"]) for r in hw["rows"]],
                          [("Power supply 1", 7, 2), ("CPU", 8, None)])     # id stays the alarm's (Dismiss)
         self.assertIsNone(make(session_log=BrokenAlarms()).hardware_alarms())   # unreadable: the card still works
+
+    def test_logins_without_radius_only_for_administrators(self):
+        bg = make().dashboard(show_internals=True)["break_glass"]
+        self.assertEqual((bg["count"], bg["rows"][0]["id"], bg["rows"][0]["device_id"]), (1, 4, 1))
+        self.assertIsNone(make().dashboard(show_internals=False)["break_glass"])
+        self.assertIsNone(make(session_log=BrokenAlarms()).break_glass())
 
     def test_ping_passes_the_ids(self):
         self.assertEqual(make().ping({3, 1}), {"asked": [1, 3]})

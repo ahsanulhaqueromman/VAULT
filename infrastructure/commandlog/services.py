@@ -8,7 +8,7 @@ from django.utils import timezone
 from infrastructure.radius import services as radius
 from infrastructure.scheduling.selectors import get_setting, retention_cutoff
 
-from infrastructure.commandlog.models import CommandEvent, HardwareAlarm, ReceiverState, SyslogSource
+from infrastructure.commandlog.models import BreakGlassLogin, CommandEvent, HardwareAlarm, ReceiverState, SyslogSource
 from domain.commandlog.rules import REJECTED_FOR
 
 logger = logging.getLogger("dbms")
@@ -83,6 +83,33 @@ def dismiss_alarm(alarm_id, username, now=None):
     return {"device_ip": row.device_ip, "kind": row.kind, "part": row.part}
 
 
+def break_glass_on():
+    """System Settings > Login without RADIUS (on unless an administrator turned it off)."""
+    return get_setting("break_glass") != "0"
+
+
+def record_break_glass(rows, now=None):
+    """Open a break-glass alarm for each login not recorded yet (event_id is unique). Returns how many are new."""
+    now = now or timezone.now()
+    have = set(BreakGlassLogin.objects.filter(event_id__in=[r["id"] for r in rows]).values_list("event_id", flat=True))
+    new = [BreakGlassLogin(event_id=r["id"], device_ip=r["device_ip"], username=r["username"][:64],
+                           source_ip=(r.get("source_ip") or "")[:64], at=r["at"], found_at=now)
+           for r in rows if r["id"] not in have]
+    BreakGlassLogin.objects.bulk_create(new, ignore_conflicts=True)
+    return len(new)
+
+
+def acknowledge_break_glass(row_id, username, now=None):
+    """An administrator has looked at an open break-glass login -> {device_ip, username}, or None when there is
+    no such open alarm."""
+    row = BreakGlassLogin.objects.filter(pk=row_id, acknowledged_at__isnull=True).first()
+    if row is None:
+        return None
+    BreakGlassLogin.objects.filter(pk=row.pk).update(acknowledged_at=now or timezone.now(),
+                                                     acknowledged_by=username[:150])
+    return {"device_ip": row.device_ip, "username": row.username}
+
+
 def heartbeat(port, rejected=0, rejected_ip="", dropped=0, started=False, now=None):
     """The receiver is alive; add the messages it refused since the last heartbeat."""
     now = now or timezone.now()
@@ -126,6 +153,7 @@ def prune_old_events(now=None):
             break
         removed += CommandEvent.objects.filter(id__in=ids).delete()[0]
     removed += HardwareAlarm.objects.filter(cleared_at__lt=cutoff).delete()[0]   # closed alarms; open ones stay
+    removed += BreakGlassLogin.objects.filter(acknowledged_at__lt=cutoff).delete()[0]   # acknowledged break-glass
     if removed:
         logger.info("Session Log: removed %s entries older than the retention period", removed)
     return removed
