@@ -165,7 +165,36 @@ class UseCaseTests(unittest.TestCase):
         items = make(Radius(violations=[{"username": "bob"}])).notifications(show_radius=True)["items"]
         self.assertEqual([i["key"] for i in items], ["failed", "radius-limit", "info"])
         self.assertEqual(len(make(Radius(violations=[{"username": "bob"}])).notifications(False)["items"]), 2)
+
+    def test_hardware_alarms_join_the_notifications(self):
+        class Alarms:
+            def __init__(self, broken=False):
+                self.broken = broken
+
+            def alarm_notices(self):
+                if self.broken:
+                    raise RuntimeError("database down")
+                return [{"key": "hardware-cpu", "severity": "warning"}]
+
+        uc = make()
+        uc.alarms = Alarms()
+        self.assertEqual([i["key"] for i in uc.notifications(False)["items"]], ["failed", "hardware-cpu", "info"])
+        uc.alarms = Alarms(broken=True)
+        self.assertEqual([i["key"] for i in uc.notifications(False)["items"]], ["failed", "info"])
         self.assertEqual(len(make(Radius(down=True)).notifications(True)["items"]), 2)
+
+    def test_logins_without_radius_are_for_administrators(self):
+        class Alarms:
+            def alarm_notices(self):
+                return []
+
+            def break_glass_notice(self):
+                return {"key": "break-glass", "severity": "critical"}
+
+        uc = make()
+        uc.alarms = Alarms()
+        self.assertNotIn("break-glass", [i["key"] for i in uc.notifications(False)["items"]])
+        self.assertIn("break-glass", [i["key"] for i in uc.notifications(True)["items"]])
 
     def test_download_masks_for_non_administrators(self):
         uc = make()

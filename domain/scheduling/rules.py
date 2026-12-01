@@ -10,7 +10,11 @@ DEFAULTS = {"workers": None, "sched_on": "0", "sched_mode": "semimonthly", "sche
             "sched_at": "02:00", "sched_days": "1,15", "sched_catchup": "1", "sched_last": "0",
             "log_retention_months": "0",
             # backup on configuration change: the switch, when it was turned on, and its newest run (time, devices)
-            "change_backup": "0", "change_backup_since": "0", "change_backup_last": "0", "change_backup_last_count": "0"}
+            "change_backup": "0", "change_backup_since": "0", "change_backup_last": "0", "change_backup_last_count": "0",
+            # power supply, fan, temperature and CPU alarms read from the devices' syslog
+            "hardware_alarms": "1",
+            # device logins that did not go through RADIUS (a local account): domain/commandlog/break_glass.py
+            "break_glass": "1"}
 MODES = ("interval", "daily", "days", "semimonthly")   # every N minutes / every day at HH:MM / every N days / days 1,15
 LOG_RETENTION_CHOICES = ("0", "12", "24", "48")         # months; "0" = keep logs forever
 # retry back-off per failure kind (docs/architecture/BACKUP_RELIABILITY.md)
@@ -66,6 +70,10 @@ def clean_settings(data, current, max_workers):
         raise ValidationError("Choose how long to keep logs and backup files: forever, 12, 24 or 48 months", field="log_retention_months")
     out["log_retention_months"] = months
     out["change_backup"] = "1" if str(data.get("change_backup", current.get("change_backup", "0"))) in (
+        "1", "true", "True", "on") else "0"
+    out["hardware_alarms"] = "1" if str(data.get("hardware_alarms", current.get("hardware_alarms", "1"))) in (
+        "1", "true", "True", "on") else "0"
+    out["break_glass"] = "1" if str(data.get("break_glass", current.get("break_glass", "1"))) in (
         "1", "true", "True", "on") else "0"
     return out
 

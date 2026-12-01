@@ -38,7 +38,18 @@ def backups():
     from application.backups.use_cases import BackupUseCases
     from infrastructure.backups import backup_jobs, change_reports, selectors, services, summary_report
     return BackupUseCases(queries=selectors, actions=services, jobs=backup_jobs, reports=change_reports,
-                          summary=summary_report, audit=audit(), radius=radius_queries(), clock=timezone.localtime)
+                          summary=summary_report, audit=audit(), radius=radius_queries(), clock=timezone.localtime,
+                          alarms=session_log())
+
+
+@lru_cache(maxsize=1)
+def compliance():
+    """Compliance rules and the check of every device's newest saved configuration against them."""
+    from django.utils import timezone
+    from application.backups.compliance import ComplianceUseCases
+    from infrastructure.backups import selectors
+    from infrastructure.backups.compliance_store import DjangoComplianceRules
+    return ComplianceUseCases(store=DjangoComplianceRules(), queries=selectors, clock=timezone.localtime)
 
 
 @lru_cache(maxsize=1)

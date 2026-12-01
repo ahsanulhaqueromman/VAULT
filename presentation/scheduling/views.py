@@ -16,12 +16,18 @@ def settings_view(request):
     """GET: settings + scheduler status for the Settings page. PUT: validate and save the form."""
     if request.method == "PUT":
         data = parse_json(request)
-        was = scheduling.current()["change_backup"]
+        before = scheduling.current()
         saved = scheduling.save_settings(data)
         record_audit(request, "settings.update", "scheduler settings", ", ".join(sorted(str(k) for k in data)[:20]))
-        if saved["change_backup"] != was:
+        if saved["change_backup"] != before["change_backup"]:
             record_audit(request, "settings.change_backup", "backup on configuration change",
                          "turned on" if saved["change_backup"] == "1" else "turned off")
+        if saved["hardware_alarms"] != before["hardware_alarms"]:
+            record_audit(request, "settings.hardware_alarms", "hardware alarms",
+                         "turned on" if saved["hardware_alarms"] == "1" else "turned off")
+        if saved["break_glass"] != before["break_glass"]:
+            record_audit(request, "settings.break_glass", "login without RADIUS alarm",
+                         "turned on" if saved["break_glass"] == "1" else "turned off")
         return JsonResponse({"ok": True})
     page = scheduling.settings_page()
     last = page.pop("last_run")

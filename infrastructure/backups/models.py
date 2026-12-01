@@ -44,3 +44,21 @@ class BackupJob(models.Model):
     # Small summary written when the job ends (counts, average time, failed devices), so the Backup Jobs
     # page never has to re-read every device result of every job (domain/backups/job_summary.py summarize()).
     summary = models.JSONField(default=dict, blank=True)
+
+
+class ComplianceRule(models.Model):
+    """A line every saved configuration must have, or must not have (domain/backups/compliance.py)."""
+    name = models.CharField(max_length=80)
+    kind = models.CharField(max_length=10, choices=[("must", "Must have"), ("must_not", "Must not have")])
+    text = models.CharField(max_length=210)
+    applies_if = models.CharField(max_length=210, blank=True, default="")
+    enabled = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(default=timezone.now)
+    updated_by = models.CharField(max_length=150, blank=True, default="")
+
+    class Meta:
+        ordering = ["name", "id"]
+
+    def __str__(self):
+        return self.name
+

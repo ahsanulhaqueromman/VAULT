@@ -8,17 +8,20 @@ datetimes into text. Presentation gets an instance from config/container.py.
 `masked` = hide passwords, keys and SNMP communities inside saved configurations (everyone but administrators).
 """
 import logging
+import time
 
-from domain.backups import rules
+from domain.backups import config_search, rules
 from domain.shared.errors import Unavailable, ValidationError
 
 logger = logging.getLogger("dbms")
 
 
 class BackupUseCases:
-    def __init__(self, queries, actions, jobs, reports, summary, audit, radius, clock):
+    def __init__(self, queries, actions, jobs, reports, summary, audit, radius, clock, alarms=None):
+        """alarms: the Session Log use cases (alarm_notices()), for hardware alarms in the notifications."""
         self.queries, self.actions, self.jobs = queries, actions, jobs
         self.reports, self.summary, self.audit, self.radius, self.clock = reports, summary, audit, radius, clock
+        self.alarms = alarms
 
     # ---------- jobs ----------
     def start(self, ids, force_ssh, started_by):
@@ -60,8 +63,21 @@ class BackupUseCases:
         return self.queries.alerts()
 
     def notifications(self, show_radius):
-        """Top-bar notifications: backup and device problems for everyone, RADIUS ones for administrators."""
+        """Top-bar notifications: backup, device and hardware problems for everyone, RADIUS ones for
+        administrators."""
         items = list(self.queries.notifications())
+        if self.alarms is not None:
+            try:
+                items.extend(self.alarms.alarm_notices())
+            except Exception:                   # alarms unreadable: the backup ones are still shown
+                logger.warning("Notifications: hardware alarms could not be read", exc_info=True)
+        if show_radius and self.alarms is not None:
+            try:
+                bg = self.alarms.break_glass_notice()
+                if bg:
+                    items.append(bg)
+            except Exception:
+                logger.warning("Notifications: break-glass logins could not be read", exc_info=True)
         if show_radius:
             try:
                 notice = rules.limit_notice(self.radius.limit_violations())
@@ -97,6 +113,30 @@ class BackupUseCases:
         if not a or not b:
             raise ValidationError("Two backup versions are required")
         return self.queries.version_diff(device, a, b, masked)
+
+    def search_configs(self, query, masked, seconds=20):
+        """Devices whose newest saved configuration has a line with every piece of `query`
+        (domain/backups/config_search.py): {query, searched, matched, lines, rows, more, partial}.
+        Each row: device (folder), file, time, count and the first matching lines [{n, text}]. Stops after
+        `seconds` (partial=True) so a very large inventory never ties up the server."""
+        pieces = config_search.terms(query)
+        rows, searched, matched, lines, partial = [], 0, 0, 0, False
+        end = time.monotonic() + seconds
+        for device, info, text in self.queries.latest_configs(masked):
+            if time.monotonic() > end:
+                partial = True
+                break
+            searched += 1
+            count, shown = config_search.find_lines(text, pieces)
+            if not count:
+                continue
+            matched += 1
+            lines += count
+            if len(rows) < config_search.MAX_DEVICES:
+                rows.append({"device": device, "file": info["file"], "time": info["time"], "count": count,
+                             "lines": [{"n": n, "text": t} for n, t in shown]})
+        return {"query": " ".join(str(query).split()), "terms": pieces, "searched": searched, "matched": matched,
+                "lines": lines, "rows": rows, "more": matched - len(rows), "partial": partial}
 
     def zip_selected(self, names, every_version, masked):
         """(zip, file count) of the chosen devices: the newest version of each, or every version."""
