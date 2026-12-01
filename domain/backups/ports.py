@@ -51,6 +51,10 @@ class BackupActions(Protocol):
 
     def delete_all_backups(self) -> int: ...
 
+    def review_change(self, change_id: int, username: str): ...      # {ip, name, file} or None
+
+    def review_all_changes(self, username: str) -> int: ...
+
 
 class BackupJobs(Protocol):
     def running_job(self) -> dict: ...

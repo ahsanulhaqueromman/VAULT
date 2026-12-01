@@ -55,6 +55,17 @@
         <div class="schedule-summary change-summary" aria-live="polite" aria-label="Hardware alarms status">
           <div><span class="schedule-dot"></span><div><strong>Status</strong><p id="hwState">On</p></div></div>
         </div></div>
+      <div class="card schedule-card change-card ca-card"><div class="schedule-heading"><div><h3>Changes to review</h3><p class="d">Every backup that saves a changed configuration waits until someone has looked at what changed.</p></div><span class="schedule-mark" aria-hidden="true">±</span></div>
+        <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="caOnLbl">Show changes to review in the bell and on the Dashboard</strong><small>With the lines added and removed, and who changed the device (Session Log).</small></div>
+          <label class="switch-control"><input type="checkbox" name="change_alert" aria-labelledby="caOnLbl"><span class="switch-slider"></span></label></div>
+        <ul class="change-rules">
+          <li><b>Diff</b><span>opens the old and new version side by side; passwords and keys are hidden from operators.</span></li>
+          <li><b>Reviewed</b><span>operators and administrators mark a change reviewed; it is audited.</span></li>
+          <li><b>First backup</b><span>of a device is not a change and opens nothing.</span></li>
+        </ul>
+        <div class="schedule-summary change-summary" aria-live="polite" aria-label="Changes to review status">
+          <div><span class="schedule-dot"></span><div><strong>Status</strong><p id="caState">On</p></div></div>
+        </div></div>
       <div class="card schedule-card change-card bg-card"><div class="schedule-heading"><div><h3>Login without RADIUS</h3><p class="d">A device login that used a local account instead of RADIUS: the emergency account, or someone bypassing RADIUS.</p></div><span class="schedule-mark" aria-hidden="true">🔒</span></div>
         <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="bgOnLbl">Alert administrators in the bell and on the Dashboard</strong><small>Checked every minute: a login the device reports with no RADIUS accept for that user on that device.</small></div>
           <label class="switch-control"><input type="checkbox" name="break_glass" aria-labelledby="bgOnLbl"><span class="switch-slider"></span></label></div>

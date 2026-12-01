@@ -62,3 +62,21 @@ class ComplianceRule(models.Model):
     def __str__(self):
         return self.name
 
+
+class ConfigChange(models.Model):
+    """A backup that saved a changed configuration, waiting for someone to look at the diff
+    (domain/backups/change_alert.py). Shown in the bell and on the Dashboard until reviewed."""
+    ip = models.CharField(max_length=253)
+    name = models.CharField(max_length=100)                    # the backup folder (device)
+    file = models.CharField(max_length=300)                    # the new version, relative to the folder
+    previous = models.CharField(max_length=300)                # the version before it
+    added = models.PositiveIntegerField(default=0)             # lines, compared masked
+    removed = models.PositiveIntegerField(default=0)
+    changed_by = models.CharField(max_length=300, blank=True, default="")   # users the Session Log saw change it
+    at = models.DateTimeField(default=timezone.now)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.CharField(max_length=150, blank=True, default="")
+
+    class Meta:
+        ordering = ["-at", "-id"]
+        indexes = [models.Index(fields=["reviewed_at"], name="cfgchange_open")]

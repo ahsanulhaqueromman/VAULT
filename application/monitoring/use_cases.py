@@ -10,6 +10,7 @@ import logging
 from datetime import timedelta
 
 from domain.devices.vendors import VENDORS
+from domain.backups import change_alert
 from domain.monitoring import rules
 from domain.scheduling import rules as schedule
 
@@ -56,7 +57,8 @@ class DashboardUseCases:
         failed = [{"id": d["id"], "name": d["name"], "ip": d["ip"], "ts": d["last_run"],
                    "message": (why.get(d["ip"]) or "")[:160]} for d in shown]
         return {"offline": offline, "offline_count": offline_count, "failed": failed, "failed_count": len(failing),
-                "retry_count": self.backups.retry_count(), "hardware": self.hardware_alarms()}
+                "retry_count": self.backups.retry_count(), "hardware": self.hardware_alarms(),
+                "review": self.changes_to_review()}
 
     def hardware_alarms(self):
         """Open power supply, fan, temperature and CPU alarms from the devices' syslog; device_id links one to its
@@ -68,6 +70,18 @@ class DashboardUseCases:
             return None
         ids = {d.ip: d.id for d in self.devices.devices_with_ips({r["device_ip"] for r in data["rows"]})}
         return {"count": data["count"], "rows": [{**r, "device_id": ids.get(r["device_ip"])} for r in data["rows"]]}
+
+    def changes_to_review(self):
+        """Saved configuration changes nobody has reviewed yet (newest first), each with its device id and what
+        changed; None when they cannot be read."""
+        try:
+            rows, total = self.backups.changes_to_review(rules.SHOW)
+        except Exception:
+            logger.info("Dashboard: changes to review unavailable", exc_info=True)
+            return None
+        ids = {d.ip: d.id for d in self.devices.devices_with_ips({r["ip"] for r in rows})}
+        return {"count": total, "rows": [{**r, "device_id": ids.get(r["ip"]),
+                                          "what": change_alert.what(r["added"], r["removed"])} for r in rows]}
 
     def break_glass(self):
         """Device logins that did not go through RADIUS (a local account), not yet acknowledged; device_id links one

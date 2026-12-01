@@ -58,6 +58,11 @@ class Backups:
     def recent_changes(self, limit):
         return [{"ip": "10.0.0.1", "name": "sw1", "ts": "2026-11-30 10:00:00"}, {"ip": "10.9.9.9", "name": "x", "ts": ""}]
 
+    def changes_to_review(self, limit):
+        rows = [{"id": 3, "ip": "10.0.0.2", "name": "sw2", "file": "b.txt", "previous": "a.txt", "added": 2,
+                 "removed": 0, "changed_by": "bob", "at": NOW}]
+        return rows[:limit], 4
+
 
 class Health:
     def disk_usage(self):
@@ -254,6 +259,11 @@ class UseCaseTests(unittest.TestCase):
         self.assertEqual((bg["count"], bg["rows"][0]["id"], bg["rows"][0]["device_id"]), (1, 4, 1))
         self.assertIsNone(make().dashboard(show_internals=False)["break_glass"])
         self.assertIsNone(make(session_log=BrokenAlarms()).break_glass())
+
+    def test_changes_to_review_in_needs_attention(self):
+        rv = make().dashboard(show_internals=False)["attention"]["review"]
+        self.assertEqual((rv["count"], rv["rows"][0]["id"], rv["rows"][0]["device_id"], rv["rows"][0]["what"]),
+                         (4, 3, 2, "+2 / -0 lines"))
 
     def test_ping_passes_the_ids(self):
         self.assertEqual(make().ping({3, 1}), {"asked": [1, 3]})
