@@ -13,6 +13,8 @@ DEFAULTS = {"workers": None, "sched_on": "0", "sched_mode": "semimonthly", "sche
             "change_backup": "0", "change_backup_since": "0", "change_backup_last": "0", "change_backup_last_count": "0",
             # power supply, fan, temperature and CPU alarms read from the devices' syslog
             "hardware_alarms": "1",
+            # power supply / fan / temperature alarms ring in the browser (popup and sound) until silenced
+            "alarm_sound": "1",
             # device logins that did not go through RADIUS (a local account): domain/commandlog/break_glass.py
             "break_glass": "1",
             # a backup that saved a changed configuration waits for someone to review it: domain/backups/change_alert.py
@@ -74,6 +76,8 @@ def clean_settings(data, current, max_workers):
     out["change_backup"] = "1" if str(data.get("change_backup", current.get("change_backup", "0"))) in (
         "1", "true", "True", "on") else "0"
     out["hardware_alarms"] = "1" if str(data.get("hardware_alarms", current.get("hardware_alarms", "1"))) in (
+        "1", "true", "True", "on") else "0"
+    out["alarm_sound"] = "1" if str(data.get("alarm_sound", current.get("alarm_sound", "1"))) in (
         "1", "true", "True", "on") else "0"
     out["break_glass"] = "1" if str(data.get("break_glass", current.get("break_glass", "1"))) in (
         "1", "true", "True", "on") else "0"

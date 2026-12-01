@@ -7,6 +7,8 @@
                                            or device=, or &export=1 (PDF export), each session also carries
                                            its commands
     /api/radius/commands/notes/<rejected|dropped>/dismiss  POST  clear that note (it comes back with the next one)
+    /api/hardware-alarms/<id>/silence  POST  stop one alarm ringing in the browser (operators; stays open)
+    /api/hardware-alarms/silence       POST  stop every ringing alarm (operators)
     /api/hardware-alarms/<id>/dismiss  POST  close an open hardware alarm the device will not clear itself
                                            (the Dashboard's Needs attention; the alarms are read from syslog)
 """
@@ -72,6 +74,25 @@ def dismiss_alarm(request, alarm_id):
     what = f"{closed['kind']} {closed['part']}".strip()
     record_audit(request, "hardware_alarm.dismiss", closed["device_ip"], what)
     return JsonResponse({"ok": True})
+
+
+@api(POST="operator")
+def silence_alarm(request, alarm_id):
+    """Stop one hardware alarm ringing on every screen (it stays open until the device clears it)."""
+    done = session_log.silence_alarm(alarm_id, request.user.username)
+    if done is None:
+        raise Http404
+    record_audit(request, "hardware_alarm.silence", done["device_ip"], f"{done['kind']} {done['part']}".strip())
+    return JsonResponse({"ok": True})
+
+
+@api(POST="operator")
+def silence_all_alarms(request):
+    """Stop every ringing hardware alarm."""
+    count = session_log.silence_all_alarms(request.user.username)
+    if count:
+        record_audit(request, "hardware_alarm.silence", "all ringing alarms", f"{count} alarm(s)")
+    return JsonResponse({"ok": True, "count": count})
 
 
 @api(POST="admin")

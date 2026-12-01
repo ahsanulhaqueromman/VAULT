@@ -105,7 +105,9 @@ def alerts(request):
 def notifications(request):
     """Top-bar notifications centre: a short list of problems that need attention, grouped by kind with a
     count each. Backup / device problems for everyone; RADIUS problems for administrators."""
-    return JsonResponse(backups_uc.notifications(show_radius=request.user.has_role("admin")))
+    data = backups_uc.notifications(show_radius=request.user.has_role("admin"))
+    data["ringing"]["can_silence"] = request.user.has_role("operator")
+    return JsonResponse(data)
 
 
 # ---------- saved versions ----------

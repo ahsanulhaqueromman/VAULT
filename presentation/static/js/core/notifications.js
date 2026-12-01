@@ -1,7 +1,8 @@
 /* VAULT - core/notifications.js
    The top-bar notifications bell: shows problems that need attention (failed backups, devices waiting to
    retry, hardware alarms from the devices' syslog, RADIUS device limits not enforced), grouped with a count each. Loaded on every app screen.
-   Data: GET /api/notifications (presentation/backups/views.py). The bell is in presentation/templates/base.html. */
+   Data: GET /api/notifications (presentation/backups/views.py); its "ringing" part goes to core/alarm.js.
+   The bell is in presentation/templates/base.html. */
 
 const NOTIF_IC={
   backup:'<path d="M21 12a9 9 0 1 1-6.2-8.5"/><path d="M21 3v6h-6"/>',
@@ -32,7 +33,7 @@ function renderNotifications(items){
 let notifBusy=false;
 async function loadNotifications(){
   if(notifBusy)return;notifBusy=true;
-  try{renderNotifications((await api("/api/notifications")).items||[])}
+  try{const d=await api("/api/notifications");renderNotifications(d.items||[]);if(typeof alarmUpdate==="function")alarmUpdate(d.ringing)}
   catch(e){/* the bell must never nag: a failed poll is ignored */}
   finally{notifBusy=false}
 }
@@ -44,8 +45,9 @@ document.addEventListener("click",e=>{
   showTab(b.dataset.notifGo);
 });
 $o("#notifRefresh").addEventListener("click",e=>{e.preventDefault();loadNotifications()});
-/* refresh when the panel is opened, and every 60 s while the tab is visible */
+/* refresh when the panel is opened, and every 60 s, also in a background tab: a hardware alarm must ring on a
+   NOC screen nobody is looking at (core/alarm.js). One small request a minute per open tab. */
 $o("#notifMenu").addEventListener("toggle",e=>{if(e.target.open)loadNotifications()});
 document.addEventListener("click",e=>{const m=$("#notifMenu");if(m&&m.open&&!m.contains(e.target))m.removeAttribute("open")});
-setInterval(()=>{if(!document.hidden)loadNotifications()},60000);
+setInterval(loadNotifications,60000);
 loadNotifications();

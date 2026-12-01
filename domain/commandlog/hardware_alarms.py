@@ -29,6 +29,9 @@ LABELS = {"power": "Power supply", "fan": "Fan", "temperature": "Temperature", "
 TITLES = {"power": "Power supply fault", "fan": "Fan fault", "temperature": "Temperature alarm", "cpu": "High CPU"}
 SEVERITY = {"power": "critical", "fan": "critical", "temperature": "critical", "cpu": "warning"}
 MAX_TEXT = 300
+# Alarms that ring in the browser (a popup and a sound on every open screen) until someone silences them. CPU
+# goes up and down with the load, so it only shows in the bell and on the Dashboard.
+RINGS = ("power", "fan", "temperature")
 
 # Messages about a person's command or login are the Session Log's (syslog_parsers.py), never an alarm, even
 # when the command says "power" or "fan" (display fan, show environment power ...).
@@ -136,6 +139,11 @@ def label(kind, part):
 def _names(names, keep=5):
     shown = ", ".join(names[:keep])
     return f"{shown} and {len(names) - keep} more" if len(names) > keep else shown
+
+
+def ringing(alarms):
+    """The open alarms that still ring: a RINGS kind nobody has silenced. alarms: rows of hardware_alarms()."""
+    return [a for a in alarms if a["kind"] in RINGS and not a.get("silenced")]
 
 
 def notices(alarms):

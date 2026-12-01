@@ -8,7 +8,8 @@ from domain.commandlog import rules
 from domain.shared.errors import Unavailable
 from infrastructure.commandlog.models import BreakGlassLogin, CommandEvent, HardwareAlarm, ReceiverState, SyslogSource
 from infrastructure.commandlog import services
-from infrastructure.commandlog.services import DISMISSABLE, dismiss_alarm, dismiss_note, hardware_alarms_on
+from infrastructure.commandlog.services import (DISMISSABLE, alarm_sound_on, dismiss_alarm, dismiss_note,
+                                                hardware_alarms_on, silence_alarm, silence_all_alarms)
 from infrastructure.devices import queries as devices
 from infrastructure.radius import selectors as radius
 
@@ -86,11 +87,21 @@ class DjangoSessionLogStore:
             return [], 0
         rows = HardwareAlarm.objects.filter(cleared_at__isnull=True)
         return ([{"id": a.id, "device_ip": a.device_ip, "kind": a.kind, "part": a.part, "text": a.text,
-                  "first_at": a.first_at, "last_at": a.last_at, "count": a.count} for a in rows[:limit]],
+                  "first_at": a.first_at, "last_at": a.last_at, "count": a.count,
+                  "silenced": a.silenced_at is not None, "silenced_by": a.silenced_by} for a in rows[:limit]],
                 rows.count())
 
     def dismiss_alarm(self, alarm_id, username):
         return dismiss_alarm(alarm_id, username)
+
+    def alarm_sound_on(self):
+        return alarm_sound_on()
+
+    def silence_alarm(self, alarm_id, username):
+        return silence_alarm(alarm_id, username)
+
+    def silence_all_alarms(self, username, kinds):
+        return silence_all_alarms(username, kinds)
 
     # ---------- break-glass logins ----------
     def break_glass_on(self):
