@@ -43,16 +43,6 @@ def backups():
 
 
 @lru_cache(maxsize=1)
-def compliance():
-    """Compliance rules and the check of every device's newest saved configuration against them."""
-    from django.utils import timezone
-    from application.backups.compliance import ComplianceUseCases
-    from infrastructure.backups import selectors
-    from infrastructure.backups.compliance_store import DjangoComplianceRules
-    return ComplianceUseCases(store=DjangoComplianceRules(), queries=selectors, clock=timezone.localtime)
-
-
-@lru_cache(maxsize=1)
 def session_log():
     """Session Log: Command History, sessions, the syslog receiver and senders, Authentication Audit's From."""
     from django.utils import timezone
