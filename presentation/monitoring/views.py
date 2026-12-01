@@ -30,6 +30,10 @@ def dashboard(request):
     data = monitoring.dashboard(show_internals=request.user.has_role("admin"))
     data["ping"] = [{**p, "ts": fmt_dt(p["ts"])} for p in data["ping"]]
     data["attention"]["failed"] = [{**f, "ts": fmt_dt(f["ts"])} for f in data["attention"]["failed"]]
+    hw = data["attention"]["hardware"]
+    if hw:
+        hw["rows"] = [{**r, "first_at": fmt_dt(r["first_at"]), "last_at": fmt_dt(r["last_at"])} for r in hw["rows"]]
+        hw["can_dismiss"] = request.user.has_role("admin")
     if data["health"]["syslog"]:
         data["health"]["syslog"]["heartbeat"] = fmt_dt(data["health"]["syslog"]["heartbeat"])
     data["ssh"] = _ssh(data["ssh"])

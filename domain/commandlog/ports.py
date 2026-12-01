@@ -23,6 +23,12 @@ class SessionLogStore(Protocol):
 
     def dismiss_note(self, note: str) -> bool: ...
 
+    # open hardware alarms, newest first: ([{id, device_ip, kind, part, text, first_at, last_at, count}], total);
+    # ([], 0) while System Settings > Hardware alarms is off
+    def open_alarms(self, limit: int) -> tuple: ...
+
+    def dismiss_alarm(self, alarm_id: int, username: str) -> Optional[dict]: ...   # {device_ip, kind, part} or None
+
     # [(username, device_ip, time, source address, is_login_line)] near these logins (Authentication Audit From)
     def login_lines(self, devices: Iterable[str], usernames: Iterable[str], since, until) -> list: ...
 

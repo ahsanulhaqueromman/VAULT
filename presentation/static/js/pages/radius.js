@@ -535,6 +535,20 @@ logging ${v.server}`],
 Port:          514 (UDP)
 Level:         informational`],
 };
+/* After command logging: hardware alarms (System Settings > Hardware alarms). Power supply, fan and temperature
+   faults are logged by the device on its own; a CPU alarm needs a threshold set on the device. */
+const SU_HW_TITLE="Hardware alarms (CPU threshold)";
+const SU_HW={
+  cisco:()=>[SU_HW_TITLE,"Power supply, fan and temperature faults already reach VAULT with the logging above. This adds a CPU alarm: a message when CPU use stays over 80% for a minute, and another when it falls under 60%. VAULT shows them in the bell and under Needs attention. Some \"fine again\" messages (for example a power supply OK again) are level 6: with logging trap notifications they are not sent, so the alarm stays until you dismiss it on the Dashboard, or use logging trap informational to send them.",
+`process cpu threshold type total rising 80 interval 60 falling 60 interval 60`],
+  huawei:()=>[SU_HW_TITLE,"Power supply, fan and temperature alarms already reach VAULT with the logging above. This sets the CPU alarm at 80% and its recovery at 70%. The command differs between models: if it is refused, check the CPU alarm threshold command in your model's guide (display cpu-usage configuration shows the current values).",
+`set cpu-usage threshold 80 restore 70`],
+  huawei_ne:()=>[SU_HW_TITLE,"Power supply, fan, temperature and CPU overload alarms are on by default on VRP 8 and reach VAULT with the logging above (hwCPUUtilizationRisingAlarm). Nothing more to set; to check the CPU alarm threshold:",
+`display cpu-usage configuration`],
+  juniper:v=>[SU_HW_TITLE,"Chassis messages (chassisd: power supply, fan, temperature) reach VAULT with this line. Junos has no CPU threshold message of its own, so VAULT shows no CPU alarm for Juniper.",
+`set system syslog host ${v.server} daemon error
+commit`],
+};
 function SU_FORTI_GROUPS(rw){
   const grp=(name,match)=>`    edit "${name}"
         set member "VAULT"
@@ -591,8 +605,8 @@ function suRender(){
     secret===SU_SECRET?`Press Insert to put ${SU.dev.name}'s shared secret into the commands, or leave ${SU_SECRET} and paste it yourself.`:"";
   SU.codes=[];
   const lang=vendor.key==="vsol"?"Values":`${vendor.label} CLI`;
-  const log=SU_LOG[vendor.key];
-  const steps=[...vendor.steps({server,secret,ip}),...(log?[log({server,ip})]:[])].map(([title,text,code])=>{
+  const log=SU_LOG[vendor.key],hw=SU_HW[vendor.key];
+  const steps=[...vendor.steps({server,secret,ip}),...(log?[log({server,ip})]:[]),...(hw?[hw({server,ip})]:[])].map(([title,text,code])=>{
     const i=code?SU.codes.push(code)-1:-1;
     return `<li class="su-step"><div class="su-h"><h4>${esc(title)}</h4></div>
       ${text?`<p>${esc(text)}</p>`:""}

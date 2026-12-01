@@ -38,7 +38,8 @@ def backups():
     from application.backups.use_cases import BackupUseCases
     from infrastructure.backups import backup_jobs, change_reports, selectors, services, summary_report
     return BackupUseCases(queries=selectors, actions=services, jobs=backup_jobs, reports=change_reports,
-                          summary=summary_report, audit=audit(), radius=radius_queries(), clock=timezone.localtime)
+                          summary=summary_report, audit=audit(), radius=radius_queries(), clock=timezone.localtime,
+                          alarms=session_log())
 
 
 @lru_cache(maxsize=1)
