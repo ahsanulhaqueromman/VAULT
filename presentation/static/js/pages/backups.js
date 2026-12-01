@@ -111,6 +111,43 @@ const bkSearchInput=$("#bkSearch");
 if(bkSearchInput){bkSearchInput.addEventListener("input",()=>{bkFocus=null;PAGES.backups=1;renderBackups()});}
 const bkSearchClear=$("#bkSearchClear");
 if(bkSearchClear){bkSearchClear.addEventListener("click",()=>{if(bkSearchInput)bkSearchInput.value="";bkFocus=null;PAGES.backups=1;renderBackups();bkSearchInput?.focus()});}
+/* ---- Config search (#cfgForm): find text in the newest saved configuration of every device (/api/config-search) ---- */
+/* wrap every search piece in <mark>, ignoring case; the text is escaped piece by piece */
+function cfgMark(text,terms){
+  const low=text.toLowerCase(),hit=new Array(text.length).fill(false);
+  terms.forEach(t=>{for(let i=low.indexOf(t);t&&i>=0;i=low.indexOf(t,i+t.length))hit.fill(true,i,i+t.length)});
+  let out="",i=0;
+  while(i<text.length){let j=i;while(j<text.length&&hit[j]===hit[i])j++;out+=hit[i]?`<mark>${esc(text.slice(i,j))}</mark>`:esc(text.slice(i,j));i=j}
+  return out;
+}
+function cfgRender(r){
+  const masked=!document.body.classList.contains("r-admin");
+  const head=r.matched
+    ?`<b>${r.matched.toLocaleString()}</b> of ${r.searched.toLocaleString()} device${r.searched===1?"":"s"} match (${r.lines.toLocaleString()} line${r.lines===1?"":"s"})`
+    :`No match in ${r.searched.toLocaleString()} device${r.searched===1?"":"s"}`;
+  const notes=[r.partial?"The search stopped early to keep the server responsive; narrow the text to search every device.":"",
+    r.more?`Showing the first ${r.rows.length}; ${r.more.toLocaleString()} more device${r.more===1?"":"s"} also match.`:"",
+    masked?"Passwords, keys and communities are hidden, so they are not searched.":""].filter(Boolean);
+  $("#cfgOut").innerHTML=`<div class="cfg-sum"><span>${head}</span>${notes.map(n=>`<span class="t">${esc(n)}</span>`).join("")}</div>`+
+    r.rows.map(d=>`<div class="cfg-dev"><div class="cfg-dh"><button class="link" type="button" data-cfg-view data-d="${esc(d.device)}" data-f="${esc(d.file)}">${esc(d.device)}</button><span class="t">${d.count} line${d.count===1?"":"s"} &middot; ${esc(fmtBdDateTime(d.time))}</span></div>`+
+      `<pre class="cfg-lines">${d.lines.map(l=>`<span class="ln">${l.n}</span>${cfgMark(l.text,r.terms)||" "}`).join("\n")}</pre>`+
+      (d.count>d.lines.length?`<div class="t cfg-more">and ${d.count-d.lines.length} more line${d.count-d.lines.length===1?"":"s"}: open the configuration to see them</div>`:"")+`</div>`).join("");
+}
+const cfgForm=$("#cfgForm");
+if(cfgForm){
+  cfgForm.addEventListener("submit",async e=>{
+    e.preventDefault();
+    const q=$("#cfgQ").value.trim(),go=$("#cfgGo");
+    if(!q){$("#cfgQ").focus();return}
+    go.disabled=true;go.textContent="Searching…";$("#cfgClear").hidden=false;
+    $("#cfgOut").innerHTML='<div class="loading-block" role="status"><span class="spin"></span>Searching configurations…</div>';
+    try{cfgRender(await api("/api/config-search?q="+encodeURIComponent(q)))}
+    catch(err){$("#cfgOut").innerHTML=err.status===400?`<div class="cfg-sum"><span class="t">${esc(err.message)}</span></div>`:errorState("Could not search the configurations",err)}
+    finally{go.disabled=false;go.textContent="Search"}
+  });
+  $("#cfgClear").onclick=()=>{$("#cfgQ").value="";$("#cfgOut").innerHTML="";$("#cfgClear").hidden=true;$("#cfgQ").focus()};
+  $("#cfgOut").addEventListener("click",e=>{const b=e.target.closest("[data-cfg-view]");if(b)viewFile(b.dataset.d,b.dataset.f)});
+}
 /* show or hide the older versions of one device (the list is fetched only the first time it is opened) */
 async function toggleOlder(btn,d){
   const box=btn.closest(".group").querySelector(".older"),n=btn.dataset.n;

@@ -1798,3 +1798,17 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 @keyframes feIn{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.field-err,.form-alert{animation:none}}
 .schedule-mode-help:empty{display:none}
+
+/* Config search (Configuration Backups page) */
+.cfg-search{padding:16px 18px}
+.cfg-head{display:flex;flex-direction:column;gap:2px;margin-bottom:10px}
+.cfg-head .t,.cfg-sum .t,.cfg-dh .t,.cfg-more{color:var(--mute);font-size:12.5px}
+.cfg-search .backup-search{max-width:none;margin:0}
+.cfg-sum{display:flex;flex-direction:column;gap:2px;margin:12px 0 8px;font-size:13.5px}
+.cfg-dev{border:1px solid var(--line);border-radius:8px;margin-top:8px;overflow:hidden}
+.cfg-dh{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:8px 12px;background:var(--soft);border-bottom:1px solid var(--line)}
+.cfg-dh .link{font-weight:600}
+.cfg-lines{margin:0;padding:8px 12px;background:var(--panel);color:var(--ink);border:0;border-radius:0;font:12.5px/1.6 var(--mono,ui-monospace,Consolas,monospace);white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto}
+.cfg-lines .ln{display:inline-block;min-width:4.5ch;margin-right:10px;color:var(--mute);text-align:right;user-select:none}
+.cfg-lines mark{background:var(--warn-bg);color:var(--warn);border-radius:3px;padding:0 1px}
+.cfg-more{padding:0 12px 8px}

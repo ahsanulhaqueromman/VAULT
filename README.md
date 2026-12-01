@@ -79,6 +79,10 @@ Tested with **20,000+ devices** and **30,000+ RADIUS users / NAS clients** on ge
 - A new version is saved only when the configuration actually changed; every version is kept with a
   SHA-256 checksum
 - Line-by-line comparison of any two versions, and **Change Reports** for a period (CSV / PDF)
+- **Config search** (Configuration Backups page, operators and administrators): finds text in the newest
+  saved configuration of every device, words on one line in any order or a "quoted phrase", and shows the
+  matching lines with their line numbers. Operators search the masked text, so a secret cannot be found by
+  guessing it. Every search is in the audit trail
 - Patient SSH with an automatic retry queue for devices that were offline or slow
 - Up to 200 parallel SSH sessions (`DBMS_MAX_WORKERS`, default 50)
 - **Retention:** one setting keeps every log (Activity Logs, saved configurations, Session Log, accepted
@@ -87,7 +91,7 @@ Tested with **20,000+ devices** and **30,000+ RADIUS users / NAS clients** on ge
 
 ### Configuration secrets
 - Passwords, enable secrets, SNMP communities, RADIUS / TACACS+ / IKE keys and private keys are hidden from
-  non-administrators in configuration views, comparisons, downloads, ZIPs and change reports;
+  non-administrators in configuration views, comparisons, downloads, ZIPs, change reports and Config search;
   administrators still get the raw file
 
 **Supported platforms:** Cisco IOS / IOS-XE, NX-OS and ASA · Huawei VRP and SmartAX OLTs · Juniper Junos ·
