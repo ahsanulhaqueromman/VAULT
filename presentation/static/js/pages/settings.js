@@ -108,3 +108,6 @@ function loadSoundPreferences(){const p=sfx.prefs;Object.entries(soundGroups).fo
 Object.entries(soundGroups).forEach(([group,id])=>{const el=$("#"+id);if(el)el.addEventListener("change",()=>{sfx.setPref(group,el.checked);if(el.checked)sfx.play(({backup:"done",delete:"del",add:"add",system:"ok"})[group]);toast(`${group[0].toUpperCase()+group.slice(1)} sound ${el.checked?"enabled":"disabled"}`)})});
 document.querySelectorAll("[data-test-sound]").forEach(btn=>btn.addEventListener("click",()=>{const kind=btn.dataset.testSound,group=({done:"backup",del:"delete",add:"add",ok:"system"})[kind];if(!sfx.on){sfx.set(true);paintSnd()}if(!sfx.prefs[group]){sfx.setPref(group,true);loadSoundPreferences()}sfx.play(kind)}));
 loadSoundPreferences();
+
+/* Notification sounds > Hardware alarm > Test sound: one round of the alarm tone (core/alarm.js) */
+$o("[data-alarm-test]").addEventListener("click",()=>{if(typeof alarmUpdate==="function"&&alarmUpdate.test)alarmUpdate.test()});
