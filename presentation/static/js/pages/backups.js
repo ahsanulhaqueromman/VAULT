@@ -111,7 +111,8 @@ const bkSearchInput=$("#bkSearch");
 if(bkSearchInput){bkSearchInput.addEventListener("input",()=>{bkFocus=null;PAGES.backups=1;renderBackups()});}
 const bkSearchClear=$("#bkSearchClear");
 if(bkSearchClear){bkSearchClear.addEventListener("click",()=>{if(bkSearchInput)bkSearchInput.value="";bkFocus=null;PAGES.backups=1;renderBackups();bkSearchInput?.focus()});}
-/* ---- Config search (#cfgForm): find text in the newest saved configuration of every device (/api/config-search) ---- */
+/* ---- Config search (#cfgForm): find text in the saved configurations of every device (/api/config-search):
+   the newest configuration when it has the text, otherwise the newest older version that has it ---- */
 /* wrap every search piece in <mark>, ignoring case; the text is escaped piece by piece */
 function cfgMark(text,terms){
   const low=text.toLowerCase(),hit=new Array(text.length).fill(false);
@@ -122,14 +123,16 @@ function cfgMark(text,terms){
 }
 function cfgRender(r){
   const masked=!document.body.classList.contains("r-admin");
+  const n=(x,w)=>`${x.toLocaleString()} ${w}${x===1?"":"s"}`;
+  const old=r.matched-r.in_newest;
   const head=r.matched
-    ?`<b>${r.matched.toLocaleString()}</b> of ${r.searched.toLocaleString()} device${r.searched===1?"":"s"} match (${r.lines.toLocaleString()} line${r.lines===1?"":"s"})`
-    :`No match in ${r.searched.toLocaleString()} device${r.searched===1?"":"s"}`;
+    ?`<b>${r.matched.toLocaleString()}</b> of ${n(r.searched,"device")} match (${n(r.lines,"line")})`+(old?` &middot; ${old.toLocaleString()} only in an older version`:"")
+    :`No match in ${n(r.versions,"saved configuration")} of ${n(r.searched,"device")}`;
   const notes=[r.partial?"The search stopped early to keep the server responsive; narrow the text to search every device.":"",
     r.more?`Showing the first ${r.rows.length}; ${r.more.toLocaleString()} more device${r.more===1?"":"s"} also match.`:"",
     masked?"Passwords, keys and communities are hidden, so they are not searched.":""].filter(Boolean);
   $("#cfgOut").innerHTML=`<div class="cfg-sum"><span>${head}</span>${notes.map(n=>`<span class="t">${esc(n)}</span>`).join("")}</div>`+
-    r.rows.map(d=>`<div class="cfg-dev"><div class="cfg-dh"><button class="link" type="button" data-cfg-view data-d="${esc(d.device)}" data-f="${esc(d.file)}">${esc(d.device)}</button><span class="t">${d.count} line${d.count===1?"":"s"} &middot; ${esc(fmtBdDateTime(d.time))}</span></div>`+
+    r.rows.map(d=>`<div class="cfg-dev"><div class="cfg-dh"><button class="link" type="button" data-cfg-view data-d="${esc(d.device)}" data-f="${esc(d.file)}">${esc(d.device)}</button>${d.newest?`<span class="cfg-age new">Newest</span>`:`<span class="cfg-age old" title="Not in the newest configuration of this device">Older version</span>`}<span class="t">${d.count} line${d.count===1?"":"s"} &middot; ${esc(fmtBdDateTime(d.time))}</span></div>`+
       `<pre class="cfg-lines">${d.lines.map(l=>`<span class="ln">${l.n}</span>${cfgMark(l.text,r.terms)||" "}`).join("\n")}</pre>`+
       (d.count>d.lines.length?`<div class="t cfg-more">and ${d.count-d.lines.length} more line${d.count-d.lines.length===1?"":"s"}: open the configuration to see them</div>`:"")+`</div>`).join("");
 }

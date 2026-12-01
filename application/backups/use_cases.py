@@ -115,28 +115,37 @@ class BackupUseCases:
         return self.queries.version_diff(device, a, b, masked)
 
     def search_configs(self, query, masked, seconds=20):
-        """Devices whose newest saved configuration has a line with every piece of `query`
-        (domain/backups/config_search.py): {query, searched, matched, lines, rows, more, partial}.
-        Each row: device (folder), file, time, count and the first matching lines [{n, text}]. Stops after
-        `seconds` (partial=True) so a very large inventory never ties up the server."""
+        """Devices whose saved configuration has a line with every piece of `query`
+        (domain/backups/config_search.py). Each device is searched newest version first: the newest version that
+        matches is shown (newest=True when it is the device's newest configuration; otherwise the text is only
+        in an older one). {query, terms, searched, versions, matched, in_newest, lines, rows, more, partial}:
+        searched counts devices, versions the configurations read. Each row: device (folder), file, time, newest,
+        count and the first matching lines [{n, text}]; devices that match in the newest configuration come
+        first. Stops after `seconds` (partial=True) so a very large inventory never ties up the server."""
         pieces = config_search.terms(query)
-        rows, searched, matched, lines, partial = [], 0, 0, 0, False
+        rows, seen, found, versions, matched, in_newest, lines, partial = [], set(), set(), 0, 0, 0, 0, False
         end = time.monotonic() + seconds
-        for device, info, text in self.queries.latest_configs(masked):
+        for device, info, text in self.queries.all_configs(masked, skip=found):
             if time.monotonic() > end:
                 partial = True
                 break
-            searched += 1
+            seen.add(device)
+            versions += 1
             count, shown = config_search.find_lines(text, pieces)
             if not count:
                 continue
+            found.add(device)                          # its older versions are not read
             matched += 1
+            in_newest += bool(info.get("newest"))
             lines += count
             if len(rows) < config_search.MAX_DEVICES:
-                rows.append({"device": device, "file": info["file"], "time": info["time"], "count": count,
+                rows.append({"device": device, "file": info["file"], "time": info["time"],
+                             "newest": bool(info.get("newest")), "count": count,
                              "lines": [{"n": n, "text": t} for n, t in shown]})
-        return {"query": " ".join(str(query).split()), "terms": pieces, "searched": searched, "matched": matched,
-                "lines": lines, "rows": rows, "more": matched - len(rows), "partial": partial}
+        rows.sort(key=lambda r: not r["newest"])
+        return {"query": " ".join(str(query).split()), "terms": pieces, "searched": len(seen), "versions": versions,
+                "matched": matched, "in_newest": in_newest, "lines": lines, "rows": rows,
+                "more": matched - len(rows), "partial": partial}
 
     def zip_selected(self, names, every_version, masked):
         """(zip, file count) of the chosen devices: the newest version of each, or every version."""
