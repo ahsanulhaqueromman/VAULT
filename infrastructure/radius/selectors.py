@@ -295,6 +295,21 @@ def accepted_logins(since, nas_ips, username="", limit=20000, until=None):
     return out
 
 
+def radius_devices(since):
+    """Device addresses with at least one Access-Accept since `since`: the devices that log in through RADIUS
+    (break-glass logins are looked for on these only). [] when radpostauth does not record the device address."""
+    from datetime import timedelta, timezone as dt_tz
+    from django.db import connections
+    cols = _login_columns()
+    if "nasipaddress" not in cols:
+        return []
+    cutoff = since.astimezone(dt_tz.utc).replace(tzinfo=None) + timedelta(seconds=_LOGIN_COLS.get("offset", 0))
+    with connections[DB].cursor() as cur:
+        cur.execute("SELECT DISTINCT nasipaddress FROM radpostauth WHERE authdate >= %s AND reply = 'Access-Accept'",
+                    [cutoff])
+        return [ip for (ip,) in cur.fetchall() if ip]
+
+
 def _from_db_clock(t, shift):
     """A time read from radpostauth / radacct -> aware UTC (None when it cannot be read)."""
     from datetime import datetime, timezone as dt_tz

@@ -148,6 +148,19 @@ class ChangeBackupTests(unittest.TestCase):
         clean = lambda **d: rules.clean_settings({"workers": 5, **d}, values(change_backup="1"), max_workers=50)
         self.assertEqual((clean(change_backup="0")["change_backup"], clean()["change_backup"]), ("0", "1"))
 
+    def test_hardware_alarms_are_on_unless_turned_off(self):
+        self.assertEqual(rules.DEFAULTS["hardware_alarms"], "1")
+        clean = lambda stored, **d: rules.clean_settings({"workers": 5, **d}, values(**stored), max_workers=50)
+        self.assertEqual(clean({})["hardware_alarms"], "1")
+        self.assertEqual(clean({}, hardware_alarms="0")["hardware_alarms"], "0")
+        self.assertEqual(clean({"hardware_alarms": "0"})["hardware_alarms"], "0")      # kept when not sent
+
+    def test_login_without_radius_alarm_is_on_unless_turned_off(self):
+        self.assertEqual(rules.DEFAULTS["break_glass"], "1")
+        clean = lambda stored, **d: rules.clean_settings({"workers": 5, **d}, values(**stored), max_workers=50)
+        self.assertEqual((clean({})["break_glass"], clean({}, break_glass=False)["break_glass"],
+                          clean({"break_glass": "0"})["break_glass"]), ("1", "0", "0"))
+
 
 class UseCaseTests(unittest.TestCase):
     def make(self, **stored):

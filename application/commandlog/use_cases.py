@@ -9,7 +9,7 @@ first command and have no RADIUS logout. Presentation gets an instance from conf
 import logging
 from datetime import timedelta
 
-from domain.commandlog import radius_events, rules
+from domain.commandlog import break_glass, hardware_alarms, radius_events, rules
 from domain.commandlog import sessions as sessions_rules
 from domain.commandlog.syslog_parsers import KINDS
 from domain.shared.errors import Unavailable
@@ -111,6 +111,67 @@ class SessionLogUseCases:
     def dismiss_note(self, note):
         """Clear one Session Log note ("rejected" or "dropped"). False for an unknown note."""
         return self.store.dismiss_note(note)
+
+    # ---------- hardware alarms (power supply, fan, temperature, CPU) read from the devices' syslog ----------
+    def hardware_alarms(self, limit=50):
+        """Open alarms, newest first, each with its device's name and what it is about:
+        {"count": all open, "rows": [{id, device_ip, name, kind, part, label, text, first_at, last_at, count}]}."""
+        rows, total = self.store.open_alarms(limit)
+        name_of = self.namer() if rows else None
+        return {"count": total,
+                "rows": [{**r, "name": name_of(r["device_ip"]), "label": hardware_alarms.label(r["kind"], r["part"]),
+                          "severity": hardware_alarms.SEVERITY.get(r["kind"], "warning")} for r in rows]}
+
+    def alarm_notices(self):
+        """The top-bar notification cards for the open alarms, one per kind."""
+        return hardware_alarms.notices(self.hardware_alarms(500)["rows"])
+
+    def dismiss_alarm(self, alarm_id, username):
+        """Close an open alarm by hand -> {device_ip, kind, part}, or None when there is no such open alarm."""
+        return self.store.dismiss_alarm(alarm_id, username)
+
+    # ---------- break-glass: device logins that did not go through RADIUS ----------
+    def check_break_glass(self):
+        """Look for syslog logins (settled, of the last break_glass.LOOK_BACK) with no RADIUS Access-Accept for the
+        same user on the same device, on devices that log in through RADIUS, and record them. Runs every minute
+        from the background threads. Returns how many new ones were found (0 while the switch is off or RADIUS
+        cannot be read: a RADIUS outage must not look like a flood of local logins)."""
+        if not self.store.break_glass_on():
+            return 0
+        now = self.clock()
+        logins = self.store.recent_logins(now - break_glass.LOOK_BACK, now - break_glass.SETTLE)
+        if not logins:
+            return 0
+        try:
+            uses_radius = self.radius.radius_devices(now - break_glass.RADIUS_SEEN)
+            logins = [l for l in logins if l["device_ip"] in uses_radius]
+            if not logins:
+                return 0
+            since = min(l["at"] for l in logins) - break_glass.WINDOW
+            accepts = [(u, ip, t) for u, ip, t, _ in
+                       self.radius.accepted_logins(since, {l["device_ip"] for l in logins}, "", None)]
+        except Unavailable:
+            logger.warning("Break-glass check: RADIUS could not be read; trying again next minute")
+            return 0
+        found = break_glass.unmatched(logins, accepts)
+        new = self.store.record_break_glass(found) if found else 0
+        if new:
+            logger.warning("Break-glass: %s device login(s) without RADIUS", new)
+        return new
+
+    def break_glass(self, limit=50):
+        """Open break-glass logins, newest first: {"count": all open, "rows": [{id, device_ip, name, username,
+        source_ip, at}]}."""
+        rows, total = self.store.open_break_glass(limit)
+        name_of = self.namer() if rows else None
+        return {"count": total, "rows": [{**r, "name": name_of(r["device_ip"])} for r in rows]}
+
+    def break_glass_notice(self):
+        """The top-bar notification card (None when there is nothing open)."""
+        return break_glass.notice(self.break_glass(500)["rows"])
+
+    def acknowledge_break_glass(self, row_id, username):
+        return self.store.acknowledge_break_glass(row_id, username)
 
     # ---------- Authentication Audit ----------
     def fill_login_sources(self, logins):

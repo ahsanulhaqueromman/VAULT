@@ -79,15 +79,29 @@ Tested with **20,000+ devices** and **30,000+ RADIUS users / NAS clients** on ge
 - A new version is saved only when the configuration actually changed; every version is kept with a
   SHA-256 checksum
 - Line-by-line comparison of any two versions, and **Change Reports** for a period (CSV / PDF)
+- **Config search** (Configuration Backups page, operators and administrators): finds text in the newest
+  saved configuration of every device, words on one line in any order or a "quoted phrase", and shows the
+  matching lines with their line numbers. Operators search the masked text, so a secret cannot be found by
+  guessing it. Every search is in the audit trail
 - Patient SSH with an automatic retry queue for devices that were offline or slow
 - Up to 200 parallel SSH sessions (`DBMS_MAX_WORKERS`, default 50)
 - **Retention:** one setting keeps every log (Activity Logs, saved configurations, Session Log, accepted
   logins) for Forever, 12, 24 or 48 months. The newest configuration of every device is always kept.
   Rejected (failed) logins are kept for 24 hours only; Forever deletes no other log.
 
+### Compliance
+- **Compliance** page (Configuration menu, operators and administrators): rules that the newest saved
+  configuration of every device must follow - a line it **must have** or **must not have**, optionally only for
+  configurations with a given line (`^hostname` for Cisco / Arista, `^sysname` for Huawei). A leading `^` matches
+  the start of the line, so `^ip http server` does not match `no ip http server`
+- Shows a score, compliant and non-compliant devices, every rule with the devices that break it (and the lines
+  found) and the devices with the most problems. Administrators add, change, turn off and delete rules, or add
+  ready examples (Telnet off, HTTP server off, syslog and NTP set, no `public` / `private` SNMP community).
+  Rule changes are in the audit trail; operators see the found lines masked
+
 ### Configuration secrets
 - Passwords, enable secrets, SNMP communities, RADIUS / TACACS+ / IKE keys and private keys are hidden from
-  non-administrators in configuration views, comparisons, downloads, ZIPs and change reports;
+  non-administrators in configuration views, comparisons, downloads, ZIPs, change reports and Config search;
   administrators still get the raw file
 
 **Supported platforms:** Cisco IOS / IOS-XE, NX-OS and ASA · Huawei VRP and SmartAX OLTs · Juniper Junos ·
@@ -121,7 +135,18 @@ V-SOL · any other device through generic SSH
   slowest devices of the last ping check), recent configuration changes, device logins of the last 24 hours (administrators), and
   system health (disk, database, backup storage, log retention, Session Log receiver)
 - Backup Jobs page with live progress, Activity Logs and one audit trail of every administrative action (panel and RADIUS)
-- Notification bell for failed backups and other problems; optional Telegram or email alerts when a backup fails
+- **Hardware alarms** (System Settings switch, on by default): power supply, fan, temperature and CPU alarms that
+  the devices write in their own syslog (Cisco, Huawei, Juniper ...) show in the notification bell and under
+  **Needs attention**. Nothing is polled: the alarm closes when the device reports the part is fine again, or an
+  administrator dismisses it. A CPU alarm needs a threshold set on the device (commands on **Device Setup**)
+- **Login without RADIUS** (break-glass alert, System Settings switch, on by default): every minute VAULT compares
+  the logins the devices write to syslog with the RADIUS Access-Accepts. A login with no Accept for that user on
+  that device within 5 minutes used a local account - the emergency account when RADIUS was down, or someone
+  bypassing RADIUS. Administrators see it in the bell and under **Needs attention** until they acknowledge it
+  (audited). Only devices that logged in through RADIUS in the last 30 days are checked, and nothing is raised
+  while RADIUS cannot be read
+- Notification bell for failed backups, hardware alarms, logins without RADIUS and other problems; optional Telegram or email alerts when a
+  backup fails
 - **Summary report:** a weekly or monthly PDF with backups, changes and RADIUS logins (still made when the
   RADIUS database is unreachable, with the login figures marked as unavailable)
 - Responsive interface for desktop, tablet and phone, with light and dark themes
@@ -162,7 +187,7 @@ Python packages and their version limits are in [requirements.txt](requirements.
 | | **Session Log** | Each device login as a session, with every command and configuration change, from the devices' syslog |
 | | **Device Setup** | Copy-ready RADIUS, syslog and backup-account commands for each vendor |
 | Administration | **User Management** | Portal users, their roles, and the sign-in history of the portal |
-| | **System Settings** | Backup schedule, backup on configuration change, parallel SSH sessions, log retention, notifications |
+| | **System Settings** | Backup schedule, backup on configuration change, hardware alarms, login without RADIUS, parallel SSH sessions, log retention, notifications |
 
 RADIUS / AAA, User Management and System Settings are for administrators; see [Roles](#roles).
 

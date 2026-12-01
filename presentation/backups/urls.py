@@ -1,6 +1,6 @@
 from django.urls import path
 
-from presentation.backups import views
+from presentation.backups import compliance_views, views
 
 # Fixed words (download, delete, delete-all) come BEFORE the <device> patterns so they win.
 urlpatterns = [
@@ -17,6 +17,12 @@ urlpatterns = [
     path("api/audit", views.audit_events, name="api-audit-events"),
     path("api/alerts", views.alerts, name="api-backup-alerts"),
     path("api/notifications", views.notifications, name="api-notifications"),
+    path("api/config-search", views.config_search, name="api-config-search"),
+    path("api/compliance", compliance_views.check, name="api-compliance"),
+    path("api/compliance/rules", compliance_views.rules, name="api-compliance-rules"),
+    path("api/compliance/rules/<int:rule_id>", compliance_views.rule_detail, name="api-compliance-rule"),
+    path("api/compliance/examples", compliance_views.examples, name="api-compliance-examples"),
+    path("api/compliance/examples/<int:index>", compliance_views.add_example, name="api-compliance-example-add"),
     path("api/backups", views.backups, name="api-backups"),
     path("api/backups/download", views.download_selected, name="api-backups-download"),
     path("api/backups/delete", views.delete_selected, name="api-backups-delete"),
