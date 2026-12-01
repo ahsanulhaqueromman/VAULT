@@ -30,6 +30,8 @@ PAGES = [
     Page("devices", "devices", "Device Inventory", "Inventory", "devices/index.html", "devices"),
     Page("backups", "backups", "Configuration Backups", "Configuration", "backups/index.html", "backups"),
     Page("reports", "reports", "Change Reports", "Configuration", "reports/index.html", "reports"),
+    Page("compliance", "compliance", "Compliance", "Configuration", "compliance/index.html", "compliance",
+         role="operator"),
     Page("jobs", "jobs", "Backup Jobs", "Operations", "jobs/index.html", "jobs"),
     Page("logs", "logs", "Activity Logs", "Operations", "logs/index.html", "logs"),
     Page("radius-users", "radius/users", "Users", "Access Control", "radius/users.html", "aaa-users",

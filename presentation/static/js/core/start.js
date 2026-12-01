@@ -11,6 +11,7 @@ const PAGE_INIT={
   device:()=>loadDevicePage(Number(document.body.dataset.deviceId)),
   backups:loadBackups,
   reports:loadReport,
+  compliance:loadCompliance,
   jobs:loadJobs,
   logs:loadLogs,
   users:loadUsers,

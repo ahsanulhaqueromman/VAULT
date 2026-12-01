@@ -1812,3 +1812,23 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .cfg-lines .ln{display:inline-block;min-width:4.5ch;margin-right:10px;color:var(--mute);text-align:right;user-select:none}
 .cfg-lines mark{background:var(--warn-bg);color:var(--warn);border-radius:3px;padding:0 1px}
 .cfg-more{padding:0 12px 8px}
+
+/* Compliance page */
+.cp-item h3 .pill{min-width:0}
+.cp-item h3>span{order:0;flex:0 1 auto;padding-left:0}
+.cp-item h3>.cp-name{flex:1 1 220px}
+.cp-item.is-off{opacity:.72}
+.cp-item.is-bad{border-color:color-mix(in srgb,var(--bad) 35%,var(--line))}
+.cp-name{font-weight:650;color:var(--ink)!important;font-size:14.5px!important}
+.cp-acts{margin-left:auto;display:flex;gap:12px}
+.cp-body{display:flex;flex-direction:column;gap:6px;padding:12px 16px}
+.cp-rule{font-size:13px;overflow-wrap:anywhere}
+.cp-rule code,.cx-row code{font:12.5px var(--mono);background:var(--soft);border:1px solid var(--line);border-radius:5px;padding:1px 6px}
+.cp-body>.t,.cp-rule .t,.cp-worst .t{color:var(--mute);font-size:12.5px}
+.cp-fail summary{cursor:pointer;color:var(--blue);font-size:13px;font-weight:600;padding:4px 0}
+.cp-h{font-size:15px;margin:0 0 10px}
+.cx-row{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.cx-row>div{display:flex;flex-direction:column;gap:3px;flex:1;min-width:0}
+.cx-body{display:flex;flex-direction:column;gap:10px;padding:18px 20px calc(18px + env(safe-area-inset-bottom))}
+.cx-body .act{display:flex;justify-content:flex-end}
+

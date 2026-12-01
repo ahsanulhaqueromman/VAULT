@@ -89,6 +89,16 @@ Tested with **20,000+ devices** and **30,000+ RADIUS users / NAS clients** on ge
   logins) for Forever, 12, 24 or 48 months. The newest configuration of every device is always kept.
   Rejected (failed) logins are kept for 24 hours only; Forever deletes no other log.
 
+### Compliance
+- **Compliance** page (Configuration menu, operators and administrators): rules that the newest saved
+  configuration of every device must follow - a line it **must have** or **must not have**, optionally only for
+  configurations with a given line (`^hostname` for Cisco / Arista, `^sysname` for Huawei). A leading `^` matches
+  the start of the line, so `^ip http server` does not match `no ip http server`
+- Shows a score, compliant and non-compliant devices, every rule with the devices that break it (and the lines
+  found) and the devices with the most problems. Administrators add, change, turn off and delete rules, or add
+  ready examples (Telnet off, HTTP server off, syslog and NTP set, no `public` / `private` SNMP community).
+  Rule changes are in the audit trail; operators see the found lines masked
+
 ### Configuration secrets
 - Passwords, enable secrets, SNMP communities, RADIUS / TACACS+ / IKE keys and private keys are hidden from
   non-administrators in configuration views, comparisons, downloads, ZIPs, change reports and Config search;
