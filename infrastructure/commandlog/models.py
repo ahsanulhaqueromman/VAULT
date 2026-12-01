@@ -56,6 +56,23 @@ class HardwareAlarm(models.Model):
                    models.Index(fields=["device_ip", "kind"], name="hwalarm_device_kind")]
 
 
+class BreakGlassLogin(models.Model):
+    """A device login with no RADIUS Access-Accept: a local account was used (domain/commandlog/break_glass.py).
+    Open until an administrator acknowledges it."""
+    event_id = models.BigIntegerField(unique=True)          # the CommandEvent (kind "login") it was found from
+    device_ip = models.CharField(max_length=45)
+    username = models.CharField(max_length=64)
+    source_ip = models.CharField(max_length=64, blank=True, default="")
+    at = models.DateTimeField()                            # when the device reported the login
+    found_at = models.DateTimeField(default=timezone.now)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_by = models.CharField(max_length=150, blank=True, default="")
+
+    class Meta:
+        ordering = ["-at", "-id"]
+        indexes = [models.Index(fields=["acknowledged_at"], name="breakglass_open")]
+
+
 class ReceiverState(models.Model):
     """One row (id=1): the syslog receiver's heartbeat, so the page can say whether it is running."""
     started_at = models.DateTimeField(null=True, blank=True)

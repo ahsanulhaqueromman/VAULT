@@ -55,6 +55,17 @@
         <div class="schedule-summary change-summary" aria-live="polite" aria-label="Hardware alarms status">
           <div><span class="schedule-dot"></span><div><strong>Status</strong><p id="hwState">On</p></div></div>
         </div></div>
+      <div class="card schedule-card change-card bg-card"><div class="schedule-heading"><div><h3>Login without RADIUS</h3><p class="d">A device login that used a local account instead of RADIUS: the emergency account, or someone bypassing RADIUS.</p></div><span class="schedule-mark" aria-hidden="true">🔒</span></div>
+        <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="bgOnLbl">Alert administrators in the bell and on the Dashboard</strong><small>Checked every minute: a login the device reports with no RADIUS accept for that user on that device.</small></div>
+          <label class="switch-control"><input type="checkbox" name="break_glass" aria-labelledby="bgOnLbl"><span class="switch-slider"></span></label></div>
+        <ul class="change-rules">
+          <li><b>Checked</b><span>devices that logged in through RADIUS in the last 30 days.</span></li>
+          <li><b>Needs</b><span>the device logs its logins to VAULT's syslog (Device Setup).</span></li>
+          <li><b>Stays</b><span>until an administrator acknowledges it; every acknowledgement is audited.</span></li>
+        </ul>
+        <div class="schedule-summary change-summary" aria-live="polite" aria-label="Login without RADIUS status">
+          <div><span class="schedule-dot"></span><div><strong>Status</strong><p id="bgState">On</p></div></div>
+        </div></div>
 
       <div class="settings-section-label"><span>02</span><div><strong>Backup performance</strong><small>Devices backed up at the same time.</small></div></div>
       <div class="card"><h3>Performance</h3><p class="d">Devices are pinged first; only those that answer get an SSH session.</p>

@@ -74,6 +74,15 @@ def dismiss_alarm(request, alarm_id):
     return JsonResponse({"ok": True})
 
 
+@api(POST="admin")
+def acknowledge_break_glass(request, row_id):
+    done = session_log.acknowledge_break_glass(row_id, request.user.username)
+    if done is None:
+        raise Http404
+    record_audit(request, "break_glass.acknowledge", done["device_ip"], f"login as {done['username']}")
+    return JsonResponse({"ok": True})
+
+
 @api(GET="admin")
 def sessions(request):
     user = request.GET.get("user", "").strip()[:64]

@@ -29,6 +29,17 @@ class SessionLogStore(Protocol):
 
     def dismiss_alarm(self, alarm_id: int, username: str) -> Optional[dict]: ...   # {device_ip, kind, part} or None
 
+    # break-glass logins (domain/commandlog/break_glass.py)
+    def break_glass_on(self) -> bool: ...                       # System Settings > Login without RADIUS
+
+    def recent_logins(self, since, until) -> list: ...          # syslog logins not recorded yet: [{id, username, ...}]
+
+    def record_break_glass(self, rows: list) -> int: ...        # how many were new
+
+    def open_break_glass(self, limit: int) -> tuple: ...        # ([{id, device_ip, username, source_ip, at}], total)
+
+    def acknowledge_break_glass(self, row_id: int, username: str) -> Optional[dict]: ...   # {device_ip, username}
+
     # [(username, device_ip, time, source address, is_login_line)] near these logins (Authentication Audit From)
     def login_lines(self, devices: Iterable[str], usernames: Iterable[str], since, until) -> list: ...
 
@@ -39,6 +50,8 @@ class RadiusLogins(Protocol):
     def accepted_logins(self, since, nas_ips, username: str, until) -> list: ...    # [(u, ip, time, calling id)]
 
     def accounting_stops(self, since, nas_ips, username: str, until, usernames) -> list: ...
+
+    def radius_devices(self, since) -> set: ...              # device addresses with an Access-Accept since `since`
 
     # ip -> device name (NAS Clients / Device Inventory, else the syslog host name); never raises
     def namer(self, hostnames: dict) -> Callable: ...
