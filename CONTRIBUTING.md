@@ -118,6 +118,18 @@ One entry in `domain/devices/vendors.py` (login driver and backup command). Opti
   must be clean.
 - Open every page in the browser (desktop and phone width) with an Administrator and a Viewer account; the
   browser console must show no errors.
+- Run the repeatable browser smoke checks against a configured VAULT server:
+
+  ```bash
+  python -m pip install -r requirements-e2e.txt
+  python -m playwright install chromium
+  VAULT_E2E_ADMIN_USERNAME=admin VAULT_E2E_ADMIN_PASSWORD='...' \
+    VAULT_E2E_VIEWER_USERNAME=viewer VAULT_E2E_VIEWER_PASSWORD='...' \
+    python -m unittest tests.e2e.test_browser_smoke
+  ```
+
+  The checks cover sign-in to Dashboard, Administrator and Viewer access, theme persistence,
+  and the mobile menu/layout. Pull requests also run them in GitHub Actions.
 - Raise the `?v=` numbers in `presentation/templates/base.html` if CSS or JS changed.
 - Write a clear commit message: the Git log is the change history.
 - Build the release zip with `python deploy/build/build_release.py` (it leaves out `.env`, the runtime `data/` and
