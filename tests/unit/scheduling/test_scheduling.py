@@ -155,6 +155,12 @@ class ChangeBackupTests(unittest.TestCase):
         self.assertEqual(clean({}, hardware_alarms="0")["hardware_alarms"], "0")
         self.assertEqual(clean({"hardware_alarms": "0"})["hardware_alarms"], "0")      # kept when not sent
 
+    def test_changes_to_review_are_on_unless_turned_off(self):
+        clean = lambda stored, **d: rules.clean_settings({"workers": 5, **d}, values(**stored), max_workers=50)
+        self.assertEqual((rules.DEFAULTS["change_alert"], clean({})["change_alert"],
+                          clean({}, change_alert="0")["change_alert"], clean({"change_alert": "0"})["change_alert"]),
+                         ("1", "1", "0", "0"))
+
     def test_login_without_radius_alarm_is_on_unless_turned_off(self):
         self.assertEqual(rules.DEFAULTS["break_glass"], "1")
         clean = lambda stored, **d: rules.clean_settings({"workers": 5, **d}, values(**stored), max_workers=50)

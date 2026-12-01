@@ -154,6 +154,21 @@ def backup_file(request, device, filename):
     return _text(backups_uc.text(device, filename, _masked(request)))
 
 
+@api(POST="operator")
+def review_change(request, change_id):
+    """Changes to review: someone looked at this change (the Dashboard's Reviewed button)."""
+    done = backups_uc.review_change(change_id, request.user.username)
+    record_audit(request, "backup.change_reviewed", done["name"] or done["ip"], done["file"])
+    return JsonResponse({"ok": True})
+
+
+@api(POST="operator")
+def review_all_changes(request):
+    count = backups_uc.review_all_changes(request.user.username)
+    record_audit(request, "backup.change_reviewed", f"{count} change(s)", "Mark all reviewed")
+    return JsonResponse({"reviewed": count})
+
+
 @api(GET="operator")
 def config_search(request):
     """Config search: devices whose newest saved configuration has a line with the typed text. Operators search

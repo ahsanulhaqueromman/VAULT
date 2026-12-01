@@ -20,7 +20,8 @@ from django.utils import timezone
 
 from infrastructure.backups import ssh_client
 from infrastructure.backups import repositories as storage
-from infrastructure.backups.models import BackupLog, Status
+from infrastructure.backups.models import BackupLog, ConfigChange, Status
+from domain.backups import change_alert
 from domain.backups.folder_ownership import NAME_MAX, folder_for
 
 logger = logging.getLogger("dbms")
@@ -105,6 +106,57 @@ def commit_result(device, name, status, message, *, staged=None, abort=None):
         what = "the backup folder could not be written" if isinstance(exc, OSError) else "the database did not accept the record"
         raise SaveFailed(f"The configuration was read from the device, but it could not be stored ({what}; "
                          f"details are in the server log). {NOTHING_SAVED}") from exc
+
+
+def change_alert_on():
+    """System Settings > Changes to review (on unless an administrator turned it off)."""
+    from infrastructure.scheduling.selectors import get_setting
+    return get_setting("change_alert") != "0"
+
+
+def _changed_by(ip, since):
+    """Users the Session Log saw change the device since `since` (at most 5)."""
+    try:
+        from infrastructure.commandlog.models import CommandEvent
+        users = (CommandEvent.objects.filter(device_ip=ip, kind="change", received_at__gte=since)
+                 .order_by("received_at").values_list("username", flat=True)[:500])
+        return list(dict.fromkeys(u for u in users if u))[:5]
+    except Exception:
+        logger.info("Changes to review: the Session Log could not be read", exc_info=True)
+        return []
+
+
+def record_change(device, name, last, staged, new_text):
+    """Open a "change to review" for a backup that saved a changed configuration. Never raises: the backup is
+    already saved, and a failure here only loses the reminder."""
+    try:
+        if not change_alert_on():
+            return None
+        folder = storage.device_folder(name)
+        since = datetime.fromtimestamp(last.stat().st_mtime, tz=timezone.get_current_timezone())
+        added, removed = change_alert.line_counts(storage.read_text(last), new_text)
+        return ConfigChange.objects.create(
+            ip=device.ip, name=name[:100], file=staged.rel[:300],
+            previous=last.relative_to(folder).as_posix()[:300], added=added, removed=removed,
+            changed_by=", ".join(_changed_by(device.ip, since))[:300], at=staged.when)
+    except Exception:
+        logger.exception("Could not record the configuration change of %s", device.ip)
+        return None
+
+
+def review_change(change_id, username):
+    """Mark one change reviewed -> {ip, name, file} or None when there is no such open change."""
+    row = ConfigChange.objects.filter(pk=change_id, reviewed_at__isnull=True).first()
+    if row is None:
+        return None
+    ConfigChange.objects.filter(pk=row.pk).update(reviewed_at=timezone.now(), reviewed_by=username[:150])
+    return {"ip": row.ip, "name": row.name, "file": row.file}
+
+
+def review_all_changes(username):
+    """Mark every open change reviewed -> how many."""
+    return ConfigChange.objects.filter(reviewed_at__isnull=True).update(reviewed_at=timezone.now(),
+                                                                       reviewed_by=username[:150])
 
 
 def record_failure(device, label, message):
@@ -202,6 +254,8 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
             storage.finalize_backup(staged)
         except Exception:
             logger.exception("Saved %s but could not write its checksum / day metadata", staged.rel)
+        if last:                             # a change, not the first backup: someone should look at the diff
+            record_change(device, name, last, staged, fetched.text)
         return _result(device, name, Status.SUCCESS, file=staged.rel)
     except BackupStopped:
         return _stopped_result(device, label)
@@ -283,6 +337,7 @@ def prune_old_logs(now=None):
     if cutoff is None:
         return 0
     removed, _ = BackupLog.objects.filter(ts__lt=cutoff).delete()
+    removed += ConfigChange.objects.filter(reviewed_at__lt=cutoff).delete()[0]    # reviewed ones; open ones stay
     if removed:
         logger.info("Removed %s backup log entries older than %s months", removed, retention_months())
     return removed
