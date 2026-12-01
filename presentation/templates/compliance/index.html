@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{# Compliance (/compliance): rules every saved configuration must follow, and which devices break them. Data: pages/compliance.js #}
+{% block content %}
+<section id="compliance">
+    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Lines every saved configuration must have, or must not have." %}</div>
+      <div class="tacts"><button class="b" id="cpRun" type="button">Check again</button><button class="b adm" id="cpExamples" type="button">Example rules</button><button class="b p adm" id="cpAdd" type="button">Add rule</button></div></div>
+    <p class="rep-range" id="cpWhen" aria-live="polite"></p>
+    <div class="kpis" id="cpKpis"></div>
+    <div id="cpRules"><div class="loading-block" role="status"><span class="spin"></span>Checking configurations…</div></div>
+    <div id="cpWorst"></div>
+  </section>
+
+<dialog id="crdlg">
+  <div class="dh"><h2 id="crTitle">Add rule</h2><button class="x" type="button" data-close-dlg="crdlg" aria-label="Close">&times;</button></div>
+  <form method="dialog" id="crfrm" data-validate>
+    <label class="w">Name<input name="name" required maxlength="80" autocomplete="off" placeholder="e.g. Cisco: web server (HTTP) off"></label>
+    <label class="w">Rule<select name="kind"><option value="must">Must have a line with</option><option value="must_not">Must not have a line with</option></select></label>
+    <label class="w">Text<input name="text" required minlength="2" maxlength="210" autocomplete="off" spellcheck="false" class="mono" placeholder="^ip http server"></label>
+    <label class="w">Only for configurations with <span class="opt">(optional)</span><input name="applies_if" maxlength="210" autocomplete="off" spellcheck="false" class="mono" placeholder="^hostname" data-label="Only for configurations with"></label>
+    <label class="w ck"><input type="checkbox" name="enabled" checked> Rule is on</label>
+    <p class="hint">Words match on one line in any order, ignoring case; "quotes" keep a phrase together. Start with ^ to match the start of the line only, so <code>^ip http server</code> does not match <code>no ip http server</code>. Use <code>^hostname</code> for Cisco and Arista, <code>^sysname</code> for Huawei.</p>
+    <div class="act"><button class="b" type="button" data-close-dlg="crdlg">Cancel</button><button class="b p" type="submit">Save</button></div>
+  </form>
+</dialog>
+<dialog id="cxdlg">
+  <div class="dh"><h2>Example rules</h2><button class="x" type="button" data-close-dlg="cxdlg" aria-label="Close">&times;</button></div>
+  <div class="cx-body">
+    <p class="hint">Common checks to start from. An added example is an ordinary rule: change or delete it like any other.</p>
+    <div id="cxList"></div>
+    <div class="act"><button class="b" type="button" data-close-dlg="cxdlg">Close</button></div>
+  </div>
+</dialog>
+{% endblock %}

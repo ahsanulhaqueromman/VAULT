@@ -69,3 +69,17 @@ class RadiusNotices(Protocol):
     def admin_events(self, limit: int = 500) -> list: ...      # AuditEntry values
 
     def limit_violations(self, hours: int = 24) -> list: ...
+
+
+class ComplianceRuleStore(Protocol):
+    """Compliance rules as dicts {id, name, kind, text, applies_if, enabled, updated_at, updated_by}."""
+    def all(self) -> list: ...
+
+    def get(self, rule_id: int): ...                                   # the rule, or None
+
+    def create(self, rule: dict, username: str) -> dict: ...
+
+    def update(self, rule_id: int, rule: dict, username: str) -> dict: ...
+
+    def delete(self, rule_id: int) -> None: ...
+

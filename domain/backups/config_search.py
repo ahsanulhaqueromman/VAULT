@@ -23,7 +23,7 @@ def terms(query):
     too long."""
     text = " ".join(str(query or "").split())
     if len(text.replace('"', "")) < MIN_LEN:
-        raise ValidationError(f"Type at least {MIN_LEN} characters to search")
+        raise ValidationError(f"Type at least {MIN_LEN} characters")
     if len(text) > MAX_LEN:
         raise ValidationError(f"Search text is too long (at most {MAX_LEN} characters)")
     out = []
@@ -32,7 +32,7 @@ def terms(query):
         if piece and piece not in out:
             out.append(piece)
     if not out:
-        raise ValidationError(f"Type at least {MIN_LEN} characters to search")
+        raise ValidationError(f"Type at least {MIN_LEN} characters")
     return out
 
 
