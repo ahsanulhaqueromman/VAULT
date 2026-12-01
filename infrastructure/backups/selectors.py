@@ -220,6 +220,17 @@ def version_diff(device, a, b, masked=False):
     return "\n".join(difflib.unified_diff(lines_a, lines_b, a, b, lineterm="", n=2)) or "(no differences)"
 
 
+def latest_configs(masked=False):
+    """(folder name, file info, text) of the newest saved configuration of every device folder, one at a time
+    (Config search); masked=True hides passwords, keys and communities first, so they cannot be searched."""
+    for row in sorted(storage.summaries(), key=lambda r: r["name"].lower()):
+        try:
+            text = storage.read_text(storage.resolve(row["name"], row["latest"]["file"]))
+        except (ApiError, OSError):
+            continue                                  # deleted or renamed since the summary was made
+        yield row["name"], row["latest"], secret_masking.mask(text) if masked else text
+
+
 def zip_selected(names, every_version, masked=False):
     """(zip buffer, file count) of the chosen devices: newest file of each, or every version."""
     buf, count = storage.zip_of(storage.folders_of(names), every_version,

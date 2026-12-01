@@ -8,8 +8,9 @@ datetimes into text. Presentation gets an instance from config/container.py.
 `masked` = hide passwords, keys and SNMP communities inside saved configurations (everyone but administrators).
 """
 import logging
+import time
 
-from domain.backups import rules
+from domain.backups import config_search, rules
 from domain.shared.errors import Unavailable, ValidationError
 
 logger = logging.getLogger("dbms")
@@ -105,6 +106,30 @@ class BackupUseCases:
         if not a or not b:
             raise ValidationError("Two backup versions are required")
         return self.queries.version_diff(device, a, b, masked)
+
+    def search_configs(self, query, masked, seconds=20):
+        """Devices whose newest saved configuration has a line with every piece of `query`
+        (domain/backups/config_search.py): {query, searched, matched, lines, rows, more, partial}.
+        Each row: device (folder), file, time, count and the first matching lines [{n, text}]. Stops after
+        `seconds` (partial=True) so a very large inventory never ties up the server."""
+        pieces = config_search.terms(query)
+        rows, searched, matched, lines, partial = [], 0, 0, 0, False
+        end = time.monotonic() + seconds
+        for device, info, text in self.queries.latest_configs(masked):
+            if time.monotonic() > end:
+                partial = True
+                break
+            searched += 1
+            count, shown = config_search.find_lines(text, pieces)
+            if not count:
+                continue
+            matched += 1
+            lines += count
+            if len(rows) < config_search.MAX_DEVICES:
+                rows.append({"device": device, "file": info["file"], "time": info["time"], "count": count,
+                             "lines": [{"n": n, "text": t} for n, t in shown]})
+        return {"query": " ".join(str(query).split()), "terms": pieces, "searched": searched, "matched": matched,
+                "lines": lines, "rows": rows, "more": matched - len(rows), "partial": partial}
 
     def zip_selected(self, names, every_version, masked):
         """(zip, file count) of the chosen devices: the newest version of each, or every version."""
