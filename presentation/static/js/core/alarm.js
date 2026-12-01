@@ -28,16 +28,37 @@ const alarmUpdate=(()=>{
     return ctx;
   }
   const canPlay=()=>!!ctx&&ctx.state==="running";
+  /* The "high priority" alarm of monitoring equipment (IEC 60601-1-8): 3 pulses, a pause, 2 pulses
+     (C5 A4 F4 … A4 F4), the whole group twice, then quiet until the next round (RING_EVERY). Each pulse is a
+     rich tone (fundamental + harmonics, softened by a low-pass filter) with short fades, so it sounds urgent
+     and clear on any speaker without clicking or shrieking. */
+  const C5=523.25,A4=440,F4=349.23,PULSE=.17;
+  const PATTERN=[[C5,0],[A4,.25],[F4,.5],[A4,1],[F4,1.25]];
+  let out=null,wave=null;
+  function chain(c){
+    if(out)return out;
+    wave=c.createPeriodicWave(new Float32Array([0,0,0,0,0,0]),new Float32Array([0,1,.62,.42,.28,.18]));
+    const lp=c.createBiquadFilter();lp.type="lowpass";lp.frequency.value=2600;lp.Q.value=.6;
+    const comp=c.createDynamicsCompressor();comp.threshold.value=-18;comp.ratio.value=4;
+    lp.connect(comp).connect(c.destination);
+    return out=lp;
+  }
+  function pulse(c,f,at){
+    const o=c.createOscillator(),g=c.createGain();
+    o.setPeriodicWave(wave);o.frequency.value=f;
+    g.gain.setValueAtTime(0,at);
+    g.gain.linearRampToValueAtTime(.32,at+.02);          /* soft start: no click */
+    g.gain.setValueAtTime(.32,at+PULSE-.04);
+    g.gain.linearRampToValueAtTime(0,at+PULSE);          /* soft end */
+    o.connect(g).connect(chain(c));o.start(at);o.stop(at+PULSE+.02);
+  }
   function beep(){
     const c=audio();if(!c||c.state!=="running")return;
-    const t=c.currentTime;
-    [[988,0],[784,.3],[988,.6],[784,.9]].forEach(([f,d])=>{
-      const o=c.createOscillator(),g=c.createGain();
-      o.type="square";o.frequency.value=f;
-      g.gain.setValueAtTime(.0001,t+d);g.gain.exponentialRampToValueAtTime(.09,t+d+.02);g.gain.exponentialRampToValueAtTime(.0001,t+d+.26);
-      o.connect(g).connect(c.destination);o.start(t+d);o.stop(t+d+.28);
-    });
+    chain(c);
+    const t=c.currentTime+.05;
+    for(const group of [0,2])PATTERN.forEach(([f,d])=>pulse(c,f,t+group+d));
   }
+  const RING_EVERY=7000;      /* about 3.5 s of sound, then 3.5 s quiet */
   /* the first click or key press anywhere lets the page make sound */
   function unlock(){
     const c=audio();if(!c||c.state==="running")return;
@@ -50,7 +71,7 @@ const alarmUpdate=(()=>{
   /* start or stop the beep and the tab title */
   function sync(){
     const ring=soundOn&&loud().length>0;
-    if(ring&&!beepTimer){audio();beep();beepTimer=setInterval(beep,4000)}
+    if(ring&&!beepTimer){audio();beep();beepTimer=setInterval(beep,RING_EVERY)}
     if(!ring&&beepTimer){clearInterval(beepTimer);beepTimer=null}
     if(rows.length&&!titleTimer){let on=false;titleTimer=setInterval(()=>{on=!on;document.title=on?`⚠ ALARM (${rows.length}) · VAULT`:baseTitle},1000)}
     if(!rows.length&&titleTimer){clearInterval(titleTimer);titleTimer=null;document.title=baseTitle}
@@ -104,11 +125,14 @@ const alarmUpdate=(()=>{
   });
 
   /* called by core/notifications.js with the "ringing" part of /api/notifications */
-  return function(ringing){
+  const update=function(ringing){
     const next=(ringing&&ringing.rows)||[];
     rows=next;canSilence=!!(ringing&&ringing.can_silence);soundOn=!!(ringing&&ringing.sound);
     const now=new Set(next.map(r=>r.id));
     folded=new Set([...folded].filter(id=>now.has(id)));     /* a new alarm opens the panel again */
     sync();render();                                         /* sync first: it sets up the sound the hint is about */
   };
+  /* System Settings > Hardware alarms > Test sound: one round, started by that click (so the browser allows it) */
+  update.test=()=>{const c=audio();if(!c)return;(c.state==="running"?Promise.resolve():c.resume()).then(beep).catch(()=>{})};
+  return update;
 })();
