@@ -90,11 +90,20 @@ function bgRow(r){
     `Local account ${r.username}`+(r.source_ip?` from ${r.source_ip}`:""));
   return row.replace(/<\/li>$/,`<button class="hw-x" type="button" data-bg-ack="${r.id}" data-bg-what="${esc(r.username)} on ${esc(r.name||r.device_ip)}" title="Acknowledge: you know why this login happened" aria-label="Acknowledge the login of ${esc(r.username)} on ${esc(r.name||r.device_ip)}">×</button></li>`);
 }
+/* one saved configuration change nobody has reviewed: when, what changed and who (Session Log);
+   operators open the diff and mark it reviewed */
+function rvRow(r,can){
+  const row=devRow({id:r.device_id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.at)),
+    r.what+(r.changed_by?` · by ${r.changed_by}`:""));
+  if(!can)return row;
+  return row.replace(/<\/li>$/,`<span class="rv-acts"><button class="link" type="button" data-rv-diff data-d="${esc(r.name)}" data-a="${esc(r.previous)}" data-b="${esc(r.file)}">Diff</button><button class="hw-x rv-ok" type="button" data-rv-ok="${r.id}" title="Mark reviewed" aria-label="Mark the change on ${esc(r.name||r.ip)} reviewed">✓</button></span></li>`);
+}
 function attentionHTML(a,bg){
   if(!a)return noData("No data");
-  const parts=[],hw=a.hardware;
+  const parts=[],hw=a.hardware,rv=a.review;
   if(bg&&bg.count)parts.push(`<h4><span>Logins without RADIUS</span><b class="r">${fmtNum(bg.count)}</b></h4><ul class="dl hw-l">${bg.rows.map(bgRow).join("")}</ul>${bg.count>bg.rows.length?`<p class="dl-note">+ ${fmtNum(bg.count-bg.rows.length)} more logins without RADIUS.</p>`:""}`);
   if(hw&&hw.count)parts.push(`<h4><span>Hardware alarms</span><b class="r">${fmtNum(hw.count)}</b></h4><ul class="dl hw-l">${hw.rows.map(r=>hwRow(r,hw.can_dismiss)).join("")}</ul>${hw.count>hw.rows.length?`<p class="dl-note">+ ${fmtNum(hw.count-hw.rows.length)} more hardware alarms.</p>`:""}`);
+  if(rv&&rv.count)parts.push(`<h4><span>Changes to review</span>${rv.can_review&&rv.count>1?`<button class="link rv-all" type="button" data-rv-all="${rv.count}">Mark all reviewed</button>`:""}<b class="r w">${fmtNum(rv.count)}</b></h4><ul class="dl hw-l">${rv.rows.map(r=>rvRow(r,rv.can_review)).join("")}</ul>${rv.count>rv.rows.length?`<p class="dl-note">+ ${fmtNum(rv.count-rv.rows.length)} more changes to review.</p>`:""}`);
   if(a.offline.length)parts.push(`<h4><span>Offline now</span><b class="r">${fmtNum(a.offline_count)}</b></h4><ul class="dl">${a.offline.map(d=>devRow(d,"bad",`<span class="tagx bad">${d.down_s?"Down "+ago(d.down_s):"Offline"}</span>`)).join("")}</ul>${more(a.offline_count,a.offline.length,"/devices","offline")}`);
   if(a.failed.length)parts.push(`<h4><span>Last backup failed</span><b class="r">${fmtNum(a.failed_count)}</b></h4><ul class="dl">${a.failed.map(d=>devRow(d,"warn",d.ts?esc(fmtBdDateTime(d.ts)):"",d.message)).join("")}</ul>${more(a.failed_count,a.failed.length,"/devices","failed")}`);
   const u=a.unsaved;
@@ -103,6 +112,27 @@ function attentionHTML(a,bg){
   if(!parts.length)return `<div class="allgood"><i aria-hidden="true"></i><b>All clear</b><span>${a.offline_count==null?"Every last backup succeeded. Online status appears once the ping monitor has run.":"Every device answers ping and every last backup succeeded."}</span></div>`;
   return parts.join("");
 }
+/* Changes to review: open the diff, mark one or all reviewed (operators) */
+document.addEventListener("click",async e=>{
+  const d=e.target.closest("[data-rv-diff]");
+  if(d){e.preventDefault();diffFile(d.dataset.d,d.dataset.a,d.dataset.b);return}
+  const one=e.target.closest("[data-rv-ok]"),all=e.target.closest("[data-rv-all]");
+  if(!one&&!all)return;
+  e.preventDefault();
+  try{
+    if(all){
+      const ok=await confirmAction({title:`Mark all ${all.dataset.rvAll} changes reviewed?`,message:"Use this after a planned change window, once you know what changed. Each change stays in the backups and the audit trail.",
+        confirm:"Mark all reviewed",danger:false,run:()=>api("/api/changes/reviewed",J("POST",{}))});
+      if(!ok)return;
+      toast("Every change is marked reviewed.",{title:"Reviewed"});
+    }else{
+      await api(`/api/changes/${encodeURIComponent(one.dataset.rvOk)}/reviewed`,J("POST",{}));
+      toast("The change is marked reviewed.",{title:"Reviewed"});
+    }
+  }catch(err){toast(err.message,{type:"error"});return}
+  loadNotifications();
+  if(PAGE==="dashboard")loadDashboard();
+});
 /* Acknowledge a login without RADIUS (administrators) */
 document.addEventListener("click",async e=>{
   const b=e.target.closest("[data-bg-ack]");if(!b)return;
@@ -201,12 +231,12 @@ function renderDashboard(d){
   setHTML("#rtt",rttHTML(d.rtt,d.ping_seconds));
   setHTML("#attention",attentionHTML(att,d.break_glass));
   const st=$("#dashStatus");
-  if(st){const issues=att?(att.offline_count||0)+(att.failed_count||0)+(d.unsaved?d.unsaved.count:0)+(att.hardware?att.hardware.count:0)+(d.break_glass?d.break_glass.count:0):0;
+  if(st){const issues=att?(att.offline_count||0)+(att.failed_count||0)+(d.unsaved?d.unsaved.count:0)+(att.hardware?att.hardware.count:0)+(d.break_glass?d.break_glass.count:0)+(att.review?att.review.count:0):0;
     const online=last&&last.total?` · ${fmtNum(last.up)} of ${fmtNum(last.total)} online`:"";
     st.className="dash-status "+(!d.total?"idle":issues?"bad":"ok");
     st.textContent=!d.total?"No devices yet":issues?`${fmtNum(issues)} need attention${online}`:`All systems normal${online}`;
     st.hidden=false;}
-  if(att)$("#attSub").textContent=(att.offline_count==null?"Failed backups, hardware alarms":"Down devices, failed backups, hardware alarms")+(d.break_glass?", logins without RADIUS":"")+(att.offline_count==null?" (ping not run yet)":"");
+  if(att)$("#attSub").textContent=(att.offline_count==null?"Failed backups, hardware alarms, changes to review":"Down devices, failed backups, hardware alarms, changes to review")+(d.break_glass?", logins without RADIUS":"")+(att.offline_count==null?" (ping not run yet)":"");
   $("#sshCard").hidden=!d.ssh;$("#changesCard").hidden=!!d.ssh;
   if(d.ssh)renderSsh(d.ssh);else setHTML("#changes",changesHTML(d.changes));
   sshPoll(!!d.ssh);

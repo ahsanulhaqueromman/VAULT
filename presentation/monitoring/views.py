@@ -38,6 +38,10 @@ def dashboard(request):
         data["health"]["syslog"]["heartbeat"] = fmt_dt(data["health"]["syslog"]["heartbeat"])
     data["ssh"] = _ssh(data["ssh"])
     data["age"]["oldest"] = [{**r, "ts": fmt_dt(r["ts"])} for r in data["age"]["oldest"]]
+    rv = data["attention"]["review"]
+    if rv:
+        rv["rows"] = [{**r, "at": fmt_dt(r["at"])} for r in rv["rows"]]
+        rv["can_review"] = request.user.has_role("operator")
     if data["break_glass"]:
         data["break_glass"]["rows"] = [{**r, "at": fmt_dt(r["at"])} for r in data["break_glass"]["rows"]]
     if data["unsaved"]:

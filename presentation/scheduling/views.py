@@ -25,6 +25,9 @@ def settings_view(request):
         if saved["hardware_alarms"] != before["hardware_alarms"]:
             record_audit(request, "settings.hardware_alarms", "hardware alarms",
                          "turned on" if saved["hardware_alarms"] == "1" else "turned off")
+        if saved["change_alert"] != before["change_alert"]:
+            record_audit(request, "settings.change_alert", "changes to review",
+                         "turned on" if saved["change_alert"] == "1" else "turned off")
         if saved["break_glass"] != before["break_glass"]:
             record_audit(request, "settings.break_glass", "login without RADIUS alarm",
                          "turned on" if saved["break_glass"] == "1" else "turned off")

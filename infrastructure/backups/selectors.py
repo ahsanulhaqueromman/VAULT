@@ -16,8 +16,8 @@ from infrastructure.devices import queries as devices
 from infrastructure.scheduling import selectors as scheduling
 
 from infrastructure.backups import repositories as storage
-from domain.backups import secret_masking
-from infrastructure.backups.models import BackupJob, BackupLog
+from domain.backups import change_alert, secret_masking
+from infrastructure.backups.models import BackupJob, BackupLog, ConfigChange
 from domain.backups.job_summary import summarize
 
 GOOD = ("SUCCESS", "UNCHANGED")
@@ -290,6 +290,10 @@ def notifications():
         items.append({"key": "retry", "severity": "info", "icon": "retry", "count": len(queue),
                       "title": f"{len(queue)} device{'s' if len(queue) != 1 else ''} waiting to retry automatically",
                       "detail": _names_line(names), "page": "jobs"})
+    rows, total = changes_to_review(20)
+    card = change_alert.notice(total, [r["name"] or r["ip"] for r in rows])
+    if card:
+        items.append(card)
     return items
 
 
@@ -336,6 +340,17 @@ def results_per_day(days):
             for i, day in enumerate(bounds):
                 per_day[day][key] += row[f"d{i}"]
     return per_day
+
+
+def changes_to_review(limit=6):
+    """Configuration changes nobody has reviewed yet, newest first -> ([{id, ip, name, file, previous, added,
+    removed, changed_by, at}], total). ([], 0) while System Settings > Changes to review is off."""
+    from infrastructure.backups.services import change_alert_on
+    if not change_alert_on():
+        return [], 0
+    rows = ConfigChange.objects.filter(reviewed_at__isnull=True)
+    return (list(rows.values("id", "ip", "name", "file", "previous", "added", "removed", "changed_by", "at")[:limit]),
+            rows.count())
 
 
 def recent_changes(limit=6):

@@ -11,7 +11,7 @@ import logging
 import time
 
 from domain.backups import config_search, rules
-from domain.shared.errors import Unavailable, ValidationError
+from domain.shared.errors import NotFound, Unavailable, ValidationError
 
 logger = logging.getLogger("dbms")
 
@@ -155,6 +155,16 @@ class BackupUseCases:
     def delete_selected(self, names):
         """-> (folders, files deleted)."""
         return self.actions.delete_selected_backups(rules.names(names))
+
+    def review_change(self, change_id, username):
+        """Mark one configuration change reviewed -> {ip, name, file}; NotFound when it is not open."""
+        done = self.actions.review_change(change_id, username)
+        if done is None:
+            raise NotFound("That change is reviewed already")
+        return done
+
+    def review_all_changes(self, username):
+        return self.actions.review_all_changes(username)
 
     def delete_all(self):
         return self.actions.delete_all_backups()

@@ -139,13 +139,17 @@ V-SOL · any other device through generic SSH
   the devices write in their own syslog (Cisco, Huawei, Juniper ...) show in the notification bell and under
   **Needs attention**. Nothing is polled: the alarm closes when the device reports the part is fine again, or an
   administrator dismisses it. A CPU alarm needs a threshold set on the device (commands on **Device Setup**)
+- **Changes to review** (System Settings switch, on by default): every backup that saves a changed configuration
+  shows in the bell and under **Needs attention** with the lines added and removed and who changed the device
+  (Session Log). **Diff** opens the old and new version; operators mark one or all reviewed (audited). Counts and
+  diffs hide passwords and keys from everyone but administrators; the first backup of a device is not a change
 - **Login without RADIUS** (break-glass alert, System Settings switch, on by default): every minute VAULT compares
   the logins the devices write to syslog with the RADIUS Access-Accepts. A login with no Accept for that user on
   that device within 5 minutes used a local account - the emergency account when RADIUS was down, or someone
   bypassing RADIUS. Administrators see it in the bell and under **Needs attention** until they acknowledge it
   (audited). Only devices that logged in through RADIUS in the last 30 days are checked, and nothing is raised
   while RADIUS cannot be read
-- Notification bell for failed backups, hardware alarms, logins without RADIUS and other problems; optional Telegram or email alerts when a
+- Notification bell for failed backups, hardware alarms, changes to review, logins without RADIUS and other problems; optional Telegram or email alerts when a
   backup fails
 - **Summary report:** a weekly or monthly PDF with backups, changes and RADIUS logins (still made when the
   RADIUS database is unreachable, with the login figures marked as unavailable)
@@ -187,7 +191,7 @@ Python packages and their version limits are in [requirements.txt](requirements.
 | | **Session Log** | Each device login as a session, with every command and configuration change, from the devices' syslog |
 | | **Device Setup** | Copy-ready RADIUS, syslog and backup-account commands for each vendor |
 | Administration | **User Management** | Portal users, their roles, and the sign-in history of the portal |
-| | **System Settings** | Backup schedule, backup on configuration change, hardware alarms, login without RADIUS, parallel SSH sessions, log retention, notifications |
+| | **System Settings** | Backup schedule, backup on configuration change, hardware alarms, changes to review, login without RADIUS, parallel SSH sessions, log retention, notifications |
 
 RADIUS / AAA, User Management and System Settings are for administrators; see [Roles](#roles).
 
