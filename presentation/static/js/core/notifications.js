@@ -1,6 +1,6 @@
 /* VAULT - core/notifications.js
    The top-bar notifications bell: shows problems that need attention (failed backups, devices waiting to
-   retry, RADIUS device limits not enforced), grouped with a count each. Loaded on every app screen.
+   retry, hardware alarms from the devices' syslog, RADIUS device limits not enforced), grouped with a count each. Loaded on every app screen.
    Data: GET /api/notifications (presentation/backups/views.py). The bell is in presentation/templates/base.html. */
 
 const NOTIF_IC={
@@ -8,6 +8,8 @@ const NOTIF_IC={
   retry:'<path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/>',
   shield:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   offline:'<path d="M12 20h.01"/><path d="M8.5 16.4a5 5 0 0 1 7 0"/><path d="M5 12.9a10 10 0 0 1 14 0"/><path d="m2 2 20 20"/>',
+  lock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  hardware:'<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
 };
 const NOTIF_CHEV='<svg class="notif-go" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
 

@@ -155,6 +155,15 @@ def backup_file(request, device, filename):
 
 
 @api(GET="operator")
+def config_search(request):
+    """Config search: devices whose newest saved configuration has a line with the typed text. Operators search
+    the masked text, so a password or key cannot be found by guessing it."""
+    data = backups_uc.search_configs(request.GET.get("q", ""), _masked(request))
+    record_audit(request, "backup.config_search", f"{data['matched']} device(s)", data["query"][:200])
+    return JsonResponse(data)
+
+
+@api(GET="operator")
 def diff(request, device):
     """Line-by-line comparison of two version paths supplied as ?a= and ?b=."""
     return _text(backups_uc.diff(device, request.GET.get("a", ""), request.GET.get("b", ""), _masked(request)))

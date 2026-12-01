@@ -46,6 +46,14 @@ class MemoryStore:
     def login_lines(self, devices, usernames, since, until):
         return self.lines
 
+    alarms = ()
+
+    def open_alarms(self, limit):
+        return [dict(a) for a in self.alarms[:limit]], len(self.alarms)
+
+    def dismiss_alarm(self, alarm_id, username):
+        return {"device_ip": "10.0.0.1", "kind": "power", "part": "PWR1"} if alarm_id == 1 else None
+
 
 class MemoryRadius:
     def __init__(self, nas=(("10.0.0.1", "huawei"), ("10.0.0.2", "cisco")), logins=(), stops=(), down=False):
@@ -153,6 +161,33 @@ class UseCaseTests(unittest.TestCase):
         store = MemoryStore()
         self.assertTrue(make(store).dismiss_note("dropped"))
         self.assertFalse(make(store).dismiss_note("other"))
+
+
+class HardwareAlarmUseCaseTests(unittest.TestCase):
+    def store(self):
+        s = MemoryStore()
+        s.alarms = [{"id": 1, "device_ip": "10.0.0.1", "kind": "power", "part": "PWR1", "text": "DEVM/1/...",
+                     "first_at": NOW, "last_at": NOW, "count": 2},
+                    {"id": 2, "device_ip": "10.0.0.7", "kind": "cpu", "part": "", "text": "%SYS-1-CPU...",
+                     "first_at": NOW, "last_at": NOW, "count": 1}]
+        return s
+
+    def test_rows_are_named_and_labelled(self):
+        data = make(self.store()).hardware_alarms()
+        self.assertEqual(data["count"], 2)
+        self.assertEqual([(r["name"], r["label"], r["severity"]) for r in data["rows"]],
+                         [("core-sw", "Power supply PWR1", "critical"), ("", "CPU", "warning")])
+
+    def test_notices_and_dismiss(self):
+        uc = make(self.store())
+        self.assertEqual([(n["key"], n["detail"]) for n in uc.alarm_notices()],
+                         [("hardware-power", "core-sw (PWR1)"), ("hardware-cpu", "10.0.0.7")])
+        self.assertEqual(uc.dismiss_alarm(1, "admin")["part"], "PWR1")
+        self.assertIsNone(uc.dismiss_alarm(99, "admin"))
+
+    def test_no_alarms(self):
+        self.assertEqual(make().hardware_alarms(), {"count": 0, "rows": []})
+        self.assertEqual(make().alarm_notices(), [])
 
 
 if __name__ == "__main__":
