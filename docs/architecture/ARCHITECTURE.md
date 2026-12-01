@@ -233,4 +233,4 @@ panel. `deploy/radius/check_levels.sh` verifies the whole chain on a server.
   administrator presses Show, which is audited.
 - Strict Content-Security-Policy (no inline or eval scripts), HSTS on HTTPS, no search-engine indexing,
   generic error messages (`core/middleware.py`).
-- Sign-in lockout after 5 wrong passwords, idle sign-out, sign-in history with the real client IP.
+- Sign-in lockout after 4 failures from one IP, 5 for one IP and account, or 15 for one account across IPs; idle sign-out and sign-in history with the real client IP.
