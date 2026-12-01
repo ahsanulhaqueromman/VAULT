@@ -8,6 +8,8 @@ server never needs the privileged port. Rules:
   * at most RATE_PER_SECOND messages per device per second (a device in a log storm cannot fill the database)
   * messages are parsed in memory (syslog_parsers.py) and written in batches every FLUSH_SECONDS
   * only user actions are stored; other messages (link up/down, routing ...) are only counted per device
+  * hardware alarms (power supply, fan, temperature, CPU: domain/commandlog/hardware_alarms.py) open and close
+    a HardwareAlarm, while System Settings > Hardware alarms is on
   * the sender address of a UDP message can be forged; a TCP one cannot (the handshake needs the real
     address). So once a device has sent over TCP, UDP messages carrying its address are refused, and
     DBMS_SYSLOG_UDP=0 turns UDP off completely when every device sends over TCP
@@ -23,7 +25,7 @@ from django.db import Error as DatabaseError
 from django.db import connections
 from django.utils import timezone
 
-from domain.commandlog import syslog_parsers
+from domain.commandlog import hardware_alarms, syslog_parsers
 from domain.commandlog.syslog_framing import FramingError, split_frames
 from infrastructure.commandlog import selectors
 from infrastructure.commandlog import services
@@ -50,6 +52,7 @@ class Receiver:
         self.host, self.port, self.out, self.udp = host, port, out or (lambda msg: None), udp
         self.exact, self.networks, self.net_cache = {}, [], {}
         self.events, self.stats = [], {}
+        self.alarms, self.alarms_on = [], True     # hardware alarms waiting to be written; the Settings switch
         self.rejected, self.rejected_ip, self.dropped = 0, "", 0
         self.rate_second, self.rate = 0, {}
         self.recent = {}                     # (device, user, login|logout) -> (monotonic time, event)
@@ -89,10 +92,12 @@ class Receiver:
         self.listener = listener
 
     def refresh(self):
-        """Re-read the allowed devices (NAS Clients); keeps the old list on a database error."""
+        """Re-read the allowed devices (NAS Clients) and the Hardware alarms switch; keeps the old values on a
+        database error."""
         try:
             self.exact, self.networks = selectors.allowed_sources()
             self.net_cache = {}
+            self.alarms_on = services.hardware_alarms_on()
         except DatabaseError:
             logger.warning("Syslog receiver: could not read the device list; keeping the previous one")
         finally:
@@ -147,6 +152,15 @@ class Receiver:
                 return
             event["device_ip"], event["at"] = ip, timezone.now()
             self.events.append(event)
+            return
+        try:
+            alarm = hardware_alarms.parse(data[:MAX_DATAGRAM]) if self.alarms_on else None
+        except Exception:                      # a strange message must never stop the receiver
+            alarm = None
+        if alarm:
+            stat["recognized"] += 1
+            alarm["device_ip"], alarm["at"] = ip, timezone.now()
+            self.alarms.append(alarm)
         else:
             text = data.decode("utf-8", "replace") if isinstance(data, bytes) else data
             stat["sample"] = re.sub(r"[\x00-\x1f\x7f]", " ", text).strip()[:500]
@@ -240,20 +254,25 @@ class Receiver:
 
     # ---- writing -----------------------------------------------------------------------------------------------
     def flush(self, beat=False):
-        if not (self.events or self.stats or beat):
+        if not (self.events or self.stats or self.alarms or beat):
             return True
         try:
             services.record(self.events, self.stats)
+            self.events, self.stats = [], {}
+            if self.alarms:
+                services.record_alarms(self.alarms)
+                self.alarms = []
             if beat or self.rejected or self.dropped:
                 services.heartbeat(self.port, self.rejected, self.rejected_ip, self.dropped)
                 self.rejected, self.rejected_ip, self.dropped = 0, "", 0
-            self.events, self.stats = [], {}
             return True
         except DatabaseError:
-            logger.warning("Syslog receiver: database not reachable; %s events wait in memory", len(self.events),
-                           exc_info=True)
+            logger.warning("Syslog receiver: database not reachable; %s events and %s hardware alarms wait in memory",
+                           len(self.events), len(self.alarms), exc_info=True)
             if len(self.events) > MAX_PENDING:
                 self.events = self.events[-MAX_PENDING:]
+            if len(self.alarms) > MAX_PENDING:
+                self.alarms = self.alarms[-MAX_PENDING:]
             return False
         finally:
             connections.close_all()

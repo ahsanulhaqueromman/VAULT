@@ -121,7 +121,12 @@ V-SOL · any other device through generic SSH
   slowest devices of the last ping check), recent configuration changes, device logins of the last 24 hours (administrators), and
   system health (disk, database, backup storage, log retention, Session Log receiver)
 - Backup Jobs page with live progress, Activity Logs and one audit trail of every administrative action (panel and RADIUS)
-- Notification bell for failed backups and other problems; optional Telegram or email alerts when a backup fails
+- **Hardware alarms** (System Settings switch, on by default): power supply, fan, temperature and CPU alarms that
+  the devices write in their own syslog (Cisco, Huawei, Juniper ...) show in the notification bell and under
+  **Needs attention**. Nothing is polled: the alarm closes when the device reports the part is fine again, or an
+  administrator dismisses it. A CPU alarm needs a threshold set on the device (commands on **Device Setup**)
+- Notification bell for failed backups, hardware alarms and other problems; optional Telegram or email alerts when a
+  backup fails
 - **Summary report:** a weekly or monthly PDF with backups, changes and RADIUS logins (still made when the
   RADIUS database is unreachable, with the login figures marked as unavailable)
 - Responsive interface for desktop, tablet and phone, with light and dark themes
@@ -162,7 +167,7 @@ Python packages and their version limits are in [requirements.txt](requirements.
 | | **Session Log** | Each device login as a session, with every command and configuration change, from the devices' syslog |
 | | **Device Setup** | Copy-ready RADIUS, syslog and backup-account commands for each vendor |
 | Administration | **User Management** | Portal users, their roles, and the sign-in history of the portal |
-| | **System Settings** | Backup schedule, backup on configuration change, parallel SSH sessions, log retention, notifications |
+| | **System Settings** | Backup schedule, backup on configuration change, hardware alarms, parallel SSH sessions, log retention, notifications |
 
 RADIUS / AAA, User Management and System Settings are for administrators; see [Roles](#roles).
 

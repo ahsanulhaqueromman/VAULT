@@ -75,9 +75,18 @@ function rttHTML(r,monitorOn){
     ${st(`${r.slow_ms} ms or more`,fmtNum(r.slow),r.slow?"r":"g",`of ${fmtNum(r.answered)} answering`)}</div>
     ${r.slowest.length?`<h4><span>Slowest devices</span></h4><ul class="dl rtt-l">${r.slowest.map(d=>`<li><a href="/devices/${d.id}"><i class="dot ${tone(d.ms)}" aria-hidden="true"></i><span class="nm"><b>${esc(d.name||d.ip)}</b><span>${d.name?esc(d.ip):""}</span></span><span class="when"><span class="rtt-bar"><i class="ag-${tone(d.ms)==="ok"?"ok":tone(d.ms)}" style="width:${d.ms/mx*100}%"></i></span>${d.ms} ms</span></a></li>`).join("")}</ul>`:""}`;
 }
+/* one hardware alarm (power supply, fan, temperature, CPU from the device's syslog): since when, what, the
+   device's own message; administrators can close one the device will not clear itself */
+function hwRow(r,canDismiss){
+  const why=r.label+(r.count>1?` · ${fmtNum(r.count)} times`:"")+(r.text?` · ${r.text}`:"");
+  const row=devRow({id:r.device_id,name:r.name,ip:r.device_ip},r.severity==="critical"?"bad":"warn",
+    `<span title="Since ${esc(fmtBdDateTime(r.first_at))}, last ${esc(fmtBdDateTime(r.last_at))}">${esc(fmtBdDateTime(r.first_at))}</span>`,why);
+  return canDismiss?row.replace(/<\/li>$/,`<button class="hw-x" type="button" data-hw-dismiss="${r.id}" data-hw-what="${esc(r.label)} on ${esc(r.name||r.device_ip)}" title="Dismiss: use when the device will not say it is fine again" aria-label="Dismiss the ${esc(r.label)} alarm on ${esc(r.name||r.device_ip)}">×</button></li>`):row;
+}
 function attentionHTML(a){
   if(!a)return noData("No data");
-  const parts=[];
+  const parts=[],hw=a.hardware;
+  if(hw&&hw.count)parts.push(`<h4><span>Hardware alarms</span><b class="r">${fmtNum(hw.count)}</b></h4><ul class="dl hw-l">${hw.rows.map(r=>hwRow(r,hw.can_dismiss)).join("")}</ul>${hw.count>hw.rows.length?`<p class="dl-note">+ ${fmtNum(hw.count-hw.rows.length)} more hardware alarms.</p>`:""}`);
   if(a.offline.length)parts.push(`<h4><span>Offline now</span><b class="r">${fmtNum(a.offline_count)}</b></h4><ul class="dl">${a.offline.map(d=>devRow(d,"bad",`<span class="tagx bad">${d.down_s?"Down "+ago(d.down_s):"Offline"}</span>`)).join("")}</ul>${more(a.offline_count,a.offline.length,"/devices","offline")}`);
   if(a.failed.length)parts.push(`<h4><span>Last backup failed</span><b class="r">${fmtNum(a.failed_count)}</b></h4><ul class="dl">${a.failed.map(d=>devRow(d,"warn",d.ts?esc(fmtBdDateTime(d.ts)):"",d.message)).join("")}</ul>${more(a.failed_count,a.failed.length,"/devices","failed")}`);
   const u=a.unsaved;
@@ -86,6 +95,18 @@ function attentionHTML(a){
   if(!parts.length)return `<div class="allgood"><i aria-hidden="true"></i><b>All clear</b><span>${a.offline_count==null?"Every last backup succeeded. Online status appears once the ping monitor has run.":"Every device answers ping and every last backup succeeded."}</span></div>`;
   return parts.join("");
 }
+/* Dismiss a hardware alarm (administrators) */
+document.addEventListener("click",async e=>{
+  const b=e.target.closest("[data-hw-dismiss]");if(!b)return;
+  e.preventDefault();
+  const ok=await confirmAction({title:"Dismiss this hardware alarm?",
+    message:`${b.dataset.hwWhat}. Use this when the device will not report that it is fine again, for example a power supply removed for good. If the device reports the fault again, a new alarm opens.`,
+    confirm:"Dismiss",danger:false,run:()=>api(`/api/hardware-alarms/${encodeURIComponent(b.dataset.hwDismiss)}/dismiss`,J("POST",{}))});
+  if(!ok)return;
+  toast("The alarm was dismissed.",{title:"Alarm dismissed"});
+  loadNotifications();
+  if(PAGE==="dashboard")loadDashboard();
+});
 function changesHTML(rows){
   if(!rows||!rows.length)return noData("No configuration changes saved yet");
   /* name, then IP, then the date on its own line (the card can be narrow) */
@@ -160,12 +181,12 @@ function renderDashboard(d){
   setHTML("#rtt",rttHTML(d.rtt,d.ping_seconds));
   setHTML("#attention",attentionHTML(att));
   const st=$("#dashStatus");
-  if(st){const issues=att?(att.offline_count||0)+(att.failed_count||0)+(d.unsaved?d.unsaved.count:0):0;
+  if(st){const issues=att?(att.offline_count||0)+(att.failed_count||0)+(d.unsaved?d.unsaved.count:0)+(att.hardware?att.hardware.count:0):0;
     const online=last&&last.total?` · ${fmtNum(last.up)} of ${fmtNum(last.total)} online`:"";
     st.className="dash-status "+(!d.total?"idle":issues?"bad":"ok");
     st.textContent=!d.total?"No devices yet":issues?`${fmtNum(issues)} need attention${online}`:`All systems normal${online}`;
     st.hidden=false;}
-  if(att)$("#attSub").textContent=att.offline_count==null?"Failed backups (ping not run yet)":"Down devices and failed backups";
+  if(att)$("#attSub").textContent=att.offline_count==null?"Failed backups and hardware alarms (ping not run yet)":"Down devices, failed backups, hardware alarms";
   $("#sshCard").hidden=!d.ssh;$("#changesCard").hidden=!!d.ssh;
   if(d.ssh)renderSsh(d.ssh);else setHTML("#changes",changesHTML(d.changes));
   sshPoll(!!d.ssh);

@@ -6,8 +6,8 @@ from django.db.models import Count, Max, Q
 
 from domain.commandlog import rules
 from domain.shared.errors import Unavailable
-from infrastructure.commandlog.models import CommandEvent, ReceiverState, SyslogSource
-from infrastructure.commandlog.services import DISMISSABLE, dismiss_note
+from infrastructure.commandlog.models import CommandEvent, HardwareAlarm, ReceiverState, SyslogSource
+from infrastructure.commandlog.services import DISMISSABLE, dismiss_alarm, dismiss_note, hardware_alarms_on
 from infrastructure.devices import queries as devices
 from infrastructure.radius import selectors as radius
 
@@ -79,6 +79,17 @@ class DjangoSessionLogStore:
 
     def dismiss_note(self, note):
         return note in DISMISSABLE and dismiss_note(note)
+
+    def open_alarms(self, limit):
+        if not hardware_alarms_on():                 # System Settings > Hardware alarms is off: none shown
+            return [], 0
+        rows = HardwareAlarm.objects.filter(cleared_at__isnull=True)
+        return ([{"id": a.id, "device_ip": a.device_ip, "kind": a.kind, "part": a.part, "text": a.text,
+                  "first_at": a.first_at, "last_at": a.last_at, "count": a.count} for a in rows[:limit]],
+                rows.count())
+
+    def dismiss_alarm(self, alarm_id, username):
+        return dismiss_alarm(alarm_id, username)
 
     def login_lines(self, devices_, usernames, since, until):
         try:

@@ -6,9 +6,9 @@ from django.db.models import F
 from django.utils import timezone
 
 from infrastructure.radius import services as radius
-from infrastructure.scheduling.selectors import retention_cutoff
+from infrastructure.scheduling.selectors import get_setting, retention_cutoff
 
-from infrastructure.commandlog.models import CommandEvent, ReceiverState, SyslogSource
+from infrastructure.commandlog.models import CommandEvent, HardwareAlarm, ReceiverState, SyslogSource
 from domain.commandlog.rules import REJECTED_FOR
 
 logger = logging.getLogger("dbms")
@@ -44,6 +44,43 @@ def record(events, stats, now=None):
                 radius.name_nas_from_syslog(*key)
             except Exception:
                 logger.exception("Could not name NAS Clients entry %s from its syslog", ip)
+
+
+# ---------- hardware alarms (power supply, fan, temperature, CPU) ----------
+def hardware_alarms_on():
+    """System Settings > Hardware alarms (on unless an administrator turned it off)."""
+    return get_setting("hardware_alarms") != "0"
+
+
+def record_alarms(alarms):
+    """Open, repeat or close hardware alarms, in the order they arrived.
+    alarms: [{"device_ip", "kind", "part", "state" ("raise" | "clear"), "text", "at"}]. A raise of an alarm that is
+    open already only counts again; a "fine again" for a part closes that part (and an open one with no part),
+    without a part it closes every open alarm of that kind on the device."""
+    with transaction.atomic():
+        for a in alarms:
+            open_ = HardwareAlarm.objects.filter(device_ip=a["device_ip"], kind=a["kind"], cleared_at__isnull=True)
+            if a["state"] == "clear":
+                if a["part"]:
+                    open_ = open_.filter(part__in=(a["part"], ""))
+                open_.update(cleared_at=a["at"], cleared_by="")
+                continue
+            row = open_.filter(part=a["part"]).first()
+            if row:
+                HardwareAlarm.objects.filter(pk=row.pk).update(last_at=a["at"], count=F("count") + 1, text=a["text"])
+            else:
+                HardwareAlarm.objects.create(device_ip=a["device_ip"], kind=a["kind"], part=a["part"], text=a["text"],
+                                             first_at=a["at"], last_at=a["at"])
+
+
+def dismiss_alarm(alarm_id, username, now=None):
+    """An administrator closes an open alarm the device will not clear itself (a power supply taken out for
+    good). Returns {device_ip, kind, part} of the closed alarm, or None when there is no such open alarm."""
+    row = HardwareAlarm.objects.filter(pk=alarm_id, cleared_at__isnull=True).first()
+    if row is None:
+        return None
+    HardwareAlarm.objects.filter(pk=row.pk).update(cleared_at=now or timezone.now(), cleared_by=username[:150])
+    return {"device_ip": row.device_ip, "kind": row.kind, "part": row.part}
 
 
 def heartbeat(port, rejected=0, rejected_ip="", dropped=0, started=False, now=None):
@@ -88,6 +125,7 @@ def prune_old_events(now=None):
         if not ids:
             break
         removed += CommandEvent.objects.filter(id__in=ids).delete()[0]
+    removed += HardwareAlarm.objects.filter(cleared_at__lt=cutoff).delete()[0]   # closed alarms; open ones stay
     if removed:
         logger.info("Session Log: removed %s entries older than the retention period", removed)
     return removed

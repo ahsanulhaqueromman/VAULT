@@ -7,6 +7,8 @@
                                            or device=, or &export=1 (PDF export), each session also carries
                                            its commands
     /api/radius/commands/notes/<rejected|dropped>/dismiss  POST  clear that note (it comes back with the next one)
+    /api/hardware-alarms/<id>/dismiss  POST  close an open hardware alarm the device will not clear itself
+                                           (the Dashboard's Needs attention; the alarms are read from syslog)
 """
 import csv
 
@@ -17,6 +19,7 @@ from config import container
 from core import period as periods
 from core.api import api
 from core.utils import DT_FORMAT
+from presentation.shared.audit import record_audit
 
 session_log = container.session_log()
 
@@ -58,6 +61,16 @@ def commands(request):
 def dismiss_note(request, note):
     if not session_log.dismiss_note(note):
         raise Http404
+    return JsonResponse({"ok": True})
+
+
+@api(POST="admin")
+def dismiss_alarm(request, alarm_id):
+    closed = session_log.dismiss_alarm(alarm_id, request.user.username)
+    if closed is None:
+        raise Http404
+    what = f"{closed['kind']} {closed['part']}".strip()
+    record_audit(request, "hardware_alarm.dismiss", closed["device_ip"], what)
     return JsonResponse({"ok": True})
 
 
