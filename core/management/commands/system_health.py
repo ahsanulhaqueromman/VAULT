@@ -52,5 +52,6 @@ class Command(BaseCommand):
         hosts_ok = "*" not in settings.ALLOWED_HOSTS
         report("allowed hosts", hosts_ok,
                "explicit host list configured" if hosts_ok else "DJANGO_ALLOWED_HOSTS contains wildcard '*'; restrict it before production")
-        report("worker limit", 1 <= settings.WORKERS <= settings.MAX_WORKERS, f"WORKERS={settings.WORKERS}; recommended starting value 10; hard cap 20")
+        report("worker limit", 1 <= settings.WORKERS <= settings.MAX_WORKERS,
+               f"WORKERS={settings.WORKERS}; recommended starting value 10; hard cap {settings.MAX_WORKERS}")
         self.stdout.write(f"Health check completed at {timezone.localtime():%Y-%m-%d %H:%M:%S}; checks needing attention: {issues}")
