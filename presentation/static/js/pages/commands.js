@@ -41,7 +41,7 @@ const cmdFetch=(kind,key)=>{
     .then(d=>{cmdDetail[cmdId(kind,key)]=d}).catch(e=>{cmdDetail[cmdId(kind,key)]={error:e}});
 };
 
-async function loadCommands(){
+async function loadCommands(opt={}){
   /* a #user= / #device= / #session= link opens its card once; the 10-second refresh keeps it open but does not
      scroll back to it */
   const jump=location.hash!==cmdJumped?cmdFromHash():null;
@@ -56,7 +56,13 @@ async function loadCommands(){
     cmdData=act;cmdSess=sess;
     const keep=new Set(want.map(c=>cmdId(c.kind,c.key)));
     for(const k of Object.keys(cmdDetail))if(!keep.has(k))delete cmdDetail[k];
+    const y=window.scrollY,root=document.documentElement;
+    if(opt.keepScroll)document.body.style.minHeight=root.scrollHeight+"px";    /* no collapse while redrawing */
     renderCmdStatus();renderCmdKpis();renderCmdSources();renderCmdView();renderCmdSessions();
+    if(opt.keepScroll){
+      if(Math.abs(window.scrollY-y)>1)window.scrollTo({top:y,behavior:"instant"});
+      requestAnimationFrame(()=>{document.body.style.minHeight=""});
+    }
   }catch(e){
     $("#cmdSessList").innerHTML=errorState("Could not load the session log",e);
     ["#cmdKpis","#cmdSources","#cmdStatus"].forEach(s=>{const el=$(s);if(el)el.innerHTML=""});
@@ -456,10 +462,17 @@ $o("#cmdPdf").onclick=async()=>{
   finally{btn.disabled=false}
 };
 
-/* the 10s refresh can reorder or resize an open card's session list (a session's status/position can change
-   between refreshes) - keep the page where the user left it instead of letting that silently scroll them */
-if(PAGE==="radius-commands")setInterval(()=>{
-  if(document.hidden||!cmdData)return;
-  const y=window.scrollY;
-  loadCommands().then(()=>{if(Math.abs(window.scrollY-y)>1)window.scrollTo(0,y)});
-},10000);
+/* The 10 s refresh redraws the page while the user may be reading or scrolling it. It must never move the page:
+   - a tick is skipped while the user is scrolling (scrolled in the last 2 s): the next one catches up;
+   - loadCommands({keepScroll:true}) notes the position right before it redraws (not before the request, which
+     takes time while the user keeps scrolling), holds the page height so a list being redrawn cannot collapse
+     it, and puts the position back at once (behavior "instant": html has scroll-behavior:smooth, which would
+     make the page glide up and down). */
+let cmdScrolledAt=0;
+if(PAGE==="radius-commands"){
+  addEventListener("scroll",()=>{cmdScrolledAt=Date.now()},{passive:true});
+  setInterval(()=>{
+    if(document.hidden||!cmdData||Date.now()-cmdScrolledAt<2000)return;
+    loadCommands({keepScroll:true});
+  },10000);
+}
