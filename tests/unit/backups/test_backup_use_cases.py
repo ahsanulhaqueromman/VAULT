@@ -183,6 +183,19 @@ class UseCaseTests(unittest.TestCase):
         self.assertEqual([i["key"] for i in uc.notifications(False)["items"]], ["failed", "info"])
         self.assertEqual(len(make(Radius(down=True)).notifications(True)["items"]), 2)
 
+    def test_logins_without_radius_are_for_administrators(self):
+        class Alarms:
+            def alarm_notices(self):
+                return []
+
+            def break_glass_notice(self):
+                return {"key": "break-glass", "severity": "critical"}
+
+        uc = make()
+        uc.alarms = Alarms()
+        self.assertNotIn("break-glass", [i["key"] for i in uc.notifications(False)["items"]])
+        self.assertIn("break-glass", [i["key"] for i in uc.notifications(True)["items"]])
+
     def test_download_masks_for_non_administrators(self):
         uc = make()
         self.assertEqual(uc.download("sw1", "a.cfg", True), ("text", "a.cfg", "text masked=True"))

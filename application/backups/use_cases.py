@@ -71,6 +71,13 @@ class BackupUseCases:
                 items.extend(self.alarms.alarm_notices())
             except Exception:                   # alarms unreadable: the backup ones are still shown
                 logger.warning("Notifications: hardware alarms could not be read", exc_info=True)
+        if show_radius and self.alarms is not None:
+            try:
+                bg = self.alarms.break_glass_notice()
+                if bg:
+                    items.append(bg)
+            except Exception:
+                logger.warning("Notifications: break-glass logins could not be read", exc_info=True)
         if show_radius:
             try:
                 notice = rules.limit_notice(self.radius.limit_violations())

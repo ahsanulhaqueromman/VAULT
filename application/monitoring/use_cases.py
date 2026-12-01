@@ -69,6 +69,17 @@ class DashboardUseCases:
         ids = {d.ip: d.id for d in self.devices.devices_with_ips({r["device_ip"] for r in data["rows"]})}
         return {"count": data["count"], "rows": [{**r, "device_id": ids.get(r["device_ip"])} for r in data["rows"]]}
 
+    def break_glass(self):
+        """Device logins that did not go through RADIUS (a local account), not yet acknowledged; device_id links one
+        to its device. None when they cannot be read."""
+        try:
+            data = self.session_log.break_glass(rules.SHOW)
+        except Exception:
+            logger.info("Dashboard: break-glass logins unavailable", exc_info=True)
+            return None
+        ids = {d.ip: d.id for d in self.devices.devices_with_ips({r["device_ip"] for r in data["rows"]})}
+        return {"count": data["count"], "rows": [{**r, "device_id": ids.get(r["device_ip"])} for r in data["rows"]]}
+
     def recent_changes(self):
         """The newest saved configuration changes, linked to their device when it still exists."""
         rows = self.backups.recent_changes(rules.SHOW)
@@ -143,7 +154,7 @@ class DashboardUseCases:
 
     def dashboard(self, show_internals):
         """Every Dashboard number. show_internals=False (non-administrators) hides the database engine and name,
-        the syslog receiver, device logins, active sessions and who changed a device."""
+        the syslog receiver, device logins, active sessions, who changed a device and logins without RADIUS."""
         self.backups.close_stale_jobs()
         today = self.clock().date()
         per_day = self.backups.results_per_day([today - timedelta(days=i) for i in range(13, -1, -1)])
@@ -165,4 +176,5 @@ class DashboardUseCases:
                 "access": self.device_access() if show_internals else None,
                 "ssh": self.active_sessions() if show_internals else None,
                 "age": self.backup_age(), "rtt": self.response_times(),
-                "unsaved": self.unsaved_changes() if show_internals else None}
+                "unsaved": self.unsaved_changes() if show_internals else None,
+                "break_glass": self.break_glass() if show_internals else None}
