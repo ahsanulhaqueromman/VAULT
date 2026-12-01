@@ -43,6 +43,19 @@
           <div><span class="schedule-icon" aria-hidden="true">◷</span><div><strong>Last change backup</strong><p id="chgLast">None yet</p></div></div>
         </div></div>
 
+      <div class="card schedule-card change-card hw-card"><div class="schedule-heading"><div><h3>Hardware alarms</h3><p class="d">Power supply, fan, temperature and CPU alarms that the devices write in their own syslog.</p></div><span class="schedule-mark" aria-hidden="true">⚠</span></div>
+        <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="hwOnLbl">Show hardware alarms in the bell and on the Dashboard</strong><small>Nothing is polled: the device reports the fault and later that it is fine again.</small></div>
+          <label class="switch-control"><input type="checkbox" name="hardware_alarms" aria-labelledby="hwOnLbl"><span class="switch-slider"></span></label></div>
+        <ul class="change-rules">
+          <li><b>Power supply, fan, temperature</b><span>reported by the device on its own.</span></li>
+          <li><b>CPU</b><span>needs a CPU threshold set on the device (Device Setup).</span></li>
+          <li><b>Closes itself</b><span>when the device says the part is fine again.</span></li>
+          <li><b>Needs</b><span>device in NAS, sending its syslog to VAULT.</span></li>
+        </ul>
+        <div class="schedule-summary change-summary" aria-live="polite" aria-label="Hardware alarms status">
+          <div><span class="schedule-dot"></span><div><strong>Status</strong><p id="hwState">On</p></div></div>
+        </div></div>
+
       <div class="settings-section-label"><span>02</span><div><strong>Backup performance</strong><small>Devices backed up at the same time.</small></div></div>
       <div class="card"><h3>Performance</h3><p class="d">Devices are pinged first; only those that answer get an SSH session.</p>
         <div class="fg"><label>Parallel SSH sessions (1 to {{ max_workers }})<input name="workers" type="number" min="1" max="{{ max_workers }}" step="1" required inputmode="numeric"></label></div>

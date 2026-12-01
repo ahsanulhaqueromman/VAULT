@@ -125,10 +125,23 @@ class SessionLog:
     def last_changes(self):
         return {"10.0.0.1": (NOW - timedelta(hours=2), "alice"), "10.0.0.2": (NOW - timedelta(hours=1), "bob")}
 
+    def hardware_alarms(self, limit):
+        return {"count": 2, "rows": [{"id": 7, "device_ip": "10.0.0.2", "name": "sw2", "kind": "power", "part": "1",
+                                      "label": "Power supply 1", "severity": "critical", "text": "", "count": 1,
+                                      "first_at": NOW, "last_at": NOW},
+                                     {"id": 8, "device_ip": "10.9.9.9", "name": "", "kind": "cpu", "part": "",
+                                      "label": "CPU", "severity": "warning", "text": "", "count": 1,
+                                      "first_at": NOW, "last_at": NOW}][:limit]}
 
-def make(latest=None, radius_down=False):
+
+class BrokenAlarms(SessionLog):
+    def hardware_alarms(self, limit):
+        raise RuntimeError("database down")
+
+
+def make(latest=None, radius_down=False, session_log=None):
     return DashboardUseCases(Devices(), Backups(), Health(), Pings(latest), Radius(radius_down), Cache(),
-                             Scheduling(), SessionLog(), clock=lambda: NOW, ping_seconds=60)
+                             Scheduling(), session_log or SessionLog(), clock=lambda: NOW, ping_seconds=60)
 
 
 class RuleTests(unittest.TestCase):
@@ -220,6 +233,13 @@ class UseCaseTests(unittest.TestCase):
         self.assertIsNone(uc.device_access())
         self.assertIsNone(uc.device_access())
         self.assertEqual(uc.cache.computed, 1)
+
+    def test_hardware_alarms_in_needs_attention(self):
+        hw = make().dashboard(show_internals=False)["attention"]["hardware"]
+        self.assertEqual(hw["count"], 2)
+        self.assertEqual([(r["label"], r["id"], r["device_id"]) for r in hw["rows"]],
+                         [("Power supply 1", 7, 2), ("CPU", 8, None)])     # id stays the alarm's (Dismiss)
+        self.assertIsNone(make(session_log=BrokenAlarms()).hardware_alarms())   # unreadable: the card still works
 
     def test_ping_passes_the_ids(self):
         self.assertEqual(make().ping({3, 1}), {"asked": [1, 3]})

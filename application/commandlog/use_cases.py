@@ -9,7 +9,7 @@ first command and have no RADIUS logout. Presentation gets an instance from conf
 import logging
 from datetime import timedelta
 
-from domain.commandlog import radius_events, rules
+from domain.commandlog import hardware_alarms, radius_events, rules
 from domain.commandlog import sessions as sessions_rules
 from domain.commandlog.syslog_parsers import KINDS
 from domain.shared.errors import Unavailable
@@ -111,6 +111,24 @@ class SessionLogUseCases:
     def dismiss_note(self, note):
         """Clear one Session Log note ("rejected" or "dropped"). False for an unknown note."""
         return self.store.dismiss_note(note)
+
+    # ---------- hardware alarms (power supply, fan, temperature, CPU) read from the devices' syslog ----------
+    def hardware_alarms(self, limit=50):
+        """Open alarms, newest first, each with its device's name and what it is about:
+        {"count": all open, "rows": [{id, device_ip, name, kind, part, label, text, first_at, last_at, count}]}."""
+        rows, total = self.store.open_alarms(limit)
+        name_of = self.namer() if rows else None
+        return {"count": total,
+                "rows": [{**r, "name": name_of(r["device_ip"]), "label": hardware_alarms.label(r["kind"], r["part"]),
+                          "severity": hardware_alarms.SEVERITY.get(r["kind"], "warning")} for r in rows]}
+
+    def alarm_notices(self):
+        """The top-bar notification cards for the open alarms, one per kind."""
+        return hardware_alarms.notices(self.hardware_alarms(500)["rows"])
+
+    def dismiss_alarm(self, alarm_id, username):
+        """Close an open alarm by hand -> {device_ip, kind, part}, or None when there is no such open alarm."""
+        return self.store.dismiss_alarm(alarm_id, username)
 
     # ---------- Authentication Audit ----------
     def fill_login_sources(self, logins):

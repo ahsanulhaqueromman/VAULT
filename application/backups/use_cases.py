@@ -16,9 +16,11 @@ logger = logging.getLogger("dbms")
 
 
 class BackupUseCases:
-    def __init__(self, queries, actions, jobs, reports, summary, audit, radius, clock):
+    def __init__(self, queries, actions, jobs, reports, summary, audit, radius, clock, alarms=None):
+        """alarms: the Session Log use cases (alarm_notices()), for hardware alarms in the notifications."""
         self.queries, self.actions, self.jobs = queries, actions, jobs
         self.reports, self.summary, self.audit, self.radius, self.clock = reports, summary, audit, radius, clock
+        self.alarms = alarms
 
     # ---------- jobs ----------
     def start(self, ids, force_ssh, started_by):
@@ -60,8 +62,14 @@ class BackupUseCases:
         return self.queries.alerts()
 
     def notifications(self, show_radius):
-        """Top-bar notifications: backup and device problems for everyone, RADIUS ones for administrators."""
+        """Top-bar notifications: backup, device and hardware problems for everyone, RADIUS ones for
+        administrators."""
         items = list(self.queries.notifications())
+        if self.alarms is not None:
+            try:
+                items.extend(self.alarms.alarm_notices())
+            except Exception:                   # alarms unreadable: the backup ones are still shown
+                logger.warning("Notifications: hardware alarms could not be read", exc_info=True)
         if show_radius:
             try:
                 notice = rules.limit_notice(self.radius.limit_violations())

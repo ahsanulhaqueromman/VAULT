@@ -6,4 +6,5 @@ urlpatterns = [
     path("api/radius/commands", views.commands, name="api-radius-commands"),
     path("api/radius/commands/sessions", views.sessions, name="api-radius-command-sessions"),
     path("api/radius/commands/notes/<slug:note>/dismiss", views.dismiss_note, name="api-radius-command-dismiss"),
+    path("api/hardware-alarms/<int:alarm_id>/dismiss", views.dismiss_alarm, name="api-hardware-alarm-dismiss"),
 ]

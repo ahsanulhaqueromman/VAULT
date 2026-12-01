@@ -34,6 +34,28 @@ class SyslogSource(models.Model):
     hostname = models.CharField(max_length=64, blank=True, default="")   # as the device writes it in its messages
 
 
+class HardwareAlarm(models.Model):
+    """A power supply, fan, temperature or CPU alarm a device wrote in its own syslog
+    (domain/commandlog/hardware_alarms.py). Open while cleared_at is empty: the device's next "fine again" message
+    closes it (cleared_by ""), or an administrator dismisses it (cleared_by = that user). A repeat of an open alarm
+    only moves last_at and count, so one fault is one alarm."""
+    KIND_CHOICES = [("power", "Power supply"), ("fan", "Fan"), ("temperature", "Temperature"), ("cpu", "CPU")]
+    device_ip = models.CharField(max_length=45)
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES)
+    part = models.CharField(max_length=32, blank=True, default="")        # "P0", "PWR1", "2"; "" = none named
+    text = models.CharField(max_length=300, blank=True, default="")       # the newest message about it
+    first_at = models.DateTimeField(default=timezone.now)
+    last_at = models.DateTimeField(default=timezone.now)
+    count = models.PositiveIntegerField(default=1)
+    cleared_at = models.DateTimeField(null=True, blank=True)
+    cleared_by = models.CharField(max_length=150, blank=True, default="")
+
+    class Meta:
+        ordering = ["-last_at", "-id"]
+        indexes = [models.Index(fields=["cleared_at"], name="hwalarm_open"),
+                   models.Index(fields=["device_ip", "kind"], name="hwalarm_device_kind")]
+
+
 class ReceiverState(models.Model):
     """One row (id=1): the syslog receiver's heartbeat, so the page can say whether it is running."""
     started_at = models.DateTimeField(null=True, blank=True)

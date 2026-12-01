@@ -56,7 +56,18 @@ class DashboardUseCases:
         failed = [{"id": d["id"], "name": d["name"], "ip": d["ip"], "ts": d["last_run"],
                    "message": (why.get(d["ip"]) or "")[:160]} for d in shown]
         return {"offline": offline, "offline_count": offline_count, "failed": failed, "failed_count": len(failing),
-                "retry_count": self.backups.retry_count()}
+                "retry_count": self.backups.retry_count(), "hardware": self.hardware_alarms()}
+
+    def hardware_alarms(self):
+        """Open power supply, fan, temperature and CPU alarms from the devices' syslog; device_id links one to its
+        device when it is in Device Inventory (id stays the alarm's). None when they cannot be read."""
+        try:
+            data = self.session_log.hardware_alarms(rules.SHOW)
+        except Exception:
+            logger.info("Dashboard: hardware alarms unavailable", exc_info=True)
+            return None
+        ids = {d.ip: d.id for d in self.devices.devices_with_ips({r["device_ip"] for r in data["rows"]})}
+        return {"count": data["count"], "rows": [{**r, "device_id": ids.get(r["device_ip"])} for r in data["rows"]]}
 
     def recent_changes(self):
         """The newest saved configuration changes, linked to their device when it still exists."""
