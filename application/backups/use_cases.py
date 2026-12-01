@@ -64,11 +64,12 @@ class BackupUseCases:
 
     def notifications(self, show_radius):
         """Top-bar notifications: backup, device and hardware problems for everyone, RADIUS ones for
-        administrators."""
-        items = list(self.queries.notifications())
+        administrators; "ringing": the hardware alarms that ring in the browser until silenced (alarms.ringing)."""
+        items, ringing = list(self.queries.notifications()), {"sound": False, "rows": []}
         if self.alarms is not None:
             try:
                 items.extend(self.alarms.alarm_notices())
+                ringing = self.alarms.ringing()
             except Exception:                   # alarms unreadable: the backup ones are still shown
                 logger.warning("Notifications: hardware alarms could not be read", exc_info=True)
         if show_radius and self.alarms is not None:
@@ -86,7 +87,7 @@ class BackupUseCases:
                 notice = None
             if notice:
                 items.append(notice)
-        return {"items": rules.by_severity(items)}
+        return {"items": rules.by_severity(items), "ringing": ringing}
 
     # ---------- saved versions ----------
     def overview(self):

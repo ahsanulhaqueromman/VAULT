@@ -25,6 +25,9 @@ def settings_view(request):
         if saved["hardware_alarms"] != before["hardware_alarms"]:
             record_audit(request, "settings.hardware_alarms", "hardware alarms",
                          "turned on" if saved["hardware_alarms"] == "1" else "turned off")
+        if saved["alarm_sound"] != before.get("alarm_sound", "1"):
+            record_audit(request, "settings.alarm_sound", "hardware alarm ringing",
+                         "turned on" if saved["alarm_sound"] == "1" else "turned off")
         if saved["change_alert"] != before["change_alert"]:
             record_audit(request, "settings.change_alert", "changes to review",
                          "turned on" if saved["change_alert"] == "1" else "turned off")

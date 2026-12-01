@@ -77,6 +77,12 @@ class NotAnAlarmTests(unittest.TestCase):
         self.assertEqual(p("Power supply 2 is not OK"), ("power", "2", "raise"))
 
 
+class RingingTests(unittest.TestCase):
+    def test_only_unsilenced_power_fan_temperature(self):
+        rows = [{"kind": "power"}, {"kind": "cpu"}, {"kind": "fan", "silenced": True}, {"kind": "temperature"}]
+        self.assertEqual([r["kind"] for r in hw.ringing(rows)], ["power", "temperature"])
+
+
 class NoticeTests(unittest.TestCase):
     def test_one_card_per_kind(self):
         alarms = [{"kind": "cpu", "part": "", "device_ip": "10.0.0.9", "name": ""},

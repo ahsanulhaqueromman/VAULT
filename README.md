@@ -139,7 +139,13 @@ V-SOL · any other device through generic SSH
 - **Hardware alarms** (System Settings switch, on by default): power supply, fan, temperature and CPU alarms that
   the devices write in their own syslog (Cisco, Huawei, Juniper ...) show in the notification bell and under
   **Needs attention**. Nothing is polled: the alarm closes when the device reports the part is fine again, or an
-  administrator dismisses it. A CPU alarm needs a threshold set on the device (commands on **Device Setup**)
+  administrator dismisses it. A CPU alarm needs a threshold set on the device (commands on **Device Setup**).
+  A power supply, fan or temperature alarm also **rings**: a red panel, a beep and a flashing tab title on every
+  open VAULT screen, and for whoever opens VAULT later, until an operator or administrator presses **Silence**
+  (for everyone, in the audit trail; the alarm stays open until the device clears it). **Mute here** stops the
+  sound in one browser only. The browser polls once a minute, also in a background tab; browsers allow sound
+  only after a click or key press on the page, which the panel asks for. Switch: System Settings > Hardware
+  alarms > Ring in the browser
 - **Changes to review** (System Settings switch, on by default): every backup that saves a changed configuration
   shows in the bell and under **Needs attention** with the lines added and removed and who changed the device
   (Session Log). **Diff** opens the old and new version; operators mark one or all reviewed (audited). Counts and
