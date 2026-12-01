@@ -174,7 +174,9 @@ def config_search(request):
     """Config search: devices whose newest saved configuration has a line with the typed text. Operators search
     the masked text, so a password or key cannot be found by guessing it."""
     data = backups_uc.search_configs(request.GET.get("q", ""), _masked(request))
-    record_audit(request, "backup.config_search", f"{data['matched']} device(s)", data["query"][:200])
+    record_audit(request, "backup.config_search",
+                 f"{data['matched']} device(s), {data['matched'] - data['in_newest']} only in an older version",
+                 data["query"][:200])
     return JsonResponse(data)
 
 

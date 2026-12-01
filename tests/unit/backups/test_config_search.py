@@ -15,13 +15,19 @@ CONFIGS = {
 
 
 class Queries:
-    def __init__(self, configs=CONFIGS):
-        self.configs, self.masked = configs, None
+    def __init__(self, configs=CONFIGS, older=None):
+        self.configs, self.older, self.masked, self.read = configs, older or {}, None, []
 
-    def latest_configs(self, masked=False):
+    def all_configs(self, masked=False, skip=()):
+        """Like the selector: device by device, newest first; a device in `skip` is not read further."""
         self.masked = masked
-        for name, text in self.configs.items():
-            yield name, {"file": f"2026/Nov/30/{name}.txt", "time": "2026-11-30 02:00:00"}, text
+        for name in sorted(set(self.configs) | set(self.older)):
+            versions = ([("2026/Nov/30", self.configs[name])] if name in self.configs else []) + self.older.get(name, [])
+            for i, (day, text) in enumerate(versions):
+                if name in skip:
+                    break
+                self.read.append((name, day))
+                yield name, {"file": f"{day}/{name}.txt", "time": "2026-11-30 02:00:00", "newest": i == 0}, text
 
 
 def make(queries=None):
@@ -53,16 +59,37 @@ class UseCaseTests(unittest.TestCase):
         q = Queries()
         out = make(q).search_configs('"ntp server"', masked=True)
         self.assertTrue(q.masked)
-        self.assertEqual((out["searched"], out["matched"], out["lines"], out["more"], out["partial"]),
-                         (3, 2, 31, 0, False))
+        self.assertEqual((out["searched"], out["matched"], out["in_newest"], out["lines"], out["more"],
+                          out["partial"]), (3, 2, 2, 31, 0, False))
         self.assertEqual([(r["device"], r["count"], len(r["lines"])) for r in out["rows"]],
                          [("core-r1", 1, 1), ("lab-sw3", 30, config_search.LINES_PER_DEVICE)])
         self.assertEqual(out["rows"][0]["lines"][0], {"n": 4, "text": "ntp server 192.0.2.10"})
         self.assertEqual(out["rows"][0]["file"], "2026/Nov/30/core-r1.txt")
 
+    def test_newest_first_then_the_newest_older_version(self):
+        older = {"core-r1": [("2026/Oct/01", "logging host 192.0.2.5\n"), ("2026/Sep/01", "logging host 192.0.2.9\n")],
+                 "edge-sw2": [("2026/Nov/01", "hostname edge-sw2\n"), ("2026/Oct/01", "logging host 192.0.2.5\n")]}
+        configs = dict(CONFIGS, **{"lab-sw3": CONFIGS["lab-sw3"] + "\nlogging host 192.0.2.5\n"})
+        q = Queries(configs, older)
+        out = make(q).search_configs("logging host", masked=False)
+        self.assertEqual((out["searched"], out["matched"], out["in_newest"], out["versions"]), (3, 3, 1, 6))
+        # matches in the newest configuration first; the others show the newest OLDER version that has it
+        self.assertEqual([(r["device"], r["file"], r["newest"]) for r in out["rows"]],
+                         [("lab-sw3", "2026/Nov/30/lab-sw3.txt", True),
+                          ("core-r1", "2026/Oct/01/core-r1.txt", False),
+                          ("edge-sw2", "2026/Oct/01/edge-sw2.txt", False)])
+        self.assertNotIn(("core-r1", "2026/Sep/01"), q.read)         # stopped at the first match
+
+    def test_newest_wins_when_both_have_it(self):
+        q = Queries(older={"core-r1": [("2026/Oct/01", "ntp server 192.0.2.99\n")]})
+        out = make(q).search_configs('"ntp server"', masked=False)
+        self.assertEqual([(r["device"], r["file"]) for r in out["rows"] if r["device"] == "core-r1"],
+                         [("core-r1", "2026/Nov/30/core-r1.txt")])
+        self.assertNotIn(("core-r1", "2026/Oct/01"), q.read)
+
     def test_no_match_and_too_short(self):
         out = make().search_configs("bgp 65000", masked=False)
-        self.assertEqual((out["searched"], out["matched"], out["rows"]), (3, 0, []))
+        self.assertEqual((out["searched"], out["versions"], out["matched"], out["rows"]), (3, 3, 0, []))
         with self.assertRaises(ValidationError):
             make().search_configs("x", masked=False)
 

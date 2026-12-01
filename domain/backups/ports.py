@@ -37,6 +37,9 @@ class BackupQueries(Protocol):
 
     def latest_configs(self, masked: bool = False): ...      # yields (folder, file info, text): Config search
 
+    def all_configs(self, masked: bool = False, skip=()): ...  # every saved version, newest first (info["newest"]);
+    #                                                          devices in `skip` are not read further
+
 
 class BackupActions(Protocol):
     def start_manual_backup(self, ids: list, force_ssh: bool, started_by: str) -> tuple: ...    # (job id, count)
