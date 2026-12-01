@@ -231,6 +231,23 @@ def latest_configs(masked=False):
         yield row["name"], row["latest"], secret_masking.mask(text) if masked else text
 
 
+def all_configs(masked=False, skip=()):
+    """(folder name, file info, text) of every saved configuration, device by device, newest version first;
+    file info has newest=True on the newest one. A device whose name is in `skip` (a set the caller may add to
+    while it reads) is not read any further: Config search stops at the newest version that matches.
+    Masked as latest_configs."""
+    for folder, stamp in sorted(storage.device_folders(), key=lambda f: f[0].name.lower()):
+        for i, path in enumerate(reversed(storage.versions(folder, stamp))):
+            if folder.name in skip:
+                break
+            try:
+                text = storage.read_text(path)
+                info = dict(storage.file_info(path, folder), newest=i == 0)
+            except OSError:
+                continue                              # removed while the search ran
+            yield folder.name, info, secret_masking.mask(text) if masked else text
+
+
 def zip_selected(names, every_version, masked=False):
     """(zip buffer, file count) of the chosen devices: newest file of each, or every version."""
     buf, count = storage.zip_of(storage.folders_of(names), every_version,

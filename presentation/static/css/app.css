@@ -1812,6 +1812,9 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .cfg-lines .ln{display:inline-block;min-width:4.5ch;margin-right:10px;color:var(--mute);text-align:right;user-select:none}
 .cfg-lines mark{background:var(--warn-bg);color:var(--warn);border-radius:3px;padding:0 1px}
 .cfg-more{padding:0 12px 8px}
+.cfg-age{padding:1px 8px;border-radius:999px;font-size:11px;font-weight:650;white-space:nowrap}
+.cfg-age.new{background:var(--info-bg);color:var(--info)}
+.cfg-age.old{background:var(--warn-bg);color:var(--warn)}
 
 /* Compliance page */
 .cp-item h3 .pill{min-width:0}

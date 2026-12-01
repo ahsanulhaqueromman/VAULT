@@ -79,8 +79,9 @@ Tested with **20,000+ devices** and **30,000+ RADIUS users / NAS clients** on ge
 - A new version is saved only when the configuration actually changed; every version is kept with a
   SHA-256 checksum
 - Line-by-line comparison of any two versions, and **Change Reports** for a period (CSV / PDF)
-- **Config search** (Configuration Backups page, operators and administrators): finds text in the newest
-  saved configuration of every device, words on one line in any order or a "quoted phrase", and shows the
+- **Config search** (Configuration Backups page, operators and administrators): finds text in the saved
+  configurations of every device: the newest configuration when it has the text, otherwise the newest older
+  version that has it (marked "Older version"), words on one line in any order or a "quoted phrase", and shows the
   matching lines with their line numbers. Operators search the masked text, so a secret cannot be found by
   guessing it. Every search is in the audit trail
 - Patient SSH with an automatic retry queue for devices that were offline or slow

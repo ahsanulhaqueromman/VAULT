@@ -6,7 +6,7 @@
       <div style="display:flex;gap:8px;flex-wrap:wrap"><a class="b" href="/api/download-all">Download latest of every device (ZIP)</a><button class="b d adm" id="delBk">Delete all backups</button></div></div>
     {% if request.user.role != "viewer" %}
     <form class="card cfg-search" id="cfgForm" role="search" autocomplete="off">
-      <div class="cfg-head"><b>Search inside configurations</b><span class="t">Newest saved configuration of every device. Words match on one line, in any order; use "quotes" for an exact phrase.</span></div>
+      <div class="cfg-head"><b>Search inside configurations</b><span class="t">Words match on one line, in any order; use "quotes" for an exact phrase. The newest configuration of each device is shown; if the text is not in it, the newest older version that has it.</span></div>
       <div class="backup-search"><input id="cfgQ" type="search" maxlength="200" spellcheck="false" placeholder='e.g. snmp-server community, ip route 10.20, "ntp server"' aria-label="Text to find inside configurations"><button class="b p" type="submit" id="cfgGo">Search</button><button class="b" id="cfgClear" type="button" hidden>Clear</button></div>
       <div id="cfgOut" aria-live="polite"></div>
     </form>
