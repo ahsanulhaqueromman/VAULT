@@ -1503,6 +1503,7 @@ button.cmd-user:focus-visible{outline:2px solid var(--blue);outline-offset:2px;b
 .allgood i{width:44px;height:44px;margin-bottom:6px;border-radius:14px;background:var(--ok-bg) center/22px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230e9566' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E")}
 .allgood b{color:var(--ink);font-size:15px}
 #accessCard .kpis{margin-bottom:0}
+#dashboard #kpis>.kpi{--kc:var(--primary)}
 @media (max-width:760px){
   .dl .when{max-width:96px;white-space:normal}
 }
