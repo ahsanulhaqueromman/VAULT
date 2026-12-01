@@ -1842,3 +1842,31 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .rv-all{margin-left:auto;font-size:12.5px;font-weight:600}
 .rv-all+b{margin-left:10px}
 
+
+/* ---- Ringing hardware alarm (core/alarm.js): red panel on every screen until silenced ---- */
+.alarm{position:fixed;z-index:1200;top:14px;left:50%;transform:translateX(-50%);width:min(580px,calc(100vw - 32px));
+  max-height:calc(100vh - 28px);overflow:auto;background:var(--panel);color:var(--ink);border:2px solid var(--bad);
+  border-radius:14px;box-shadow:var(--shadow-lg),0 0 0 6px color-mix(in srgb,var(--bad) 14%,transparent);padding:16px 18px 14px}
+.alarm-head{display:flex;gap:12px;align-items:flex-start}
+.alarm-head>svg{flex:none;color:var(--bad);margin-top:2px;animation:alarm-pulse 1s ease-in-out infinite}
+.alarm-head>div{flex:1;min-width:0}
+.alarm-head h2{margin:0;font-size:17px;color:var(--bad-ink)}
+.alarm-head p{margin:3px 0 0;font-size:13px;color:var(--mute)}
+.alarm-fold{flex:none;width:30px;height:30px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--ink);font-size:18px;line-height:1;cursor:pointer}
+.alarm-list{list-style:none;margin:12px 0 0;padding:0;border-top:1px solid var(--line)}
+.alarm-list li{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.alarm-what{flex:1;min-width:0;font-size:14px;overflow-wrap:anywhere}
+.alarm-what .t{color:var(--mute);font-size:12px}
+.alarm-what small{display:block;margin-top:2px;color:var(--mute);font-size:12px}
+.alarm-silence{flex:none}
+.alarm-hint{margin:10px 0 0;padding:8px 10px;border-radius:8px;background:var(--bad-bg);color:var(--bad-ink);font-size:13px;font-weight:600}
+.alarm-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+.alarm-acts .t{color:var(--mute);font-size:12px}
+.alarm.folded{top:auto;bottom:16px;left:auto;right:16px;transform:none;width:auto;padding:0;border:0;background:none;box-shadow:none;overflow:visible}
+.alarm-pill{display:flex;gap:8px;align-items:center;padding:10px 16px;border:0;border-radius:999px;background:var(--bad);color:#fff;
+  font-size:13px;cursor:pointer;box-shadow:var(--shadow-lg);animation:alarm-glow 1.4s ease-in-out infinite}
+.alarm-pill svg{width:18px;height:18px}
+@keyframes alarm-pulse{50%{opacity:.35}}
+@keyframes alarm-glow{50%{box-shadow:var(--shadow-lg),0 0 0 8px color-mix(in srgb,var(--bad) 25%,transparent)}}
+@media (prefers-reduced-motion:reduce){.alarm-head>svg,.alarm-pill{animation:none}}
+@media (max-width:520px){.alarm{top:8px;padding:14px}.alarm-list li{flex-wrap:wrap}.alarm-silence{width:100%}}

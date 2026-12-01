@@ -78,7 +78,7 @@ function rttHTML(r,monitorOn){
 /* one hardware alarm (power supply, fan, temperature, CPU from the device's syslog): since when, what, the
    device's own message; administrators can close one the device will not clear itself */
 function hwRow(r,canDismiss){
-  const why=r.label+(r.count>1?` · ${fmtNum(r.count)} times`:"")+(r.text?` · ${r.text}`:"");
+  const why=r.label+(r.count>1?` · ${fmtNum(r.count)} times`:"")+(r.silenced?` · silenced${r.silenced_by?` by ${r.silenced_by}`:""}`:"")+(r.text?` · ${r.text}`:"");
   const row=devRow({id:r.device_id,name:r.name,ip:r.device_ip},r.severity==="critical"?"bad":"warn",
     `<span title="Since ${esc(fmtBdDateTime(r.first_at))}, last ${esc(fmtBdDateTime(r.last_at))}">${esc(fmtBdDateTime(r.first_at))}</span>`,why);
   return canDismiss?row.replace(/<\/li>$/,`<button class="hw-x" type="button" data-hw-dismiss="${r.id}" data-hw-what="${esc(r.label)} on ${esc(r.name||r.device_ip)}" title="Dismiss: use when the device will not say it is fine again" aria-label="Dismiss the ${esc(r.label)} alarm on ${esc(r.name||r.device_ip)}">×</button></li>`):row;

@@ -54,6 +54,24 @@ class MemoryStore:
     def dismiss_alarm(self, alarm_id, username):
         return {"device_ip": "10.0.0.1", "kind": "power", "part": "PWR1"} if alarm_id == 1 else None
 
+    sound = True
+
+    def alarm_sound_on(self):
+        return self.sound
+
+    def silence_alarm(self, alarm_id, username):
+        for a in self.alarms:
+            if a["id"] == alarm_id and not a.get("silenced"):
+                a.update(silenced=True, silenced_by=username)
+                return {"device_ip": a["device_ip"], "kind": a["kind"], "part": a["part"]}
+        return None
+
+    def silence_all_alarms(self, username, kinds):
+        ringing = [a for a in self.alarms if a["kind"] in kinds and not a.get("silenced")]
+        for a in ringing:
+            a.update(silenced=True, silenced_by=username)
+        return len(ringing)
+
 
 class MemoryRadius:
     def __init__(self, nas=(("10.0.0.1", "huawei"), ("10.0.0.2", "cisco")), logins=(), stops=(), down=False):
@@ -185,9 +203,31 @@ class HardwareAlarmUseCaseTests(unittest.TestCase):
         self.assertEqual(uc.dismiss_alarm(1, "admin")["part"], "PWR1")
         self.assertIsNone(uc.dismiss_alarm(99, "admin"))
 
+    def test_power_fan_and_temperature_ring_until_silenced(self):
+        s = self.store()
+        s.alarms.append({"id": 3, "device_ip": "10.0.0.1", "kind": "fan", "part": "2", "text": "fan 2 failed",
+                         "first_at": NOW, "last_at": NOW, "count": 1})
+        uc = make(s)
+        out = uc.ringing()
+        self.assertTrue(out["sound"])
+        self.assertEqual([(r["id"], r["name"], r["label"]) for r in out["rows"]],
+                         [(1, "core-sw", "Power supply PWR1"), (3, "core-sw", "Fan 2")])   # CPU never rings
+        self.assertEqual(uc.silence_alarm(1, "op")["part"], "PWR1")
+        self.assertIsNone(uc.silence_alarm(1, "op"))                                    # rings no more
+        self.assertEqual([r["id"] for r in uc.ringing()["rows"]], [3])
+        self.assertEqual(uc.silence_all_alarms("op"), 1)
+        self.assertEqual(uc.ringing()["rows"], [])
+        self.assertEqual(uc.hardware_alarms()["count"], 3)                              # still open
+
+    def test_ring_switch_off(self):
+        s = self.store()
+        s.sound = False
+        self.assertEqual(make(s).ringing(), {"sound": False, "rows": []})
+
     def test_no_alarms(self):
         self.assertEqual(make().hardware_alarms(), {"count": 0, "rows": []})
         self.assertEqual(make().alarm_notices(), [])
+        self.assertEqual(make().ringing(), {"sound": True, "rows": []})
 
 
 if __name__ == "__main__":

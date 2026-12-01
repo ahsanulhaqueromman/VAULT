@@ -29,6 +29,12 @@ class SessionLogStore(Protocol):
 
     def dismiss_alarm(self, alarm_id: int, username: str) -> Optional[dict]: ...   # {device_ip, kind, part} or None
 
+    def alarm_sound_on(self) -> bool: ...                       # System Settings > Hardware alarms > Ring
+
+    def silence_alarm(self, alarm_id: int, username: str) -> Optional[dict]: ...   # {device_ip, kind, part} or None
+
+    def silence_all_alarms(self, username: str, kinds) -> int: ...             # how many were silenced
+
     # break-glass logins (domain/commandlog/break_glass.py)
     def break_glass_on(self) -> bool: ...                       # System Settings > Login without RADIUS
 

@@ -38,7 +38,7 @@ class HardwareAlarm(models.Model):
     """A power supply, fan, temperature or CPU alarm a device wrote in its own syslog
     (domain/commandlog/hardware_alarms.py). Open while cleared_at is empty: the device's next "fine again" message
     closes it (cleared_by ""), or an administrator dismisses it (cleared_by = that user). A repeat of an open alarm
-    only moves last_at and count, so one fault is one alarm."""
+    only moves last_at and count, so one fault is one alarm (and a silenced one stays silent)."""
     KIND_CHOICES = [("power", "Power supply"), ("fan", "Fan"), ("temperature", "Temperature"), ("cpu", "CPU")]
     device_ip = models.CharField(max_length=45)
     kind = models.CharField(max_length=16, choices=KIND_CHOICES)
@@ -49,6 +49,9 @@ class HardwareAlarm(models.Model):
     count = models.PositiveIntegerField(default=1)
     cleared_at = models.DateTimeField(null=True, blank=True)
     cleared_by = models.CharField(max_length=150, blank=True, default="")
+    # Silenced: the alarm stops ringing (popup and sound) on every screen but stays open until it clears.
+    silenced_at = models.DateTimeField(null=True, blank=True)
+    silenced_by = models.CharField(max_length=150, blank=True, default="")
 
     class Meta:
         ordering = ["-last_at", "-id"]

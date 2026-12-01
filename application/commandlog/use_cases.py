@@ -130,6 +130,25 @@ class SessionLogUseCases:
         """Close an open alarm by hand -> {device_ip, kind, part}, or None when there is no such open alarm."""
         return self.store.dismiss_alarm(alarm_id, username)
 
+    def ringing(self):
+        """The alarms that ring in the browser (popup and sound on every open screen) until someone silences them:
+        open power supply, fan and temperature alarms not silenced yet. {"sound": the Ring switch, "rows": [{id,
+        device_ip, name, kind, part, label, text, first_at}]}; no rows while the Ring switch is off."""
+        if not self.store.alarm_sound_on():
+            return {"sound": False, "rows": []}
+        rows = hardware_alarms.ringing(self.hardware_alarms(500)["rows"])
+        return {"sound": True, "rows": [{k: r[k] for k in ("id", "device_ip", "name", "kind", "part", "label", "text",
+                                                            "first_at")} for r in rows]}
+
+    def silence_alarm(self, alarm_id, username):
+        """Stop one alarm ringing for everyone (it stays open until it clears) -> {device_ip, kind, part}, or None
+        when there is no such alarm still ringing."""
+        return self.store.silence_alarm(alarm_id, username)
+
+    def silence_all_alarms(self, username):
+        """Stop every ringing alarm -> how many."""
+        return self.store.silence_all_alarms(username, hardware_alarms.RINGS)
+
     # ---------- break-glass: device logins that did not go through RADIUS ----------
     def check_break_glass(self):
         """Look for syslog logins (settled, of the last break_glass.LOOK_BACK) with no RADIUS Access-Accept for the

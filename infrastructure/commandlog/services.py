@@ -52,6 +52,11 @@ def hardware_alarms_on():
     return get_setting("hardware_alarms") != "0"
 
 
+def alarm_sound_on():
+    """System Settings > Hardware alarms > Ring in the browser (on unless an administrator turned it off)."""
+    return get_setting("alarm_sound") != "0"
+
+
 def record_alarms(alarms):
     """Open, repeat or close hardware alarms, in the order they arrived.
     alarms: [{"device_ip", "kind", "part", "state" ("raise" | "clear"), "text", "at"}]. A raise of an alarm that is
@@ -81,6 +86,22 @@ def dismiss_alarm(alarm_id, username, now=None):
         return None
     HardwareAlarm.objects.filter(pk=row.pk).update(cleared_at=now or timezone.now(), cleared_by=username[:150])
     return {"device_ip": row.device_ip, "kind": row.kind, "part": row.part}
+
+
+def silence_alarm(alarm_id, username, now=None):
+    """Stop an open alarm ringing on every screen; it stays open until it clears. Returns {device_ip, kind, part},
+    or None when there is no such open alarm that still rings."""
+    row = HardwareAlarm.objects.filter(pk=alarm_id, cleared_at__isnull=True, silenced_at__isnull=True).first()
+    if row is None:
+        return None
+    HardwareAlarm.objects.filter(pk=row.pk).update(silenced_at=now or timezone.now(), silenced_by=username[:150])
+    return {"device_ip": row.device_ip, "kind": row.kind, "part": row.part}
+
+
+def silence_all_alarms(username, kinds, now=None):
+    """Silence every open alarm of `kinds` that still rings. Returns how many."""
+    return HardwareAlarm.objects.filter(cleared_at__isnull=True, silenced_at__isnull=True, kind__in=kinds).update(
+        silenced_at=now or timezone.now(), silenced_by=username[:150])
 
 
 def break_glass_on():
