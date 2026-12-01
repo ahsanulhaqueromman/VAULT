@@ -220,22 +220,11 @@ def version_diff(device, a, b, masked=False):
     return "\n".join(difflib.unified_diff(lines_a, lines_b, a, b, lineterm="", n=2)) or "(no differences)"
 
 
-def latest_configs(masked=False):
-    """(folder name, file info, text) of the newest saved configuration of every device folder, one at a time
-    (Config search); masked=True hides passwords, keys and communities first, so they cannot be searched."""
-    for row in sorted(storage.summaries(), key=lambda r: r["name"].lower()):
-        try:
-            text = storage.read_text(storage.resolve(row["name"], row["latest"]["file"]))
-        except (ApiError, OSError):
-            continue                                  # deleted or renamed since the summary was made
-        yield row["name"], row["latest"], secret_masking.mask(text) if masked else text
-
-
 def all_configs(masked=False, skip=()):
     """(folder name, file info, text) of every saved configuration, device by device, newest version first;
     file info has newest=True on the newest one. A device whose name is in `skip` (a set the caller may add to
     while it reads) is not read any further: Config search stops at the newest version that matches.
-    Masked as latest_configs."""
+    masked=True hides passwords, keys and communities first, so they cannot be searched."""
     for folder, stamp in sorted(storage.device_folders(), key=lambda f: f[0].name.lower()):
         for i, path in enumerate(reversed(storage.versions(folder, stamp))):
             if folder.name in skip:

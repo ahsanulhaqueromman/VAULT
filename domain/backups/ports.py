@@ -35,10 +35,9 @@ class BackupQueries(Protocol):
 
     def compliance_rows(self) -> list: ...
 
-    def latest_configs(self, masked: bool = False): ...      # yields (folder, file info, text): Config search
-
-    def all_configs(self, masked: bool = False, skip=()): ...  # every saved version, newest first (info["newest"]);
-    #                                                          devices in `skip` are not read further
+    # Config search: (folder, file info, text) of every saved version, newest first (info["newest"]);
+    # devices in `skip` are not read further
+    def all_configs(self, masked: bool = False, skip=()): ...
 
 
 class BackupActions(Protocol):
@@ -76,17 +75,3 @@ class RadiusNotices(Protocol):
     def admin_events(self, limit: int = 500) -> list: ...      # AuditEntry values
 
     def limit_violations(self, hours: int = 24) -> list: ...
-
-
-class ComplianceRuleStore(Protocol):
-    """Compliance rules as dicts {id, name, kind, text, applies_if, enabled, updated_at, updated_by}."""
-    def all(self) -> list: ...
-
-    def get(self, rule_id: int): ...                                   # the rule, or None
-
-    def create(self, rule: dict, username: str) -> dict: ...
-
-    def update(self, rule_id: int, rule: dict, username: str) -> dict: ...
-
-    def delete(self, rule_id: int) -> None: ...
-

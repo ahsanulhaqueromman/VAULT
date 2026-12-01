@@ -1,17 +1,17 @@
 /* VAULT - core/alarm.js
    Ringing hardware alarms: while a power supply, fan or temperature alarm is open and nobody has silenced it, every
-   open screen shows a red alarm panel, beeps and flashes the tab title. It keeps ringing for whoever opens VAULT
+   open screen shows a red alarm panel, plays the alarm sound and flashes the tab title. It keeps ringing for whoever opens VAULT
    next, until an operator or administrator presses Silence (stored on the server, for everyone, in the audit
    trail). The alarm itself stays open in the bell and on the Dashboard until the device reports the part is fine.
    "Mute here" only stops the sound in this browser, until a new alarm comes.
    Data: the "ringing" part of GET /api/notifications (core/notifications.js polls it and calls alarmUpdate).
-   Sound: a short Web Audio beep (no sound file). Browsers only allow sound after a click or key press on the
-   page, so until then the panel says so. Device text comes from syslog: always escaped. */
+   Sound: static/sounds/hardware-alarm.mp3 on a loop. Browsers only allow sound after a click or key press on
+   the page, so until then the panel says so. Device text comes from syslog: always escaped. */
 const alarmUpdate=(()=>{
   const MUTE_KEY="vault.alarm.muted";
   const muted=()=>{try{return new Set(JSON.parse(localStorage.getItem(MUTE_KEY)||"[]"))}catch(e){return new Set()}};
   const saveMuted=s=>{try{localStorage.setItem(MUTE_KEY,JSON.stringify([...s].slice(-200)))}catch(e){}};
-  let rows=[],canSilence=false,soundOn=false,ctx=null,beepTimer=null,titleTimer=null,folded=new Set(),busy=false;
+  let rows=[],canSilence=false,soundOn=false,titleTimer=null,folded=new Set(),busy=false;
   const baseTitle=document.title;
 
   const box=document.createElement("section");
@@ -19,60 +19,33 @@ const alarmUpdate=(()=>{
   box.setAttribute("role","alert");box.setAttribute("aria-labelledby","alarmTitle");
   document.body.append(box);
 
-  /* ---- sound ---- */
+  /* ---- sound: presentation/static/sounds/hardware-alarm.mp3 (digital alarm clock), looped while ringing ----
+     The file's address is on <body data-alarm-sound> (base.html, {% static %}). preload="none": the browser fetches
+     it (about 470 KB, then cached) only when an alarm rings or Test sound is pressed, never on a normal page. */
+  let player=null,blocked=false;
   function audio(){
-    if(!ctx){
-      try{ctx=new (window.AudioContext||window.webkitAudioContext)()}catch(e){return null}
-      ctx.onstatechange=()=>{render();sync()};     /* sound allowed (or taken away): redraw the hint */
+    if(!player){
+      const src=document.body.dataset.alarmSound;if(!src)return null;
+      player=new Audio(src);player.loop=true;player.preload="none";player.volume=.9;
     }
-    return ctx;
+    return player;
   }
-  const canPlay=()=>!!ctx&&ctx.state==="running";
-  /* The "high priority" alarm of monitoring equipment (IEC 60601-1-8): 3 pulses, a pause, 2 pulses
-     (C5 A4 F4 … A4 F4), the whole group twice, then quiet until the next round (RING_EVERY). Each pulse is a
-     rich tone (fundamental + harmonics, softened by a low-pass filter) with short fades, so it sounds urgent
-     and clear on any speaker without clicking or shrieking. */
-  const C5=523.25,A4=440,F4=349.23,PULSE=.17;
-  const PATTERN=[[C5,0],[A4,.25],[F4,.5],[A4,1],[F4,1.25]];
-  let out=null,wave=null;
-  function chain(c){
-    if(out)return out;
-    wave=c.createPeriodicWave(new Float32Array([0,0,0,0,0,0]),new Float32Array([0,1,.62,.42,.28,.18]));
-    const lp=c.createBiquadFilter();lp.type="lowpass";lp.frequency.value=2600;lp.Q.value=.6;
-    const comp=c.createDynamicsCompressor();comp.threshold.value=-18;comp.ratio.value=4;
-    lp.connect(comp).connect(c.destination);
-    return out=lp;
+  const canPlay=()=>!blocked;
+  function startSound(){
+    const a=audio();if(!a||!a.paused)return;
+    a.play().then(()=>{if(blocked){blocked=false;render()}})
+      .catch(e=>{if(e&&e.name==="NotAllowedError"&&!blocked){blocked=true;render()}});   /* no click on the page yet */
   }
-  function pulse(c,f,at){
-    const o=c.createOscillator(),g=c.createGain();
-    o.setPeriodicWave(wave);o.frequency.value=f;
-    g.gain.setValueAtTime(0,at);
-    g.gain.linearRampToValueAtTime(.32,at+.02);          /* soft start: no click */
-    g.gain.setValueAtTime(.32,at+PULSE-.04);
-    g.gain.linearRampToValueAtTime(0,at+PULSE);          /* soft end */
-    o.connect(g).connect(chain(c));o.start(at);o.stop(at+PULSE+.02);
-  }
-  function beep(){
-    const c=audio();if(!c||c.state!=="running")return;
-    chain(c);
-    const t=c.currentTime+.05;
-    for(const group of [0,2])PATTERN.forEach(([f,d])=>pulse(c,f,t+group+d));
-  }
-  const RING_EVERY=7000;      /* about 3.5 s of sound, then 3.5 s quiet */
-  /* the first click or key press anywhere lets the page make sound */
-  function unlock(){
-    const c=audio();if(!c||c.state==="running")return;
-    c.resume().catch(()=>{});
-  }
+  function stopSound(){if(player&&!player.paused){player.pause();player.currentTime=0}}
+  /* the first click or key press anywhere lets the page make sound: start it then if an alarm is ringing */
+  function unlock(){if(blocked)sync()}
   ["pointerdown","keydown"].forEach(ev=>document.addEventListener(ev,unlock,{capture:true,passive:true}));
 
   const loud=()=>{const m=muted();return rows.filter(r=>!m.has(r.id))};
 
-  /* start or stop the beep and the tab title */
+  /* start or stop the sound and the tab title */
   function sync(){
-    const ring=soundOn&&loud().length>0;
-    if(ring&&!beepTimer){audio();beep();beepTimer=setInterval(beep,RING_EVERY)}
-    if(!ring&&beepTimer){clearInterval(beepTimer);beepTimer=null}
+    if(soundOn&&loud().length>0)startSound();else stopSound();
     if(rows.length&&!titleTimer){let on=false;titleTimer=setInterval(()=>{on=!on;document.title=on?`⚠ ALARM (${rows.length}) · VAULT`:baseTitle},1000)}
     if(!rows.length&&titleTimer){clearInterval(titleTimer);titleTimer=null;document.title=baseTitle}
   }
@@ -132,7 +105,14 @@ const alarmUpdate=(()=>{
     folded=new Set([...folded].filter(id=>now.has(id)));     /* a new alarm opens the panel again */
     sync();render();                                         /* sync first: it sets up the sound the hint is about */
   };
-  /* System Settings > Hardware alarms > Test sound: one round, started by that click (so the browser allows it) */
-  update.test=()=>{const c=audio();if(!c)return;(c.state==="running"?Promise.resolve():c.resume()).then(beep).catch(()=>{})};
+  /* System Settings > Notification sounds > Hardware alarm > Test sound: about 6 s of the alarm, started by that
+     click (so the browser allows it); a second press stops it */
+  let tester=null,testStop=null;
+  update.test=()=>{
+    const src=document.body.dataset.alarmSound;if(!src)return;
+    if(tester&&!tester.paused){tester.pause();clearTimeout(testStop);return}
+    tester=tester||new Audio(src);tester.currentTime=0;tester.volume=.9;
+    tester.play().then(()=>{clearTimeout(testStop);testStop=setTimeout(()=>tester.pause(),6000)}).catch(()=>{});
+  };
   return update;
 })();
