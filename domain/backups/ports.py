@@ -35,6 +35,8 @@ class BackupQueries(Protocol):
 
     def compliance_rows(self) -> list: ...
 
+    def latest_configs(self, masked: bool = False): ...      # yields (folder, file info, text): Config search
+
 
 class BackupActions(Protocol):
     def start_manual_backup(self, ids: list, force_ssh: bool, started_by: str) -> tuple: ...    # (job id, count)

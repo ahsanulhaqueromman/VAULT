@@ -17,6 +17,7 @@ urlpatterns = [
     path("api/audit", views.audit_events, name="api-audit-events"),
     path("api/alerts", views.alerts, name="api-backup-alerts"),
     path("api/notifications", views.notifications, name="api-notifications"),
+    path("api/config-search", views.config_search, name="api-config-search"),
     path("api/backups", views.backups, name="api-backups"),
     path("api/backups/download", views.download_selected, name="api-backups-download"),
     path("api/backups/delete", views.delete_selected, name="api-backups-delete"),
