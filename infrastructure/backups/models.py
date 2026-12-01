@@ -46,23 +46,6 @@ class BackupJob(models.Model):
     summary = models.JSONField(default=dict, blank=True)
 
 
-class ComplianceRule(models.Model):
-    """A line every saved configuration must have, or must not have (domain/backups/compliance.py)."""
-    name = models.CharField(max_length=80)
-    kind = models.CharField(max_length=10, choices=[("must", "Must have"), ("must_not", "Must not have")])
-    text = models.CharField(max_length=210)
-    applies_if = models.CharField(max_length=210, blank=True, default="")
-    enabled = models.BooleanField(default=True)
-    updated_at = models.DateTimeField(default=timezone.now)
-    updated_by = models.CharField(max_length=150, blank=True, default="")
-
-    class Meta:
-        ordering = ["name", "id"]
-
-    def __str__(self):
-        return self.name
-
-
 class ConfigChange(models.Model):
     """A backup that saved a changed configuration, waiting for someone to look at the diff
     (domain/backups/change_alert.py). Shown in the bell and on the Dashboard until reviewed."""

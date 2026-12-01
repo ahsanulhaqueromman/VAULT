@@ -90,16 +90,6 @@ Tested with **20,000+ devices** and **30,000+ RADIUS users / NAS clients** on ge
   logins) for Forever, 12, 24 or 48 months. The newest configuration of every device is always kept.
   Rejected (failed) logins are kept for 24 hours only; Forever deletes no other log.
 
-### Compliance
-- **Compliance** page (Configuration menu, operators and administrators): rules that the newest saved
-  configuration of every device must follow - a line it **must have** or **must not have**, optionally only for
-  configurations with a given line (`^hostname` for Cisco / Arista, `^sysname` for Huawei). A leading `^` matches
-  the start of the line, so `^ip http server` does not match `no ip http server`
-- Shows a score, compliant and non-compliant devices, every rule with the devices that break it (and the lines
-  found) and the devices with the most problems. Administrators add, change, turn off and delete rules, or add
-  ready examples (Telnet off, HTTP server off, syslog and NTP set, no `public` / `private` SNMP community).
-  Rule changes are in the audit trail; operators see the found lines masked
-
 ### Configuration secrets
 - Passwords, enable secrets, SNMP communities, RADIUS / TACACS+ / IKE keys and private keys are hidden from
   non-administrators in configuration views, comparisons, downloads, ZIPs, change reports and Config search;
@@ -140,7 +130,7 @@ V-SOL · any other device through generic SSH
   the devices write in their own syslog (Cisco, Huawei, Juniper ...) show in the notification bell and under
   **Needs attention**. Nothing is polled: the alarm closes when the device reports the part is fine again, or an
   administrator dismisses it. A CPU alarm needs a threshold set on the device (commands on **Device Setup**).
-  A power supply, fan or temperature alarm also **rings**: a red panel, a beep and a flashing tab title on every
+  A power supply, fan or temperature alarm also **rings**: a red panel, an alarm-clock sound on a loop (`static/sounds/hardware-alarm.mp3`, fetched only when it rings) and a flashing tab title on every
   open VAULT screen, and for whoever opens VAULT later, until an operator or administrator presses **Silence**
   (for everyone, in the audit trail; the alarm stays open until the device clears it). **Mute here** stops the
   sound in one browser only. The browser polls once a minute, also in a background tab; browsers allow sound
