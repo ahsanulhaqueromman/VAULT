@@ -40,8 +40,8 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const glow = document.createElement('canvas'); glow.width = glow.height = 64;
   (()=>{ const g=glow.getContext('2d'),r=g.createRadialGradient(32,32,0,32,32,32);
-    r.addColorStop(0,'rgba(255,255,255,1)');r.addColorStop(.18,'rgba(96,165,250,.95)');
-    r.addColorStop(.45,'rgba(37,99,235,.28)');r.addColorStop(1,'rgba(37,99,235,0)');
+    r.addColorStop(0,'rgba(255,255,255,1)');r.addColorStop(.15,'rgba(201,236,246,.95)');
+    r.addColorStop(.4,'rgba(97,181,227,.35)');r.addColorStop(1,'rgba(67,144,217,0)');
     g.fillStyle=r;g.fillRect(0,0,64,64); })();
   const spot = (c,x,y,s,a) => { c.globalAlpha=Math.max(0,Math.min(1,a)); c.drawImage(glow,x-s/2,y-s/2,s,s); c.globalAlpha=1; };
 
@@ -59,9 +59,15 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
   function build(){
-    DPR = Math.min(devicePixelRatio || 1, 2);
     W = innerWidth; H = innerHeight;
-    cv.width = W*DPR; cv.height = H*DPR;
+    // Sharp on every screen: draw at least 2x (supersampled on ordinary 1x monitors, so thin lines, LEDs and
+    // labels come out clean instead of soft), up to 3x on high-density screens, never more than about 4K
+    // worth of pixels so the animation stays smooth.
+    DPR = Math.min(Math.max(devicePixelRatio || 1, 2), 3);
+    const MAXPX = 3840*2160*1.15;
+    if (W*H*DPR*DPR > MAXPX) DPR = Math.max(devicePixelRatio || 1, Math.sqrt(MAXPX/(W*H)));
+    cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+    ctx.imageSmoothingQuality = 'high';
     const portrait = H > W;
     small = Math.min(W,H) < 560;
     const horizon = H * (portrait ? .7 : .62);
@@ -101,19 +107,20 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const GAP = .07, PAD = .06;                         // blank 1U panel between devices, space at top and bottom
     const stackH = (list,w) => w*(list.reduce((s2,[t,k]) => s2 + k*unitH(t), 0) + GAP*(list.length-1) + PAD*2);
     const tallest = w => Math.max(...row.map(([,list]) => stackH(list,w)));
-    const bottom = portrait ? H - 74 : H*.92;          // phones: the rack stands clear of the footer text
+    const bottom = Math.round(portrait ? H - 74 : H*.92);          // phones: the rack stands clear of the footer text
     let dw = u * (n >= 3 ? 1.12 : n === 2 ? 1.3 : portrait ? 1.55 : 1.5);
-    const across = (portrait ? W*.42 : W*.34) - W*.03;  // the row stays left of the sign-in card / the vault
+    const across = (portrait ? W*.42 : W*.355) - W*(portrait ? .05 : .012);  // the row stays left of the sign-in card / the vault
     dw = Math.min(dw, across / ((n + .42) * 1.14));      // rack width = 1.14 × device width (two rails)
     const room = bottom - H * (portrait ? .62 : .36);   // never up into the header / the map
     if (tallest(dw) > room) dw *= room / tallest(dw);
-    const rail = Math.max(4, dw*.07), rw = dw + rail*2, rh = tallest(dw);
-    const x0 = W * (portrait ? .05 : .03);
+    dw = Math.floor(dw);
+    const rail = Math.max(4, Math.round(dw*.07)), rw = dw + rail*2, rh = Math.round(tallest(dw));
+    const x0 = Math.round(W * (portrait ? .05 : .012));
     racks = []; devices = [];
     row.forEach(([label, list], i) => {
       const k = {x:x0 + i*rw, y:bottom, w:rw, h:rh, rail, inner:dw, label:'RACK ' + label, devs:[]};
       k.dx = rw*.42; k.dy = rw*.24;
-      let yb = bottom - dw*PAD;
+      let yb = Math.round(bottom - dw*PAD);
       for (let j=list.length-1;j>=0;j--){                // fill from the bottom up; blank panels above
         const [type,units,name] = list[j];
         const d = {x:k.x+rail, y:yb, w:dw, units, type, name, file:'running-config', inRack:true, live:!!name};
@@ -123,7 +130,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
         d.tagX = d.x + d.w*.5; d.tagY = bottom - rh - rail*1.1 - 16;   // labels float above the rack row
         d.short = name ? name.replace(/^BdREN-/, '') : '';
         k.devs.push(d); devices.push(d);
-        yb -= units*d.h + dw*GAP;
+        yb = Math.round(yb - units*d.h - dw*GAP);
       }
       racks.push(k);
     });
@@ -181,46 +188,49 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     leds = []; tags = []; pulses = [];
     motes = Array.from({length: small?8:16}, () => ({x:rand(0,W),y:rand(0,H),s:rand(1,2.2),sp:rand(5,14),ph:rand(0,6.28)}));
 
-    base = document.createElement('canvas'); base.width = W*DPR; base.height = H*DPR;
+    base = document.createElement('canvas'); base.width = cv.width; base.height = cv.height;
     const c = base.getContext('2d'); c.scale(DPR,DPR);
     drawStatic(c, horizon);
   }
 
   function drawStatic(c, horizon){
-    // (light theme: no stars)
+    for (let i=0;i<(small?40:90);i++){
+      const a=rand(.06,.28); c.fillStyle=`rgba(181,212,240,${a})`;
+      c.fillRect(rand(0,W),rand(0,horizon*.8),a>.22?1.5:1,a>.22?1.5:1);
+    }
     // perspective grid floor
     const vx = W/2, vy = horizon - H*.12;
     c.save(); c.beginPath(); c.rect(0,horizon,W,H-horizon); c.clip();
     const fade = c.createLinearGradient(0,horizon,0,H);
-    fade.addColorStop(0,'rgba(37,99,235,0)'); fade.addColorStop(1,'rgba(37,99,235,.13)');
+    fade.addColorStop(0,'rgba(102,165,224,0)'); fade.addColorStop(1,'rgba(102,165,224,.18)');
     c.strokeStyle = fade; c.lineWidth = 1;
     for (let i=-30;i<=30;i++){ c.beginPath(); c.moveTo(vx,vy); c.lineTo(vx+i*W*.06,H*1.4); c.stroke(); }
     for (let t=0;t<1;t+=.06){ const y=horizon+(H-horizon)*t*t; c.beginPath(); c.moveTo(0,y); c.lineTo(W,y); c.stroke(); }
     c.restore();
     const hg = c.createLinearGradient(0,horizon-H*.06,0,horizon+H*.06);
-    hg.addColorStop(0,'rgba(37,99,235,0)'); hg.addColorStop(.5,'rgba(37,99,235,.05)'); hg.addColorStop(1,'rgba(37,99,235,0)');
+    hg.addColorStop(0,'rgba(86,163,222,0)'); hg.addColorStop(.5,'rgba(86,163,222,.1)'); hg.addColorStop(1,'rgba(86,163,222,0)');
     c.fillStyle = hg; c.fillRect(0,horizon-H*.06,W,H*.12);
 
     // map halo
     const m = mapInfo;
     const mg = c.createRadialGradient(m.cx,m.cy,0,m.cx,m.cy,m.w*1.1);
-    mg.addColorStop(0,'rgba(37,99,235,.08)'); mg.addColorStop(1,'rgba(37,99,235,0)');
+    mg.addColorStop(0,'rgba(86,163,222,.16)'); mg.addColorStop(1,'rgba(86,163,222,0)');
     c.fillStyle = mg; c.fillRect(m.cx-m.w*1.2,m.cy-m.h,m.w*2.4,m.h*2);
 
     // flow rails (faint base line under the animated dashes)
     c.lineWidth = 1;
     flows.forEach(f => {
-      c.strokeStyle = f.kind==='dev' ? 'rgba(37,99,235,.16)' : 'rgba(37,99,235,.08)';
+      c.strokeStyle = f.kind==='dev' ? 'rgba(131,194,232,.16)' : 'rgba(131,194,232,.08)';
       curve(c,f); c.stroke();
     });
-    c.strokeStyle = 'rgba(13,148,136,.14)';
+    c.strokeStyle = 'rgba(110,200,230,.12)';
     authFlows.forEach(f => { curve(c,f); c.stroke(); });
     drawAAA(c, aaa);
 
     // light pools, then devices and vault (back to front)
     const pool = (px,py,rx,ry,a) => {
       const g = c.createRadialGradient(px,py,0,px,py,rx);
-      g.addColorStop(0,`rgba(30,58,110,${a*.45})`); g.addColorStop(1,'rgba(30,58,110,0)');
+      g.addColorStop(0,`rgba(86,163,222,${a})`); g.addColorStop(1,'rgba(86,163,222,0)');
       c.save(); c.translate(px,py); c.scale(1,ry/rx); c.translate(-px,-py);
       c.fillStyle = g; c.beginPath(); c.arc(px,py,rx,0,6.283); c.fill(); c.restore();
     };
@@ -228,12 +238,21 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const rowEnd = racks[racks.length-1];
     pool((racks[0].x + rowEnd.x + rowEnd.w)/2 + rowEnd.dx*.3, racks[0].y - rowEnd.w*.05, (rowEnd.x + rowEnd.w - racks[0].x)*.75 + rowEnd.w*.6, rowEnd.w*.4, .3);
     racks.forEach(k => { drawRack(c, k, 'back'); k.devs.forEach(d => drawDevice(c,d)); drawRack(c, k, 'front'); });
+    // a lit floor edge along the front of the row
+    // (it stops at the front corner of the last rack: past it the floor runs back in depth, under the side panel)
+    { const y = racks[0].y + 2, x1 = racks[0].x - rowEnd.w*.3, x2 = rowEnd.x + rowEnd.w;
+      const e = c.createLinearGradient(x1,0,x2,0);
+      e.addColorStop(0,'rgba(77,163,255,0)'); e.addColorStop(.25,'rgba(120,190,255,.85)'); e.addColorStop(.8,'rgba(120,190,255,.6)'); e.addColorStop(1,'rgba(77,163,255,0)');
+      const glow = c.createLinearGradient(0,y-rowEnd.w*.25,0,y+rowEnd.w*.12);
+      glow.addColorStop(0,'rgba(60,140,240,0)'); glow.addColorStop(.7,'rgba(60,140,240,.16)'); glow.addColorStop(1,'rgba(60,140,240,0)');
+      c.fillStyle = glow; c.fillRect(x1, y-rowEnd.w*.25, x2-x1, rowEnd.w*.37);
+      c.fillStyle = e; c.fillRect(x1, y, x2-x1, 1.5); }
     pool(vault.x, vault.y, vault.R*2.4, vault.R*.7, .4);
     drawVault(c, vault);
 
     // depth fog
     const fog = c.createLinearGradient(0,horizon-H*.05,0,H);
-    fog.addColorStop(0,'rgba(233,240,248,.25)'); fog.addColorStop(.4,'rgba(233,240,248,0)'); fog.addColorStop(1,'rgba(223,232,243,.25)');
+    fog.addColorStop(0,'rgba(17,39,77,.14)'); fog.addColorStop(.4,'rgba(17,39,77,0)'); fog.addColorStop(1,'rgba(4,10,22,.18)');
     c.fillStyle = fog; c.fillRect(0,horizon-H*.05,W,H);
   }
 
@@ -546,7 +565,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     // label
     c.font = `700 ${small?9:11}px ${FONT}`; c.textAlign='center';
     if ('letterSpacing' in c) c.letterSpacing = small ? '1.5px' : '2.5px';
-    c.fillStyle='rgba(30,58,110,.85)';
+    c.fillStyle='rgba(212,234,247,.85)';
     c.fillText('CONFIG BACKUP', x, y + ry + (small?13:18));
     if ('letterSpacing' in c) c.letterSpacing = '0px';
   }
@@ -555,9 +574,9 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   function drawAAA(c,n){
     const {x,y,r} = n;
     const pg = c.createRadialGradient(x,y,0,x,y,r*2.4);
-    pg.addColorStop(0,'rgba(37,99,235,.12)'); pg.addColorStop(1,'rgba(37,99,235,0)');
+    pg.addColorStop(0,'rgba(86,163,222,.22)'); pg.addColorStop(1,'rgba(86,163,222,0)');
     c.fillStyle = pg; c.beginPath(); c.arc(x,y,r*2.4,0,6.283); c.fill();
-    c.strokeStyle = 'rgba(37,99,235,.22)'; c.lineWidth = 1; c.beginPath(); c.arc(x,y,r*1.4,0,6.283); c.stroke();
+    c.strokeStyle = 'rgba(142,212,237,.2)'; c.lineWidth = 1; c.beginPath(); c.arc(x,y,r*1.4,0,6.283); c.stroke();
     const dg = c.createLinearGradient(x-r,y,x+r,y);
     dg.addColorStop(0,'#16294c'); dg.addColorStop(.42,'#395d92'); dg.addColorStop(.58,'#4b75b0'); dg.addColorStop(1,'#112142');
     c.fillStyle = dg; c.beginPath(); c.arc(x,y,r,0,6.283); c.fill();
@@ -574,7 +593,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     c.restore();
     c.font = `700 ${small?9:11}px ${FONT}`; c.textAlign = 'center';
     if ('letterSpacing' in c) c.letterSpacing = small ? '1.5px' : '2.5px';
-    c.fillStyle = 'rgba(30,58,110,.85)';
+    c.fillStyle = 'rgba(212,234,247,.85)';
     c.fillText('RADIUS / AAA', x, y + r*1.4 + (small?13:17));
     if ('letterSpacing' in c) c.letterSpacing = '0px';
   }
@@ -583,8 +602,8 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   function docIcon(c,x,y,s,a){
     c.globalAlpha = a;
     const w = s*.8, h = s, f = s*.28;
-    c.fillStyle='#ffffff'; c.strokeStyle='rgba(37,99,235,.85)'; c.lineWidth=1;
-    c.beginPath(); c.moveTo(x-w/2,y-h/2); c.lineTo(x+w/2-f,y-h/2); c.lineTo(x+w/2,y-h/2+f); c.lineTo(x+w/2,y+h/2); c.lineTo(x-w/2,y+h/2); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle='rgba(238,249,252,.95)';
+    c.beginPath(); c.moveTo(x-w/2,y-h/2); c.lineTo(x+w/2-f,y-h/2); c.lineTo(x+w/2,y-h/2+f); c.lineTo(x+w/2,y+h/2); c.lineTo(x-w/2,y+h/2); c.closePath(); c.fill();
     c.fillStyle='rgba(60,97,151,.9)';
     for (let i=0;i<3;i++) c.fillRect(x-w/2+s*.14, y-h/2+s*(.38+i*.18), w*(i===2?.45:.65), Math.max(1,s*.07));
     c.globalAlpha = 1;
@@ -611,19 +630,17 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     tg.x = Math.max(pw/2 + 6, Math.min(W - pw/2 - 6, tg.x));   // a long label near an edge stays on screen
     const ok = tg.icon === 'ok', no = tg.icon === 'no';
     ctx.globalAlpha = a;
-    ctx.shadowColor = 'rgba(15,23,42,.12)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
-    ctx.fillStyle = no ? 'rgba(254,242,242,.96)' : 'rgba(255,255,255,.96)'; rr(ctx, tg.x-pw/2, yy-ph, pw, ph, 11); ctx.fill();
-    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
-    ctx.strokeStyle = ok ? 'rgba(13,148,136,.45)' : no ? 'rgba(220,38,38,.4)' : 'rgba(37,99,235,.3)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = no ? 'rgba(48,16,26,.88)' : 'rgba(12,27,51,.85)'; rr(ctx, tg.x-pw/2, yy-ph, pw, ph, 11); ctx.fill();
+    ctx.strokeStyle = ok ? 'rgba(110,231,214,.65)' : no ? 'rgba(255,123,136,.7)' : 'rgba(131,194,232,.55)'; ctx.lineWidth = 1; ctx.stroke();
     // icon: check = granted / saved, cross = rejected, arrow = backup leaving, person = someone logging in
     const ix = tg.x - pw/2 + 12, iy = yy - ph/2;
-    ctx.strokeStyle = ok ? '#0d9488' : no ? '#dc2626' : '#2563eb'; ctx.lineWidth = 1.8; ctx.beginPath();
+    ctx.strokeStyle = ok ? '#6ee7d6' : no ? '#ff7b88' : '#93d1ed'; ctx.lineWidth = 1.8; ctx.beginPath();
     if (ok){ ctx.moveTo(ix-4,iy); ctx.lineTo(ix-1,iy+3); ctx.lineTo(ix+4,iy-3); }
     else if (no){ ctx.moveTo(ix-3.5,iy-3.5); ctx.lineTo(ix+3.5,iy+3.5); ctx.moveTo(ix+3.5,iy-3.5); ctx.lineTo(ix-3.5,iy+3.5); }
     else if (tg.icon === 'user'){ ctx.arc(ix,iy-2.2,2.2,0,6.283); ctx.moveTo(ix+4,iy+4.5); ctx.arc(ix,iy+4.5,4,0,Math.PI,true); }
     else { ctx.moveTo(ix,iy+4); ctx.lineTo(ix,iy-4); ctx.moveTo(ix-3,iy-1); ctx.lineTo(ix,iy-4); ctx.lineTo(ix+3,iy-1); }
     ctx.stroke();
-    ctx.fillStyle = '#0f172a'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#e8f3fb'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.fillText(tg.text, ix + 9, iy + .5);
     ctx.textBaseline = 'alphabetic'; ctx.globalAlpha = 1;
     return true;
@@ -636,18 +653,18 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     ctx.setTransform(DPR,0,0,DPR,0,0);
     ctx.clearRect(0,0,W,H);
     ctx.drawImage(base,0,0,W,H);
-    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalCompositeOperation = 'lighter';
 
     // flowing dashes along backup paths
     ctx.lineWidth = 1.4; ctx.setLineDash([3,11]); ctx.lineDashOffset = -now*16;
-    flows.forEach(f => { ctx.strokeStyle = f.kind==='dev' ? 'rgba(37,99,235,.42)' : f.kind==='cauth' ? 'rgba(13,148,136,.22)' : 'rgba(37,99,235,.22)'; curve(ctx,f); ctx.stroke(); });
-    ctx.strokeStyle = 'rgba(13,148,136,.35)';
+    flows.forEach(f => { ctx.strokeStyle = f.kind==='dev' ? 'rgba(149,209,237,.45)' : f.kind==='cauth' ? 'rgba(110,214,224,.2)' : 'rgba(149,209,237,.22)'; curve(ctx,f); ctx.stroke(); });
+    ctx.strokeStyle = 'rgba(110,214,224,.3)';
     authFlows.forEach(f => { curve(ctx,f); ctx.stroke(); });
     ctx.setLineDash([]);
 
     // map dots with a gentle shimmer: one path per phase group instead of one fill per dot
     for (let b=0;b<DOT_BUCKETS;b++){
-      ctx.fillStyle = `rgba(37,99,235,${.32 + .14*Math.sin(now*.9 + b*6.283/DOT_BUCKETS)})`;
+      ctx.fillStyle = `rgba(116,196,231,${.44 + .16*Math.sin(now*.9 + b*6.283/DOT_BUCKETS)})`;
       ctx.beginPath();
       for (const d of mapDots) if (d.b === b){ ctx.moveTo(d.x+1.3,d.y); ctx.arc(d.x, d.y, 1.3, 0, 6.283); }
       ctx.fill();
@@ -662,7 +679,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     spot(ctx, vault.topX, vault.topY, vault.R*1.6*(1+.06*Math.sin(now*2)), .35+.1*Math.sin(now*2));
     pulses = pulses.filter(p => {
       const a = (now - p) / 1.3; if (a > 1) return false;
-      ctx.strokeStyle = `rgba(37,99,235,${.6*(1-a)})`; ctx.lineWidth = 1.5;
+      ctx.strokeStyle = `rgba(142,212,237,${.7*(1-a)})`; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.ellipse(vault.topX, vault.topY, vault.R*(1+a*.9), vault.ry*(1+a*.9), 0, 0, 6.283); ctx.stroke();
       return true;
     });
@@ -671,7 +688,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     spot(ctx, aaa.x, aaa.y, aaa.r*2.6*(1+.05*Math.sin(now*2.3)), .22+.08*Math.sin(now*2.3));
     authPulses = authPulses.filter(p => {
       const a = (now - p.t) / 1.1; if (a > 1) return false;
-      ctx.strokeStyle = p.bad ? `rgba(220,38,38,${.65*(1-a)})` : `rgba(13,148,136,${.6*(1-a)})`; ctx.lineWidth = 1.5;
+      ctx.strokeStyle = p.bad ? `rgba(255,123,136,${.75*(1-a)})` : `rgba(142,212,237,${.7*(1-a)})`; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(aaa.x, aaa.y, aaa.r*(1+a*.9), 0, 6.283); ctx.stroke();
       return true;
     });
@@ -702,10 +719,10 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
         spot(ctx,x,y,small?20:26,.6);
         ctx.globalCompositeOperation = 'source-over';
         docIcon(ctx,x,y,small?9:11,1);
-        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalCompositeOperation = 'lighter';
       } else {
         spot(ctx,x,y,8,.8);
-        if (p.f.kind==='cauth'){ ctx.fillStyle = 'rgba(13,148,136,.9)'; ctx.beginPath(); ctx.arc(x,y,1.7,0,6.283); ctx.fill(); }
+        if (p.f.kind==='cauth'){ ctx.fillStyle = 'rgba(110,231,214,.9)'; ctx.beginPath(); ctx.arc(x,y,1.7,0,6.283); ctx.fill(); }
       }
     });
 
@@ -730,7 +747,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (p.t < 0) return;
       const tt = p.back ? 1 - p.t : p.t;
       // request: soft blue; answer: teal when granted, red when rejected
-      const col = !p.back ? '37,99,235' : p.bad ? '220,38,38' : '13,148,136';
+      const col = !p.back ? '150,190,255' : p.bad ? '255,123,136' : '110,231,214';
       for (let k=3;k>=1;k--){ const q = p.back ? tt + k*.02 : tt - k*.02; if (q<0||q>1) continue; const [qx,qy]=bez(p.f,q); spot(ctx,qx,qy,7-k,.35-k*.07); }
       const [x,y] = bez(p.f,tt);
       spot(ctx,x,y,small?14:18,.5);
@@ -743,7 +760,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
       spot(ctx, m.x + Math.sin(now*.6+m.ph)*6, m.y, m.s*5, .25+.2*Math.sin(now+m.ph));
     });
 
-    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalCompositeOperation = 'lighter';
     tags = tags.filter(tg => drawTag(tg,now));
 
     if (!cv.classList.contains('ready')) cv.classList.add('ready');   // auth.css fades the scene in
