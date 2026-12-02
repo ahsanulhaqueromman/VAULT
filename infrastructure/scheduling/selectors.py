@@ -31,7 +31,7 @@ def retention_months():
 
 def retention_cutoff(now=None):
     """Everything older than this is deleted by the daily clean-up: Activity Logs, saved configuration files
-    (the newest of each device stays), Session Log and accepted RADIUS logins. None = Forever."""
+    (the newest of each device stays), Session Log, accepted RADIUS logins and the audit trail. None = Forever."""
     return rules.retention_cutoff(retention_months(), now or timezone.now())
 
 

@@ -84,6 +84,30 @@ def prune_old_logins(now=None):
     return removed
 
 
+def prune_old_admin_log(now=None):
+    """Delete RADIUS admin log rows (radius_auditlog) older than Settings > "Keep logs and backup files for"
+    (Forever = keep all). Runs once a day, in slices. A server without the RADIUS database skips it."""
+    from django.db import DatabaseError
+
+    from infrastructure.scheduling.selectors import retention_cutoff
+
+    cutoff = retention_cutoff(now)
+    if cutoff is None:
+        return 0
+    removed = 0
+    try:
+        while True:
+            ids = list(AuditLog.objects.filter(created_at__lt=cutoff).values_list("id", flat=True)[:5000])
+            if not ids:
+                break
+            removed += AuditLog.objects.filter(id__in=ids).delete()[0]
+    except DatabaseError:
+        logger.warning("RADIUS admin log retention skipped: the RADIUS database is not reachable")
+    if removed:
+        logger.info("RADIUS admin log: removed %s entries older than the retention period", removed)
+    return removed
+
+
 def hash_password(password):
     """(attribute, value) of the salted SHA-256 for a password, in the form FreeRADIUS expects for
     SSHA2-256-Password, base64(digest + salt). Checks PAP logins (SSH / Telnet on most network devices)."""

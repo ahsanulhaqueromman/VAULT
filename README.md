@@ -415,8 +415,10 @@ After editing `.env`, run `sudo systemctl restart vault`.
 - saved configuration versions (the newest version of every device is always kept)
 - Session Log entries
 - accepted logins in Authentication Audit
+- the audit trail (who changed what in VAULT, and the RADIUS admin log)
 
 Rejected (failed) logins are kept for **24 hours** only. **Forever deletes none of the other logs.**
+Expired sign-in sessions are removed once a day as well.
 
 ---
 

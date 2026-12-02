@@ -63,6 +63,13 @@ def _warm_backup_index():
             pass
 
 
+def _clear_expired_sessions():
+    """Delete expired sign-in sessions (django_session). Django never removes them by itself; one row is left
+    behind by every sign-in that ends by closing the browser or by the idle timeout."""
+    from importlib import import_module
+    import_module(settings.SESSION_ENGINE).SessionStore.clear_expired()
+
+
 def start_background():
     """Start the scheduler (checks every 30 s) and continuous full-inventory ping monitor. Safe twice."""
     global _started
@@ -72,10 +79,11 @@ def start_background():
         _started = True
     # background.py is the composition root of the periodic work: it only starts other apps' services.
     from infrastructure.backups.backup_jobs import close_stale_jobs
+    from infrastructure.audit.services import prune_old_audit
     from infrastructure.backups.services import run_retention
     from infrastructure.commandlog.services import prune_old_events
     from infrastructure.monitoring.services import ping_monitor_tick
-    from infrastructure.radius.services import prune_old_logins
+    from infrastructure.radius.services import prune_old_admin_log, prune_old_logins
     from infrastructure.scheduling.services import change_backup_tick, scheduler_tick
 
     try:
@@ -93,6 +101,8 @@ def start_background():
     _run_forever("retention", run_retention, 24 * 3600, first_delay=120)
     _run_forever("command-history-retention", prune_old_events, 24 * 3600, first_delay=180)
     _run_forever("radius-login-retention", prune_old_logins, 3600, first_delay=240)
+    _run_forever("audit-retention", lambda: (prune_old_audit(), prune_old_admin_log()), 24 * 3600, first_delay=300)
+    _run_forever("clear-sessions", _clear_expired_sessions, 24 * 3600, first_delay=360)
     from config import container
     _run_forever("break-glass", lambda: container.session_log().check_break_glass(), 60, first_delay=100)
     if settings.PING_SECONDS > 0:
