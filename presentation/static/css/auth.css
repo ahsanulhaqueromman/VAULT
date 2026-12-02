@@ -24,7 +24,7 @@
   --muted:#8d9bb0;
   --accent:#4f8cff;
   --accent-2:#3b6ff5;
-  --card:rgba(14,22,38,.64);
+  --card:rgba(14,22,38,.42);         /* see-through: the backup and login lines show behind the form */
   --glass:rgba(14,28,54,.38);         /* footer pill */
   --glass-line:rgba(160,195,240,.16);
   --line:rgba(148,170,205,.16);
@@ -62,7 +62,7 @@ body{
   position:absolute;inset:0;
   background:
     radial-gradient(ellipse 120% 100% at 50% 45%,transparent 60%,rgba(2,6,14,.5) 100%),
-    radial-gradient(ellipse 42% 58% at 50% 54%,rgba(5,12,26,.45),transparent 72%),   /* calmer behind the card */
+    radial-gradient(ellipse 42% 58% at 50% 54%,rgba(5,12,26,.2),transparent 72%),   /* calmer behind the card */
     linear-gradient(180deg,rgba(4,10,22,.35),transparent 26% 80%,rgba(4,10,22,.3));
 }
 
@@ -106,8 +106,8 @@ main{flex:1;min-height:0;display:grid;place-items:center;padding:clamp(8px,2.5vh
   padding:30px 28px 22px;
   border:1px solid var(--line);border-radius:16px;
   background:linear-gradient(160deg,rgba(255,255,255,.06),rgba(255,255,255,.01) 36%,rgba(255,255,255,0) 60%),var(--card);
-  backdrop-filter:blur(22px) saturate(160%);
-  -webkit-backdrop-filter:blur(22px) saturate(160%);
+  backdrop-filter:blur(3px) saturate(140%);
+  -webkit-backdrop-filter:blur(3px) saturate(140%);
   box-shadow:0 30px 70px -10px rgba(0,4,14,.7),0 2px 6px rgba(0,4,14,.3),inset 0 1px rgba(255,255,255,.14),inset 0 0 0 1px rgba(255,255,255,.03);
   animation:cardIn .8s var(--ease-out) .12s both;
 }
@@ -164,7 +164,7 @@ label.lbl:has(+ .field:focus-within){color:#fff}
   position:relative;
   display:flex;align-items:center;gap:10px;height:48px;padding:0 12px;margin-bottom:14px;
   border:1px solid rgba(148,170,205,.2);border-radius:10px;
-  background:rgba(6,11,22,.5);
+  background:rgba(6,11,22,.62);
   transition:border-color .2s,box-shadow .25s,background .2s,opacity .3s;
 }
 .field::after{ /* light that opens out from the middle of the bottom edge on focus */
@@ -286,7 +286,7 @@ footer .tag{color:#a8c4ff}
 
 /* ---------- phones ---------- */
 @media (max-width:560px){
-  :root{--pad-x:12px;--card:rgba(12,24,46,.82)}
+  :root{--pad-x:12px;--card:rgba(12,24,46,.62)}
   .top{gap:12px}
   footer{border-radius:16px;padding:7px 14px}
   .logo{width:78px;padding:6px 7px;border-radius:11px}
