@@ -4,7 +4,8 @@
      map send configuration backups into CONFIG BACKUP, and switches / routers ask RADIUS / AAA to check a login
      (Access-Request out, Access-Accept back). Decoration only, aria-hidden; one still frame for reduced motion;
    - show / hide password, Caps Lock hint, button ripple, required-field check with a shake, and a busy
-     "Signing in..." button. The form itself is a normal POST to the server (no JavaScript needed to sign in). */
+     "Signing in..." button with a progress bar on the card (.busy). The form itself is a normal POST to the
+     server (no JavaScript needed to sign in). */
 
 const form = document.getElementById('loginForm');
 const user = document.getElementById('username');
@@ -47,7 +48,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   // the map's dots shimmer in a few phase groups, each drawn as ONE path and fill (hundreds of dots per frame)
   const DOT_BUCKETS = 8;
   const led = (x,y,col,sp,size=3) => leds.push({x,y,c:col,sp,ph:Math.random()*6.28,size});
-  const FONT = '"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif';
+  const FONT = '"Inter","Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif';
 
   function devGeom(d){
     d.h = d.type==='server' ? d.w*.2 : d.type==='switch' ? d.w*.17 : d.w*.22;
@@ -96,7 +97,13 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     devices.sort((a,b)=>a.y-b.y);
 
     const R = small ? Math.max(30, sm*.085) : Math.min(78, Math.max(44, W*.045));
-    vault = portrait ? {x:W*.8, y:H*.9, R} : {x:W*.81, y:H*.8, R};
+    // CONFIG BACKUP and RADIUS / AAA stand side by side: measure their labels (in the real font) so they never
+    // overlap and the right one stays on screen; on mid-size screens the pair moves left instead of squeezing
+    const labelW = t => { ctx.font = `700 ${small?9:11}px ${FONT}`; if ('letterSpacing' in ctx) ctx.letterSpacing = small ? '1.5px' : '2.5px';
+                          const w = ctx.measureText(t).width; if ('letterSpacing' in ctx) ctx.letterSpacing = '0px'; return w; };
+    const side = Math.max(R + R*.72*2.2, small ? 108 : 140, (labelW('CONFIG BACKUP') + labelW('RADIUS / AAA'))/2 + 18);
+    const edge = W - Math.max(small ? 54 : 70, labelW('RADIUS / AAA')/2 + 14);
+    vault = portrait ? {x:W*.8, y:H*.9, R} : {x:Math.min(W*.81, edge - side), y:H*.8, R};
     const ry = R*.34, dh = R*.42, vgap = R*.08;
     vault.ry = ry; vault.dh = dh; vault.vgap = vgap;
     vault.topX = vault.x; vault.topY = vault.y - 2*(dh+vgap) - dh;
@@ -120,8 +127,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     /* ---- RADIUS / AAA: switches and routers ask it to check each login ---- */
     // side by side with CONFIG BACKUP (right of it on wide screens, left of it on phones), labels on one line
     const ar = vault.R * .72;
-    const side = Math.max(vault.R + ar*2.2, small ? 108 : 140);   // keeps the two labels apart on phones
-    aaa = {x: portrait ? vault.x - side : Math.min(vault.x + side, W - (small ? 54 : 70)),   // label stays on screen
+    aaa = {x: portrait ? vault.x - side : vault.x + side,   // `side`: worked out with the vault position above
            y: vault.y + vault.ry - ar*1.4 + (small?0:1), r: ar};
     const loginDevs = devices;
     authFlows = loginDevs.map(d => {
@@ -623,13 +629,15 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     ctx.globalCompositeOperation = 'source-over';
     tags = tags.filter(tg => drawTag(tg,now));
 
+    if (!cv.classList.contains('ready')) cv.classList.add('ready');   // auth.css fades the scene in
     if (!reduceMotion) requestAnimationFrame(frame);
   }
 
   let rt;
   addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { build(); if (reduceMotion) frame(performance.now()); }, 120); });
-  build();
-  requestAnimationFrame(frame);
+  // labels on the scene use Inter: draw once the font is in (cached after the first visit), at most 1.5 s later
+  const fontsIn = document.fonts ? Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]) : Promise.resolve();
+  fontsIn.then(() => { build(); requestAnimationFrame(frame); });
 })();
 
 /* show / hide password */
@@ -680,7 +688,15 @@ form.addEventListener('submit', e => {
     setStatus('The two passwords are different. Type the same password in both fields.', 'err'); shake(); confirm.focus(); return;
   }
   if (btn.disabled){ e.preventDefault(); return; }
-  btn.disabled = true; btn.classList.add('loading');
+  btn.disabled = true; btn.classList.add('loading'); form.classList.add('busy');
   btnLabel.textContent = confirm ? 'Please wait…' : 'Signing in…';
   setStatus('', '');
+});
+
+/* Back button after signing in: the browser may show this page from its cache, still busy. Make it usable again. */
+const btnText = btnLabel.textContent;
+addEventListener('pageshow', e => {
+  if (!e.persisted) return;
+  btn.disabled = false; btn.classList.remove('loading'); form.classList.remove('busy');
+  btnLabel.textContent = btnText;
 });
