@@ -11,7 +11,8 @@
 <meta name="theme-color" content="#060d1b">
 <title>{{ title }} · BdREN VAULT</title>
 <link rel="icon" type="image/png" href="{% static 'img/bdren-logo.png' %}">
-<link rel="stylesheet" href="{% static 'css/auth.css' %}?v=108">
+<link rel="preload" href="{% static 'fonts/inter-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{% static 'css/auth.css' %}?v=109">
 </head>
 <body>
 
@@ -92,7 +93,7 @@
   </form>
 </main>
 
-<footer><span>© {% now "Y" %} <b>BdREN</b> · Network Infrastructure Management</span><span class="tag">Backup today, ensure tomorrow</span></footer>
+<footer><span>© {% now "Y" %} <b>BdREN</b> · Network Infrastructure Management</span><span class="tag">Backup today, ensure tomorrow</span><span class="dev">{% include "components/developer.html" %}</span></footer>
 
 <script src="{% static 'js/pages/auth.js' %}?v=115"></script>
 </body>
