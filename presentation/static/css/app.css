@@ -181,17 +181,12 @@ body.r-viewer .op{display:none!important}
 .side nav .dd-m .nav-i{min-height:36px;padding:7px 11px;font-size:13px}
 .side nav .dd-m .nav-i svg{width:16px;height:16px}
 
-/* developer credit at the foot of the menu (components/developer.html) */
-.side .credit{flex:none;margin:6px 4px 0;padding:10px 8px 2px;border-top:1px solid var(--side-line);font-size:11.5px;line-height:1.4;
-  color:var(--side-mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.side .credit b{font-weight:600;color:var(--side-text)}
-
 /* desktop: minimised icon rail */
 @media (min-width:1025px){
   body.side-min .shell{grid-template-columns:var(--rail-w) minmax(0,1fr)}
   body.side-min .side{padding:16px 10px 12px}
   body.side-min .brand{flex-direction:column;gap:12px;padding:2px 0 16px}
-  body.side-min .brand .bt,body.side-min .side .credit,body.side-min .side nav .grp,body.side-min .side nav .nav-i span,body.side-min .side nav .dd-t svg.chev{display:none}
+  body.side-min .brand .bt,body.side-min .side nav .grp,body.side-min .side nav .nav-i span,body.side-min .side nav .dd-t svg.chev{display:none}
   body.side-min .side nav{align-items:center;gap:4px}
   body.side-min .side nav .grp{display:block;font-size:0;height:1px;padding:0;margin:8px 10px;background:var(--side-line);width:36px}
   body.side-min .side nav .grp:first-child{display:none}
