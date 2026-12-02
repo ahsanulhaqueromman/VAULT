@@ -343,8 +343,8 @@ def trim_log_table(keep=20000):
 
 def prune_old_logs(now=None):
     """Delete backup log rows older than the number of months set on the Settings page. Returns rows removed.
-    Only the Activity Logs records are removed here (old configuration files: prune_old_backup_files, same
-    setting); the audit trail stays."""
+    Only the Activity Logs records are removed here (old configuration files: prune_old_backup_files; the audit
+    trail: infrastructure.audit.services.prune_old_audit; all the same setting)."""
     from infrastructure.scheduling.selectors import retention_cutoff, retention_months
     cutoff = retention_cutoff(now)
     if cutoff is None:

@@ -112,7 +112,7 @@ class AuditLog(models.Model):
     target = models.CharField(max_length=200, blank=True)
     detail = models.CharField(max_length=300, blank=True)
     ip = models.GenericIPAddressField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)   # newest-first list, daily retention
 
     class Meta:
         ordering = ["-created_at"]

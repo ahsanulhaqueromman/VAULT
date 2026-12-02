@@ -295,11 +295,21 @@ def accepted_logins(since, nas_ips, username="", limit=20000, until=None):
     return out
 
 
+_RADIUS_DEVICES = {"at": None, "ips": []}
+RADIUS_DEVICES_KEEP = timedelta(minutes=10)
+
+
 def radius_devices(since):
     """Device addresses with at least one Access-Accept since `since`: the devices that log in through RADIUS
-    (break-glass logins are looked for on these only). [] when radpostauth does not record the device address."""
-    from datetime import timedelta, timezone as dt_tz
+    (break-glass logins are looked for on these only). [] when radpostauth does not record the device address.
+    The break-glass check asks every minute for the last 30 days; that list changes slowly, so the answer is kept
+    for 10 minutes instead of reading 30 days of radpostauth each time (index dbms_authdate, manage.py radius_init)."""
+    import time
+    from datetime import timezone as dt_tz
     from django.db import connections
+    cached = _RADIUS_DEVICES
+    if cached["at"] is not None and time.monotonic() - cached["at"] < RADIUS_DEVICES_KEEP.total_seconds():
+        return list(cached["ips"])
     cols = _login_columns()
     if "nasipaddress" not in cols:
         return []
@@ -307,7 +317,9 @@ def radius_devices(since):
     with connections[DB].cursor() as cur:
         cur.execute("SELECT DISTINCT nasipaddress FROM radpostauth WHERE authdate >= %s AND reply = 'Access-Accept'",
                     [cutoff])
-        return [ip for (ip,) in cur.fetchall() if ip]
+        ips = [ip for (ip,) in cur.fetchall() if ip]
+    cached.update(at=time.monotonic(), ips=ips)
+    return list(ips)
 
 
 def _from_db_clock(t, shift):

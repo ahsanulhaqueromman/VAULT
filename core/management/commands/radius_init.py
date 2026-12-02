@@ -23,17 +23,32 @@ class Command(BaseCommand):
                     editor.create_model(model)
                 self.stdout.write(self.style.SUCCESS(f"{table}: created."))
         self.index_login_time(connection, existing)
+        self.index_admin_log_time(connection)
         seed_groups()
         self.stdout.write(self.style.SUCCESS("Access-level groups seeded."))
+
+    @staticmethod
+    def _has_index(connection, table, column):
+        with connection.cursor() as cursor:
+            constraints = connection.introspection.get_constraints(cursor, table)
+        return any(c.get("index") and (c.get("columns") or [None])[0] == column for c in constraints.values())
+
+    def index_admin_log_time(self, connection):
+        """radius_auditlog tables made before created_at had db_index=True (the newest-first list and the daily
+        clean-up by "Keep logs and backup files for" both search by time). New tables get it from the model."""
+        if self._has_index(connection, AuditLog._meta.db_table, "created_at"):
+            return
+        with connection.cursor() as cursor:
+            cursor.execute(f"CREATE INDEX dbms_auditlog_created ON {AuditLog._meta.db_table} (created_at)")
+        self.stdout.write(self.style.SUCCESS(f"{AuditLog._meta.db_table}: added an index on created_at."))
 
     def index_login_time(self, connection, existing):
         """radpostauth (written by FreeRADIUS) has no index on authdate; the Authentication Audit summary
         counts the logins of the last 24 hours / 7 / 30 days, which would read the whole table without it."""
         if "radpostauth" not in existing:
             return
+        if self._has_index(connection, "radpostauth", "authdate"):
+            return
         with connection.cursor() as cursor:
-            constraints = connection.introspection.get_constraints(cursor, "radpostauth")
-            if any(c.get("index") and (c.get("columns") or [None])[0] == "authdate" for c in constraints.values()):
-                return
             cursor.execute("CREATE INDEX dbms_authdate ON radpostauth (authdate)")
         self.stdout.write(self.style.SUCCESS("radpostauth: added an index on authdate."))
