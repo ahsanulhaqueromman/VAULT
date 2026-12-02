@@ -3,7 +3,7 @@
    - the animated background on <canvas id="scene">, showing VAULT's two jobs: a row of rack cabinets
      (1 to 4 by screen width; core switches and routers, distribution routers, access switches, blank panels) and the Bangladesh
      map send configuration backups into CONFIG BACKUP, and switches / routers ask RADIUS / AAA to check a login
-     (Access-Request out, Access-Accept back). Decoration only, aria-hidden; one still frame for reduced motion;
+     (Access-Request out, Access-Accept back). Kept clean: no stars or floating specks. Decoration only, aria-hidden; one still frame for reduced motion;
    - show / hide password, Caps Lock hint, button ripple, required-field check with a shake, and a busy
      "Signing in..." button with a progress bar on the card (.busy). The form itself is a normal POST to the
      server (no JavaScript needed to sign in). */
@@ -20,7 +20,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 (function(){
   const cv = document.getElementById('scene');
   const ctx = cv.getContext('2d');
-  let W, H, DPR, base, small, devices, vault, flows, packets, mapDots, cities, leds, tags, pulses, motes, mapInfo;
+  let W, H, DPR, base, small, devices, vault, flows, packets, mapDots, cities, leds, tags, pulses, mapInfo;
   let aaa, authFlows, authPackets, authPulses, racks;
 
   // Simplified Bangladesh outline (lon, lat)
@@ -38,14 +38,15 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const curve = (c,f) => { c.beginPath(); c.moveTo(f.x1,f.y1); c.bezierCurveTo(f.c1x,f.c1y,f.c2x,f.c2y,f.x2,f.y2); };
   const rr = (c,x,y,w,h,r) => { c.beginPath(); c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r); c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath(); };
 
-  const glow = document.createElement('canvas'); glow.width = glow.height = 64;
-  (()=>{ const g=glow.getContext('2d'),r=g.createRadialGradient(32,32,0,32,32,32);
-    r.addColorStop(0,'rgba(255,255,255,1)');r.addColorStop(.15,'rgba(201,236,246,.95)');
-    r.addColorStop(.4,'rgba(97,181,227,.35)');r.addColorStop(1,'rgba(67,144,217,0)');
-    g.fillStyle=r;g.fillRect(0,0,64,64); })();
+  // 256 px glow sprite: big glows stay smooth (no banding or soft pixels) when the scene is drawn at 4K
+  const glow = document.createElement('canvas'); glow.width = glow.height = 256;
+  (()=>{ const g=glow.getContext('2d'),r=g.createRadialGradient(128,128,0,128,128,128);
+    r.addColorStop(0,'rgba(255,255,255,1)');r.addColorStop(.15,'rgba(205,222,255,.95)');
+    r.addColorStop(.4,'rgba(90,140,235,.35)');r.addColorStop(1,'rgba(70,120,225,0)');
+    g.fillStyle=r;g.fillRect(0,0,256,256); })();
   const spot = (c,x,y,s,a) => { c.globalAlpha=Math.max(0,Math.min(1,a)); c.drawImage(glow,x-s/2,y-s/2,s,s); c.globalAlpha=1; };
 
-  const GREEN=[95,255,160], CYAN=[90,220,255], AMBER=[255,190,80];
+  const GREEN=[74,222,128], CYAN=[110,165,255], AMBER=[251,191,36];   // status LEDs: green ok, blue activity, amber warning
   // the map's dots shimmer in a few phase groups, each drawn as ONE path and fill (hundreds of dots per frame)
   const DOT_BUCKETS = 8;
   const led = (x,y,col,sp,size=3) => leds.push({x,y,c:col,sp,ph:Math.random()*6.28,size});
@@ -177,16 +178,8 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     });
     authPackets = authFlows.map((f,i) => ({f, t: -i*1.4 - rand(.4,1.4), sp: rand(.32,.4), back:false}));
     authPulses = [];
-    // the regional sites on the map log in through RADIUS / AAA too (teal links), not only back up
-    cities.forEach(cty => {
-      const f = {kind:'cauth', x1:cty.x, y1:cty.y, x2:aaa.x, y2:aaa.y - aaa.r,
-        c1x:cty.x, c1y:cty.y + (aaa.y-cty.y)*.55, c2x:aaa.x, c2y:aaa.y - aaa.r - (aaa.y-cty.y)*.45};
-      flows.push(f);
-      packets.push({f, t: -rand(.5,3.5), sp: rand(.22,.34)});
-    });
 
     leds = []; tags = []; pulses = [];
-    motes = Array.from({length: small?8:16}, () => ({x:rand(0,W),y:rand(0,H),s:rand(1,2.2),sp:rand(5,14),ph:rand(0,6.28)}));
 
     base = document.createElement('canvas'); base.width = cv.width; base.height = cv.height;
     const c = base.getContext('2d'); c.scale(DPR,DPR);
@@ -194,43 +187,39 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
   function drawStatic(c, horizon){
-    for (let i=0;i<(small?40:90);i++){
-      const a=rand(.06,.28); c.fillStyle=`rgba(181,212,240,${a})`;
-      c.fillRect(rand(0,W),rand(0,horizon*.8),a>.22?1.5:1,a>.22?1.5:1);
-    }
     // perspective grid floor
     const vx = W/2, vy = horizon - H*.12;
     c.save(); c.beginPath(); c.rect(0,horizon,W,H-horizon); c.clip();
     const fade = c.createLinearGradient(0,horizon,0,H);
-    fade.addColorStop(0,'rgba(102,165,224,0)'); fade.addColorStop(1,'rgba(102,165,224,.18)');
+    fade.addColorStop(0,'rgba(90,130,220,0)'); fade.addColorStop(1,'rgba(90,130,220,.12)');
     c.strokeStyle = fade; c.lineWidth = 1;
-    for (let i=-30;i<=30;i++){ c.beginPath(); c.moveTo(vx,vy); c.lineTo(vx+i*W*.06,H*1.4); c.stroke(); }
-    for (let t=0;t<1;t+=.06){ const y=horizon+(H-horizon)*t*t; c.beginPath(); c.moveTo(0,y); c.lineTo(W,y); c.stroke(); }
+    for (let i=-18;i<=18;i++){ c.beginPath(); c.moveTo(vx,vy); c.lineTo(vx+i*W*.09,H*1.4); c.stroke(); }
+    for (let t=0;t<1;t+=.09){ const y=horizon+(H-horizon)*t*t; c.beginPath(); c.moveTo(0,y); c.lineTo(W,y); c.stroke(); }
     c.restore();
     const hg = c.createLinearGradient(0,horizon-H*.06,0,horizon+H*.06);
-    hg.addColorStop(0,'rgba(86,163,222,0)'); hg.addColorStop(.5,'rgba(86,163,222,.1)'); hg.addColorStop(1,'rgba(86,163,222,0)');
+    hg.addColorStop(0,'rgba(79,130,230,0)'); hg.addColorStop(.5,'rgba(79,130,230,.1)'); hg.addColorStop(1,'rgba(79,130,230,0)');
     c.fillStyle = hg; c.fillRect(0,horizon-H*.06,W,H*.12);
 
     // map halo
     const m = mapInfo;
     const mg = c.createRadialGradient(m.cx,m.cy,0,m.cx,m.cy,m.w*1.1);
-    mg.addColorStop(0,'rgba(86,163,222,.16)'); mg.addColorStop(1,'rgba(86,163,222,0)');
+    mg.addColorStop(0,'rgba(79,130,230,.16)'); mg.addColorStop(1,'rgba(79,130,230,0)');
     c.fillStyle = mg; c.fillRect(m.cx-m.w*1.2,m.cy-m.h,m.w*2.4,m.h*2);
 
     // flow rails (faint base line under the animated dashes)
     c.lineWidth = 1;
     flows.forEach(f => {
-      c.strokeStyle = f.kind==='dev' ? 'rgba(131,194,232,.16)' : 'rgba(131,194,232,.08)';
+      c.strokeStyle = f.kind==='dev' ? 'rgba(130,165,235,.16)' : 'rgba(130,165,235,.08)';
       curve(c,f); c.stroke();
     });
-    c.strokeStyle = 'rgba(110,200,230,.12)';
+    c.strokeStyle = 'rgba(120,170,235,.12)';
     authFlows.forEach(f => { curve(c,f); c.stroke(); });
     drawAAA(c, aaa);
 
     // light pools, then devices and vault (back to front)
     const pool = (px,py,rx,ry,a) => {
       const g = c.createRadialGradient(px,py,0,px,py,rx);
-      g.addColorStop(0,`rgba(86,163,222,${a})`); g.addColorStop(1,'rgba(86,163,222,0)');
+      g.addColorStop(0,`rgba(79,130,230,${a})`); g.addColorStop(1,'rgba(79,130,230,0)');
       c.save(); c.translate(px,py); c.scale(1,ry/rx); c.translate(-px,-py);
       c.fillStyle = g; c.beginPath(); c.arc(px,py,rx,0,6.283); c.fill(); c.restore();
     };
@@ -242,9 +231,9 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     // (it stops at the front corner of the last rack: past it the floor runs back in depth, under the side panel)
     { const y = racks[0].y + 2, x1 = racks[0].x - rowEnd.w*.3, x2 = rowEnd.x + rowEnd.w;
       const e = c.createLinearGradient(x1,0,x2,0);
-      e.addColorStop(0,'rgba(77,163,255,0)'); e.addColorStop(.25,'rgba(120,190,255,.85)'); e.addColorStop(.8,'rgba(120,190,255,.6)'); e.addColorStop(1,'rgba(77,163,255,0)');
+      e.addColorStop(0,'rgba(79,140,255,0)'); e.addColorStop(.25,'rgba(130,170,255,.85)'); e.addColorStop(.8,'rgba(130,170,255,.6)'); e.addColorStop(1,'rgba(79,140,255,0)');
       const glow = c.createLinearGradient(0,y-rowEnd.w*.25,0,y+rowEnd.w*.12);
-      glow.addColorStop(0,'rgba(60,140,240,0)'); glow.addColorStop(.7,'rgba(60,140,240,.16)'); glow.addColorStop(1,'rgba(60,140,240,0)');
+      glow.addColorStop(0,'rgba(70,125,240,0)'); glow.addColorStop(.7,'rgba(70,125,240,.16)'); glow.addColorStop(1,'rgba(70,125,240,0)');
       c.fillStyle = glow; c.fillRect(x1, y-rowEnd.w*.25, x2-x1, rowEnd.w*.37);
       c.fillStyle = e; c.fillRect(x1, y, x2-x1, 1.5); }
     pool(vault.x, vault.y, vault.R*2.4, vault.R*.7, .4);
@@ -284,7 +273,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
         c.beginPath(); c.moveTo(sx,sy0); c.lineTo(sx,sy1); c.stroke();
       }
     }
-    c.strokeStyle = 'rgba(137,186,231,.18)';
+    c.strokeStyle = 'rgba(140,170,230,.18)';
     c.beginPath(); c.moveTo(x+w,t); c.lineTo(x+w+dx,t-dy); c.lineTo(x+w+dx,y-dy); c.stroke();
     }
 
@@ -399,7 +388,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
       }
     }
     // front edge rim light
-    c.strokeStyle = 'rgba(164,206,238,.3)'; c.lineWidth = 1; c.strokeRect(x+.5,t+.5,w-1,SH-1);
+    c.strokeStyle = 'rgba(165,190,240,.3)'; c.lineWidth = 1; c.strokeRect(x+.5,t+.5,w-1,SH-1);
     if (d.inRack) return;            // in a rack the cabinet hides the top and sides
 
     /* ---- top cover ---- */
@@ -407,7 +396,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     tg.addColorStop(0,'#40516a'); tg.addColorStop(1,'#232e41');
     c.fillStyle = tg;
     c.beginPath(); c.moveTo(x,t); c.lineTo(x+w,t); c.lineTo(x+w+dx,t-dy); c.lineTo(x+dx,t-dy); c.closePath(); c.fill();
-    c.strokeStyle = 'rgba(175,220,241,.6)'; c.lineWidth = 1; c.stroke();
+    c.strokeStyle = 'rgba(175,200,245,.6)'; c.lineWidth = 1; c.stroke();
     const P = (uu,v) => [x + uu*w + v*dx, t - v*dy];
     // seam + rear vent slots
     c.strokeStyle = 'rgba(0,0,0,.3)';
@@ -430,11 +419,11 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     }
     // specular sheen along the front-top edge
     const strip = c.createLinearGradient(x,0,x+w,0);
-    strip.addColorStop(0,'rgba(142,212,237,0)'); strip.addColorStop(.5,'rgba(184,230,244,.75)'); strip.addColorStop(1,'rgba(142,212,237,0)');
+    strip.addColorStop(0,'rgba(143,178,245,0)'); strip.addColorStop(.5,'rgba(175,200,250,.75)'); strip.addColorStop(1,'rgba(143,178,245,0)');
     c.fillStyle = strip; c.fillRect(x,t-.5,w,1.5);
     // floor glow line
     const fl = c.createLinearGradient(x,0,x+w,0);
-    fl.addColorStop(0,'rgba(107,191,230,0)'); fl.addColorStop(.5,'rgba(143,217,238,.7)'); fl.addColorStop(1,'rgba(107,191,230,0)');
+    fl.addColorStop(0,'rgba(110,150,235,0)'); fl.addColorStop(.5,'rgba(150,182,245,.7)'); fl.addColorStop(1,'rgba(110,150,235,0)');
     c.fillStyle = fl; c.fillRect(x,y-1,w,1.5);
   }
 
@@ -471,7 +460,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
       for (let f = .14; f < .9; f += .11){ const [sx,sy] = S(f,yy); c.fillRect(sx, sy, 1.4, 1.4); }
     c.strokeStyle = 'rgba(0,0,0,.4)'; c.lineWidth = 1;    // panel seams
     [.5].forEach(f => { const [a1,b1]=S(f,T), [a2,b2]=S(f,B); c.beginPath(); c.moveTo(a1,b1); c.lineTo(a2,b2); c.stroke(); });
-    c.strokeStyle = 'rgba(137,186,231,.22)';
+    c.strokeStyle = 'rgba(140,170,230,.22)';
     c.beginPath(); c.moveTo(x+w,T); c.lineTo(x+w+dx,T-dy); c.lineTo(x+w+dx,B-dy); c.stroke();
 
     /* ---- top panel with two fan grilles ---- */
@@ -479,7 +468,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     tg.addColorStop(0,'#3d4d65'); tg.addColorStop(1,'#212b3d');
     c.fillStyle = tg;
     c.beginPath(); c.moveTo(x,T); c.lineTo(x+w,T); c.lineTo(x+w+dx,T-dy); c.lineTo(x+dx,T-dy); c.closePath(); c.fill();
-    c.strokeStyle = 'rgba(175,220,241,.55)'; c.lineWidth = 1; c.stroke();
+    c.strokeStyle = 'rgba(175,200,245,.55)'; c.lineWidth = 1; c.stroke();
     const P = (uu,v) => [x + uu*w + v*dx, T - v*dy];
     [.3,.7].forEach(uu => {
       const [fx,fy] = P(uu,.5), fr = w*.15;
@@ -516,12 +505,12 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     // power / status LED on the top bar
     led(x + w*.12, T + cap*.5, GREEN, .45, 2);
     // rim light on the front edge and a glow line on the floor
-    c.strokeStyle = 'rgba(164,206,238,.32)'; c.lineWidth = 1; c.strokeRect(x+.5, T+.5, w-1, B-T-1);
+    c.strokeStyle = 'rgba(165,190,240,.32)'; c.lineWidth = 1; c.strokeRect(x+.5, T+.5, w-1, B-T-1);
     const strip = c.createLinearGradient(x,0,x+w,0);
-    strip.addColorStop(0,'rgba(142,212,237,0)'); strip.addColorStop(.5,'rgba(184,230,244,.7)'); strip.addColorStop(1,'rgba(142,212,237,0)');
+    strip.addColorStop(0,'rgba(143,178,245,0)'); strip.addColorStop(.5,'rgba(175,200,250,.7)'); strip.addColorStop(1,'rgba(143,178,245,0)');
     c.fillStyle = strip; c.fillRect(x, T-.5, w, 1.5);
     const fl = c.createLinearGradient(x,0,x+w,0);
-    fl.addColorStop(0,'rgba(107,191,230,0)'); fl.addColorStop(.5,'rgba(143,217,238,.7)'); fl.addColorStop(1,'rgba(107,191,230,0)');
+    fl.addColorStop(0,'rgba(110,150,235,0)'); fl.addColorStop(.5,'rgba(150,182,245,.7)'); fl.addColorStop(1,'rgba(110,150,235,0)');
     c.fillStyle = fl; c.fillRect(x, B+1, w, 1.5);
   }
 
@@ -536,10 +525,10 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
       c.beginPath(); c.moveTo(x-R,ty); c.lineTo(x-R,by); c.ellipse(x,by,R,ry,0,Math.PI,0,true);
       c.lineTo(x+R,ty); c.ellipse(x,ty,R,ry,0,0,Math.PI,false); c.closePath(); c.fill();
       // glowing rim at the base of each disk
-      c.strokeStyle='rgba(142,212,237,.85)'; c.lineWidth=1.5; c.shadowColor='#62c4e6'; c.shadowBlur=8;
+      c.strokeStyle='rgba(143,178,245,.85)'; c.lineWidth=1.5; c.shadowColor='#5b8ef5'; c.shadowBlur=8;
       c.beginPath(); c.ellipse(x,by,R,ry,0,0,Math.PI); c.stroke(); c.shadowBlur=0;
       // seam just under the top edge
-      c.strokeStyle='rgba(208,233,247,.35)'; c.lineWidth=1;
+      c.strokeStyle='rgba(210,224,248,.35)'; c.lineWidth=1;
       c.beginPath(); c.ellipse(x,ty+dh*.12,R,ry,0,.15,Math.PI-.15); c.stroke();
       // activity LEDs along the curved front
       for (let k=0;k<5;k++){
@@ -565,7 +554,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     // label
     c.font = `700 ${small?9:11}px ${FONT}`; c.textAlign='center';
     if ('letterSpacing' in c) c.letterSpacing = small ? '1.5px' : '2.5px';
-    c.fillStyle='rgba(212,234,247,.85)';
+    c.fillStyle='rgba(214,226,245,.85)';
     c.fillText('CONFIG BACKUP', x, y + ry + (small?13:18));
     if ('letterSpacing' in c) c.letterSpacing = '0px';
   }
@@ -574,15 +563,15 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   function drawAAA(c,n){
     const {x,y,r} = n;
     const pg = c.createRadialGradient(x,y,0,x,y,r*2.4);
-    pg.addColorStop(0,'rgba(86,163,222,.22)'); pg.addColorStop(1,'rgba(86,163,222,0)');
+    pg.addColorStop(0,'rgba(79,130,230,.22)'); pg.addColorStop(1,'rgba(79,130,230,0)');
     c.fillStyle = pg; c.beginPath(); c.arc(x,y,r*2.4,0,6.283); c.fill();
-    c.strokeStyle = 'rgba(142,212,237,.2)'; c.lineWidth = 1; c.beginPath(); c.arc(x,y,r*1.4,0,6.283); c.stroke();
+    c.strokeStyle = 'rgba(143,178,245,.2)'; c.lineWidth = 1; c.beginPath(); c.arc(x,y,r*1.4,0,6.283); c.stroke();
     const dg = c.createLinearGradient(x-r,y,x+r,y);
     dg.addColorStop(0,'#16294c'); dg.addColorStop(.42,'#395d92'); dg.addColorStop(.58,'#4b75b0'); dg.addColorStop(1,'#112142');
     c.fillStyle = dg; c.beginPath(); c.arc(x,y,r,0,6.283); c.fill();
-    c.strokeStyle = 'rgba(142,212,237,.85)'; c.lineWidth = 1.5; c.shadowColor = '#62c4e6'; c.shadowBlur = 8;
+    c.strokeStyle = 'rgba(143,178,245,.85)'; c.lineWidth = 1.5; c.shadowColor = '#5b8ef5'; c.shadowBlur = 8;
     c.beginPath(); c.arc(x,y,r,0,6.283); c.stroke(); c.shadowBlur = 0;
-    c.strokeStyle = 'rgba(208,233,247,.3)'; c.lineWidth = 1; c.beginPath(); c.arc(x,y,r*.82,0,6.283); c.stroke();
+    c.strokeStyle = 'rgba(210,224,248,.3)'; c.lineWidth = 1; c.beginPath(); c.arc(x,y,r*.82,0,6.283); c.stroke();
     const s = r*.95;
     c.save(); c.translate(x,y);
     c.fillStyle = 'rgba(242,249,253,.96)';
@@ -593,7 +582,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     c.restore();
     c.font = `700 ${small?9:11}px ${FONT}`; c.textAlign = 'center';
     if ('letterSpacing' in c) c.letterSpacing = small ? '1.5px' : '2.5px';
-    c.fillStyle = 'rgba(212,234,247,.85)';
+    c.fillStyle = 'rgba(214,226,245,.85)';
     c.fillText('RADIUS / AAA', x, y + r*1.4 + (small?13:17));
     if ('letterSpacing' in c) c.letterSpacing = '0px';
   }
@@ -631,16 +620,16 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const ok = tg.icon === 'ok', no = tg.icon === 'no';
     ctx.globalAlpha = a;
     ctx.fillStyle = no ? 'rgba(48,16,26,.88)' : 'rgba(12,27,51,.85)'; rr(ctx, tg.x-pw/2, yy-ph, pw, ph, 11); ctx.fill();
-    ctx.strokeStyle = ok ? 'rgba(110,231,214,.65)' : no ? 'rgba(255,123,136,.7)' : 'rgba(131,194,232,.55)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.strokeStyle = ok ? 'rgba(110,231,214,.65)' : no ? 'rgba(255,123,136,.7)' : 'rgba(130,165,235,.55)'; ctx.lineWidth = 1; ctx.stroke();
     // icon: check = granted / saved, cross = rejected, arrow = backup leaving, person = someone logging in
     const ix = tg.x - pw/2 + 12, iy = yy - ph/2;
-    ctx.strokeStyle = ok ? '#6ee7d6' : no ? '#ff7b88' : '#93d1ed'; ctx.lineWidth = 1.8; ctx.beginPath();
+    ctx.strokeStyle = ok ? '#6ee7d6' : no ? '#ff7b88' : '#9dbcff'; ctx.lineWidth = 1.8; ctx.beginPath();
     if (ok){ ctx.moveTo(ix-4,iy); ctx.lineTo(ix-1,iy+3); ctx.lineTo(ix+4,iy-3); }
     else if (no){ ctx.moveTo(ix-3.5,iy-3.5); ctx.lineTo(ix+3.5,iy+3.5); ctx.moveTo(ix+3.5,iy-3.5); ctx.lineTo(ix-3.5,iy+3.5); }
     else if (tg.icon === 'user'){ ctx.arc(ix,iy-2.2,2.2,0,6.283); ctx.moveTo(ix+4,iy+4.5); ctx.arc(ix,iy+4.5,4,0,Math.PI,true); }
     else { ctx.moveTo(ix,iy+4); ctx.lineTo(ix,iy-4); ctx.moveTo(ix-3,iy-1); ctx.lineTo(ix,iy-4); ctx.lineTo(ix+3,iy-1); }
     ctx.stroke();
-    ctx.fillStyle = '#e8f3fb'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#eef2f8'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.fillText(tg.text, ix + 9, iy + .5);
     ctx.textBaseline = 'alphabetic'; ctx.globalAlpha = 1;
     return true;
@@ -657,14 +646,14 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     // flowing dashes along backup paths
     ctx.lineWidth = 1.4; ctx.setLineDash([3,11]); ctx.lineDashOffset = -now*16;
-    flows.forEach(f => { ctx.strokeStyle = f.kind==='dev' ? 'rgba(149,209,237,.45)' : f.kind==='cauth' ? 'rgba(110,214,224,.2)' : 'rgba(149,209,237,.22)'; curve(ctx,f); ctx.stroke(); });
-    ctx.strokeStyle = 'rgba(110,214,224,.3)';
+    flows.forEach(f => { ctx.strokeStyle = f.kind==='dev' ? 'rgba(143,178,245,.34)' : 'rgba(143,178,245,.15)'; curve(ctx,f); ctx.stroke(); });
+    ctx.strokeStyle = 'rgba(120,190,215,.22)';
     authFlows.forEach(f => { curve(ctx,f); ctx.stroke(); });
     ctx.setLineDash([]);
 
     // map dots with a gentle shimmer: one path per phase group instead of one fill per dot
     for (let b=0;b<DOT_BUCKETS;b++){
-      ctx.fillStyle = `rgba(116,196,231,${.44 + .16*Math.sin(now*.9 + b*6.283/DOT_BUCKETS)})`;
+      ctx.fillStyle = `rgba(122,160,240,${.44 + .16*Math.sin(now*.9 + b*6.283/DOT_BUCKETS)})`;
       ctx.beginPath();
       for (const d of mapDots) if (d.b === b){ ctx.moveTo(d.x+1.3,d.y); ctx.arc(d.x, d.y, 1.3, 0, 6.283); }
       ctx.fill();
@@ -679,7 +668,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     spot(ctx, vault.topX, vault.topY, vault.R*1.6*(1+.06*Math.sin(now*2)), .35+.1*Math.sin(now*2));
     pulses = pulses.filter(p => {
       const a = (now - p) / 1.3; if (a > 1) return false;
-      ctx.strokeStyle = `rgba(142,212,237,${.7*(1-a)})`; ctx.lineWidth = 1.5;
+      ctx.strokeStyle = `rgba(143,178,245,${.7*(1-a)})`; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.ellipse(vault.topX, vault.topY, vault.R*(1+a*.9), vault.ry*(1+a*.9), 0, 0, 6.283); ctx.stroke();
       return true;
     });
@@ -688,7 +677,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     spot(ctx, aaa.x, aaa.y, aaa.r*2.6*(1+.05*Math.sin(now*2.3)), .22+.08*Math.sin(now*2.3));
     authPulses = authPulses.filter(p => {
       const a = (now - p.t) / 1.1; if (a > 1) return false;
-      ctx.strokeStyle = p.bad ? `rgba(255,123,136,${.75*(1-a)})` : `rgba(142,212,237,${.7*(1-a)})`; ctx.lineWidth = 1.5;
+      ctx.strokeStyle = p.bad ? `rgba(255,123,136,${.75*(1-a)})` : `rgba(143,178,245,${.7*(1-a)})`; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(aaa.x, aaa.y, aaa.r*(1+a*.9), 0, 6.283); ctx.stroke();
       return true;
     });
@@ -698,7 +687,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
       const on = .35 + .65*Math.max(0,Math.sin(now*l.sp*.6+l.ph));
       ctx.fillStyle = `rgba(${l.c[0]},${l.c[1]},${l.c[2]},${on})`;
       const z = l.size || 3;
-      ctx.fillRect(l.x-z/2,l.y-z/2,z,z);
+      ctx.fillRect(Math.round((l.x-z/2)*DPR)/DPR, Math.round((l.y-z/2)*DPR)/DPR, z, z);   // on whole device pixels: crisp, not smeared
       if (on > .8) spot(ctx,l.x,l.y,z*3,.45);
     });
 
@@ -708,7 +697,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
       p.t += p.sp * dt;
       if (prev < 0 && p.t >= 0 && p.f.kind==='dev') addTag(p.f.dev.tagX ?? p.f.dev.topX, p.f.dev.tagY ?? p.f.dev.topY - 14, small ? 'Backing up' : `${p.f.dev.short} · backing up config`, 'up', now);
       if (p.t >= 1){
-        if (p.f.kind==='cauth') authPulses.push({t:now, bad:false}); else pulses.push(now);
+        pulses.push(now);
         if (p.f.kind==='dev') addTag(vault.topX, vault.topY - vault.R*.55, small ? 'Backup saved' : `${p.f.dev.name} · backup saved`, 'ok', now);
         p.t = p.f.kind==='dev' ? -rand(.8,2.2) : -rand(.5,2.5);
       }
@@ -722,7 +711,6 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
         ctx.globalCompositeOperation = 'lighter';
       } else {
         spot(ctx,x,y,8,.8);
-        if (p.f.kind==='cauth'){ ctx.fillStyle = 'rgba(110,231,214,.9)'; ctx.beginPath(); ctx.arc(x,y,1.7,0,6.283); ctx.fill(); }
       }
     });
 
@@ -752,12 +740,6 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
       const [x,y] = bez(p.f,tt);
       spot(ctx,x,y,small?14:18,.5);
       ctx.fillStyle = `rgb(${col})`; ctx.beginPath(); ctx.arc(x,y,small?2.4:3,0,6.283); ctx.fill();
-    });
-
-    // a few drifting motes
-    motes.forEach(m => {
-      m.y -= m.sp*dt; if (m.y < -10){ m.y = H+10; m.x = rand(0,W); }
-      spot(ctx, m.x + Math.sin(now*.6+m.ph)*6, m.y, m.s*5, .25+.2*Math.sin(now+m.ph));
     });
 
     ctx.globalCompositeOperation = 'lighter';
