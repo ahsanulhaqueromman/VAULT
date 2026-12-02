@@ -16,6 +16,7 @@ import threading
 from datetime import datetime
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from infrastructure.backups import ssh_client
@@ -136,7 +137,7 @@ def record_change(device, name, last, staged, new_text):
         since = datetime.fromtimestamp(last.stat().st_mtime, tz=timezone.get_current_timezone())
         added, removed = change_alert.line_counts(storage.read_text(last), new_text)
         return ConfigChange.objects.create(
-            ip=device.ip, name=name[:100], file=staged.rel[:300],
+            ip=device.ip, name=folder.name[:100], file=staged.rel[:300],     # the folder, as Diff opens it
             previous=last.relative_to(folder).as_posix()[:300], added=added, removed=removed,
             changed_by=", ".join(_changed_by(device.ip, since))[:300], at=staged.when)
     except Exception:
@@ -299,25 +300,37 @@ def stop_backup():
     return job_id
 
 
+# A "change to review" points at two saved files (the new version and the one before it); once either is
+# deleted its Diff cannot open, so every way of deleting backups below also removes those entries.
 def delete_version(device, filename):
-    storage.delete_file(storage.resolve(device, filename))
+    path = storage.resolve(device, filename)
+    folder = storage.folder_of(device)
+    rel = path.relative_to(folder).as_posix()
+    storage.delete_file(path)
+    ConfigChange.objects.filter(name=folder.name).filter(Q(file=rel) | Q(previous=rel)).delete()
 
 
 def delete_device_backups(device):
     """Delete every saved version of one device folder. Returns (folder name, files deleted)."""
     folder = storage.folder_of(device)
-    return folder.name, storage.delete_folders([folder])
+    count = storage.delete_folders([folder])
+    ConfigChange.objects.filter(name=folder.name).delete()
+    return folder.name, count
 
 
 def delete_selected_backups(names):
     """Delete every saved version of the chosen devices. Returns (folders, files deleted)."""
     folders = storage.folders_of(names)
-    return len(folders), storage.delete_folders(folders)
+    count = storage.delete_folders(folders)
+    ConfigChange.objects.filter(name__in=[f.name for f in folders]).delete()
+    return len(folders), count
 
 
 def delete_all_backups():
     """Delete every backup of every device. Returns the number of files deleted."""
-    return storage.delete_folders([f for f in storage.root().iterdir() if f.is_dir()])
+    count = storage.delete_folders([f for f in storage.root().iterdir() if f.is_dir()])
+    ConfigChange.objects.all().delete()
+    return count
 
 
 # ---------- log housekeeping (called by the scheduler and the background retention task) ----------
