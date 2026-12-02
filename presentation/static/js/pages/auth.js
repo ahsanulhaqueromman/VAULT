@@ -1,6 +1,7 @@
 /* VAULT - pages/auth.js
    Sign-in and first-run setup page (presentation/templates/accounts/auth.html), BdREN VAULT design:
-   - the animated background on <canvas id="scene">, showing VAULT's two jobs: rack devices and the Bangladesh
+   - the animated background on <canvas id="scene">, showing VAULT's two jobs: a row of rack cabinets
+     (1 to 4 by screen width; core switches and routers, distribution routers, access switches, blank panels) and the Bangladesh
      map send configuration backups into CONFIG BACKUP, and switches / routers ask RADIUS / AAA to check a login
      (Access-Request out, Access-Accept back). Decoration only, aria-hidden; one still frame for reduced motion;
    - show / hide password, Caps Lock hint, button ripple, required-field check with a shake, and a busy
@@ -20,7 +21,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const cv = document.getElementById('scene');
   const ctx = cv.getContext('2d');
   let W, H, DPR, base, small, devices, vault, flows, packets, mapDots, cities, leds, tags, pulses, motes, mapInfo;
-  let aaa, authFlows, authPackets, authPulses;
+  let aaa, authFlows, authPackets, authPulses, racks;
 
   // Simplified Bangladesh outline (lon, lat)
   const BD = [[88.3,26.4],[88.5,26.62],[88.75,26.3],[89.1,26.0],[89.6,26.05],[89.85,25.95],[89.85,25.3],
@@ -39,8 +40,8 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const glow = document.createElement('canvas'); glow.width = glow.height = 64;
   (()=>{ const g=glow.getContext('2d'),r=g.createRadialGradient(32,32,0,32,32,32);
-    r.addColorStop(0,'rgba(255,255,255,1)');r.addColorStop(.15,'rgba(201,236,246,.95)');
-    r.addColorStop(.4,'rgba(97,181,227,.35)');r.addColorStop(1,'rgba(67,144,217,0)');
+    r.addColorStop(0,'rgba(255,255,255,1)');r.addColorStop(.18,'rgba(96,165,250,.95)');
+    r.addColorStop(.45,'rgba(37,99,235,.28)');r.addColorStop(1,'rgba(37,99,235,0)');
     g.fillStyle=r;g.fillRect(0,0,64,64); })();
   const spot = (c,x,y,s,a) => { c.globalAlpha=Math.max(0,Math.min(1,a)); c.drawImage(glow,x-s/2,y-s/2,s,s); c.globalAlpha=1; };
 
@@ -81,20 +82,52 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     cities = CITIES.map(([lon,lat,cap]) => { const [x,y]=toXY(lon,lat); return {x,y,cap:!!cap,ph:rand(0,6.28)}; });
     mapInfo = {cx:cxm,cy:cym,w:mw,h:mh};
 
-    /* ---- devices (left) and the vault (right) ---- */
+    /* ---- a row of rack cabinets (left) and the vault (right) ---- */
     // small screens size by their SHORT side: a landscape phone (812x375) otherwise got giant, overlapping devices
     const sm = Math.min(W,H);
     const u = small ? Math.max(38, sm*.12) : Math.min(100, Math.max(54, W*.062));
-    const D = (fx,fy,units,sc,type,name,file) => { const d={x:fx*W,y:fy*H,w:u*sc,units,type,name,file}; devGeom(d); return d; };
-    // every device (named) backs up to CONFIG BACKUP and asks RADIUS / AAA about logins
-    devices = portrait
-      ? [D(.03,.86,2,.85,'switch','BdREN-Core-SW1','running-config'), D(.24,.93,1,.95,'router','BdREN-Core-R1','running-config')]
-      : [D(.035,.74,4,.95,'server','BdREN-DC-SRV1','running-config'),
-         D(.135,.69,2,.9,'switch','BdREN-Core-SW1','running-config'),
-         D(.225,.77,1,1,'router','BdREN-Core-R1','running-config'),
-         D(.06,.9,1,1.05,'router','BdREN-Dist-R1','running-config'),
-         D(.18,.93,3,1,'server','BdREN-Edge-SRV2','running-config')];
-    devices.sort((a,b)=>a.y-b.y);
+    // Network devices only (VAULT backs up switches and routers, not servers), top to bottom in each rack:
+    // core switch and core routers, distribution routers, then access switches. The named ones are shown
+    // backing up to CONFIG BACKUP and logging in through RADIUS / AAA; a few talking devices keep it calm.
+    const RACKS = [
+      ['A01', [['switch',2,'BdREN-Core-SW1'], ['router',1,'BdREN-Core-R1'], ['router',1], ['router',1,'BdREN-Dist-R1'], ['switch',2], ['switch',2]]],
+      ['A02', [['switch',2], ['router',1,'BdREN-Dist-R2'], ['router',1], ['switch',2,'BdREN-Acc-SW2'], ['switch',2], ['switch',2]]],
+      ['A03', [['router',1,'BdREN-Core-R2'], ['switch',2], ['switch',2], ['router',1], ['switch',2], ['switch',2]]],
+      ['A04', [['switch',2], ['switch',2,'BdREN-Acc-SW4'], ['router',1], ['switch',2], ['switch',2], ['router',1]]],
+    ];
+    const n = portrait ? (W >= 560 ? 2 : 1) : W >= 1300 ? 4 : W >= 1000 ? 3 : W >= 640 ? 2 : 1;
+    const row = RACKS.slice(0, n);
+    const unitH = type => type==='server' ? .2 : type==='switch' ? .17 : .22;   // same as devGeom, per w
+    const GAP = .07, PAD = .06;                         // blank 1U panel between devices, space at top and bottom
+    const stackH = (list,w) => w*(list.reduce((s2,[t,k]) => s2 + k*unitH(t), 0) + GAP*(list.length-1) + PAD*2);
+    const tallest = w => Math.max(...row.map(([,list]) => stackH(list,w)));
+    const bottom = portrait ? H - 74 : H*.92;          // phones: the rack stands clear of the footer text
+    let dw = u * (n >= 3 ? 1.12 : n === 2 ? 1.3 : portrait ? 1.55 : 1.5);
+    const across = (portrait ? W*.42 : W*.34) - W*.03;  // the row stays left of the sign-in card / the vault
+    dw = Math.min(dw, across / ((n + .42) * 1.14));      // rack width = 1.14 × device width (two rails)
+    const room = bottom - H * (portrait ? .62 : .36);   // never up into the header / the map
+    if (tallest(dw) > room) dw *= room / tallest(dw);
+    const rail = Math.max(4, dw*.07), rw = dw + rail*2, rh = tallest(dw);
+    const x0 = W * (portrait ? .05 : .03);
+    racks = []; devices = [];
+    row.forEach(([label, list], i) => {
+      const k = {x:x0 + i*rw, y:bottom, w:rw, h:rh, rail, inner:dw, label:'RACK ' + label, devs:[]};
+      k.dx = rw*.42; k.dy = rw*.24;
+      let yb = bottom - dw*PAD;
+      for (let j=list.length-1;j>=0;j--){                // fill from the bottom up; blank panels above
+        const [type,units,name] = list[j];
+        const d = {x:k.x+rail, y:yb, w:dw, units, type, name, file:'running-config', inRack:true, live:!!name};
+        devGeom(d);
+        // inside a rack only the front shows: backups and logins leave from the right of the front panel
+        d.topX = d.x + d.w*.9; d.topY = d.y - d.units*d.h*.5;
+        d.tagX = d.x + d.w*.5; d.tagY = bottom - rh - rail*1.1 - 16;   // labels float above the rack row
+        d.short = name ? name.replace(/^BdREN-/, '') : '';
+        k.devs.push(d); devices.push(d);
+        yb -= units*d.h + dw*GAP;
+      }
+      racks.push(k);
+    });
+    const live = devices.filter(d => d.live);
 
     const R = small ? Math.max(30, sm*.085) : Math.min(78, Math.max(44, W*.045));
     // CONFIG BACKUP and RADIUS / AAA stand side by side: measure their labels (in the real font) so they never
@@ -109,7 +142,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     vault.topX = vault.x; vault.topY = vault.y - 2*(dh+vgap) - dh;
 
     /* ---- backup flow paths ---- */
-    flows = devices.map(d => {
+    flows = live.map(d => {
       const lift = H * (portrait ? .12 : rand(.2,.3));
       const top = Math.min(d.topY, vault.topY) - lift;
       return {kind:'dev', dev:d, x1:d.topX, y1:d.topY, x2:vault.topX, y2:vault.topY,
@@ -129,7 +162,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const ar = vault.R * .72;
     aaa = {x: portrait ? vault.x - side : vault.x + side,   // `side`: worked out with the vault position above
            y: vault.y + vault.ry - ar*1.4 + (small?0:1), r: ar};
-    const loginDevs = devices;
+    const loginDevs = live;
     authFlows = loginDevs.map(d => {
       const top = Math.min(d.topY, aaa.y - aaa.r) - H * (portrait ? .1 : rand(.14,.22));
       return {kind:'auth', dev:d, x1:d.topX, y1:d.topY, x2:aaa.x, y2:aaa.y - aaa.r,
@@ -154,61 +187,53 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
 
   function drawStatic(c, horizon){
-    // faint stars
-    for (let i=0;i<(small?40:90);i++){
-      const a=rand(.06,.28); c.fillStyle=`rgba(181,212,240,${a})`;
-      c.fillRect(rand(0,W),rand(0,horizon*.8),a>.22?1.5:1,a>.22?1.5:1);
-    }
+    // (light theme: no stars)
     // perspective grid floor
     const vx = W/2, vy = horizon - H*.12;
     c.save(); c.beginPath(); c.rect(0,horizon,W,H-horizon); c.clip();
     const fade = c.createLinearGradient(0,horizon,0,H);
-    fade.addColorStop(0,'rgba(102,165,224,0)'); fade.addColorStop(1,'rgba(102,165,224,.18)');
+    fade.addColorStop(0,'rgba(37,99,235,0)'); fade.addColorStop(1,'rgba(37,99,235,.13)');
     c.strokeStyle = fade; c.lineWidth = 1;
     for (let i=-30;i<=30;i++){ c.beginPath(); c.moveTo(vx,vy); c.lineTo(vx+i*W*.06,H*1.4); c.stroke(); }
     for (let t=0;t<1;t+=.06){ const y=horizon+(H-horizon)*t*t; c.beginPath(); c.moveTo(0,y); c.lineTo(W,y); c.stroke(); }
     c.restore();
     const hg = c.createLinearGradient(0,horizon-H*.06,0,horizon+H*.06);
-    hg.addColorStop(0,'rgba(86,163,222,0)'); hg.addColorStop(.5,'rgba(86,163,222,.1)'); hg.addColorStop(1,'rgba(86,163,222,0)');
+    hg.addColorStop(0,'rgba(37,99,235,0)'); hg.addColorStop(.5,'rgba(37,99,235,.05)'); hg.addColorStop(1,'rgba(37,99,235,0)');
     c.fillStyle = hg; c.fillRect(0,horizon-H*.06,W,H*.12);
 
     // map halo
     const m = mapInfo;
     const mg = c.createRadialGradient(m.cx,m.cy,0,m.cx,m.cy,m.w*1.1);
-    mg.addColorStop(0,'rgba(86,163,222,.16)'); mg.addColorStop(1,'rgba(86,163,222,0)');
+    mg.addColorStop(0,'rgba(37,99,235,.08)'); mg.addColorStop(1,'rgba(37,99,235,0)');
     c.fillStyle = mg; c.fillRect(m.cx-m.w*1.2,m.cy-m.h,m.w*2.4,m.h*2);
 
     // flow rails (faint base line under the animated dashes)
     c.lineWidth = 1;
     flows.forEach(f => {
-      c.strokeStyle = f.kind==='dev' ? 'rgba(131,194,232,.16)' : 'rgba(131,194,232,.08)';
+      c.strokeStyle = f.kind==='dev' ? 'rgba(37,99,235,.16)' : 'rgba(37,99,235,.08)';
       curve(c,f); c.stroke();
     });
-    c.strokeStyle = 'rgba(110,200,230,.12)';
+    c.strokeStyle = 'rgba(13,148,136,.14)';
     authFlows.forEach(f => { curve(c,f); c.stroke(); });
     drawAAA(c, aaa);
 
     // light pools, then devices and vault (back to front)
     const pool = (px,py,rx,ry,a) => {
       const g = c.createRadialGradient(px,py,0,px,py,rx);
-      g.addColorStop(0,`rgba(86,163,222,${a})`); g.addColorStop(1,'rgba(86,163,222,0)');
+      g.addColorStop(0,`rgba(30,58,110,${a*.45})`); g.addColorStop(1,'rgba(30,58,110,0)');
       c.save(); c.translate(px,py); c.scale(1,ry/rx); c.translate(-px,-py);
       c.fillStyle = g; c.beginPath(); c.arc(px,py,rx,0,6.283); c.fill(); c.restore();
     };
-    devices.forEach(d => { pool(d.x+d.w*.7, d.y-d.w*.05, d.w*1.1, d.w*.3, .28); drawDevice(c,d); });
+    // left to right: each rack's front hides the side panel of the one before it, as in a real row
+    const rowEnd = racks[racks.length-1];
+    pool((racks[0].x + rowEnd.x + rowEnd.w)/2 + rowEnd.dx*.3, racks[0].y - rowEnd.w*.05, (rowEnd.x + rowEnd.w - racks[0].x)*.75 + rowEnd.w*.6, rowEnd.w*.4, .3);
+    racks.forEach(k => { drawRack(c, k, 'back'); k.devs.forEach(d => drawDevice(c,d)); drawRack(c, k, 'front'); });
     pool(vault.x, vault.y, vault.R*2.4, vault.R*.7, .4);
     drawVault(c, vault);
 
-    // device hostnames
-    if (!small){
-      c.font = `600 10px ${FONT}`; c.textAlign = 'center'; c.fillStyle = 'rgba(184,212,233,.6)';
-      if ('letterSpacing' in c) c.letterSpacing = '.5px';
-      devices.forEach(d => { if (d.name) c.fillText(d.name, d.x + d.w*.5, d.y + 13); });
-    }
-
     // depth fog
     const fog = c.createLinearGradient(0,horizon-H*.05,0,H);
-    fog.addColorStop(0,'rgba(17,39,77,.2)'); fog.addColorStop(.4,'rgba(17,39,77,0)'); fog.addColorStop(1,'rgba(4,10,22,.4)');
+    fog.addColorStop(0,'rgba(233,240,248,.25)'); fog.addColorStop(.4,'rgba(233,240,248,0)'); fog.addColorStop(1,'rgba(223,232,243,.25)');
     c.fillStyle = fog; c.fillRect(0,horizon-H*.05,W,H);
   }
 
@@ -217,6 +242,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const {x,y,w,units,type,h,dx,dy} = d;
     const SH = units*h, t = y-SH;
 
+    if (!d.inRack){
     // contact shadow on the floor
     c.save(); c.translate(x+w*.5+dx*.5, y-dy*.5); c.scale(1,.32);
     const sh = c.createRadialGradient(0,0,0,0,0,w*.85);
@@ -241,6 +267,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     }
     c.strokeStyle = 'rgba(137,186,231,.18)';
     c.beginPath(); c.moveTo(x+w,t); c.lineTo(x+w+dx,t-dy); c.lineTo(x+w+dx,y-dy); c.stroke();
+    }
 
     /* ---- front panels ---- */
     for (let i=0;i<units;i++){
@@ -354,6 +381,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     }
     // front edge rim light
     c.strokeStyle = 'rgba(164,206,238,.3)'; c.lineWidth = 1; c.strokeRect(x+.5,t+.5,w-1,SH-1);
+    if (d.inRack) return;            // in a rack the cabinet hides the top and sides
 
     /* ---- top cover ---- */
     const tg = c.createLinearGradient(x,t,x+w+dx,t-dy);
@@ -389,6 +417,93 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const fl = c.createLinearGradient(x,0,x+w,0);
     fl.addColorStop(0,'rgba(107,191,230,0)'); fl.addColorStop(.5,'rgba(143,217,238,.7)'); fl.addColorStop(1,'rgba(107,191,230,0)');
     c.fillStyle = fl; c.fillRect(x,y-1,w,1.5);
+  }
+
+  /* Rack cabinet, same projection as the devices: open front with mounting rails, perforated side panel,
+     top panel with two fan grilles, a plinth with feet. 'back' draws the floor shadow and the dark interior,
+     'front' the frame that sits in front of the mounted devices (and the blank panels between them). */
+  function drawRack(c,k,phase){
+    const {x,y,w,h,dx,dy,rail} = k;
+    const t = y - h, cap = rail*1.1, base = rail*1.5;   // top bar and plinth outside the mounting space
+    const T = t - cap, B = y + base;
+    if (phase === 'back'){
+      c.save(); c.translate(x+w*.5+dx*.5, B-dy*.5); c.scale(1,.3);
+      const sh = c.createRadialGradient(0,0,0,0,0,w*1.1);
+      sh.addColorStop(0,'rgba(2,6,16,.6)'); sh.addColorStop(1,'rgba(2,6,16,0)');
+      c.fillStyle = sh; c.beginPath(); c.arc(0,0,w*1.1,0,6.283); c.fill(); c.restore();
+      // blank filler panels behind / between the devices (they show only in the gaps)
+      const pg = c.createLinearGradient(0,t,0,y);
+      pg.addColorStop(0,'#202938'); pg.addColorStop(1,'#151c27');
+      c.fillStyle = pg; c.fillRect(x+rail, t, w-2*rail, h);
+      c.strokeStyle = 'rgba(0,0,0,.35)'; c.lineWidth = 1;
+      for (let yy = t + rail*.8; yy < y; yy += Math.max(4, k.inner*.035)){ c.beginPath(); c.moveTo(x+rail+3, yy); c.lineTo(x+w-rail-3, yy); c.stroke(); }
+      return;
+    }
+
+    /* ---- side panel: perforated steel ---- */
+    const sg = c.createLinearGradient(x+w,0,x+w+dx,0);
+    sg.addColorStop(0,'#1c2534'); sg.addColorStop(1,'#0a1019');
+    c.fillStyle = sg;
+    c.beginPath(); c.moveTo(x+w,T); c.lineTo(x+w+dx,T-dy); c.lineTo(x+w+dx,B-dy); c.lineTo(x+w,B); c.closePath(); c.fill();
+    const S = (f,yy) => [x+w+dx*f, yy-dy*f];             // a point on the side panel: depth f, front height yy
+    c.fillStyle = 'rgba(0,0,0,.42)';
+    const step = Math.max(4, w*.045);
+    for (let yy = T + step*1.5; yy < B - step; yy += step)
+      for (let f = .14; f < .9; f += .11){ const [sx,sy] = S(f,yy); c.fillRect(sx, sy, 1.4, 1.4); }
+    c.strokeStyle = 'rgba(0,0,0,.4)'; c.lineWidth = 1;    // panel seams
+    [.5].forEach(f => { const [a1,b1]=S(f,T), [a2,b2]=S(f,B); c.beginPath(); c.moveTo(a1,b1); c.lineTo(a2,b2); c.stroke(); });
+    c.strokeStyle = 'rgba(137,186,231,.22)';
+    c.beginPath(); c.moveTo(x+w,T); c.lineTo(x+w+dx,T-dy); c.lineTo(x+w+dx,B-dy); c.stroke();
+
+    /* ---- top panel with two fan grilles ---- */
+    const tg = c.createLinearGradient(x,T,x+w+dx,T-dy);
+    tg.addColorStop(0,'#3d4d65'); tg.addColorStop(1,'#212b3d');
+    c.fillStyle = tg;
+    c.beginPath(); c.moveTo(x,T); c.lineTo(x+w,T); c.lineTo(x+w+dx,T-dy); c.lineTo(x+dx,T-dy); c.closePath(); c.fill();
+    c.strokeStyle = 'rgba(175,220,241,.55)'; c.lineWidth = 1; c.stroke();
+    const P = (uu,v) => [x + uu*w + v*dx, T - v*dy];
+    [.3,.7].forEach(uu => {
+      const [fx,fy] = P(uu,.5), fr = w*.15;
+      c.save(); c.translate(fx,fy); c.scale(1,dy/dx*.9);
+      c.fillStyle = 'rgba(6,10,18,.7)'; c.beginPath(); c.arc(0,0,fr,0,6.283); c.fill();
+      c.strokeStyle = 'rgba(150,185,220,.28)'; c.lineWidth = 1;
+      for (let r2 = fr*.35; r2 <= fr; r2 += fr*.32){ c.beginPath(); c.arc(0,0,r2,0,6.283); c.stroke(); }
+      c.beginPath(); c.moveTo(-fr,0); c.lineTo(fr,0); c.moveTo(0,-fr); c.lineTo(0,fr); c.stroke();
+      c.restore();
+    });
+
+    /* ---- front frame: top bar, plinth, two mounting rails with square holes ---- */
+    const steel = (yy0,hh) => { const g = c.createLinearGradient(0,yy0,0,yy0+hh); g.addColorStop(0,'#3a475b'); g.addColorStop(1,'#1d2533'); return g; };
+    c.fillStyle = steel(T,cap); c.fillRect(x, T, w, cap);
+    c.fillStyle = steel(y,base); c.fillRect(x, y, w, base);
+    c.fillStyle = 'rgba(0,0,0,.45)';                      // plinth vent slots
+    for (let k2=0;k2<10;k2++) c.fillRect(x + w*(.2 + k2*.064), y + base*.35, w*.035, base*.3);
+    c.fillStyle = '#0b1019'; c.fillRect(x+rail*.4, B, rail*1.2, 2); c.fillRect(x+w-rail*1.6, B, rail*1.2, 2);   // feet
+    [x, x+w-rail].forEach(px => {
+      const rg = c.createLinearGradient(px,0,px+rail,0);
+      rg.addColorStop(0,'#2c3748'); rg.addColorStop(.5,'#3a475b'); rg.addColorStop(1,'#222b3a');
+      c.fillStyle = rg; c.fillRect(px, t, rail, h);
+      c.fillStyle = 'rgba(3,6,12,.85)';
+      const hs = Math.max(1.4, rail*.28), hstep = Math.max(4, k.inner*.035);
+      for (let yy = t + hstep*.5; yy < y - 1; yy += hstep) c.fillRect(px + rail/2 - hs/2, yy, hs, hs);
+    });
+    // asset plate on the top bar
+    if (w > 60){
+      c.fillStyle = 'rgba(207,228,246,.16)'; rr(c, x + w*.36, T + cap*.22, w*.28, cap*.56, 1.5); c.fill();
+      c.font = `700 ${Math.max(6, Math.min(8, cap*.5))}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillStyle = 'rgba(214,232,246,.75)'; c.fillText(k.label, x + w*.5, T + cap*.52);
+      c.textBaseline = 'alphabetic';
+    }
+    // power / status LED on the top bar
+    led(x + w*.12, T + cap*.5, GREEN, .45, 2);
+    // rim light on the front edge and a glow line on the floor
+    c.strokeStyle = 'rgba(164,206,238,.32)'; c.lineWidth = 1; c.strokeRect(x+.5, T+.5, w-1, B-T-1);
+    const strip = c.createLinearGradient(x,0,x+w,0);
+    strip.addColorStop(0,'rgba(142,212,237,0)'); strip.addColorStop(.5,'rgba(184,230,244,.7)'); strip.addColorStop(1,'rgba(142,212,237,0)');
+    c.fillStyle = strip; c.fillRect(x, T-.5, w, 1.5);
+    const fl = c.createLinearGradient(x,0,x+w,0);
+    fl.addColorStop(0,'rgba(107,191,230,0)'); fl.addColorStop(.5,'rgba(143,217,238,.7)'); fl.addColorStop(1,'rgba(107,191,230,0)');
+    c.fillStyle = fl; c.fillRect(x, B+1, w, 1.5);
   }
 
   // The VAULT: three stacked storage disks with a padlock on top
@@ -431,7 +546,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     // label
     c.font = `700 ${small?9:11}px ${FONT}`; c.textAlign='center';
     if ('letterSpacing' in c) c.letterSpacing = small ? '1.5px' : '2.5px';
-    c.fillStyle='rgba(212,234,247,.85)';
+    c.fillStyle='rgba(30,58,110,.85)';
     c.fillText('CONFIG BACKUP', x, y + ry + (small?13:18));
     if ('letterSpacing' in c) c.letterSpacing = '0px';
   }
@@ -440,9 +555,9 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   function drawAAA(c,n){
     const {x,y,r} = n;
     const pg = c.createRadialGradient(x,y,0,x,y,r*2.4);
-    pg.addColorStop(0,'rgba(86,163,222,.22)'); pg.addColorStop(1,'rgba(86,163,222,0)');
+    pg.addColorStop(0,'rgba(37,99,235,.12)'); pg.addColorStop(1,'rgba(37,99,235,0)');
     c.fillStyle = pg; c.beginPath(); c.arc(x,y,r*2.4,0,6.283); c.fill();
-    c.strokeStyle = 'rgba(142,212,237,.2)'; c.lineWidth = 1; c.beginPath(); c.arc(x,y,r*1.4,0,6.283); c.stroke();
+    c.strokeStyle = 'rgba(37,99,235,.22)'; c.lineWidth = 1; c.beginPath(); c.arc(x,y,r*1.4,0,6.283); c.stroke();
     const dg = c.createLinearGradient(x-r,y,x+r,y);
     dg.addColorStop(0,'#16294c'); dg.addColorStop(.42,'#395d92'); dg.addColorStop(.58,'#4b75b0'); dg.addColorStop(1,'#112142');
     c.fillStyle = dg; c.beginPath(); c.arc(x,y,r,0,6.283); c.fill();
@@ -459,7 +574,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     c.restore();
     c.font = `700 ${small?9:11}px ${FONT}`; c.textAlign = 'center';
     if ('letterSpacing' in c) c.letterSpacing = small ? '1.5px' : '2.5px';
-    c.fillStyle = 'rgba(212,234,247,.85)';
+    c.fillStyle = 'rgba(30,58,110,.85)';
     c.fillText('RADIUS / AAA', x, y + r*1.4 + (small?13:17));
     if ('letterSpacing' in c) c.letterSpacing = '0px';
   }
@@ -468,8 +583,8 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   function docIcon(c,x,y,s,a){
     c.globalAlpha = a;
     const w = s*.8, h = s, f = s*.28;
-    c.fillStyle='rgba(238,249,252,.95)';
-    c.beginPath(); c.moveTo(x-w/2,y-h/2); c.lineTo(x+w/2-f,y-h/2); c.lineTo(x+w/2,y-h/2+f); c.lineTo(x+w/2,y+h/2); c.lineTo(x-w/2,y+h/2); c.closePath(); c.fill();
+    c.fillStyle='#ffffff'; c.strokeStyle='rgba(37,99,235,.85)'; c.lineWidth=1;
+    c.beginPath(); c.moveTo(x-w/2,y-h/2); c.lineTo(x+w/2-f,y-h/2); c.lineTo(x+w/2,y-h/2+f); c.lineTo(x+w/2,y+h/2); c.lineTo(x-w/2,y+h/2); c.closePath(); c.fill(); c.stroke();
     c.fillStyle='rgba(60,97,151,.9)';
     for (let i=0;i<3;i++) c.fillRect(x-w/2+s*.14, y-h/2+s*(.38+i*.18), w*(i===2?.45:.65), Math.max(1,s*.07));
     c.globalAlpha = 1;
@@ -496,17 +611,19 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     tg.x = Math.max(pw/2 + 6, Math.min(W - pw/2 - 6, tg.x));   // a long label near an edge stays on screen
     const ok = tg.icon === 'ok', no = tg.icon === 'no';
     ctx.globalAlpha = a;
-    ctx.fillStyle = no ? 'rgba(48,16,26,.88)' : 'rgba(12,27,51,.85)'; rr(ctx, tg.x-pw/2, yy-ph, pw, ph, 11); ctx.fill();
-    ctx.strokeStyle = ok ? 'rgba(110,231,214,.65)' : no ? 'rgba(255,123,136,.7)' : 'rgba(131,194,232,.55)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.shadowColor = 'rgba(15,23,42,.12)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
+    ctx.fillStyle = no ? 'rgba(254,242,242,.96)' : 'rgba(255,255,255,.96)'; rr(ctx, tg.x-pw/2, yy-ph, pw, ph, 11); ctx.fill();
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    ctx.strokeStyle = ok ? 'rgba(13,148,136,.45)' : no ? 'rgba(220,38,38,.4)' : 'rgba(37,99,235,.3)'; ctx.lineWidth = 1; ctx.stroke();
     // icon: check = granted / saved, cross = rejected, arrow = backup leaving, person = someone logging in
     const ix = tg.x - pw/2 + 12, iy = yy - ph/2;
-    ctx.strokeStyle = ok ? '#6ee7d6' : no ? '#ff7b88' : '#93d1ed'; ctx.lineWidth = 1.8; ctx.beginPath();
+    ctx.strokeStyle = ok ? '#0d9488' : no ? '#dc2626' : '#2563eb'; ctx.lineWidth = 1.8; ctx.beginPath();
     if (ok){ ctx.moveTo(ix-4,iy); ctx.lineTo(ix-1,iy+3); ctx.lineTo(ix+4,iy-3); }
     else if (no){ ctx.moveTo(ix-3.5,iy-3.5); ctx.lineTo(ix+3.5,iy+3.5); ctx.moveTo(ix+3.5,iy-3.5); ctx.lineTo(ix-3.5,iy+3.5); }
     else if (tg.icon === 'user'){ ctx.arc(ix,iy-2.2,2.2,0,6.283); ctx.moveTo(ix+4,iy+4.5); ctx.arc(ix,iy+4.5,4,0,Math.PI,true); }
     else { ctx.moveTo(ix,iy+4); ctx.lineTo(ix,iy-4); ctx.moveTo(ix-3,iy-1); ctx.lineTo(ix,iy-4); ctx.lineTo(ix+3,iy-1); }
     ctx.stroke();
-    ctx.fillStyle = '#e8f3fb'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#0f172a'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     ctx.fillText(tg.text, ix + 9, iy + .5);
     ctx.textBaseline = 'alphabetic'; ctx.globalAlpha = 1;
     return true;
@@ -519,18 +636,18 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     ctx.setTransform(DPR,0,0,DPR,0,0);
     ctx.clearRect(0,0,W,H);
     ctx.drawImage(base,0,0,W,H);
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'source-over';
 
     // flowing dashes along backup paths
     ctx.lineWidth = 1.4; ctx.setLineDash([3,11]); ctx.lineDashOffset = -now*16;
-    flows.forEach(f => { ctx.strokeStyle = f.kind==='dev' ? 'rgba(149,209,237,.45)' : f.kind==='cauth' ? 'rgba(110,214,224,.2)' : 'rgba(149,209,237,.22)'; curve(ctx,f); ctx.stroke(); });
-    ctx.strokeStyle = 'rgba(110,214,224,.3)';
+    flows.forEach(f => { ctx.strokeStyle = f.kind==='dev' ? 'rgba(37,99,235,.42)' : f.kind==='cauth' ? 'rgba(13,148,136,.22)' : 'rgba(37,99,235,.22)'; curve(ctx,f); ctx.stroke(); });
+    ctx.strokeStyle = 'rgba(13,148,136,.35)';
     authFlows.forEach(f => { curve(ctx,f); ctx.stroke(); });
     ctx.setLineDash([]);
 
     // map dots with a gentle shimmer: one path per phase group instead of one fill per dot
     for (let b=0;b<DOT_BUCKETS;b++){
-      ctx.fillStyle = `rgba(116,196,231,${.44 + .16*Math.sin(now*.9 + b*6.283/DOT_BUCKETS)})`;
+      ctx.fillStyle = `rgba(37,99,235,${.32 + .14*Math.sin(now*.9 + b*6.283/DOT_BUCKETS)})`;
       ctx.beginPath();
       for (const d of mapDots) if (d.b === b){ ctx.moveTo(d.x+1.3,d.y); ctx.arc(d.x, d.y, 1.3, 0, 6.283); }
       ctx.fill();
@@ -545,7 +662,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     spot(ctx, vault.topX, vault.topY, vault.R*1.6*(1+.06*Math.sin(now*2)), .35+.1*Math.sin(now*2));
     pulses = pulses.filter(p => {
       const a = (now - p) / 1.3; if (a > 1) return false;
-      ctx.strokeStyle = `rgba(142,212,237,${.7*(1-a)})`; ctx.lineWidth = 1.5;
+      ctx.strokeStyle = `rgba(37,99,235,${.6*(1-a)})`; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.ellipse(vault.topX, vault.topY, vault.R*(1+a*.9), vault.ry*(1+a*.9), 0, 0, 6.283); ctx.stroke();
       return true;
     });
@@ -554,7 +671,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     spot(ctx, aaa.x, aaa.y, aaa.r*2.6*(1+.05*Math.sin(now*2.3)), .22+.08*Math.sin(now*2.3));
     authPulses = authPulses.filter(p => {
       const a = (now - p.t) / 1.1; if (a > 1) return false;
-      ctx.strokeStyle = p.bad ? `rgba(255,123,136,${.75*(1-a)})` : `rgba(142,212,237,${.7*(1-a)})`; ctx.lineWidth = 1.5;
+      ctx.strokeStyle = p.bad ? `rgba(220,38,38,${.65*(1-a)})` : `rgba(13,148,136,${.6*(1-a)})`; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(aaa.x, aaa.y, aaa.r*(1+a*.9), 0, 6.283); ctx.stroke();
       return true;
     });
@@ -572,7 +689,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     packets.forEach(p => {
       const prev = p.t;
       p.t += p.sp * dt;
-      if (prev < 0 && p.t >= 0 && p.f.kind==='dev') addTag(p.f.dev.topX, p.f.dev.topY - 14, small ? 'Backing up' : `Backing up ${p.f.dev.file}`, 'up', now);
+      if (prev < 0 && p.t >= 0 && p.f.kind==='dev') addTag(p.f.dev.tagX ?? p.f.dev.topX, p.f.dev.tagY ?? p.f.dev.topY - 14, small ? 'Backing up' : `${p.f.dev.short} · backing up config`, 'up', now);
       if (p.t >= 1){
         if (p.f.kind==='cauth') authPulses.push({t:now, bad:false}); else pulses.push(now);
         if (p.f.kind==='dev') addTag(vault.topX, vault.topY - vault.R*.55, small ? 'Backup saved' : `${p.f.dev.name} · backup saved`, 'ok', now);
@@ -585,10 +702,10 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
         spot(ctx,x,y,small?20:26,.6);
         ctx.globalCompositeOperation = 'source-over';
         docIcon(ctx,x,y,small?9:11,1);
-        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalCompositeOperation = 'source-over';
       } else {
         spot(ctx,x,y,8,.8);
-        if (p.f.kind==='cauth'){ ctx.fillStyle = 'rgba(110,231,214,.9)'; ctx.beginPath(); ctx.arc(x,y,1.7,0,6.283); ctx.fill(); }
+        if (p.f.kind==='cauth'){ ctx.fillStyle = 'rgba(13,148,136,.9)'; ctx.beginPath(); ctx.arc(x,y,1.7,0,6.283); ctx.fill(); }
       }
     });
 
@@ -600,7 +717,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
       p.t += p.sp * dt;
       if (!p.back && prev < 0 && p.t >= 0){
         p.who = LOGINS[Math.floor(Math.random()*LOGINS.length)];
-        if (!small) addTag(p.f.dev.topX, p.f.dev.topY - 40, `${p.who[0]} → login`, 'user', now);
+        if (!small) addTag(p.f.dev.tagX ?? p.f.dev.topX, (p.f.dev.tagY ?? p.f.dev.topY - 14) - 28, `${p.who[0]} → ${p.f.dev.short || 'device'}`, 'user', now);
       }
       if (p.t >= 1){
         if (!p.back){
@@ -613,7 +730,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (p.t < 0) return;
       const tt = p.back ? 1 - p.t : p.t;
       // request: soft blue; answer: teal when granted, red when rejected
-      const col = !p.back ? '150,190,255' : p.bad ? '255,123,136' : '110,231,214';
+      const col = !p.back ? '37,99,235' : p.bad ? '220,38,38' : '13,148,136';
       for (let k=3;k>=1;k--){ const q = p.back ? tt + k*.02 : tt - k*.02; if (q<0||q>1) continue; const [qx,qy]=bez(p.f,q); spot(ctx,qx,qy,7-k,.35-k*.07); }
       const [x,y] = bez(p.f,tt);
       spot(ctx,x,y,small?14:18,.5);
