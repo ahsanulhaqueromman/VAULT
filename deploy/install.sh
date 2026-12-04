@@ -144,12 +144,23 @@ if [ "$SRC" != "$APP_DIR" ]; then
     "$SRC/" "$APP_DIR/"
   ok "program files updated from $SRC"
 else warn "running from $APP_DIR itself: files left as they are"; fi
-mkdir -p "$APP_DIR/data" "$APP_DIR/logs"
+mkdir -p "$APP_DIR/data" "$APP_DIR/logs" "$APP_DIR/staticfiles"
+# Program files and the Python environment belong to root, so a break-in through the web application cannot
+# rewrite the code it runs (and keep that access after a restart). The service writes only its data folder,
+# logs/ and staticfiles/; .env is readable by it (root:<service user> 640) but not writable.
+set_owners() {
+  find "$APP_DIR" -mindepth 1 -maxdepth 1 ! -name data ! -name logs ! -name staticfiles ! -name .env \
+       ${KEEP_TOP:+! -name "$KEEP_TOP"} -exec chown -R root:root {} +
+  chown root:root "$APP_DIR"
+  chown -R "$SVC_USER:$SVC_USER" "$APP_DIR/data" "$APP_DIR/logs" "$APP_DIR/staticfiles"
+  if [ -n "${rel:-}" ] && [ -d "$APP_DIR/$rel" ]; then chown -R "$SVC_USER:$SVC_USER" "$APP_DIR/$rel"; fi
+  if [ -f "$APP_DIR/.env" ]; then chown "root:$SVC_USER" "$APP_DIR/.env"; chmod 640 "$APP_DIR/.env"; fi
+}
 rollback() {
   [ -n "$CODE_BACKUP" ] || return 0
   warn "putting the previous version back"
   find "$APP_DIR" -mindepth 1 -maxdepth 1 ! -name .env ! -name data ! -name "${KEEP_TOP:-data}" ! -name logs ! -name .venv -exec rm -rf {} +
-  tar -C "$APP_DIR" -xzf "$CODE_BACKUP"; chown -R "$SVC_USER:$SVC_USER" "$APP_DIR"
+  tar -C "$APP_DIR" -xzf "$CODE_BACKUP"; set_owners
   systemctl restart vault 2>/dev/null || true
   warn "previous version restored and restarted"
 }
@@ -196,7 +207,7 @@ SQL
     env_set DBMS_DB_PASSWORD "$DB_PASS"; env_set DBMS_DB_HOST 127.0.0.1; env_set DBMS_DB_PORT 5432
     ok "database '$DB_NAME' ready (password stored in .env)"
   fi
-chown "$SVC_USER:$SVC_USER" "$APP_DIR/.env"; chmod 600 "$APP_DIR/.env"
+chown "root:$SVC_USER" "$APP_DIR/.env"; chmod 640 "$APP_DIR/.env"
 
 # ---- 4. Python environment ------------------------------------------------------------------------
 step "Python environment"
@@ -214,7 +225,9 @@ fi
 "$APP_DIR/.venv/bin/pip" install -q --upgrade pip >/dev/null
 "$APP_DIR/.venv/bin/pip" install -q -r "$APP_DIR/requirements.txt" || { rollback; die "Installing the Python packages failed."; }
 ok "packages installed"
-chown -R "$SVC_USER:$SVC_USER" "$APP_DIR"
+# compiled once by root: the service cannot write __pycache__ in the root-owned program folder
+"$APP_DIR/.venv/bin/python" -m compileall -q -x '/(\.venv|data|staticfiles|logs)/' "$APP_DIR" >/dev/null 2>&1 || true
+set_owners
 # program files unpacked from a zip made on Windows can arrive writable by every account: take that away
 chmod -R go-w "$APP_DIR"
 chmod 700 "$APP_DIR/data"
@@ -318,7 +331,7 @@ if [ "$WANT_RADIUS" = 1 ]; then
   # not for the whole internet
 fi
 
-chown "$SVC_USER:$SVC_USER" "$APP_DIR/.env"; chmod 600 "$APP_DIR/.env"
+chown "root:$SVC_USER" "$APP_DIR/.env"; chmod 640 "$APP_DIR/.env"
 
 # ---- 6. RADIUS (only when it is configured) ------------------------------------------------------------
 if [ -n "$(env_get RADIUS_DB_PASSWORD)" ] && [ "$(env_get RADIUS_DB_PASSWORD)" != "change-me" ]; then
