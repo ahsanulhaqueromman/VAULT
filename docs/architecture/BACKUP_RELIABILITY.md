@@ -34,7 +34,21 @@ succeeded when started again a little later. Causes:
 | `offline` | no ping reply | retry queue: checked by ping every minute; SSH backup as soon as it answers |
 | `transient` | connect / read timeout, device silent, session closed, SSH banner error | second pass, then retry queue with back-off |
 | `auth` | login rejected | second pass only once more (an overloaded AAA can reject); then retry queue **once** — never more, so no account lock-out |
-| `permanent` | host key changed, command rejected, no privilege, wrong address, old SSH algorithms | no automatic retry: needs a person; shown in Backup Jobs |
+| `permanent` | host key changed, command rejected, no privilege, wrong address, old SSH algorithms, username blocked by the login guard, configuration much smaller than the last one | no automatic retry: needs a person; shown in Backup Jobs |
+
+**Login guard (shared AAA accounts).** Many networks use one TACACS+ / RADIUS account on every device. With a
+wrong saved password, each device would add rejected logins on that one account until the AAA server locks it
+(and Cisco `login block-for` blocks the device for everyone). So, in each job and per username: until the
+username has logged in once, only one login with it runs at a time; after `DBMS_AUTH_REJECT_LIMIT` (3)
+rejections and no success it is not used again in that job. The remaining devices fail at once without a login,
+and the rejected ones become `permanent` (no retry in 15 minutes). A username that logged in somewhere is fine;
+later rejections are about one device and block nothing else (domain/backups/login_guard.py).
+
+**Smaller configuration guard.** A reply can look like a configuration and still be incomplete (a login without
+full privilege, a wrong view, a session that ended early). A configuration smaller than
+`DBMS_SHRINK_GUARD_PERCENT` (50) % of the last saved one (when that one has at least 2,000 characters) is not
+saved; the device gets a `permanent` failure that says so. When the configuration really was reduced, back up
+only that device by hand (select it alone, then Back up now): that saves it (domain/backups/config_guard.py).
 
 ### 3. Second pass inside the same job (infrastructure/backups/backup_jobs.py)
 After the run, devices whose failure was `transient` or `auth` are tried **again in the same job**:
@@ -70,6 +84,13 @@ the switch on or off is recorded in the audit trail. The device must send its co
 Backup Jobs shows **Waiting to retry** (device, why, since when, attempts, next check), failure messages say
 what VAULT will do next, and the job chip shows the second pass.
 
+### 7. One alert per job (Telegram / email, optional)
+When a job ends it sends at most ONE message (domain/backups/job_alert.py), listing: failures that need a person;
+temporary failures only when the automatic retry failed too; devices that went offline in this job (not those
+already offline before, so no repeat every night); and offline devices VAULT stopped waiting for after
+`DBMS_RETRY_MAX_DAYS`. At most 40 devices are listed; the rest are counted. Hundreds of failures (AAA or uplink
+down) therefore give one message, not hundreds.
+
 ## Settings (`/opt/vault/.env`, then `sudo systemctl restart vault`)
 | Variable | Default | Meaning |
 |---|---|---|
@@ -82,6 +103,8 @@ what VAULT will do next, and the job chip shows the second pass.
 | `DBMS_RETRY_PASS_WORKERS` | 3 | parallel sessions in the second pass |
 | `DBMS_RECONNECT_RETRY_SECONDS` | 60 | how often offline devices are pinged |
 | `DBMS_RETRY_MAX_DAYS` | 7 | how long an offline device is waited for |
+| `DBMS_AUTH_REJECT_LIMIT` | 3 | rejected logins per username in one job before it is not used again |
+| `DBMS_SHRINK_GUARD_PERCENT` | 50 | refuse a configuration smaller than this % of the last one (0 = off) |
 
 ## Verification
 A simulated SSH device (paramiko server in the test suite) proves: a device that sends its configuration

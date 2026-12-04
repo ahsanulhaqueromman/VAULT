@@ -25,6 +25,7 @@ from netmiko.exceptions import NetmikoAuthenticationException, NetmikoTimeoutExc
 
 from core import crypto
 from core.netguard import resolve_allowed_host
+from domain.backups.login_guard import LoginBlocked
 from domain.devices.vendors import ALIASES, get_vendor
 
 logger = logging.getLogger("dbms")
@@ -232,6 +233,18 @@ def connect_with_retry(params, attempts=3):
             time.sleep(1.0 * (attempt + 1))
     raise last_error
 
+def _is_rejection(exc):
+    return isinstance(exc, NetmikoAuthenticationException)
+
+
+def _login(params, login_guard, username):
+    """Open the session; a job's LoginGuard (domain/backups/login_guard.py) limits rejected logins per username."""
+    if login_guard is None:
+        return connect_with_retry(params)
+    with login_guard.login(username, _is_rejection):
+        return connect_with_retry(params)
+
+
 _KNOWN_HOSTS_LOCK = threading.RLock()
 _DEVICE_HOSTKEY_LOCKS = {}
 _DEVICE_HOSTKEY_LOCKS_GUARD = threading.Lock()
@@ -394,7 +407,7 @@ class Session:
 
 
 @contextmanager
-def open_session(device, approved_ip=None):
+def open_session(device, approved_ip=None, login_guard=None):
     """Log in over SSH with every safety check of a backup: the address is resolved and vetted once by netguard
     (no second DNS lookup), the device's pinned host key is used, privileged mode is entered and paging is off."""
     vendor = get_vendor(device.device_type)
@@ -433,10 +446,10 @@ def open_session(device, approved_ip=None):
         with _cross_process_file_lock(hostkey_lock_file):
             _prepare_device_known_hosts(device, connect_ip, hostkey_file)
             repair_known_hosts_file(hostkey_file)
-            conn = connect_with_retry(params)
+            conn = _login(params, login_guard, device.username)
             _remember_host_key(conn, hostkey_file)
     else:
-        conn = connect_with_retry(params)
+        conn = _login(params, login_guard, device.username)
 
     with conn:
         if driver == "cisco_ios":
@@ -477,7 +490,7 @@ def run_command(session, cmd, command_timeout=None, idle=None):
                                 f"while running '{cmd}'") from exc
 
 
-def fetch_config(device, approved_ip=None):
+def fetch_config(device, approved_ip=None, login_guard=None):
     """Log in over SSH, run the read-only backup command and return the config."""
     vendor = get_vendor(device.device_type)
     cmd = (device.command or vendor.cmd or "").strip()
@@ -485,7 +498,7 @@ def fetch_config(device, approved_ip=None):
         raise ValueError("No backup command set for this device type")
     if problem := command_problem(cmd):
         raise ValueError(f"Backup command blocked by safety guard: {problem}")
-    with open_session(device, approved_ip) as session:
+    with open_session(device, approved_ip, login_guard) as session:
         conn = session.conn
         config = run_command(session, cmd)
         if bad := cli_error(config):
@@ -516,6 +529,8 @@ def failure_kind(exc):
     "transient" anything else (timeouts, silence, dropped sessions, busy device): retried automatically"""
     if isinstance(exc, NetmikoAuthenticationException):
         return "auth"
+    if isinstance(exc, LoginBlocked):          # the username was rejected too often in this job: needs a person
+        return "permanent"
     text = str(exc)
     if "BadHostKeyException" in type(exc).__name__ or "does not match" in text:
         return "permanent"
@@ -531,6 +546,8 @@ def explain_failure(exc, device):
     if isinstance(exc, NetmikoAuthenticationException):
         return ("Login failed: the device rejected the username or password. Nothing was saved. If the saved login "
                 "is right, the device's AAA / RADIUS server may have been busy: VAULT tries once more automatically.")
+    if isinstance(exc, LoginBlocked):
+        return str(exc)
     text = str(exc).strip()
     first_line = text.splitlines()[0] if text else ""
     if isinstance(exc, DeviceSilent):
