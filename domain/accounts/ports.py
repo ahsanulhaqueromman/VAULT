@@ -31,6 +31,8 @@ class PasswordChecker(Protocol):
 
 
 class LoginThrottle(Protocol):
+    def attempt(self, ip: str, username: str): ...                   # context manager: one check at a time
+
     def is_locked(self, ip: str, username: str) -> bool: ...
 
     def register_failure(self, ip: str, username: str) -> None: ...
