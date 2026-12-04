@@ -1,0 +1,72 @@
+"""read_paged: a paged device's output is saved exactly as the configuration, without pager leftovers.
+
+Netmiko's read_channel turns every lone CR into LF, so a device's "erase the --More-- line" (CR, spaces, CR)
+reaches VAULT as an empty line and a line of spaces. Those must not end up in the saved configuration, and the
+indentation of the line after a page break must be kept."""
+import unittest
+
+from infrastructure.backups.ssh_client import FortinetReadOnlySSH, _READ_ONLY_DRIVERS, read_paged
+
+PROMPT = "FGT-TEST # "
+
+
+class FakeConn:
+    """Sends the echoed command, then one page per space pressed, then the prompt."""
+    RETURN = "\n"
+    base_prompt = "FGT-TEST"
+
+    def __init__(self, pages, page_break):
+        self.chunks = ["show full-configuration\n" + pages[0]]
+        self.rest, self.page_break, self.sent = list(pages[1:]), page_break, []
+
+    def clear_buffer(self):
+        pass
+
+    def write_channel(self, data):
+        self.sent.append(data)
+        if data == " " and self.rest:
+            self.chunks.append(self.page_break[1] + self.rest.pop(0) + ("" if self.rest else PROMPT))
+
+    def read_channel(self):
+        if not self.chunks:
+            return ""
+        chunk = self.chunks.pop(0)
+        if self.rest or not chunk.endswith(PROMPT):
+            chunk += self.page_break[0] if self.rest else PROMPT
+        return chunk
+
+
+PAGES = ["config system global\n    set hostname FGT\n", "    set timezone 04\nend\n", "config system dns\n    set primary 1.1.1.1\nend\n"]
+EXPECTED = "config system global\n    set hostname FGT\n    set timezone 04\nend\nconfig system dns\n    set primary 1.1.1.1\nend"
+
+# (marker the device shows, what it sends after space) as VAULT receives them (CR already turned into LF)
+STYLES = {
+    "FortiOS: CR, spaces, CR": ("--More-- ", "\n         \n"),
+    "backspaces": ("--More--", "\x08" * 8 + " " * 8 + "\x08" * 8),
+    "plain newline, no erase": ("--More--", "\n"),
+    "Cisco-style ' --More-- '": (" --More-- ", "\n          \n"),
+}
+
+
+class ReadPagedTests(unittest.TestCase):
+    def test_saved_text_is_exactly_the_configuration(self):
+        for style, page_break in STYLES.items():
+            with self.subTest(style=style):
+                conn = FakeConn(PAGES, page_break)
+                self.assertEqual(read_paged(conn, "show full-configuration", timeout=10, idle=5), EXPECTED)
+                self.assertEqual(conn.sent.count(" "), 2)          # one space per page break, nothing else typed
+
+
+class FortinetDriverTests(unittest.TestCase):
+    def test_fortinet_sessions_never_configure_the_console(self):
+        self.assertIs(_READ_ONLY_DRIVERS["fortinet"], FortinetReadOnlySSH)
+        conn = FortinetReadOnlySSH.__new__(FortinetReadOnlySSH)       # no network: only the paging behaviour
+        self.assertEqual(conn.disable_paging(), "")
+
+    def test_fortinet_is_read_page_by_page(self):
+        from domain.devices.vendors import get_vendor
+        self.assertTrue(get_vendor("fortinet").paged)
+
+
+if __name__ == "__main__":
+    unittest.main()
