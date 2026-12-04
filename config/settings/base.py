@@ -309,7 +309,9 @@ LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
     "formatters": {"plain": {"format": "%(asctime)s %(levelname)-7s %(name)s: %(message)s"}},
-    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain"}},
+    # a database that cannot be reached: one short line (at most every 5 min), not a traceback per request
+    "filters": {"database_down": {"()": "infrastructure.shared.log_filters.DatabaseDownFilter"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain", "filters": ["database_down"]}},
     "root": {"handlers": ["console"], "level": _LOG_LEVEL},
 }
 
