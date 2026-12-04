@@ -473,7 +473,10 @@ def open_session(device, approved_ip=None, login_guard=None):
 
 
 def run_command(session, cmd, command_timeout=None, idle=None):
-    """Output of one read-only command on an open session (the caller has checked command_problem)."""
+    """Output of one read-only command on an open session. Checked here as well as by the caller: this is the
+    last step before text reaches the device CLI, so no future caller can skip the read-only guard."""
+    if problem := command_problem(cmd):
+        raise ValueError(f"Command blocked by safety guard: {problem}")
     conn, vendor = session.conn, session.vendor
     # Patient read: the ceiling is long (default 1 hour); what really ends a stuck session is silence.
     command_timeout = int(command_timeout or settings.COMMAND_TIMEOUT)

@@ -24,6 +24,20 @@ class CommandPolicyTests(unittest.TestCase):
                     "show run | save /tmp/x", ""):
             self.assertNotEqual(command_problem(cmd), "", cmd)
 
+    def test_line_editing_keys_cannot_smuggle_a_second_command(self):
+        # a CLI line editor acts on these: Ctrl-U erased "show ..." and the device ran what followed
+        for cmd in ("show configuration\x15clear bgp neighbor all", "show run\x15reload", "show\x17x reload",
+                    "show run\tx", "show run\x1aconfigure terminal", "show run\x1b[A", "show run\x03",
+                    "show run\x7f", "show run\x00", "show run\x0b", "show run\x9bx", "show run\u2028reload",
+                    "show running-config\n", "show run\rreload"):
+            self.assertIn("printable ASCII", command_problem(cmd), repr(cmd))
+
+    def test_every_built_in_vendor_command_is_allowed(self):
+        from domain.devices.vendors import VENDORS
+        for key, vendor in VENDORS.items():
+            if vendor.cmd:
+                self.assertEqual(command_problem(vendor.cmd), "", f"{key}: {vendor.cmd!r}")
+
 
 if __name__ == "__main__":
     unittest.main()
