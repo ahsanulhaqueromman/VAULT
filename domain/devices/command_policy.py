@@ -25,7 +25,12 @@ def command_problem(cmd):
     """Why `cmd` may not be sent to a device, or '' when it is a safe read-only command."""
     if not cmd.strip():
         return "No backup command set for this device type"
-    if re.search(r"[\n\r;&`$<>]", cmd):
+    # Printable ASCII only. A device CLI is a line editor: Ctrl-U (\x15) erases what was typed before it,
+    # Ctrl-W a word, Tab completes, Ctrl-Z / ESC / C1 codes have their own meaning. "show\x15clear bgp
+    # neighbor all" passed every check below, and the device ran only the part after Ctrl-U.
+    if any(not " " <= ch <= "~" for ch in cmd):
+        return "may contain only printable ASCII characters (no tabs or control characters)"
+    if re.search(r"[;&`$<>]", cmd):
         return "must be ONE command: no ; & ` $ < > or line breaks"
     if not SAFE_START.search(cmd):
         return "must start with a read-only verb such as show, display, get or export"
