@@ -241,7 +241,11 @@ fi
 ok "database is up to date"
 if [ "$(py shell -c 'from django.contrib.auth import get_user_model; print(get_user_model().objects.exists())' 2>/dev/null | tail -n1)" != "True" ]; then
   if [ "$ASSUME_YES" = 1 ] || [ ! -t 0 ]; then
-    warn "no administrator yet: open http://127.0.0.1/setup on the server, or run this script again without --yes"
+    # Not "open /setup": through nginx the request carries X-Forwarded-For, and the setup page refuses any
+    # request that is not from the server itself (presentation/accounts/views.py _is_local).
+    warn "no administrator yet: create one with"
+    warn "  sudo -u $SVC_USER $APP_DIR/.venv/bin/python $APP_DIR/manage.py createsuperuser"
+    warn "  (or run this script again without --yes)"
   else
     admin="${PRE_ADMIN_USER:-$(ask "Administrator username" "admin")}"; pass="${PRE_ADMIN_PASS:-$(ask_secret "Administrator password (12+ characters)")}"
     DJANGO_SUPERUSER_USERNAME="$admin" DJANGO_SUPERUSER_PASSWORD="$pass" DJANGO_SUPERUSER_EMAIL="$admin@localhost" \
