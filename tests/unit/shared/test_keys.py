@@ -15,7 +15,8 @@ class KeyFileTests(unittest.TestCase):
             path = Path(d) / "secret.key"
             first = keys.load_or_create_key(path, lambda: b"first")
             self.assertEqual(keys.load_or_create_key(path, lambda: b"second"), first)
-            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            if os.name != "nt":                       # Windows has no Unix file modes (chmod sets read-only only)
+                self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
             self.assertEqual(sorted(p.name for p in Path(d).iterdir()), ["secret.key"])     # no temp file left
 
     def test_racing_creators_all_read_the_same_key(self):

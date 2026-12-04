@@ -56,6 +56,33 @@ class ReadPagedTests(unittest.TestCase):
                 self.assertEqual(read_paged(conn, "show full-configuration", timeout=10, idle=5), EXPECTED)
                 self.assertEqual(conn.sent.count(" "), 2)          # one space per page break, nothing else typed
 
+    def test_large_configuration_is_read_quickly(self):
+        """3,000 pages (~70,000 lines): only the latest screen is checked, and no pause while data keeps coming."""
+        import time
+        pages = [f"config firewall address\n" + "".join(f"    edit \"h{p}-{i}\"\n" for i in range(22)) + "end\n"
+                 for p in range(3000)]
+        conn = FakeConn(pages, STYLES["FortiOS: CR, spaces, CR"])
+        started = time.monotonic()
+        text = read_paged(conn, "show full-configuration", timeout=60, idle=5)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(text, "".join(pages).strip("\n"))
+        self.assertEqual(conn.sent.count(" "), 2999)
+
+    def test_marker_split_across_two_reads(self):
+        conn = FakeConn(PAGES, STYLES["plain newline, no erase"])
+        real, pending = conn.read_channel, []
+
+        def split_read():
+            if pending:
+                return pending.pop()
+            chunk = real()
+            if chunk.endswith("--More--"):
+                pending.append("More--")
+                return chunk[:-6]
+            return chunk
+        conn.read_channel = split_read
+        self.assertEqual(read_paged(conn, "show full-configuration", timeout=10, idle=5), EXPECTED)
+
 
 class FortinetDriverTests(unittest.TestCase):
     def test_fortinet_sessions_never_configure_the_console(self):
