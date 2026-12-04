@@ -155,13 +155,18 @@ def probe_tcp(host, port, timeout=5):
         return f"Cannot reach {host}:{port} ({e.strerror or e})"
 
 
+_TAIL = 4096                 # chars of the latest screen searched for --More-- and the prompt
+
+
 def read_paged(conn, cmd, timeout=120, idle=None):
     """Run a command on a device that pages its output and return the whole text (presses space at --More--).
     Keeps waiting while the device sends data; gives up after `idle` seconds of silence (DeviceSilent) or when
     the whole command took longer than `timeout` (DeviceTooSlow)."""
     conn.clear_buffer()
     conn.write_channel(cmd + conn.RETURN)
-    prompt, buf, handled = conn.base_prompt, "", 0
+    # Only the screen since the last key press (`tail`, at most _TAIL chars) is searched for --More-- and the
+    # prompt: checking the whole output every time made large configurations slow and CPU-heavy.
+    prompt, chunks, tail, received = conn.base_prompt, [], "", 0
     start = last_data = time.monotonic()
     while True:
         now = time.monotonic()
@@ -169,19 +174,23 @@ def read_paged(conn, cmd, timeout=120, idle=None):
             raise DeviceTooSlow(f"The device was still sending after {timeout} seconds while running '{cmd}'")
         if idle and now - last_data > idle:
             raise DeviceSilent(f"The device sent nothing for {idle} seconds while running '{cmd}' "
-                               f"({len(buf)} characters received before that).")
-        time.sleep(0.15)
+                               f"({received} characters received before that).")
         new = conn.read_channel()
-        if new:
-            buf += new
-            last_data = time.monotonic()
-        hits = list(MORE.finditer(buf, handled))
-        if hits and not buf[hits[-1].end():].strip(" \r\n\x08"):       # marker is the last thing on screen
-            conn.write_channel(" ")
-            handled = len(buf)
+        if not new:
+            time.sleep(0.05)                                           # wait only when nothing arrived
             continue
-        last = ANSI.sub("", buf).replace("\r", "").split("\n")[-1].strip()
+        chunks.append(new)
+        received += len(new)
+        tail = (tail + new)[-_TAIL:]
+        last_data = time.monotonic()
+        hits = list(MORE.finditer(tail))
+        if hits and not tail[hits[-1].end():].strip(" \r\n\x08"):     # marker is the last thing on screen
+            conn.write_channel(" ")
+            tail = ""
+            continue
+        last = ANSI.sub("", tail).replace("\r", "").split("\n")[-1].strip()
         if last.startswith(prompt) and last.endswith(("#", ">")):
+            buf = "".join(chunks)
             lines = ANSI.sub("", MORE_CLEAN.sub("", buf)).replace("\r\n", "\n").replace("\r", "").split("\n")
             return "\n".join(lines[1:-1]).strip("\n")                  # drop echoed command and final prompt
 
