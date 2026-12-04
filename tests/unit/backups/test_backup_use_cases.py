@@ -176,9 +176,15 @@ class UseCaseTests(unittest.TestCase):
                     raise RuntimeError("database down")
                 return [{"key": "hardware-cpu", "severity": "warning"}]
 
+            def ringing(self):
+                if self.broken:
+                    raise RuntimeError("database down")
+                return {"sound": True, "rows": [{"id": 1}]}
+
         uc = make()
         uc.alarms = Alarms()
         self.assertEqual([i["key"] for i in uc.notifications(False)["items"]], ["failed", "hardware-cpu", "info"])
+        self.assertEqual(uc.notifications(False)["ringing"], {"sound": True, "rows": [{"id": 1}]})
         uc.alarms = Alarms(broken=True)
         self.assertEqual([i["key"] for i in uc.notifications(False)["items"]], ["failed", "info"])
         self.assertEqual(len(make(Radius(down=True)).notifications(True)["items"]), 2)
@@ -190,6 +196,9 @@ class UseCaseTests(unittest.TestCase):
 
             def break_glass_notice(self):
                 return {"key": "break-glass", "severity": "critical"}
+
+            def ringing(self):
+                return {"sound": False, "rows": []}
 
         uc = make()
         uc.alarms = Alarms()

@@ -134,6 +134,14 @@ class RuleTests(unittest.TestCase):
                 rules.nas_batch(*args)
 
 
+    def test_nas_batch_refuses_wide_or_special_networks(self):
+        # every NAS entry is opened in the firewall: a typo must not open RADIUS / syslog to the internet
+        for addr in ("10.0.0.1/1", "0.0.0.0/1", "0.0.0.0/0", "2001:db8::/16", "127.0.0.1", "224.0.0.5",
+                     "169.254.1.1", "0.0.0.0", "240.0.0.1"):
+            with self.subTest(addr=addr), self.assertRaises(ValidationError):
+                rules.nas_batch(addr, "", "cisco")
+        self.assertEqual(len(rules.nas_batch("10.0.0.0/8, 2001:db8::/32, 192.0.2.7", "", "cisco")), 3)
+
 class UserTests(unittest.TestCase):
     def test_create_audits_the_scope(self):
         uc = make()
