@@ -16,6 +16,12 @@ RestartSec=5
 # (deploy/radius/sudoers-dbms.example), so NoNewPrivileges must stay off.
 PrivateTmp=true
 ProtectHome=true
+# /usr, /boot and /etc are read-only for the service and everything it starts (also through sudo), so a
+# break-in cannot change system programs or configuration. The program folder itself is root-owned
+# (install.sh set_owners). Exception: the NAS firewall sync (deploy/radius/vault-radius-firewall) saves
+# its ufw rules in /etc/ufw.
+ProtectSystem=full
+ReadWritePaths=-/etc/ufw
 
 [Install]
 WantedBy=multi-user.target
