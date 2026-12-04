@@ -29,10 +29,23 @@ def load_or_create_key(path, make):
                 stream.write(key_bytes)
                 stream.flush()
                 os.fsync(stream.fileno())
-            if not path.exists():
-                os.replace(tmp_name, path)
-            else:
-                os.unlink(tmp_name)
+            # Publish without overwriting: vault (web) and vault-syslog import the settings at the same time on
+            # first start. "exists? then replace" let the slower process overwrite the key the faster one was
+            # already using (device passwords encrypted with it became unreadable). link() fails when the file
+            # exists, so exactly one key wins and every process reads that one below.
+            try:
+                os.link(tmp_name, path)
+            except FileExistsError:
+                pass
+            except OSError:                        # file system without hard links: atomic create instead
+                try:
+                    with open(path, "xb") as stream:
+                        stream.write(key_bytes)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                except FileExistsError:
+                    pass
+            os.unlink(tmp_name)
         except Exception:
             if os.path.exists(tmp_name):
                 try:

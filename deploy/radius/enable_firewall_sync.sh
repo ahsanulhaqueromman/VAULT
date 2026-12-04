@@ -22,7 +22,7 @@ die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 [ -f "$SRC" ] || die "$SRC not found (install the new package first)"
 [ -f "$ENV_FILE" ] || die "$ENV_FILE not found"
 command -v python3 >/dev/null || die "python3 is needed"
-SVC_USER="${SVC_USER:-$(stat -c %U "$ENV_FILE")}"
+SVC_USER="${SVC_USER:-$(stat -c %G "$ENV_FILE")}"   # group: .env is root:<service user> 640
 id "$SVC_USER" >/dev/null 2>&1 || die "user $SVC_USER not found"
 
 # RADIUS database login from .env (read as text, never executed), copied into a root-only file so the
