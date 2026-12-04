@@ -9,12 +9,15 @@ All-or-nothing rule: a backup changes the database and the backup folder ONLY wh
     itself is logged (a log line plus the FAILED status), so operators can see what went wrong.
   * Stopped by an operator, or abandoned after a hang: nothing at all is written for that device, even
     if its SSH session answers later.
+  * Much smaller than the last saved configuration (domain/backups/config_guard.py): not saved, logged as a
+    failure for a person; backing up only that device by hand accepts it.
 """
 import logging
 import re
 import threading
 from datetime import datetime
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -23,6 +26,7 @@ from infrastructure.backups import ssh_client
 from infrastructure.backups import repositories as storage
 from infrastructure.backups.models import BackupLog, ConfigChange, Status
 from domain.backups import change_alert
+from domain.backups.config_guard import shrink_problem
 from domain.backups.folder_ownership import NAME_MAX, folder_for
 
 logger = logging.getLogger("dbms")
@@ -49,6 +53,10 @@ class BackupStopped(Exception):
 
 class SaveFailed(Exception):
     """The configuration was read but could not be stored; everything was rolled back."""
+
+
+class ConfigShrunk(Exception):
+    """The configuration read is much smaller than the last saved one: not saved, a person decides."""
 
 
 _CLAIMS, _CLAIMS_LOCK = {}, threading.Lock()     # folder -> address, for devices of one job racing in parallel
@@ -171,16 +179,10 @@ def record_failure(device, label, message):
         logger.exception("Could not write the failure log for %s", device.ip)
 
 
-def finalize_failure(device, label, message, kind, reason=""):
-    """Write a FINAL failure: the log line, the FAILED status and (optionally) the alert.
-    A temporary failure alerts only when the background retry fails too."""
+def finalize_failure(device, label, message):
+    """Write a FINAL failure: the log line and the FAILED status. The alert is sent once per job, for all its
+    devices together (backup_jobs.send_job_alert)."""
     record_failure(device, label, message)
-    if kind != "transient" or reason == "retry-after-reconnect":
-        try:
-            from core.alerts import notify_backup_failure
-            notify_backup_failure(device, message)
-        except Exception:
-            pass
 
 
 def _result(device, name, status, **extra):
@@ -197,7 +199,9 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
     Nothing reaches the database before the outcome is final: a complete backup is saved in one transaction,
     and a failure is written once it is final. With `defer_retryable` (the job's first pass) a temporary or
     login failure is NOT written: the row carries "deferred": True and the job writes it only if the second
-    try fails as well (finalize_failure)."""
+    try fails as well (finalize_failure).
+    The job also hands over, on `abort`: its LoginGuard (`login_guard`, limits rejected logins per username) and
+    `accept_smaller` (an operator backed up only this device: a much smaller configuration is saved)."""
     label = device.name or device.ip
     suffix = f" ({reason})" if reason else ""
     try:
@@ -228,14 +232,17 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
 
         if _stopped(abort):
             return _stopped_result(device, label)
-        fetched = ssh_client.fetch_config(device, approved_ip=approved_ip)
+        fetched = ssh_client.fetch_config(device, approved_ip=approved_ip,
+                                          login_guard=getattr(abort, "login_guard", None))
         if _stopped(abort):                  # the session answered after Stop backup: discard what it read
             return _stopped_result(device, label)
 
         name = backup_folder_name(device, fetched.hostname or device.name or fetched.prompt or device.ip.replace(".", "_"))
         now = timezone.localtime()
         last = storage.latest_file(storage.device_folder(name))
-        if last and normalize(storage.read_text(last)) == normalize(fetched.text):
+        previous = normalize(storage.read_text(last)) if last else None
+        current = normalize(fetched.text)
+        if previous is not None and previous == current:
             last_dt = datetime.fromtimestamp(last.stat().st_mtime, tz=timezone.get_current_timezone())
             changed = last_dt.strftime("%Y-%m-%d %H:%M:%S")
             message = (f"No configuration change since {changed}; the saved version {last.name} is kept "
@@ -248,6 +255,10 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
                 meta = {"last_change_date": changed}
             return _result(device, name, Status.UNCHANGED, last_change_date=meta.get("last_change_date") or changed)
 
+        if previous is not None and not getattr(abort, "accept_smaller", False):
+            if problem := shrink_problem(previous, current, settings.SHRINK_GUARD_PERCENT):
+                raise ConfigShrunk(f"{problem} If the configuration really was reduced, back up only this device "
+                                   f"(select it alone, then Back up now) to accept it. {NOTHING_SAVED}")
         staged = storage.stage_backup(name, fetched.text, now)
         commit_result(device, name, Status.SUCCESS,
                       f"Configuration changed; new version saved as {staged.rel}{suffix}", staged=staged, abort=abort)
@@ -262,14 +273,14 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
         return _stopped_result(device, label)
     except SaveFailed as exc:
         message, kind = str(exc), "transient"
+    except ConfigShrunk as exc:
+        message, kind = str(exc), "permanent"
     except Exception as exc:
         message, kind = ssh_client.explain_failure(exc, device), ssh_client.failure_kind(exc)
     if defer_retryable and kind in ("transient", "auth"):
         # Not final yet: the job tries this device again; nothing is written to the database now.
         return _result(device, label, Status.FAILED, message=message, failure=kind, deferred=True)
-    # Notifications are optional and independently guarded; an alert outage must not
-    # change the backup result or stop the remaining devices in a batch.
-    finalize_failure(device, label, message, kind, reason)
+    finalize_failure(device, label, message)
     return _result(device, label, Status.FAILED, message=message, failure=kind)
 
 
