@@ -71,6 +71,9 @@ py() { as_app "$APP_DIR/.venv/bin/python" "$APP_DIR/manage.py" "$@"; }
 [ "$(id -u)" -eq 0 ] || { echo "Run it with sudo:  sudo bash $0"; exit 1; }
 [ -f "$SRC/manage.py" ] || die "Run this script from inside the unpacked package (manage.py not found next to deploy/)."
 mkdir -p "$(dirname "$LOG")"; : > "$LOG"; chmod 600 "$LOG"
+# Private scratch folder (mode 700): root never writes to a guessable /tmp/<name>.<pid> that a local user
+# could pre-create, because files from here are copied into /etc/sudoers.d and the FreeRADIUS site config.
+WORK="$(mktemp -d /tmp/vault-install.XXXXXXXX)"; trap 'rm -rf "$WORK"' EXIT
 exec > >(tee -a "$LOG") 2>&1
 
 MODE=install; [ -f "$APP_DIR/.env" ] && MODE=update        # .env exists = VAULT is installed here
@@ -141,12 +144,23 @@ if [ "$SRC" != "$APP_DIR" ]; then
     "$SRC/" "$APP_DIR/"
   ok "program files updated from $SRC"
 else warn "running from $APP_DIR itself: files left as they are"; fi
-mkdir -p "$APP_DIR/data" "$APP_DIR/logs"
+mkdir -p "$APP_DIR/data" "$APP_DIR/logs" "$APP_DIR/staticfiles"
+# Program files and the Python environment belong to root, so a break-in through the web application cannot
+# rewrite the code it runs (and keep that access after a restart). The service writes only its data folder,
+# logs/ and staticfiles/; .env is readable by it (root:<service user> 640) but not writable.
+set_owners() {
+  find "$APP_DIR" -mindepth 1 -maxdepth 1 ! -name data ! -name logs ! -name staticfiles ! -name .env \
+       ${KEEP_TOP:+! -name "$KEEP_TOP"} -exec chown -R root:root {} +
+  chown root:root "$APP_DIR"
+  chown -R "$SVC_USER:$SVC_USER" "$APP_DIR/data" "$APP_DIR/logs" "$APP_DIR/staticfiles"
+  if [ -n "${rel:-}" ] && [ -d "$APP_DIR/$rel" ]; then chown -R "$SVC_USER:$SVC_USER" "$APP_DIR/$rel"; fi
+  if [ -f "$APP_DIR/.env" ]; then chown "root:$SVC_USER" "$APP_DIR/.env"; chmod 640 "$APP_DIR/.env"; fi
+}
 rollback() {
   [ -n "$CODE_BACKUP" ] || return 0
   warn "putting the previous version back"
   find "$APP_DIR" -mindepth 1 -maxdepth 1 ! -name .env ! -name data ! -name "${KEEP_TOP:-data}" ! -name logs ! -name .venv -exec rm -rf {} +
-  tar -C "$APP_DIR" -xzf "$CODE_BACKUP"; chown -R "$SVC_USER:$SVC_USER" "$APP_DIR"
+  tar -C "$APP_DIR" -xzf "$CODE_BACKUP"; set_owners
   systemctl restart vault 2>/dev/null || true
   warn "previous version restored and restarted"
 }
@@ -193,7 +207,7 @@ SQL
     env_set DBMS_DB_PASSWORD "$DB_PASS"; env_set DBMS_DB_HOST 127.0.0.1; env_set DBMS_DB_PORT 5432
     ok "database '$DB_NAME' ready (password stored in .env)"
   fi
-chown "$SVC_USER:$SVC_USER" "$APP_DIR/.env"; chmod 600 "$APP_DIR/.env"
+chown "root:$SVC_USER" "$APP_DIR/.env"; chmod 640 "$APP_DIR/.env"
 
 # ---- 4. Python environment ------------------------------------------------------------------------
 step "Python environment"
@@ -211,7 +225,9 @@ fi
 "$APP_DIR/.venv/bin/pip" install -q --upgrade pip >/dev/null
 "$APP_DIR/.venv/bin/pip" install -q -r "$APP_DIR/requirements.txt" || { rollback; die "Installing the Python packages failed."; }
 ok "packages installed"
-chown -R "$SVC_USER:$SVC_USER" "$APP_DIR"
+# compiled once by root: the service cannot write __pycache__ in the root-owned program folder
+"$APP_DIR/.venv/bin/python" -m compileall -q -x '/(\.venv|data|staticfiles|logs)/' "$APP_DIR" >/dev/null 2>&1 || true
+set_owners
 # program files unpacked from a zip made on Windows can arrive writable by every account: take that away
 chmod -R go-w "$APP_DIR"
 chmod 700 "$APP_DIR/data"
@@ -292,18 +308,18 @@ if [ "$WANT_RADIUS" = 1 ]; then
          /^authorize[ \t]*\{/{inauth=1}
          {print}
          inauth && !done && /^[ \t]*-?sql[ \t]*$/ {print "\tdbms_device_limit"; done=1}
-         inauth && /^\}/{inauth=0}' "$(readlink -f "$SITE_DEF")" > "/tmp/dbms-default.$$"
-    if grep -q "dbms_device_limit" "/tmp/dbms-default.$$"; then
-      cp "/tmp/dbms-default.$$" "$(readlink -f "$SITE_DEF")"; ok "per-device login limits enabled"
+         inauth && /^\}/{inauth=0}' "$(readlink -f "$SITE_DEF")" > "$WORK/dbms-default"
+    if grep -q "dbms_device_limit" "$WORK/dbms-default"; then
+      cp "$WORK/dbms-default" "$(readlink -f "$SITE_DEF")"; ok "per-device login limits enabled"
     else warn "no 'sql' line in authorize { } of $SITE_DEF: per-device login limits not enabled"; fi
-    rm -f "/tmp/dbms-default.$$"
+    rm -f "$WORK/dbms-default"
   fi
   # Huawei switches limited to privilege 0-3 (NAS Clients type "Huawei (levels 0-3 only)")
   install -m 640 -o root -g freerad "$APP_DIR/deploy/radius/dbms_huawei_levels" "$RAD_DIR/policy.d/dbms_huawei_levels"
   if [ -f "$SITE_DEF" ] && ! grep -q "dbms_huawei_levels" "$SITE_DEF"; then
-    awk 'BEGIN{done=0} {print} !done && /^post-auth[ \t]*\{/ {print "\tdbms_huawei_levels"; done=1}' "$(readlink -f "$SITE_DEF")" > "/tmp/dbms-default.$$"
-    if grep -q "dbms_huawei_levels" "/tmp/dbms-default.$$"; then cp "/tmp/dbms-default.$$" "$(readlink -f "$SITE_DEF")"; ok "Huawei 0-3 level switches supported"; fi
-    rm -f "/tmp/dbms-default.$$"
+    awk 'BEGIN{done=0} {print} !done && /^post-auth[ \t]*\{/ {print "\tdbms_huawei_levels"; done=1}' "$(readlink -f "$SITE_DEF")" > "$WORK/dbms-default"
+    if grep -q "dbms_huawei_levels" "$WORK/dbms-default"; then cp "$WORK/dbms-default" "$(readlink -f "$SITE_DEF")"; ok "Huawei 0-3 level switches supported"; fi
+    rm -f "$WORK/dbms-default"
   fi
   if freeradius -C >/dev/null 2>&1; then
     systemctl enable freeradius >/dev/null 2>&1; systemctl restart freeradius && ok "FreeRADIUS is running"
@@ -315,7 +331,7 @@ if [ "$WANT_RADIUS" = 1 ]; then
   # not for the whole internet
 fi
 
-chown "$SVC_USER:$SVC_USER" "$APP_DIR/.env"; chmod 600 "$APP_DIR/.env"
+chown "root:$SVC_USER" "$APP_DIR/.env"; chmod 640 "$APP_DIR/.env"
 
 # ---- 6. RADIUS (only when it is configured) ------------------------------------------------------------
 if [ -n "$(env_get RADIUS_DB_PASSWORD)" ] && [ "$(env_get RADIUS_DB_PASSWORD)" != "change-me" ]; then
@@ -323,29 +339,29 @@ if [ -n "$(env_get RADIUS_DB_PASSWORD)" ] && [ "$(env_get RADIUS_DB_PASSWORD)" !
   if py radius_init >/dev/null 2>&1; then ok "RADIUS tables ready"; else warn "RADIUS database not reachable: check RADIUS_DB_* in .env (the rest works)"; fi
   if command -v freeradius >/dev/null 2>&1 || command -v radiusd >/dev/null 2>&1; then
     # radpostauth columns (nasipaddress, nasidentifier, calledstationid, callingstationid = source IP) + the post-auth query
-    if ENV_FILE="$APP_DIR/.env" bash "$APP_DIR/deploy/radius/enable_login_log.sh" >/tmp/dbms-login-log.$$ 2>&1; then ok "logins are recorded with their device and source IP"
+    if ENV_FILE="$APP_DIR/.env" bash "$APP_DIR/deploy/radius/enable_login_log.sh" >"$WORK/dbms-login-log" 2>&1; then ok "logins are recorded with their device and source IP"
     else
       warn "device logging for logins could not be enabled; the reason:"
-      { grep -q "ERROR" /tmp/dbms-login-log.$$ && sed -n '/ERROR/,$p' /tmp/dbms-login-log.$$ || tail -n 8 /tmp/dbms-login-log.$$; } | sed 's/^/      /' >&2
+      { grep -q "ERROR" "$WORK/dbms-login-log" && sed -n '/ERROR/,$p' "$WORK/dbms-login-log" || tail -n 8 "$WORK/dbms-login-log"; } | sed 's/^/      /' >&2
       warn "fix it, then run: sudo bash $APP_DIR/deploy/radius/enable_login_log.sh"
     fi
-    rm -f /tmp/dbms-login-log.$$
+    rm -f "$WORK/dbms-login-log"
     if [ "$(env_get RADIUS_DYNAMIC_CLIENTS)" = 1 ] && grep -qs "dbms_dynamic_clients" /etc/freeradius/3.0/clients.conf; then ok "new switches work at once (no FreeRADIUS restart)"
     elif ENV_FILE="$APP_DIR/.env" bash "$APP_DIR/deploy/radius/enable_dynamic_clients.sh" >/dev/null 2>&1; then ok "new switches work at once (no FreeRADIUS restart)"
     else warn "could not enable instant switch adding; run: sudo bash $APP_DIR/deploy/radius/enable_dynamic_clients.sh"; fi
     # BlastRADIUS (CVE-2024-3596): Message-Authenticator required once a device sends it ("auto")
-    RAD_DIR="$RAD_DIR" bash "$APP_DIR/deploy/radius/enable_blastradius.sh" >/tmp/dbms-blast.$$ 2>&1; rc=$?
+    RAD_DIR="$RAD_DIR" bash "$APP_DIR/deploy/radius/enable_blastradius.sh" >"$WORK/dbms-blast" 2>&1; rc=$?
     case "$rc" in
       0) ok "BlastRADIUS protection on (Message-Authenticator)";;
-      2) warn "BlastRADIUS protection needs a newer FreeRADIUS:"; sed 's/^/      /' /tmp/dbms-blast.$$ >&2;;
-      *) warn "BlastRADIUS protection not enabled; the reason:"; tail -n 4 /tmp/dbms-blast.$$ | sed 's/^/      /' >&2
+      2) warn "BlastRADIUS protection needs a newer FreeRADIUS:"; sed 's/^/      /' "$WORK/dbms-blast" >&2;;
+      *) warn "BlastRADIUS protection not enabled; the reason:"; tail -n 4 "$WORK/dbms-blast" | sed 's/^/      /' >&2
          warn "fix it, then run: sudo bash $APP_DIR/deploy/radius/enable_blastradius.sh";;
     esac
-    rm -f /tmp/dbms-blast.$$
+    rm -f "$WORK/dbms-blast"
     if [ ! -f /etc/sudoers.d/vault-radius ]; then
-      sed "s/^dbms /$SVC_USER /" "$APP_DIR/deploy/radius/sudoers-dbms.example" > /tmp/dbms-radius.$$
-      if visudo -cf /tmp/dbms-radius.$$ >/dev/null; then install -m 440 /tmp/dbms-radius.$$ /etc/sudoers.d/vault-radius; ok "the app may restart FreeRADIUS after NAS changes"; fi
-      rm -f /tmp/dbms-radius.$$
+      sed "s/^dbms /$SVC_USER /" "$APP_DIR/deploy/radius/sudoers-dbms.example" > "$WORK/dbms-radius"
+      if visudo -cf "$WORK/dbms-radius" >/dev/null; then install -m 440 "$WORK/dbms-radius" /etc/sudoers.d/vault-radius; ok "the app may restart FreeRADIUS after NAS changes"; fi
+      rm -f "$WORK/dbms-radius"
     fi
     if APP_DIR="$APP_DIR" ENV_FILE="$APP_DIR/.env" SVC_USER="$SVC_USER" bash "$APP_DIR/deploy/radius/enable_firewall_sync.sh" >/dev/null 2>&1; then
       ok "firewall: RADIUS 1812-1813/udp open only for NAS devices"
@@ -484,14 +500,14 @@ if curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then ok "the webs
 else rollback; die "The new version did not start (see: journalctl -u vault -n 50). The previous version was restored."; fi
 
 # ---- 9b. Session Log: syslog receiver (who ran which command on the devices) ----------------------------
-if APP_DIR="$APP_DIR" ENV_FILE="$APP_DIR/.env" SVC_USER="$SVC_USER" bash "$APP_DIR/deploy/maintenance/enable_syslog.sh" >/tmp/vault-syslog.$$ 2>&1; then
-  ok "Session Log: syslog receiver running ($(grep -oE 'UDP [0-9]+' /tmp/vault-syslog.$$ | head -n1))"
+if APP_DIR="$APP_DIR" ENV_FILE="$APP_DIR/.env" SVC_USER="$SVC_USER" bash "$APP_DIR/deploy/maintenance/enable_syslog.sh" >"$WORK/vault-syslog" 2>&1; then
+  ok "Session Log: syslog receiver running ($(grep -oE 'UDP [0-9]+' "$WORK/vault-syslog" | head -n1))"
 else
   warn "the syslog receiver for Session Log could not start; the reason:"
-  { grep -q "ERROR" /tmp/vault-syslog.$$ && sed -n '/ERROR/,$p' /tmp/vault-syslog.$$ || tail -n 8 /tmp/vault-syslog.$$; } | sed 's/^/      /' >&2
+  { grep -q "ERROR" "$WORK/vault-syslog" && sed -n '/ERROR/,$p' "$WORK/vault-syslog" || tail -n 8 "$WORK/vault-syslog"; } | sed 's/^/      /' >&2
   warn "fix it, then run: sudo bash $APP_DIR/deploy/maintenance/enable_syslog.sh   (the rest of VAULT works without it)"
 fi
-rm -f /tmp/vault-syslog.$$
+rm -f "$WORK/vault-syslog"
 
 if [ -n "${DOMAIN_REQ:-}" ]; then
   step "Domain $DOMAIN_REQ"

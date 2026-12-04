@@ -237,7 +237,12 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "presentation" / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
-STATIC_ROOT.mkdir(exist_ok=True)
+try:
+    STATIC_ROOT.mkdir(exist_ok=True)
+except OSError:
+    # Only collectstatic writes here; WhiteNoise serves from presentation/static/. A read-only program folder
+    # must not stop every manage.py command (migrate, check, the syslog receiver) at import time.
+    pass
 WHITENOISE_USE_FINDERS = True                 # serve straight from presentation/static/ - collectstatic is optional
 WHITENOISE_AUTOREFRESH = DEBUG
 # Every CSS / JS address carries ?v=<number> (presentation/templates/base.html) that changes with each release, so a

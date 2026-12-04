@@ -70,7 +70,7 @@ fi
 step "Application settings"
 add_to_list DJANGO_ALLOWED_HOSTS "$DOMAIN"
 add_to_list DJANGO_CSRF_TRUSTED_ORIGINS "https://$DOMAIN"
-chown --reference="$BACKUP/env" "$APP_DIR/.env"; chmod 600 "$APP_DIR/.env"
+chown --reference="$BACKUP/env" "$APP_DIR/.env"; chmod --reference="$BACKUP/env" "$APP_DIR/.env"
 ok ".env: $DOMAIN added to the allowed names"
 
 # ---- nginx: answer to the domain too (the IP keeps working) ---------------------------------------------

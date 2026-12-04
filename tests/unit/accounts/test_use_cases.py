@@ -1,5 +1,7 @@
 """Accounts use cases against in-memory fakes."""
 import contextlib
+import threading
+import time
 import unittest
 
 from application.accounts.use_cases import AccountUseCases
@@ -61,6 +63,10 @@ class Passwords:
 class Throttle:
     def __init__(self):
         self.fails, self.pw_fails = [], 0
+        self.lock = threading.Lock()
+
+    def attempt(self, ip, username):
+        return self.lock                        # the real adapter: one lock per username / address
 
     def is_locked(self, ip, username, known_browser=False):
         return len(self.fails) >= 5
@@ -120,6 +126,35 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.uc.sign_in("1.1.1.1", "ghost", PW)[1], "unknown_user")
         self.assertEqual(self.uc.sign_in("1.1.1.1", "admin", "x" * 200)[1], "wrong_password")
         self.assertEqual(len(self.throttle.fails), 3)
+
+    def test_a_locked_account_is_not_checked(self):
+        for _ in range(5):
+            self.uc.sign_in("1.1.1.1", "admin", "nope")
+        checked = []
+        self.uc.passwords.verify = lambda *a: checked.append(a) or True
+        self.assertEqual(self.uc.sign_in("1.1.1.1", "admin", PW), (None, "locked"))
+        self.assertEqual(checked, [])           # no password test at all while locked
+
+    def test_parallel_guesses_cannot_pass_the_lockout_together(self):
+        """10 wrong passwords sent at once: before, all 10 passed the lock check before any was counted."""
+        slow = self.uc.passwords.verify
+
+        def verify(*args):
+            time.sleep(0.02)                    # a real password hash takes time: the window for the race
+            return slow(*args)
+        self.uc.passwords.verify = verify
+        outcomes, gate = [], threading.Barrier(10)
+
+        def guess():
+            gate.wait(timeout=5)
+            outcomes.append(self.uc.sign_in("1.1.1.1", "admin", "nope")[1])
+        threads = [threading.Thread(target=guess) for _ in range(10)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(sorted(outcomes), ["locked"] * 5 + ["wrong_password"] * 5)
+        self.assertEqual(len(self.throttle.fails), 5)
 
     def test_a_known_browser_is_passed_to_the_lockout(self):
         self.uc.sign_in("1.1.1.1", "admin", "nope", known_browser=True)

@@ -45,8 +45,16 @@ class AccountUseCases:
         return self.throttle.is_locked(ip, username, known_browser)
 
     def sign_in(self, ip, username, password, known_browser=False):
-        """(user or None, outcome): "ok", "disabled", "wrong_password" or "unknown_user".
-        Unknown names take as long as known ones (no username probing); failures count towards the lockout."""
+        """(user or None, outcome): "ok", "disabled", "wrong_password", "unknown_user" or "locked".
+        Unknown names take as long as known ones (no username probing); failures count towards the lockout.
+        The lockout check, the password check and the count run as one step per username and address
+        (throttle.attempt), so guesses sent in parallel cannot all pass the check before any is counted."""
+        with self.throttle.attempt(ip, username):
+            if self.throttle.is_locked(ip, username, known_browser):
+                return None, "locked"
+            return self._check_password(ip, username, password, known_browser)
+
+    def _check_password(self, ip, username, password, known_browser):
         user = self.repo.find(username)
         if not isinstance(password, str) or len(password) > rules.PASSWORD_MAX:
             self.passwords.verify(None, "x")
