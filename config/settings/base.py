@@ -274,6 +274,12 @@ RETRY_PASS = env_flag("DBMS_RETRY_PASS", True)        # second pass inside a job
 RETRY_COOLDOWN = max(0, min(env_int("DBMS_RETRY_COOLDOWN", 60), 3600))
 RETRY_PASS_WORKERS = max(1, min(env_int("DBMS_RETRY_PASS_WORKERS", 3), 10))
 RETRY_MAX_DAYS = max(1, min(env_int("DBMS_RETRY_MAX_DAYS", 7), 90))   # how long an offline device is waited for
+# rejected logins per username in one job, as long as it logged in nowhere; then it is not used again in that job,
+# so a wrong saved password cannot lock a shared AAA / RADIUS account (domain/backups/login_guard.py)
+AUTH_REJECT_LIMIT = max(1, min(env_int("DBMS_AUTH_REJECT_LIMIT", 3), 20))
+# a configuration smaller than this percent of the last saved one is not saved (domain/backups/config_guard.py);
+# 0 = off. Backing up only that device by hand accepts it.
+SHRINK_GUARD_PERCENT = max(0, min(env_int("DBMS_SHRINK_GUARD_PERCENT", 50), 95))
 
 # ---------- security switches (all default to the safe choice) ----------
 # First administrator can only be created from the server PC itself (or with `createsuperuser`).

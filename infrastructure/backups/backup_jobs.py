@@ -12,12 +12,14 @@ from django.db import InterfaceError, OperationalError, close_old_connections, c
 from django.utils import timezone
 
 from infrastructure.scheduling.services import put_settings, update_retry_queue
-from infrastructure.scheduling.selectors import get_id_list, get_setting
+from infrastructure.scheduling.selectors import get_id_list, get_setting, retry_info
 from core.netguard import resolve_allowed_host
 
 from infrastructure.backups import ssh_client
 from infrastructure.backups.models import BackupJob
+from domain.backups.job_alert import job_alert
 from domain.backups.job_summary import summarize
+from domain.backups.login_guard import LoginGuard
 from infrastructure.backups.selectors import PHASE_KEY as _PHASE_KEY
 from infrastructure.backups.services import STOPPED_MESSAGE, backup_device, finalize_failure
 
@@ -154,10 +156,10 @@ def _backup_task(device, reason, preflight=None, abort=None):
         defer = bool(getattr(abort, "defer_retryable", False))
         result = (backup_device(device, reason, preflight=preflight, abort=abort, defer_retryable=True) if defer
                   else backup_device(device, reason, preflight=preflight, abort=abort))
-        result["secs"] = round(time.monotonic() - began, 1)      # Backup Jobs page + capacity planner
         # Normalize missing identifiers/status so recovery bookkeeping remains reliable.
         if not isinstance(result, dict):
             result = {"status": "FAILED", "message": "Backup returned an invalid result"}
+        result["secs"] = round(time.monotonic() - began, 1)      # Backup Jobs page + capacity planner
         result.setdefault("device_id", device.id)
         result.setdefault("ip", device.ip)
         result.setdefault("hostname", getattr(device, "name", "") or device.ip)
@@ -207,8 +209,12 @@ def _unfinished_row(device, status, message):
 
 class JobControl(threading.Event):
     """Set when the job stops early (late answers are then discarded). `defer_retryable` is True during the
-    first pass: a temporary failure is then kept out of the database until the second try decides."""
+    first pass: a temporary failure is then kept out of the database until the second try decides.
+    `login_guard` limits rejected logins per username in this job (domain/backups/login_guard.py);
+    `accept_smaller` is True when an operator backs up one device by hand (domain/backups/config_guard.py)."""
     defer_retryable = False
+    login_guard = None
+    accept_smaller = False
 
 
 def _finalize_deferred(results, devices, reason):
@@ -219,8 +225,41 @@ def _finalize_deferred(results, devices, reason):
         if isinstance(row, dict) and row.pop("deferred", False) and str(row.get("device_id", "")).isdigit():
             device = by_id.get(int(row["device_id"]))
             if device is not None:
-                finalize_failure(device, row.get("name") or device.ip, row.get("message", ""),
-                                 row.get("failure", "transient"), reason)
+                finalize_failure(device, row.get("name") or device.ip, row.get("message", ""))
+
+
+def _mark_blocked_logins(results, devices, guard):
+    """Login failures of a username this job stopped using become "permanent": the retry queue must not try that
+    username again in 15 minutes (a person has to fix the saved password first)."""
+    if guard is None:
+        return
+    by_id = {int(d.id): d for d in devices}
+    for row in results:
+        if not (isinstance(row, dict) and row.get("status") == "FAILED" and row.get("failure") == "auth"
+                and str(row.get("device_id", "")).isdigit()):
+            continue
+        device = by_id.get(int(row["device_id"]))
+        if device is not None and guard.blocked(device.username):
+            row["failure"] = "permanent"
+            row["message"] = (f"Login failed: the device rejected the username or password. VAULT stopped using the "
+                              f"user '{device.username}' in this job after {guard.limit} rejected logins, so it is not "
+                              "retried automatically (that would lock the account on the AAA / RADIUS server). "
+                              "Check the saved username and password, then back up again. Nothing was saved.")
+
+
+def send_job_alert(job_id, reason, results, offline_before, still_waiting):
+    """ONE Telegram / email alert for the whole job (domain/backups/job_alert.py), never one per device."""
+    alert = job_alert(job_id, reason, results, offline_before, still_waiting, settings.RETRY_MAX_DAYS,
+                      timezone.localtime().strftime("%Y-%m-%d %H:%M"))
+    if alert:
+        from core.alerts import send_alert
+        send_alert(alert["title"], alert["body"])
+
+
+def _offline_ids():
+    """Devices already waiting in the retry queue because they were offline."""
+    return {int(k) for k, v in retry_info().items() if str(k).isdigit() and isinstance(v, dict)
+            and v.get("kind") == "offline"}
 
 
 def _set_phase(job_id, text=""):
@@ -310,10 +349,18 @@ def _second_pass(job_id, results, devices, reason, workers, ping_workers, force,
     A device that now succeeds replaces its failed row. Returns "" or "cancelled" / "stalled"."""
     if not settings.RETRY_PASS:
         return ""
+    by_id = {int(d.id): d for d in devices}
+    guard = getattr(abort, "login_guard", None)
+
+    def blocked(row):                                   # this job no longer logs in with that username
+        device = by_id.get(int(row["device_id"]))
+        return (row.get("failure") == "auth" and guard is not None and device is not None
+                and guard.blocked(device.username))
+
     retry_ids = [int(row["device_id"]) for row in results
                  if isinstance(row, dict) and row.get("status") == "FAILED"
-                 and row.get("failure") in ("transient", "auth") and str(row.get("device_id", "")).isdigit()]
-    by_id = {int(d.id): d for d in devices}
+                 and row.get("failure") in ("transient", "auth") and str(row.get("device_id", "")).isdigit()
+                 and not blocked(row)]
     batch = [by_id[i] for i in dict.fromkeys(retry_ids) if i in by_id]
     if not batch:
         return ""
@@ -364,6 +411,7 @@ def run_job(job_id, devices, reason=""):
     """
     results = []
     stopped = ""
+    abort = None
     try:
         try:
             configured_workers = int(get_setting("workers"))
@@ -391,6 +439,9 @@ def run_job(job_id, devices, reason=""):
         # that answers after this point discards what it read: no file and no database change.
         abort = JobControl()
         abort.defer_retryable = bool(settings.RETRY_PASS)
+        abort.login_guard = LoginGuard(settings.AUTH_REJECT_LIMIT)
+        # an operator backing up ONE device by hand accepts a much smaller configuration (config_guard.py)
+        abort.accept_smaller = reason in ("manual", "manual-force") and len(devices) == 1
         stopped = _run_pass(job_id, devices, reason, safe_workers, ping_workers, force, add_result,
                             stall_limit, abort)
         abort.defer_retryable = False         # the second pass is final for every device it tries
@@ -403,18 +454,31 @@ def run_job(job_id, devices, reason=""):
         raise
     finally:
         try:
+            _mark_blocked_logins(results, devices, getattr(abort, "login_guard", None))
+        except Exception:
+            logger.exception("Could not mark the blocked logins of job %s", job_id)
+        try:
             _finalize_deferred(results, devices, reason)
         except Exception:
             logger.exception("Could not write the held-back failures of job %s", job_id)
         # Every job (manual or automatic) updates the retry queue: offline devices wait for their ping,
         # temporary failures are retried with back-off, successes and permanent failures leave the queue.
+        offline_before = still_waiting = None
         try:
-            update_retry_queue(results, intended=[d.id for d in devices], cancelled=stopped == "cancelled")
+            offline_before = _offline_ids()
+            still_waiting = update_retry_queue(results, intended=[d.id for d in devices],
+                                               cancelled=stopped == "cancelled")
         except Exception:
             logger.exception("Could not update the retry queue")
         _set_phase(job_id, "")
         _update_job(job_id, finished=True, done=len(results), results=results, finished_at=timezone.now(),
                     summary=summarize(results))
+        if offline_before is not None:          # without the queue state, "went offline" cannot be told apart
+            try:
+                send_job_alert(job_id, reason, results, offline_before,
+                               offline_before if still_waiting is None else still_waiting)
+            except Exception:
+                logger.warning("Could not send the alert of job %s", job_id, exc_info=True)
         try:
             if get_setting(_CANCEL_KEY) == job_id:
                 put_settings({_CANCEL_KEY: ""})
