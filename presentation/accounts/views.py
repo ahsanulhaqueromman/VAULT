@@ -141,11 +141,11 @@ def login_view(request):
         password = request.POST.get("password", "")
         ip = client_ip(request)
         known = _known_browser(request, username)
-        if container.accounts().is_locked(ip, username, known):
+        user, outcome = container.accounts().sign_in(ip, username, password, known)
+        if outcome == "locked":
             error = (f"Too many failed sign-in attempts. For your security, sign-in is paused for "
                      f"{LOCK_SECONDS // 60} minutes. Try again later.")
         else:
-            user, outcome = container.accounts().sign_in(ip, username, password, known)
             if outcome == "ok":
                 container.web_sessions().sign_in(request, user.id)
                 request.session["_created_at"] = int(time.time())

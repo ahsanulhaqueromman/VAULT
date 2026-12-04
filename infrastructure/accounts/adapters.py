@@ -1,6 +1,8 @@
 """Accounts - adapters for the ports in domain/accounts/ports.py (Django auth, sessions, cache, transactions)."""
 import re
 import threading
+import zlib
+from contextlib import ExitStack, contextmanager
 
 from django.contrib.auth.hashers import check_password as check_hash
 from django.contrib.auth.hashers import make_password
@@ -18,6 +20,10 @@ from infrastructure.accounts.models import User
 
 _DUMMY_HASH = make_password("not-a-real-password")      # keeps timing equal for unknown usernames
 _MUTEX = threading.Lock()
+# Sign-in attempts for one username, or from one address, are checked one at a time. A fixed set of locks
+# (picked by a hash) keeps memory flat however many names an attacker tries. The web server is one process
+# (manage.py serve: waitress threads), so process-local locks cover every request.
+_ATTEMPT_LOCKS = [threading.Lock() for _ in range(64)]
 
 
 def to_entity(row):
@@ -106,6 +112,17 @@ class CacheLoginThrottle:
 
     def _key(self, ip, username):
         return f"login-fail:{ip}:{_clean_name(username)}"
+
+    @contextmanager
+    def attempt(self, ip, username):
+        """Hold the locks of this username and this address while one sign-in is checked and counted.
+        Locks are always taken in index order, so two attempts can never wait for each other."""
+        slots = sorted({zlib.crc32(f"u:{_clean_name(username)}".encode()) % len(_ATTEMPT_LOCKS),
+                        zlib.crc32(f"a:{ip}".encode()) % len(_ATTEMPT_LOCKS)})
+        with ExitStack() as stack:
+            for slot in slots:
+                stack.enter_context(_ATTEMPT_LOCKS[slot])
+            yield
 
     def is_locked(self, ip, username, known_browser=False):
         name = _clean_name(username)
