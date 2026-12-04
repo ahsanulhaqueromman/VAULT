@@ -59,7 +59,8 @@ VENDORS = {
                                 name_cmd=":put [/system identity get name]", hint="If login fails, try the username 'admin+ct'."),
     "arista_eos": Vendor("Arista EOS", "Arista", "show running-config", enable=True),
     "hp_comware": Vendor("HPE Comware", "HPE", "display current-configuration", SYSN),
-    "fortinet": Vendor("Fortinet FortiOS", "Fortinet", "show full-configuration", FORTI),
+    # paged: VAULT reads page by page instead of letting Netmiko change "config system console" (ssh_client.py)
+    "fortinet": Vendor("Fortinet FortiOS", "Fortinet", "show full-configuration", FORTI, paged=True),
     "other": Vendor("Other (generic SSH)", "Other", None, None, driver="generic",
                     hint="Enter the backup command in Custom command."),
 }

@@ -21,6 +21,7 @@ from django.conf import settings
 from netmiko import ConnectHandler
 from paramiko.hostkeys import HostKeyEntry
 from netmiko.cisco.cisco_ios import CiscoIosSSH
+from netmiko.fortinet.fortinet_ssh import FortinetSSH
 from netmiko.exceptions import NetmikoAuthenticationException, NetmikoTimeoutException, ReadTimeout
 
 from core import crypto
@@ -43,7 +44,11 @@ BAD_OUTPUT = re.compile(
     r"|syntax error|error:|unknown command|unrecognized command|invalid (?:input|command)"
     r"|command (?:authorization )?fail|bad command name|expected end of command)")
 MORE = re.compile(r"<?-{2,}\s*more\b[^\r\n]*?-{2,}>?", re.I)          # --More--, ---- More ( Press 'Q' ) ----
-MORE_CLEAN = re.compile(r"[ \t]*" + MORE.pattern + r"[\x08 \r]*", re.I)
+# The marker plus exactly ONE erase the device sends after the space key, never the next line's indentation:
+# backspaces-spaces-backspaces, or CR-spaces-CR (which Netmiko's read_channel has already turned into LF-spaces-LF),
+# or just a line break. The old "[\x08 \r]*" left an empty line and a line of spaces at every page break (CR had
+# become LF) and swallowed the indentation of a line after a backspace erase.
+MORE_CLEAN = re.compile(r"[ \t]*" + MORE.pattern + r" *(?:\x08+ *\x08+|[\r\n] *[\r\n]|\r\n|[\r\n])?", re.I)
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -197,6 +202,34 @@ class CiscoIOSNoWidthSSH(CiscoIosSSH):
         self.set_base_prompt()
 
 
+class FortinetReadOnlySSH(FortinetSSH):
+    """FortiOS session that never changes the device's configuration.
+
+    Netmiko's FortinetSSH turns paging off by WRITING the configuration - "config system console / set output
+    standard / end" (inside "config global" with VDOMs) - and writes "set output more" back on logout. Every
+    backup was then two configuration changes on the FortiGate (change log, HA sync, FortiManager revisions,
+    "Changes to review" entries for VAULT's own user), needed a read-write admin profile, and left the console
+    changed when a session broke in between. Here nothing is configured: the output is read page by page
+    (vendor "fortinet" is paged=True: read_paged presses space at --More--)."""
+
+    def session_preparation(self):
+        data = self._test_channel_read(pattern=f"to accept|{self.prompt_pattern}")
+        if "to accept" in data:                     # post-login banner: "(Press 'a' to accept)"
+            self.write_channel("a" + self.RETURN)
+            self._test_channel_read(pattern=self.prompt_pattern)
+        self.set_base_prompt()
+        # cleanup() writes "set output more" back only when the original mode was "more": never, here
+        self._vdoms, self._os_version = False, ""
+        self._original_output_mode = self._output_mode = "unchanged"
+
+    def disable_paging(self, *args, **kwargs):
+        return ""
+
+
+# Netmiko drivers replaced by a VAULT class whose session setup sends nothing that changes the device
+_READ_ONLY_DRIVERS = {"cisco_ios": CiscoIOSNoWidthSSH, "fortinet": FortinetReadOnlySSH}
+
+
 def connect_with_retry(params, attempts=3):
     """Open the SSH session; retry a dropped handshake, and give a slow login a second, more patient try.
 
@@ -210,12 +243,13 @@ def connect_with_retry(params, attempts=3):
     for attempt in range(attempts):
         try:
             LOGIN_PACER.wait()                 # space new logins out across all workers
-            if params.get("device_type") == "cisco_ios":
+            driver_class = _READ_ONLY_DRIVERS.get(params.get("device_type"))
+            if driver_class is not None:
                 # Netmiko does not accept `session_preparation=False` as a connection
-                # argument. Instantiate a small Cisco IOS subclass instead.
-                cisco_params = dict(params)
-                cisco_params.pop("device_type", None)
-                return CiscoIOSNoWidthSSH(**cisco_params)
+                # argument. Instantiate the VAULT subclass instead.
+                own_params = dict(params)
+                own_params.pop("device_type", None)
+                return driver_class(**own_params)
             return ConnectHandler(**params)
         except retryable as exc:
             last_error = exc
