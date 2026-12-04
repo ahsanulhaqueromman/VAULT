@@ -25,7 +25,7 @@ python3 -c 'import ipaddress,sys; ipaddress.ip_address(sys.argv[1])' "$IP" 2>/de
 [ -f "$ENV_FILE" ] || die "$ENV_FILE not found"
 envv() { { grep -E "^$1=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^[\"'](.*)[\"']$/\1/"; }
 PORT="$(envv SYSLOG_PORT)"; PORT="${PORT:-514}"
-SVC_USER="${SVC_USER:-$(stat -c %U "$ENV_FILE")}"
+SVC_USER="${SVC_USER:-$(stat -c %G "$ENV_FILE")}"   # group: .env is root:<service user> 640
 
 printf '\nSession Log check for %s (UDP %s)\n\n' "$IP" "$PORT"
 
