@@ -20,7 +20,7 @@ die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 [ -f "$SRC_UNIT" ] || die "$SRC_UNIT not found (install the new package first)"
 [ -f "$ENV_FILE" ] || die "$ENV_FILE not found"
 [ -x "$APP_DIR/.venv/bin/python" ] || die "$APP_DIR/.venv not found (run install.sh first)"
-SVC_USER="${SVC_USER:-$(stat -c %U "$ENV_FILE")}"
+SVC_USER="${SVC_USER:-$(stat -c %G "$ENV_FILE")}"   # group: .env is root:<service user> 640
 id "$SVC_USER" >/dev/null 2>&1 || die "user $SVC_USER not found"
 envv() { { grep -E "^$1=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^[\"'](.*)[\"']$/\1/"; }
 PORT="$(envv SYSLOG_PORT)"; PORT="${PORT:-514}"

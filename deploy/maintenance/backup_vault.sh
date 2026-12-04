@@ -22,6 +22,12 @@
 #         Reads DBMS_DB_* / RADIUS_DB_* / DBMS_DATA from /opt/vault/.env (ENV_FILE=... to use another file).
 #         Keeps the newest DR_KEEP_DAYS (default 14) days of archives in the destination directory.
 #
+# Encryption (recommended): these files hold secret.key next to the database with the encrypted device
+# passwords, so whoever gets a copy can read every device password. Set DBMS_DR_GPG_RECIPIENT (in .env or the
+# environment) to a GPG key id / e-mail whose PUBLIC key is imported for root (sudo gpg --import key.asc):
+# every file is then saved only as <name>.gpg. Keep the private key OFF this server; restore with
+# gpg -d <file>.gpg > <file> on the machine that holds it.
+#
 # Run it daily from root's crontab for an automatic, unattended backup, for example:
 #   0 3 * * * bash /opt/vault/deploy/maintenance/backup_vault.sh >> /var/log/dbms-dr-backup.log 2>&1
 set -euo pipefail
@@ -50,6 +56,26 @@ command -v pg_dump >/dev/null || die "pg_dump is not installed (apt install post
 
 env_get() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- | sed -E -e 's/[[:space:]]+#.*$//' -e 's/^[[:space:]]+|[[:space:]]+$//g' -e 's/^["'\'']//' -e 's/["'\'']$//' || true; }
 DATA_DIR="$(env_get DBMS_DATA)"; DATA_DIR="${DATA_DIR:-$APP_DIR/data}"
+GPG_TO="${DBMS_DR_GPG_RECIPIENT:-$(env_get DBMS_DR_GPG_RECIPIENT)}"
+if [ -n "$GPG_TO" ]; then
+  command -v gpg >/dev/null || die "DBMS_DR_GPG_RECIPIENT is set but gpg is not installed (apt install gnupg)"
+  gpg --batch --list-keys -- "$GPG_TO" >/dev/null 2>&1 \
+    || die "No GPG public key for '$GPG_TO' in root's keyring (sudo gpg --import key.asc); nothing was saved"
+fi
+# protect FILE: chmod 600 and, with DBMS_DR_GPG_RECIPIENT, replace it by FILE.gpg (public-key encrypted).
+# Prints the name that was kept.
+protect() {
+  chmod 600 "$1"
+  if [ -n "$GPG_TO" ]; then
+    # --trust-model always: the recipient is the key the administrator named and imported on purpose
+    gpg --batch --yes --trust-model always --encrypt --recipient "$GPG_TO" --output "$1.gpg" -- "$1" \
+      || { rm -f "$1" "$1.gpg"; die "GPG encryption of $(basename "$1") failed; the unencrypted file was removed"; }
+    chmod 600 "$1.gpg"; rm -f "$1"
+    echo "$1.gpg"
+  else
+    echo "$1"
+  fi
+}
 
 mkdir -p "$DEST"; chmod 700 "$DEST"
 # passwords go into a private temp file (PGPASSFILE), never on the command line
@@ -59,14 +85,14 @@ say "1. Database dumps"
 pg_login DBMS "$ENV_FILE" || exit 1
 DBMS_SQL="$DEST/dbms-$STAMP.sql.gz"
 pg_dump_db "$DBMS_SQL" || die "pg_dump of $PG_DB failed"
-chmod 600 "$DBMS_SQL"
+DBMS_SQL="$(protect "$DBMS_SQL")"
 ok "$PG_DB -> $(basename "$DBMS_SQL") ($(du -h "$DBMS_SQL" | cut -f1))"
 
 if [ -n "$(env_get RADIUS_DB_PASSWORD)" ]; then
   pg_login RADIUS "$ENV_FILE" || exit 1
   RAD_SQL="$DEST/radius-$STAMP.sql.gz"
   pg_dump_db "$RAD_SQL" || die "pg_dump of $PG_DB failed"
-  chmod 600 "$RAD_SQL"
+  RAD_SQL="$(protect "$RAD_SQL")"
   ok "$PG_DB -> $(basename "$RAD_SQL") ($(du -h "$RAD_SQL" | cut -f1))"
 else
   echo "  RADIUS_DB_PASSWORD is empty in $ENV_FILE; skipping the radius database dump."
@@ -82,15 +108,15 @@ if [ "${#KEEP_LIST[@]}" -eq 0 ]; then
   die "Neither secret.key nor session.key was found under $DATA_DIR - check DBMS_DATA / APP_DIR"
 fi
 KEYS_TAR="$DEST/keys-$STAMP.tar.gz"
-tar -czf "$KEYS_TAR" -C / "${KEEP_LIST[@]#/}"
-chmod 600 "$KEYS_TAR"
+(umask 077; tar -czf "$KEYS_TAR" -C / "${KEEP_LIST[@]#/}")
+KEYS_TAR="$(protect "$KEYS_TAR")"
 ok "secret.key, session.key and SSH host keys -> $(basename "$KEYS_TAR")"
 
 if [ "$WITH_CONFIGS" = 1 ] && [ -d "$DATA_DIR/backups" ]; then
   say "Optional: saved device configuration backups (--with-configs)"
   CONF_TAR="$DEST/device-configs-$STAMP.tar.gz"
-  tar -czf "$CONF_TAR" -C "$DATA_DIR" backups
-  chmod 600 "$CONF_TAR"
+  (umask 077; tar -czf "$CONF_TAR" -C "$DATA_DIR" backups)
+  CONF_TAR="$(protect "$CONF_TAR")"
   ok "data/backups/ -> $(basename "$CONF_TAR") ($(du -h "$CONF_TAR" | cut -f1))"
 fi
 
@@ -100,6 +126,8 @@ echo "  removed $REMOVED archive(s) older than $KEEP_DAYS day(s) from $DEST"
 
 say "Result"
 printf '  \033[1;32mDone.\033[0m Saved in %s:\n' "$DEST"
+if [ -n "$GPG_TO" ]; then echo "  Encrypted for GPG key: $GPG_TO"
+else printf '  \033[1;33mNot encrypted:\033[0m whoever copies these files can read every device password.\n  Set DBMS_DR_GPG_RECIPIENT (see the top of this script).\n'; fi
 ls -lh "$DEST" | tail -n +2 | awk '{printf "    %s  %s\n", $5, $NF}'
 cat <<EOF
 
