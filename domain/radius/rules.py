@@ -43,6 +43,10 @@ VENDOR_KEYS = {key for key, _ in VENDORS}
 ROLE_SUGGESTIONS = ["Core router", "Distribution router", "Core switch", "Access switch", "Other"]
 ROLE_MAX_LEN = 50
 MAX_NAS_BATCH = 200
+# Widest network one NAS Clients entry may cover. Every entry is opened in the firewall for RADIUS and syslog
+# (deploy/radius/vault-radius-firewall) and trusted by the syslog receiver, so a typo such as 10.0.0.1/1
+# would open both to half of the internet.
+NAS_MIN_PREFIX = {4: 8, 6: 32}
 _USERNAME = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
 
 
@@ -182,9 +186,16 @@ def nas_batch(addresses_text, names_text, vendor_, secret="", description=""):
         if len(addr) > 128:
             raise ValidationError(f"Address is too long: {addr[:40]}...", field="nasname")
         try:
-            ipaddress.ip_network(addr, strict=False)
+            net = ipaddress.ip_network(addr, strict=False)
         except ValueError:
-            raise ValidationError(f"Not a valid device IP or network: {addr}", field="nasname")
+            raise ValidationError(f"Not a valid device IP or network: {addr}", field="nasname") from None
+        if net.prefixlen < NAS_MIN_PREFIX[net.version]:
+            raise ValidationError(f"Network is too wide: {addr}. Use /{NAS_MIN_PREFIX[net.version]} or smaller "
+                                  "(every NAS entry is opened in the firewall for RADIUS and syslog)", field="nasname")
+        if (net.is_loopback or net.is_multicast or net.is_link_local or net.is_reserved
+                or net.network_address.is_unspecified):
+            raise ValidationError(f"Not a device address: {addr} (loopback, multicast, link-local or reserved)",
+                                  field="nasname")
         if len(name) > 32:
             raise ValidationError(f"Name can be at most 32 characters: {name}", field="name")
     if secret and len(secret) < 12:
