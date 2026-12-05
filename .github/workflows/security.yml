@@ -1,0 +1,25 @@
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"          # every Monday: a vulnerability published since the last change still shows up
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pip-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check the pinned packages for known vulnerabilities
+        run: |
+          python -m pip install --upgrade pip pip-audit
+          pip-audit --strict --progress-spinner off -r requirements.txt -r requirements-e2e.txt

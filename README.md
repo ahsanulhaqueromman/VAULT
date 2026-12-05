@@ -106,7 +106,7 @@ V-SOL · any other device through generic SSH
 - New NAS devices work immediately, with no FreeRADIUS restart
 - A NAS device added without a name gets the name it sends in its syslog (for example Cisco
   `logging origin-id hostname`); the name is kept on NAS Clients and every page reads it from there
-- User passwords need at least 8 characters and are never stored in clear text (salted SHA-256 for PAP,
+- User passwords need at least 8 characters and are never stored in clear text (SHA-512-crypt for PAP,
   NT hash for MikroTik MS-CHAPv2)
 - NAS shared secrets: generated (24 random characters) or typed (at least 12 characters)
 - **Authentication Audit:** every login attempt, with the device it went to and the address it came from
@@ -440,7 +440,7 @@ Expired sign-in sessions are removed once a day as well.
 | Sign-in | Hashed passwords, address blocked after 4 wrong passwords, rate limit, fail2ban, idle sign-out |
 | Authorisation | Viewer / Operator / Administrator, checked on the server for every page and API call |
 | Device access | Backup sends read-only commands only (allow-list); SSH host keys are checked |
-| Stored secrets | Device passwords encrypted (key kept outside the database and Git); RADIUS passwords (8+ characters) salted SHA-256 plus NT hash (MS-CHAPv2) |
+| Stored secrets | Device passwords encrypted (key kept outside the database and Git); RADIUS passwords (8+ characters) SHA-512-crypt plus NT hash (MS-CHAPv2) |
 | Network | RADIUS and syslog ports open only for registered devices (NAS Clients); syslog over TCP cannot be forged |
 | Traceability | Portal audit trail, Authentication Audit, Session Log |
 
@@ -467,7 +467,7 @@ Expired sign-in sessions are removed once a day as well.
 - UDP 1812 / 1813 is open only to devices on the NAS Clients list; the firewall is updated by a root-owned
   script that takes no arguments, so the website cannot choose a firewall rule
 - User passwords are never stored in clear text, so the `radius` database and its backups hold no readable
-  password. Each password is kept twice: salted SHA-256 (`SSHA2-256-Password`) for
+  password. Each password is kept twice: SHA-512-crypt (`Crypt-Password`) for
   PAP logins (SSH / Telnet on Cisco, Huawei, Juniper, FortiGate ...) and the NT hash (`NT-Password`) for
   MS-CHAP / MS-CHAPv2, which MikroTik RouterOS uses for its management logins (SSH, Winbox, web). CHAP does
   not work. The NT hash is unsalted, so keep the `radius` database and its backups private
