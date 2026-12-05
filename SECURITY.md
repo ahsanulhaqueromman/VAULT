@@ -31,7 +31,7 @@ cd ~/BdREN-VAULT && git pull && sudo bash deploy/install.sh
 | Device passwords | Encrypted with Fernet; the key is `data/secret.key` on the server only. Never sent to a browser unless `DBMS_REVEAL_PASSWORDS=1` |
 | Device access | Backups send read-only commands only (allow-list); SSH host keys are remembered and a changed key is refused. `DBMS_ALLOWED_NETWORKS` limits SSH and ping to your management networks |
 | Saved configurations | SHA-256 checksum per version; files owned by the `vault` service user. Passwords, SNMP communities and RADIUS / TACACS+ / IKE keys are hidden from non-administrators in views, comparisons, downloads and reports |
-| RADIUS user passwords | At least 8 characters. Never stored in clear text: salted SHA-256 (`SSHA2-256-Password`) for PAP and the NT hash (`NT-Password`) for MS-CHAPv2, which MikroTik needs. CHAP is not supported |
+| RADIUS user passwords | At least 8 characters. Never stored in clear text: SHA-512-crypt (`Crypt-Password`, 5000 rounds) for PAP and the NT hash (`NT-Password`) for MS-CHAPv2, which MikroTik needs. CHAP is not supported |
 | RADIUS shared secrets | 24 random characters when generated, at least 12 when typed; hidden until **Show** or **Copy**, and revealing one is logged |
 | RADIUS service | UDP 1812 / 1813 open only to NAS Clients; the firewall is changed by a root-owned script that takes no arguments, so the website cannot choose a rule |
 | RADIUS protocol | BlastRADIUS (CVE-2024-3596) protection set by the installer (`require_message_authenticator`, `limit_proxy_state`) |
