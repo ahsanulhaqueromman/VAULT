@@ -88,7 +88,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assert_no_page_errors()
 
     def test_mobile_menu_opens_closes_and_dashboard_has_no_horizontal_overflow(self):
-        self.context.set_viewport_size({"width": 390, "height": 844})
+        self.page.set_viewport_size({"width": 390, "height": 844})
         self.sign_in(VIEWER_USERNAME, VIEWER_PASSWORD)
 
         menu_button = self.page.locator("#menuBtn")
