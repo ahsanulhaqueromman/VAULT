@@ -69,15 +69,17 @@ the migration history are the same.
 
 | Step | Layer | File | What happens |
 |---|---|---|---|
-| 1 | Presentation | `presentation/backups/views.py` | `start_backup()` checks the Operator role; `record_audit()` (`presentation/shared/audit.py` -> the `audit` feature) records who pressed it and from where |
-| 2 | Application | `application/backups/use_cases.py` (via `container.backups()`) | `start()` checks the device list (`domain/backups/rules.py`) |
-| 3 | Infrastructure | `infrastructure/backups/services.py` | `start_manual_backup()` picks the devices and starts one job |
-| 4 | Infrastructure | `infrastructure/backups/backup_jobs.py` | `run_job()` pings every device, then backs up many devices in parallel |
-| 5 | Infrastructure | `infrastructure/backups/ssh_client.py` | `fetch_config()` logs in over SSH and runs the vendor command from `domain/devices/vendors.py` (read only) |
-| 6 | Infrastructure | `infrastructure/backups/services.py` | `backup_device()` compares with the last version: changed or unchanged |
-| 7 | Infrastructure | `infrastructure/backups/repositories.py` | `stage_backup()` saves the file under `data/backups/` (all or nothing, SHA-256) |
-| 8 | Infrastructure | `infrastructure/backups/models.py` | `BackupLog` records the result in PostgreSQL |
-| 9 | Domain | `domain/backups/secret_masking.py` | hides passwords, keys and communities when a non-administrator views the file |
+| 1 | Presentation | `presentation/backups/views.py` | `start_backup()` accepts `POST /api/backup` from an Operator or Administrator; `record_audit()` (`presentation/shared/audit.py`) records who pressed it and from where |
+| 2 | Application | `application/backups/use_cases.py` (via `config/container.py`) | `BackupUseCases.start()` cleans the selected ids with `domain/backups/rules.py` `device_ids()` |
+| 3 | Infrastructure | `infrastructure/backups/services.py` | `start_manual_backup()` picks the devices, creates the `BackupJob` and starts it in a background thread; the page gets the job id at once |
+| 4 | Infrastructure | `infrastructure/backups/backup_jobs.py` | `run_job()` pings every device first, then runs up to 200 SSH sessions at once and gives failed devices a second try |
+| 5 | Infrastructure | `infrastructure/backups/services.py` | `backup_device()` compares the new configuration with the last version: unchanged, changed, or much smaller (`domain/backups/config_guard.py`: not saved) |
+| 6 | Infrastructure | `infrastructure/backups/ssh_client.py` | `fetch_config()` logs in over SSH (host key pinned) and runs the read-only command from `domain/devices/vendors.py` |
+| 7 | Infrastructure | `infrastructure/backups/repositories.py` | `stage_backup()` writes the file under `data/backups/`; `commit_result()` records `BackupLog` and the device status and publishes the file in one transaction, then the SHA-256 checksum and a `ConfigChange` to review |
+| 8 | Presentation | `presentation/backups/views.py` | `job_status()` gives the page the job's progress until it finishes |
+
+Later, when a non-administrator opens the saved file, `domain/backups/secret_masking.py` hides passwords, keys and
+SNMP communities.
 
 | App | presentation: views.py | domain | infrastructure |
 |---|---|---|---|
