@@ -150,8 +150,9 @@ Passwords stored as hashes, none in clear text:
 sudo -u postgres psql radius -c "SELECT attribute, COUNT(*) FROM radcheck WHERE attribute LIKE '%Password' GROUP BY attribute;"
 ```
 
-Only `SSHA2-256-Password` and `NT-Password` should be listed, with the same count. Any other password
-row was added by hand: delete it and set that user's password on RADIUS Users.
+Only `Crypt-Password` and `NT-Password` should be listed, with the same count. `SSHA2-256-Password` is
+the older, faster-to-guess hash of a user saved before SHA-512-crypt: set that user's password again on
+RADIUS Users. Any other password row was added by hand: delete it and set that user's password on RADIUS Users.
 
 BlastRADIUS (CVE-2024-3596) protection:
 
