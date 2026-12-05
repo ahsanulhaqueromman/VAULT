@@ -291,7 +291,7 @@ SHRINK_GUARD_PERCENT = max(0, min(env_int("DBMS_SHRINK_GUARD_PERCENT", 50), 95))
 SETUP_FROM_ANYWHERE = env_flag("DBMS_SETUP_FROM_ANYWHERE")
 # 0 (default) = saved device passwords are never sent to a browser. Set 1 only if admin reveal is required.
 REVEAL_SAVED_PASSWORDS = env_flag("DBMS_REVEAL_PASSWORDS", False)
-# Optional allow-list of management networks (comma-separated, e.g. 10.0.0.0/8,103.28.121.0/24).
+# Optional allow-list of management networks (comma-separated, e.g. 10.0.0.0/8,198.51.100.0/24).
 # When set, SSH and ping go only to addresses inside it. Unset = any ordinary address (see core/netguard.py).
 ALLOWED_DEVICE_NETWORKS = env_list("DBMS_ALLOWED_NETWORKS")
 # Recheck offline scheduled devices every 60 seconds by default (minimum 60 seconds).
