@@ -16,7 +16,8 @@
 [![nginx](https://img.shields.io/badge/nginx-HTTPS-009639?style=flat-square&logo=nginx&logoColor=white)](#ports-and-services)
 [![Netmiko](https://img.shields.io/badge/Netmiko-read--only%20SSH-334155?style=flat-square)](#configuration-backup)
 [![Ubuntu / Debian](https://img.shields.io/badge/Ubuntu%20%2F%20Debian-22.04%2B%20%2F%2012%2B-E95420?style=flat-square&logo=ubuntu&logoColor=white)](#requirements)
-[![Internal use](https://img.shields.io/badge/use-internal%20%C2%B7%20BdREN-1d4ed8?style=flat-square)](#author)
+[![License: MIT](https://img.shields.io/badge/license-MIT-16a34a?style=flat-square)](LICENSE)
+[![Contributions welcome](https://img.shields.io/badge/contributions-welcome-1d4ed8?style=flat-square&logo=opensourceinitiative&logoColor=white)](CONTRIBUTING.md)
 
 [Features](#features) ·
 [Technology](#technology-stack) ·
@@ -25,7 +26,8 @@
 [Updating](#updating) ·
 [Security](#security) ·
 [Operations](#operations) ·
-[Documentation](#documentation)
+[Documentation](#documentation) ·
+[License](#license)
 
 </div>
 
@@ -48,7 +50,8 @@
 14. [Operations](#operations)
 15. [Project structure](#project-structure)
 16. [Documentation](#documentation)
-17. [Author](#author)
+17. [License](#license)
+18. [Author](#author)
 
 </details>
 
@@ -646,6 +649,25 @@ A file-by-file guide is in [docs/architecture/FILE_GUIDE.md](docs/architecture/F
 | [docs/architecture/FILE_GUIDE.md](docs/architecture/FILE_GUIDE.md) | Which file does what |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Running locally, adding a page, API or vendor, release checklist |
 | [SECURITY.md](SECURITY.md) | Security model and how to report a problem |
+
+---
+
+## License
+
+BdREN VAULT is open source under the [MIT License](LICENSE): use it, change it and share it, also in your own
+network, as long as the copyright notice stays with the code. It comes without any warranty.
+
+Contributions are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md), and report security problems privately as
+described in [SECURITY.md](SECURITY.md).
+
+Not covered by the MIT License:
+
+- the **BdREN name and logo** (`presentation/static/img/bdren-logo.png`), which belong to the Bangladesh Research
+  and Education Network; replace them with your own when you run VAULT for another organization
+- the **vendor logos** in `presentation/static/img/vendors/` (Cisco, Huawei, Juniper, MikroTik, Fortinet), which
+  are trademarks of their owners and are shown only to name the device type
+- the **Inter** font in `presentation/static/fonts/`, under the SIL Open Font License 1.1
+  ([Inter-LICENSE.txt](presentation/static/fonts/Inter-LICENSE.txt))
 
 ---
 
