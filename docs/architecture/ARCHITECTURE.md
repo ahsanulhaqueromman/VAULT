@@ -193,10 +193,11 @@ extra table, `dbms_user_nas` (where a user may log in). FreeRADIUS uses three po
 Access levels send each vendor's attribute with `:=`, so nothing else can override the level chosen in the
 panel. `deploy/radius/check_levels.sh` verifies the whole chain on a server.
 
-- **Passwords** are never stored in clear text (`services.password_rows`): salted SHA-256
-  (`SSHA2-256-Password`) answers PAP logins, and the NT hash (`NT-Password`, `core/nthash.py`) answers
+- **Passwords** are never stored in clear text (`services.password_rows`): SHA-512-crypt
+  (`Crypt-Password`, `core/sha512crypt.py`) answers PAP logins, and the NT hash (`NT-Password`, `core/nthash.py`) answers
   MS-CHAP / MS-CHAPv2, which MikroTik RouterOS uses for management logins. Both are written every time a
-  password is set.
+  password is set; a user saved before SHA-512-crypt keeps the older `SSHA2-256-Password` until the password
+  is set again (`check_levels.sh` counts them).
 - **BlastRADIUS** (CVE-2024-3596): `deploy/radius/enable_blastradius.sh` (run by the installer) makes sure
   radiusd.conf has `require_message_authenticator = auto` and `limit_proxy_state = auto`.
 - **Firewall**: UDP 1812 / 1813 and 514 open only for NAS Clients addresses (`deploy/radius/vault-radius-firewall`,

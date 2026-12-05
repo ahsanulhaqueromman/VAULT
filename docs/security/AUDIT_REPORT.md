@@ -50,7 +50,7 @@ on the devices, to read another folder's files, or to inject SQL, shell commands
 | # | Level | Finding | Why it stays / what to do |
 |---|---|---|---|
 | S1 (UDP part) | Medium | Devices that can send syslog over UDP only (for example MikroTik) can still be imitated | Network edge: anti-spoofing ACL and uRPF, so packets with internal device addresses cannot enter from outside |
-| S2 | Medium | RADIUS keeps an unsalted NT hash (MD4) next to the salted SHA-256 | MikroTik logs in with MS-CHAP, which needs it. Keep the `radius` database local and its backups encrypted; use long passwords (minimum 8, longer for administrators) |
+| S2 | Medium | RADIUS keeps an unsalted NT hash (MD4) next to the SHA-512-crypt (`Crypt-Password`) | MikroTik logs in with MS-CHAP, which needs it. Keep the `radius` database local and its backups encrypted; use long passwords (minimum 8, longer for administrators) |
 | S3 | Low | NAS shared secrets are stored readable | FreeRADIUS needs them. Viewing one is administrator-only and recorded |
 | S6 | Low | SSH host key of a new device is trusted on the first backup | Take the first backup over a trusted path; a changed key later is refused |
 | S7 | Low | Syslog over TCP is not encrypted | Send device logs over the management network; `hidekeys` keeps passwords out of Cisco logs |
