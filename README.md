@@ -231,6 +231,16 @@ RADIUS / AAA, User Management and System Settings are for administrators; see [R
 | Encryption | `cryptography` (Fernet) for device passwords, SHA-256 for backup integrity |
 | Front end | Django templates, plain JavaScript and CSS, no external CDN |
 
+### Database
+
+Two PostgreSQL databases on the same server, reachable from localhost only. **`dbms`** holds everything the
+portal shows: the device inventory, users, backup jobs and results, configuration changes, the Session Log,
+alarms, ping history, settings and the audit trail. **`radius`** is shared with FreeRADIUS: its own tables
+(`radcheck`, `radusergroup`, `radgroupreply`, `nas`, `radpostauth`, `radacct`) plus the VAULT tables that limit a
+user to certain devices. FreeRADIUS reads it on every login, so a change in the portal applies on the next login.
+
+![Database schema](docs/architecture/diagrams/database-er.svg)
+
 ### Code architecture (Clean Architecture)
 
 The code is split into four layers, **domain ← application ← infrastructure / presentation**: one top-level
@@ -644,7 +654,7 @@ A file-by-file guide is in [docs/architecture/FILE_GUIDE.md](docs/architecture/F
 | [docs/operations/TROUBLESHOOTING.md](docs/operations/TROUBLESHOOTING.md) | Commands to find and fix common problems |
 | [docs/operations/GIT-INSTALL.md](docs/operations/GIT-INSTALL.md) | Install and update from Git, moving data from an old server |
 | [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) | How the parts fit together, the four layers |
-| [docs/architecture/diagrams/](docs/architecture/diagrams) | Diagrams: [system architecture](docs/architecture/diagrams/system-architecture.svg), [Clean Architecture](docs/architecture/diagrams/clean-architecture.svg), [Backup now, file by file](docs/architecture/diagrams/backup-now-flow.svg) |
+| [docs/architecture/diagrams/](docs/architecture/diagrams) | Diagrams: [system architecture](docs/architecture/diagrams/system-architecture.svg), [database schema](docs/architecture/diagrams/database-er.svg), [Clean Architecture](docs/architecture/diagrams/clean-architecture.svg), [Backup now, file by file](docs/architecture/diagrams/backup-now-flow.svg) |
 | [docs/architecture/BACKUP_RELIABILITY.md](docs/architecture/BACKUP_RELIABILITY.md) | SSH behaviour and the retry queue |
 | [docs/architecture/FILE_GUIDE.md](docs/architecture/FILE_GUIDE.md) | Which file does what |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Running locally, adding a page, API or vendor, release checklist |
