@@ -20,7 +20,7 @@ from infrastructure.radius import selectors
 from infrastructure.radius.models import (NO_DEVICE, AuditLog, Nas, NasRole, RadCheck, RadGroupReply, RadUserGroup,
                      UserDevice, UserGrant, RadPostAuth)
 from infrastructure.radius.repositories import DB
-from infrastructure.radius.selectors import PASSWORD_ATTRS, is_single_ip
+from infrastructure.radius.selectors import DISABLED_ROW, PASSWORD_ATTRS, is_single_ip
 
 logger = logging.getLogger("dbms")
 
@@ -228,6 +228,16 @@ def update_user(username, level=None, password=None, devices=None, types=None):
         if level:
             RadUserGroup.objects.filter(username=username).delete()
             RadUserGroup.objects.create(username=username, groupname=level, priority=1)
+
+
+def set_user_active(username, active):
+    """Deactivate (active=False) or activate a RADIUS user. A deactivated user keeps the password, level and
+    devices; one radcheck row "Auth-Type := Reject" makes FreeRADIUS refuse every login of that user on every
+    device, whatever the password (PAP and MS-CHAP alike). Activating removes that row again."""
+    with transaction.atomic(using=DB):
+        RadCheck.objects.filter(username=username, **DISABLED_ROW).delete()
+        if not active:
+            RadCheck.objects.create(username=username, op=":=", **DISABLED_ROW)
 
 
 def delete_user(username):

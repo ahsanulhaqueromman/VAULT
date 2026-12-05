@@ -124,6 +124,9 @@ V-SOL · any other device through generic SSH
 - Device login accounts with three access levels: **super-admin**, **read-write**, **read-only**, mapped
   per vendor (Cisco privilege, Huawei level, Juniper class, MikroTik group, Fortinet profile)
 - Limit a user to specific devices or to a device type; new devices of that type are covered automatically
+- **Deactivate / Activate** a user from its Action menu: a deactivated user cannot log in to any device (a
+  `Auth-Type := Reject` row in `radcheck`), keeps its password, level and devices, and is shown faded with a
+  **Deactivated** badge; both are audited. If FreeRADIUS still accepts a deactivated user, Users shows a warning
 - New NAS devices work immediately, with no FreeRADIUS restart
 - A NAS device added without a name gets the name it sends in its syslog (for example Cisco
   `logging origin-id hostname`); the name is kept on NAS Clients and every page reads it from there
