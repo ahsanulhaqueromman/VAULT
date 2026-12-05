@@ -4,6 +4,10 @@
 
 **Network configuration backup and RADIUS / AAA access control, in one web portal.**
 
+[![Tests](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/browser-smoke.yml/badge.svg?branch=main)](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/browser-smoke.yml)
+[![Security](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/security.yml)
+![Architecture](https://img.shields.io/badge/Architecture-Clean%20(checked%20in%20CI)-0f766e)
+
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Django](https://img.shields.io/badge/Django-5.2_LTS-092E20?logo=django&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14%2B-4169E1?logo=postgresql&logoColor=white)
