@@ -1,4 +1,4 @@
-name: Browser smoke tests
+name: Tests
 
 on:
   pull_request:
@@ -75,3 +75,6 @@ jobs:
           exit 1
       - name: Run browser smoke tests
         run: python -m unittest tests.e2e.test_browser_smoke
+      - name: VAULT server log (only when a step failed)
+        if: failure()
+        run: cat "${RUNNER_TEMP}/vault-e2e.log" || true
