@@ -136,3 +136,21 @@ One entry in `domain/devices/vendors.py` (login driver and backup command). Opti
   `logs/` folders, caches and tests, and stops if any template, static file or module is missing).
   Do not zip by hand: excluding a folder name such as `logs` by hand also drops `presentation/templates/logs/`.
   Deploy it with [DEPLOY.md](docs/operations/DEPLOY.md).
+
+## Pull requests, issues and releases
+
+- **Branch and pull request.** Work on a branch named for the change (`radius-crypt-password`,
+  `fortigate-paging-speed`), never directly on `main`. The pull request form (`.github/PULL_REQUEST_TEMPLATE.md`)
+  asks what changed, why, what an operator must do on the server after `install.sh`, and which devices it was
+  tried on. CODEOWNERS asks the maintainer for a review.
+- **Checks.** Every pull request runs the unit tests, the architecture check and the browser smoke tests
+  (`browser-smoke.yml`) and pip-audit (`security.yml`). Merge only when both are green.
+- **Labels.** Give each pull request one label: `security`, `enhancement`, `bug`, `backup`, `radius`, `deploy`,
+  `documentation` or `dependencies`. They sort the release notes (`.github/release.yml`); `skip-changelog` leaves
+  one out.
+- **Issues.** Use the Bug report or Feature request form. Never paste a password, shared secret, key,
+  configuration file or real public address. Security problems go through [SECURITY.md](SECURITY.md), not an issue.
+- **Releases.** Tag a tested `main` as `vYYYY.MM.DD` (for example `v2026.12.05`), then on GitHub: Releases →
+  Draft a new release → choose the tag → **Generate release notes**. There is no changelog file to keep up to date.
+- **Line endings** are LF (`.gitattributes`, `.editorconfig`), so the shell scripts in `deploy/` run on the server
+  even when the folder was copied from a Windows checkout.
