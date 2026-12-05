@@ -18,7 +18,8 @@ class RadiusUseCases:
     def users_page(self, query=""):
         return {"users": self.directory.list_users((query or "").strip()), "levels": rules.LEVELS,
                 "devices": self.directory.selectable_devices(), "roles": self.directory.distinct_roles(),
-                "limit_violations": self.directory.limit_violations()}
+                "limit_violations": self.directory.limit_violations(),
+                "disabled_accepted": self.directory.disabled_but_accepted()}
 
     def _pickable(self):
         return {d["ip"] for d in self.directory.selectable_devices() if d["single"]}
@@ -50,6 +51,17 @@ class RadiusUseCases:
         detail = level + (f"; {rules.scope(devices, groups)}" if access else "") + (" +password" if password else "")
         self.admin.audit(actor, "user.update", username, detail, ip)
         return {"username": username, "level": level}
+
+    def set_active(self, actor, ip, username, data):
+        """Deactivate ({"active": false}) or activate ({"active": true}) a user. A deactivated user cannot log in
+        to any device; the password, level and devices are kept, so activating gives the same access back."""
+        self._existing(username)
+        active = data.get("active")
+        if not isinstance(active, bool):
+            raise ValidationError("Send active: true or false", field="active")
+        self.admin.set_user_active(username, active)
+        self.admin.audit(actor, "user.enable" if active else "user.disable", username, "", ip)
+        return {"username": username, "active": active}
 
     def delete_user(self, actor, ip, username):
         self._existing(username)
