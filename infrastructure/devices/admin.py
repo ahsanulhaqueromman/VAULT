@@ -9,7 +9,7 @@ class DeviceAdmin(admin.ModelAdmin):
     list_filter = ("device_type", "last_status", "schedule_override")
     search_fields = ("ip", "name")
     exclude = ("password", "secret")          # encrypted values are never shown in the admin
-    readonly_fields = ("last_status", "last_run", "schedule_last_date", "created_at", "created_by")
+    readonly_fields = ("last_status", "last_run", "created_at", "created_by")
 
     def save_model(self, request, obj, form, change):
         if not change and not obj.created_by_id:
