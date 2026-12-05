@@ -580,10 +580,6 @@ pre .r,.l.r{color:#ff9aa2;background:rgba(239,68,68,.12)}
 /* ---------- 10. Settings ---------- */
 .settings-page{max-width:1120px;margin:0 auto}
 .settings-save{min-width:140px}
-.settings-notice{display:flex;align-items:flex-start;gap:12px;margin:0 0 22px;padding:14px 16px;border:1px solid color-mix(in srgb,var(--blue) 25%,var(--line));border-radius:var(--r);background:var(--info-bg)}
-.settings-notice-icon{display:grid;place-items:center;flex:0 0 28px;height:28px;border-radius:9px;background:var(--panel);color:var(--blue);font-weight:800}
-.settings-notice strong{font-size:13.5px}
-.settings-notice p{margin:2px 0 0;color:var(--mute);font-size:13px}
 .settings-stack{display:flex;flex-direction:column;gap:12px}
 .settings-section-label{display:flex;align-items:center;gap:12px;margin:14px 0 0;padding:0 2px}
 .settings-section-label>span{display:grid;place-items:center;flex:0 0 36px;height:36px;border-radius:11px;background:var(--grad);color:#fff;font:700 12px var(--mono);box-shadow:0 6px 14px -6px rgba(47,91,234,.6)}
@@ -594,7 +590,6 @@ pre .r,.l.r{color:#ff9aa2;background:rgba(239,68,68,.12)}
 .schedule-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:18px}
 .schedule-heading h3{margin:2px 0 4px;font-size:17px}
 .schedule-heading .d{max-width:740px;margin:0}
-.eyebrow{display:inline-block;font-size:12px;font-weight:750;letter-spacing:.12em;color:var(--blue)}
 .schedule-mark{display:grid;place-items:center;flex:0 0 46px;height:46px;border-radius:13px;background:var(--info-bg);color:var(--blue);font-size:24px;border:1px solid color-mix(in srgb,var(--blue) 20%,transparent);transition:transform .35s var(--ease)}
 .card:hover .schedule-mark{transform:rotate(-8deg) scale(1.04)}
 .schedule-card::before{content:"";position:absolute;inset:0 auto 0 0;width:4px;border-radius:var(--r) 0 0 var(--r);background:var(--grad)}
@@ -643,7 +638,6 @@ pre .r,.l.r{color:#ff9aa2;background:rgba(239,68,68,.12)}
 .sound-pref-copy strong{font-size:13.5px}
 .sound-pref-copy small{color:var(--mute);font-size:12px;line-height:1.45}
 .sound-test{min-height:32px!important;padding:6px 10px!important;font-size:12px!important}
-.sound-note{margin-top:14px}
 .settings-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:8px;padding:16px 2px 4px;border-top:1px solid var(--line)}
 .settings-footer p{margin:0;color:var(--mute);font-size:12.5px}
 
@@ -1236,7 +1230,6 @@ kbd{display:inline-block;padding:2px 6px;border:1px solid var(--line);border-bot
 .su-form{display:grid;grid-template-columns:1.3fr 1fr 1.2fr;gap:18px}
 .su-field{display:flex;flex-direction:column;gap:7px;min-width:0}
 .su-field>label{font-size:12px;font-weight:650;letter-spacing:.01em;color:var(--mute)}
-.su-field .su-hint{margin:1px 0 0;font-size:12px;line-height:1.45;color:color-mix(in srgb,var(--mute) 85%,transparent)}
 #suServer,#suSecret{font-family:var(--mono);font-size:13.5px}
 .su-sec{display:flex;gap:8px}
 .su-sec input{flex:1;min-width:0}
@@ -1353,7 +1346,6 @@ td .sub.bad-t{color:var(--bad-ink)}
 button.cmd-user{padding:0;border:0;background:none;color:var(--blue);font:inherit;font-weight:700;cursor:pointer;text-align:left}
 button.cmd-user:hover{text-decoration:underline;text-underline-offset:3px}
 button.cmd-user:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:4px}
-.cmd-n{white-space:nowrap}.cmd-n.warn{color:var(--warn)}
 #cmdTabs[hidden],#radius-commands .card[hidden]{display:none}
 /* session log: one card per user (built on the Reports page cards), sessions as login -> commands -> logout */
 .cmd-card.has-chg{border-left-color:var(--warn)}
