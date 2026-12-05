@@ -32,11 +32,11 @@ from domain.devices.vendors import ALIASES, get_vendor
 logger = logging.getLogger("dbms")
 
 PARAMIKO_VER = pkg_version("paramiko")
-PARAMIKO_HINT = (f'Installed paramiko {PARAMIKO_VER} has no SHA-1 SSH algorithms. Run: '
-                 'python -m pip install "paramiko==4.0.0" and restart VAULT')
+PARAMIKO_HINT = ("The device may require deprecated SHA-1 SSH algorithms; update its firmware or SSH "
+                 "configuration to use modern algorithms.")
 if int(PARAMIKO_VER.split(".")[0]) >= 5:
-    logger.warning("paramiko %s cannot connect to old devices (e.g. Cisco IOS 'Cisco-1.25'). "
-                   'Fix: python -m pip install "paramiko==4.0.0"', PARAMIKO_VER)
+    logger.warning("paramiko %s does not support deprecated SHA-1 SSH algorithms; old devices may not connect",
+                   PARAMIKO_VER)
 
 # First lines of CLI error replies (Cisco, Huawei, Junos, MikroTik, Fortinet ...)
 BAD_OUTPUT = re.compile(

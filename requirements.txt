@@ -6,8 +6,8 @@ netmiko==4.8.0
 cryptography==51.0.1
 waitress==3.0.2
 whitenoise==6.12.0
-# paramiko 4.0.0 keeps the SHA-1 SSH algorithms that old Cisco/Huawei devices still need
-paramiko==4.0.0
+# Paramiko 5 removes vulnerable SHA-1 RSA algorithms; devices must offer modern SSH algorithms.
+paramiko==5.1.0
 # PostgreSQL driver (psycopg 3, binary wheels: no C build tools or libpq-dev needed)
 psycopg[binary]==3.3.9
 # Weekly/monthly summary PDF (Change Reports). Pure Python, no system packages needed.
