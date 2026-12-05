@@ -281,9 +281,9 @@ document.addEventListener("click",async e=>{
     const name=ds.radActive,on=ds.on==="1",send=()=>api("/api/radius/users/"+encodeURIComponent(name)+"/active",{method:"POST",body:JSON.stringify({active:on})});
     if(on){
       try{await send()}catch(err){return toast(err.message,{type:"error"})}
-      toast("They can log in to their devices again, with the same password, level and devices.",{title:"RADIUS user activated"});loadRadUsers();return;
+      toast("They can log in to their devices again, with the same password, level and devices.",{title:"RADIUS user activated"});sfx.play("add");loadRadUsers();return;
     }
-    if(await confirmAction({title:"Deactivate this RADIUS user?",message:"FreeRADIUS will refuse every login of this user on every device, from the next login. The password, access level and devices are kept: Activate gives the same access back. A session that is already open stays until the user logs out.",detail:name,confirm:"Deactivate user",danger:false,run:send})){toast("They can no longer log in to any network device.",{title:"RADIUS user deactivated"});loadRadUsers()}
+    if(await confirmAction({title:"Deactivate this RADIUS user?",message:"FreeRADIUS will refuse every login of this user on every device, from the next login. The password, access level and devices are kept: Activate gives the same access back. A session that is already open stays until the user logs out.",detail:name,confirm:"Deactivate user",danger:false,run:send})){toast("They can no longer log in to any network device.",{title:"RADIUS user deactivated"});sfx.play("del");loadRadUsers()}
     return;
   }
   if(ds.radDel!==undefined){
