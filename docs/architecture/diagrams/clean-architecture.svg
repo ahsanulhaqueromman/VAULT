@@ -1,72 +1,86 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700" viewBox="0 0 1200 700" role="img" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
-  <title>BdREN VAULT - Clean Architecture</title>
-  <desc>Four layers, dependencies point inwards only. Domain in the centre holds pure rules (secret masking, command policy, vendors, syslog parsers, RADIUS session matching, account and device rules, ports). Application holds the use cases. Infrastructure holds Django models and migrations, PostgreSQL and FreeRADIUS SQL, SSH, backup files and the OS. Presentation holds views, urls, templates and static files and reaches the other layers through config/container.py, the composition root.</desc>
-  <defs>
-    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M1 1L9 5L1 9z" fill="#344054"/>
-    </marker>
-  </defs>
-  <rect width="1200" height="700" fill="#FFFFFF"/>
-
-  <text x="24" y="42" font-size="22" font-weight="600" fill="#101828">Clean Architecture: dependencies point inwards only</text>
-  <text x="24" y="68" font-size="14" fill="#475467">One top-level folder per layer, one folder per app inside. Checked by  python manage.py check_architecture</text>
-
-  <!-- rings -->
-  <rect x="24" y="92" width="760" height="584" rx="28" fill="#F2F4F7" stroke="#98A2B3" stroke-width="1.5"/>
-  <text x="48" y="124" font-size="15" font-weight="600" fill="#344054">infrastructure/  ·  presentation/</text>
-  <text x="48" y="146" font-size="13" fill="#475467">outer layers: frameworks, databases, devices, the browser</text>
-
-  <rect x="104" y="170" width="600" height="440" rx="24" fill="#E0EAFF" stroke="#6172F3" stroke-width="1.5"/>
-  <text x="128" y="202" font-size="15" font-weight="600" fill="#2D31A6">application/</text>
-  <text x="128" y="224" font-size="13" fill="#3538CD">use cases: add a device, sign in, lock a user ...</text>
-
-  <rect x="184" y="250" width="440" height="330" rx="20" fill="#D1FADF" stroke="#12B76A" stroke-width="1.5"/>
-  <text x="208" y="282" font-size="15" font-weight="600" fill="#05603A">domain/</text>
-  <text x="208" y="304" font-size="13" fill="#027A48">pure Python: no Django, no database, no network</text>
-  <g font-size="13" fill="#054F31">
-    <text x="208" y="338">• devices: rules, vendors, custom-command policy</text>
-    <text x="208" y="362">• accounts: password rules, lockout</text>
-    <text x="208" y="386">• backups: secret masking, folder ownership</text>
-    <text x="208" y="410">• commandlog: syslog parsers,</text>
-    <text x="222" y="430">RADIUS login / logout matching</text>
-    <text x="208" y="454">• ports: the interfaces adapters implement</text>
-  </g>
-  <rect x="208" y="480" width="392" height="76" rx="10" fill="#FFFFFF" stroke="#12B76A"/>
-  <text x="224" y="506" font-size="13" fill="#05603A">Unit-tested without a database</text>
-  <text x="224" y="528" font-size="12" fill="#027A48" font-family="Consolas, 'Courier New', monospace">python -m unittest discover -s tests/unit</text>
-
-  <!-- right side: the outer pieces -->
-  <g font-size="13">
-    <rect x="820" y="92" width="356" height="196" rx="14" fill="#FEF0C7" stroke="#F79009" stroke-width="1.5"/>
-    <text x="840" y="122" font-size="15" font-weight="600" fill="#93370D">infrastructure/&lt;app&gt;/</text>
-    <text x="840" y="148" fill="#7A2E0E">Django apps: models.py, migrations/</text>
-    <text x="840" y="170" fill="#7A2E0E">selectors.py / queries.py (reads)</text>
-    <text x="840" y="192" fill="#7A2E0E">services.py, backup_jobs.py (I/O work)</text>
-    <text x="840" y="214" fill="#7A2E0E">ssh_client.py, repositories.py (files)</text>
-    <text x="840" y="236" fill="#7A2E0E">FreeRADIUS SQL, syslog_receiver.py</text>
-    <text x="840" y="264" fill="#93370D" font-style="italic">implements the domain ports</text>
-
-    <rect x="820" y="312" width="356" height="120" rx="14" fill="#F4EBFF" stroke="#9E77ED" stroke-width="1.5"/>
-    <text x="840" y="342" font-size="15" font-weight="600" fill="#53389E">config/container.py</text>
-    <text x="840" y="368" fill="#6941C6">composition root: the only place that</text>
-    <text x="840" y="390" fill="#6941C6">picks an adapter for every port and</text>
-    <text x="840" y="412" fill="#6941C6">hands services to presentation</text>
-
-    <rect x="820" y="456" width="356" height="132" rx="14" fill="#E0F2FE" stroke="#0BA5EC" stroke-width="1.5"/>
-    <text x="840" y="486" font-size="15" font-weight="600" fill="#065986">presentation/&lt;app&gt;/</text>
-    <text x="840" y="512" fill="#026AA2">views.py, urls.py, serializers.py</text>
-    <text x="840" y="534" fill="#026AA2">templates/, static/ (pages, JS, CSS)</text>
-    <text x="840" y="562" fill="#065986" font-style="italic">never imports infrastructure/,</text>
-    <text x="840" y="580" fill="#065986" font-style="italic">never queries the database</text>
-  </g>
-
-  <!-- arrows: presentation -> container -> application -> domain ; infrastructure -> domain -->
-  <path d="M998 456 L998 434" stroke="#344054" stroke-width="1.6" fill="none" marker-end="url(#ah)"/>
-  <path d="M820 372 L706 372" stroke="#344054" stroke-width="1.6" fill="none" marker-end="url(#ah)"/>
-  <text x="716" y="362" font-size="12" fill="#344054">use cases</text>
-  <path d="M820 190 L640 190 L640 248" stroke="#344054" stroke-width="1.6" fill="none" marker-end="url(#ah)"/>
-  <text x="650" y="230" font-size="12" fill="#344054">ports</text>
-
-  <text x="820" y="626" font-size="13" fill="#475467">core/  shared kernel (role check, background tasks,</text>
-  <text x="820" y="646" font-size="13" fill="#475467">encryption, architecture check), used by outer layers</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="800" viewBox="0 0 1300 800" role="img">
+<title>BdREN VAULT - Clean Architecture</title>
+<desc>Three rings: domain in the centre (pure Python rules and the ports), application around it (use cases), and the outer layers presentation and infrastructure. infrastructure implements the domain ports; config/container.py is the composition root that builds the use cases with their adapters and hands them to presentation. Dependencies point inwards only, checked by python manage.py check_architecture.</desc>
+<defs>
+<marker id="c-7C3AED" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#7C3AED"/></marker>
+<marker id="c-2563EB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#2563EB"/></marker>
+<marker id="c-067647" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#067647"/></marker>
+<marker id="c-EA580C" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#EA580C"/></marker>
+<marker id="c-344054" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#344054"/></marker>
+</defs>
+<rect width="1300" height="800" fill="#FFFFFF"/>
+<text x="24" y="44" font-size="24" font-weight="700" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >Clean Architecture: dependencies point inwards only</text>
+<text x="24" y="72" font-size="14" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >One top-level folder per layer and one folder per feature inside it (accounts, audit, backups, commandlog, devices, monitoring, radius, scheduling).</text>
+<rect x="24" y="100" width="780" height="600" rx="22" fill="#667085" fill-opacity="0.04" stroke="#667085" stroke-opacity="0.55" stroke-width="1.5"/>
+<text x="48" y="130" font-size="10.5" font-weight="700" fill="#667085" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" letter-spacing="1.2">OUTER LAYERS</text>
+<text x="48" y="154" font-size="17" font-weight="700" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >presentation/  ·  infrastructure/</text>
+<text x="48" y="176" font-size="13" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >frameworks, the database, the devices, the browser</text>
+<rect x="84" y="196" width="660" height="486" rx="22" fill="#2563EB" fill-opacity="0.05" stroke="#2563EB" stroke-opacity="0.55" stroke-width="1.5"/>
+<text x="108" y="226" font-size="10.5" font-weight="700" fill="#2563EB" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" letter-spacing="1.2">LAYER 2 · APPLICATION</text>
+<text x="108" y="250" font-size="17" font-weight="700" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >application/</text>
+<text x="108" y="272" font-size="13" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >use cases: back up now, add a device, sign in, lock a user …</text>
+<rect x="144" y="292" width="540" height="372" rx="22" fill="#067647" fill-opacity="0.07" stroke="#067647" stroke-opacity="0.55" stroke-width="1.5"/>
+<text x="168" y="322" font-size="10.5" font-weight="700" fill="#067647" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" letter-spacing="1.2">LAYER 3 · DOMAIN</text>
+<text x="168" y="346" font-size="17" font-weight="700" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >domain/</text>
+<text x="168" y="368" font-size="13" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >pure Python: no Django, no database, no network</text>
+<circle cx="174" cy="396" r="3.5" fill="#067647"/>
+<text x="186" y="400" font-size="12.5" font-weight="650" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >devices</text>
+<text x="249.2" y="400" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >vendors, command policy, rules</text>
+<circle cx="174" cy="420" r="3.5" fill="#067647"/>
+<text x="186" y="424" font-size="12.5" font-weight="650" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >accounts</text>
+<text x="256.8" y="424" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >password rules, lockout</text>
+<circle cx="174" cy="444" r="3.5" fill="#067647"/>
+<text x="186" y="448" font-size="12.5" font-weight="650" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >backups</text>
+<text x="249.2" y="448" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >secret masking, config guard, folder ownership</text>
+<circle cx="174" cy="468" r="3.5" fill="#067647"/>
+<text x="186" y="472" font-size="12.5" font-weight="650" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >commandlog</text>
+<text x="272.0" y="472" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >syslog parsers, sessions, alarms, break-glass</text>
+<circle cx="174" cy="492" r="3.5" fill="#067647"/>
+<text x="186" y="496" font-size="12.5" font-weight="650" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >radius · monitoring · scheduling</text>
+<text x="439.2" y="496" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >rules</text>
+<circle cx="174" cy="516" r="3.5" fill="#067647"/>
+<text x="186" y="520" font-size="12.5" font-weight="650" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >ports.py</text>
+<text x="256.8" y="520" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >the interfaces infrastructure implements</text>
+<rect x="168" y="544" width="492" height="38" rx="9" fill="#FFFFFF" stroke="#067647" stroke-opacity="0.4"/>
+<text x="184" y="568" font-size="12" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >unit-tested without a database:</text>
+<text x="390" y="568" font-size="11" font-weight="600" fill="#067647" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >python -m unittest discover -s tests/unit</text>
+<rect x="860" y="103" width="416" height="196" rx="12" fill="#101828" fill-opacity="0.05"/>
+<rect x="860" y="100" width="416" height="196" rx="12" fill="#FFFFFF" stroke="#EA580C" stroke-opacity="0.55" stroke-width="1.3"/>
+<rect x="860" y="100" width="416" height="6" rx="3" fill="#EA580C"/>
+<text x="878" y="130" font-size="10.5" font-weight="700" fill="#EA580C" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" letter-spacing="1.2">LAYER 4 · INFRASTRUCTURE</text>
+<text x="878" y="152" font-size="15" font-weight="700" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >infrastructure/&lt;feature&gt;/</text>
+<text x="878" y="176" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >models.py, migrations/ (Django ORM)</text>
+<text x="878" y="196" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >selectors.py · queries.py: reads</text>
+<text x="878" y="216" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >services.py · backup_jobs.py: work and I/O</text>
+<text x="878" y="236" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >ssh_client.py · repositories.py · syslog_receiver.py</text>
+<text x="878" y="260" font-size="12.5" font-weight="650" fill="#EA580C" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >implements the domain ports</text>
+<rect x="860" y="337" width="416" height="146" rx="12" fill="#101828" fill-opacity="0.05"/>
+<rect x="860" y="334" width="416" height="146" rx="12" fill="#FFFFFF" stroke="#344054" stroke-opacity="0.55" stroke-width="1.3"/>
+<rect x="860" y="334" width="416" height="6" rx="3" fill="#344054"/>
+<text x="878" y="364" font-size="10.5" font-weight="700" fill="#344054" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" letter-spacing="1.2">COMPOSITION ROOT</text>
+<text x="878" y="386" font-size="15" font-weight="700" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >config/container.py</text>
+<text x="878" y="410" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >the only place that picks an adapter for</text>
+<text x="878" y="430" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >every port and builds the use cases</text>
+<rect x="860" y="521" width="416" height="182" rx="12" fill="#101828" fill-opacity="0.05"/>
+<rect x="860" y="518" width="416" height="182" rx="12" fill="#FFFFFF" stroke="#7C3AED" stroke-opacity="0.55" stroke-width="1.3"/>
+<rect x="860" y="518" width="416" height="6" rx="3" fill="#7C3AED"/>
+<text x="878" y="548" font-size="10.5" font-weight="700" fill="#7C3AED" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" letter-spacing="1.2">LAYER 1 · PRESENTATION</text>
+<text x="878" y="570" font-size="15" font-weight="700" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >presentation/&lt;feature&gt;/</text>
+<text x="878" y="594" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >views.py · urls.py · serializers.py</text>
+<text x="878" y="614" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >templates/ · static/ (pages, JS, CSS)</text>
+<text x="878" y="638" font-size="12.5" font-weight="650" fill="#7C3AED" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >never imports infrastructure/</text>
+<text x="878" y="662" font-size="12.5" font-weight="650" fill="#7C3AED" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >and never queries the database</text>
+<path d="M860 250 L640 250 L640 292" fill="none" stroke="#EA580C" stroke-width="2" stroke-linejoin="round" marker-end="url(#c-EA580C)"/>
+<rect x="700" y="241" width="120" height="20" rx="5" fill="#FFFFFF" stroke="#EA580C" stroke-opacity="0.35"/>
+<text x="760" y="255" font-size="11" font-weight="650" fill="#EA580C" text-anchor="middle" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >implements ports</text>
+<path d="M860 407 L744 407" fill="none" stroke="#344054" stroke-width="2" stroke-linejoin="round" marker-end="url(#c-344054)"/>
+<rect x="742" y="383" width="120" height="20" rx="5" fill="#FFFFFF" stroke="#344054" stroke-opacity="0.35"/>
+<text x="802" y="397" font-size="11" font-weight="650" fill="#344054" text-anchor="middle" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >builds use cases</text>
+<path d="M1068 518 L1068 480" fill="none" stroke="#7C3AED" stroke-width="2" stroke-linejoin="round" marker-end="url(#c-7C3AED)"/>
+<rect x="1087" y="490" width="67" height="20" rx="5" fill="#FFFFFF" stroke="#7C3AED" stroke-opacity="0.35"/>
+<text x="1120" y="504" font-size="11" font-weight="650" fill="#7C3AED" text-anchor="middle" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >asks for</text>
+<rect x="24" y="722" width="1252" height="44" rx="12" fill="#F2F4F7" stroke="#D0D5DD"/>
+<text x="44" y="749" font-size="13" font-weight="700" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >core/</text>
+<text x="96" y="749" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >shared kernel used by the outer layers: role check (api.py), encryption (crypto.py), network guard, password hashes, architecture check</text>
+<text x="24" y="790" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >Rule: an inner layer never imports an outer one. Checked on every change by  python manage.py check_architecture</text>
 </svg>

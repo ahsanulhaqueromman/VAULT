@@ -19,35 +19,48 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-16a34a?style=flat-square)](LICENSE)
 [![Contributions welcome](https://img.shields.io/badge/contributions-welcome-1d4ed8?style=flat-square&logo=opensourceinitiative&logoColor=white)](CONTRIBUTING.md)
 
+[Overview](#overview) ·
 [Features](#features) ·
-[Technology](#technology-stack) ·
-[Pages](#pages-in-the-portal) ·
-[Installation](#installation) ·
-[Updating](#updating) ·
+[Architecture](#architecture) ·
 [Security](#security) ·
+[Installation](#installation) ·
 [Operations](#operations) ·
 [Documentation](#documentation) ·
 [License](#license)
 
 </div>
 
-<details>
+<details open>
 <summary><b>Contents</b></summary>
+
+**Product**
 
 1. [Overview](#overview)
 2. [Features](#features)
-3. [Technology stack](#technology-stack)
-4. [Pages in the portal](#pages-in-the-portal)
+3. [Pages in the portal](#pages-in-the-portal)
+4. [Roles](#roles)
+
+**Design**
+
 5. [Architecture](#architecture)
-6. [Requirements](#requirements)
-7. [Ports and services](#ports-and-services)
-8. [Installation](#installation)
-9. [Updating](#updating)
-10. [Configuration](#configuration)
-11. [Data and retention](#data-and-retention)
-12. [Roles](#roles)
-13. [Security](#security)
-14. [Operations](#operations)
+6. [Technology stack](#technology-stack)
+7. [Security](#security)
+
+**Deployment**
+
+8. [Requirements](#requirements)
+9. [Ports and services](#ports-and-services)
+10. [Installation](#installation)
+11. [Configuration](#configuration)
+12. [Updating](#updating)
+
+**Operations**
+
+13. [Operations](#operations)
+14. [Data and retention](#data-and-retention)
+
+**Reference**
+
 15. [Project structure](#project-structure)
 16. [Documentation](#documentation)
 17. [License](#license)
@@ -162,24 +175,6 @@ V-SOL · any other device through generic SSH
 
 ---
 
-## Technology stack
-
-| Layer | Technology | Used for |
-|---|---|---|
-| Language and framework | Python 3.10+, Django 5.2 | Pages, JSON API, database access, sessions, CSRF protection, password hashing |
-| Web serving | nginx (HTTPS) in front of Waitress; WhiteNoise | TLS, the application server, static files |
-| Device access | Netmiko, Paramiko 4.0.0 (pinned for older SSH algorithms) | SSH login, read-only commands, host-key checking |
-| Encryption | `cryptography` (Fernet) | Saved device passwords |
-| Databases | PostgreSQL 14+ with psycopg 3 | `dbms` (application) and `radius` (shared with FreeRADIUS) |
-| AAA | FreeRADIUS 3 with the SQL module | Device logins and accounting |
-| Reports | ReportLab; browser print to PDF | Weekly / monthly summary PDF; change and session reports |
-| Browser | Plain JavaScript and CSS, SVG charts | No front-end framework, no build step, no third-party script or font |
-| System | systemd, ufw, fail2ban, fping, unattended-upgrades | Services, firewall, brute-force protection, ping, security updates |
-
-Python packages and their version limits are in [requirements.txt](requirements.txt).
-
----
-
 ## Pages in the portal
 
 | Menu | Page | What it is for |
@@ -202,6 +197,16 @@ RADIUS / AAA, User Management and System Settings are for administrators; see [R
 
 ---
 
+## Roles
+
+| Role | Can do |
+|---|---|
+| **Viewer** | See devices, backups, reports, jobs and logs; cannot change anything or open saved configurations |
+| **Operator** | Viewer rights, plus add and edit devices and run backups (typing the device password; saved logins are for administrators) |
+| **Administrator** | Everything, including deleting, RADIUS / AAA, users and settings |
+
+---
+
 ## Architecture
 
 ### System architecture
@@ -219,17 +224,8 @@ RADIUS / AAA, User Management and System Settings are for administrators; see [R
 4. **Session Log:** devices send their syslog to the receiver, which turns logins, commands and changes into
    sessions in the `dbms` database.
 
-| Layer | Technology |
-|---|---|
-| Language / framework | Python 3.10+, Django 5.2 LTS |
-| Application server | Waitress, run by systemd (`vault.service`) |
-| Syslog receiver | `manage.py syslog_receive`, run by systemd (`vault-syslog.service`) |
-| Web server | nginx (HTTPS, login rate limit) |
-| Database | PostgreSQL: `dbms` for the application, `radius` for FreeRADIUS |
-| AAA | FreeRADIUS 3 with the rlm_sql module |
-| Device access | Netmiko / Paramiko over SSH |
-| Encryption | `cryptography` (Fernet) for device passwords, SHA-256 for backup integrity |
-| Front end | Django templates, plain JavaScript and CSS, no external CDN |
+The software behind each part is listed in [Technology stack](#technology-stack); ports and services in
+[Ports and services](#ports-and-services).
 
 ### Database
 
@@ -255,6 +251,114 @@ Django, the database or the network, and presentation reaches the rest only thro
 ![Backup now: one request through the layers](docs/architecture/diagrams/backup-now-flow.svg)
 
 More: [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) and [Project structure](#project-structure).
+
+---
+
+## Technology stack
+
+| Layer | Technology | Used for |
+|---|---|---|
+| Language and framework | Python 3.10+, Django 5.2 | Pages, JSON API, database access, sessions, CSRF protection, password hashing |
+| Web serving | nginx (HTTPS) in front of Waitress; WhiteNoise | TLS, the application server, static files |
+| Device access | Netmiko, Paramiko 4.0.0 (pinned for older SSH algorithms) | SSH login, read-only commands, host-key checking |
+| Encryption | `cryptography` (Fernet) | Saved device passwords |
+| Databases | PostgreSQL 14+ with psycopg 3 | `dbms` (application) and `radius` (shared with FreeRADIUS) |
+| AAA | FreeRADIUS 3 with the SQL module | Device logins and accounting |
+| Reports | ReportLab; browser print to PDF | Weekly / monthly summary PDF; change and session reports |
+| Browser | Plain JavaScript and CSS, SVG charts | No front-end framework, no build step, no third-party script or font |
+| System | systemd, ufw, fail2ban, fping, unattended-upgrades | Services, firewall, brute-force protection, ping, security updates |
+
+Python packages and their version limits are in [requirements.txt](requirements.txt).
+
+---
+
+## Security
+
+| Area | Protection at a glance |
+|---|---|
+| Transport and browser | HTTPS, HSTS and secure cookies when served over HTTPS, strict Content Security Policy |
+| Sign-in | Hashed passwords, address blocked after 4 wrong passwords, rate limit, fail2ban, idle sign-out |
+| Authorisation | Viewer / Operator / Administrator, checked on the server for every page and API call |
+| Device access | Backup sends read-only commands only (allow-list); SSH host keys are checked |
+| Stored secrets | Device passwords encrypted (key kept outside the database and Git); RADIUS passwords (8+ characters) SHA-512-crypt plus NT hash (MS-CHAPv2) |
+| Network | RADIUS and syslog ports open only for registered devices (NAS Clients); syslog over TCP cannot be forged |
+| Traceability | Portal audit trail, Authentication Audit, Session Log |
+
+**Portal**
+- HTTPS with HSTS, secure cookies, a strict Content Security Policy, no-sniff and clickjacking protection
+- Passwords hashed by Django, minimum 12 characters
+- 4 wrong passwords from one address block that address for 5 minutes (any username). The visitor's real
+  address is used, also behind nginx; nobody outside can fake it with a header
+- A browser that signed in as a user before is not stopped by a block of its whole address (colleagues behind
+  one office NAT address are not locked out by someone else's guessing); per-username limits still apply:
+  5 wrong passwords per address and username, 15 per username from anywhere
+- nginx rate-limits the login page; fail2ban bans addresses that keep failing
+- Idle sign-out after 15 minutes (configurable)
+- Role-based access; RADIUS / AAA and user management are for administrators only
+- CSRF protection on every form; every sign-in and change is recorded with time, user and IP
+
+**Device credentials and backups**
+- Device SSH passwords are encrypted with Fernet; the key (`data/secret.key`) never leaves the server and
+  is never in Git
+- Saved passwords and RADIUS shared secrets are hidden until **Show** is pressed, and revealing one is logged
+- Every saved configuration has a SHA-256 checksum
+
+**RADIUS**
+- UDP 1812 / 1813 is open only to devices on the NAS Clients list; the firewall is updated by a root-owned
+  script that takes no arguments, so the website cannot choose a firewall rule
+- User passwords are never stored in clear text, so the `radius` database and its backups hold no readable
+  password. Each password is kept twice: SHA-512-crypt (`Crypt-Password`) for
+  PAP logins (SSH / Telnet on Cisco, Huawei, Juniper, FortiGate ...) and the NT hash (`NT-Password`) for
+  MS-CHAP / MS-CHAPv2, which MikroTik RouterOS uses for its management logins (SSH, Winbox, web). CHAP does
+  not work. The NT hash is unsalted, so keep the `radius` database and its backups private
+- User passwords need at least 8 characters
+- Shared secrets are 24 random characters per device when generated; a typed one needs at least 12 characters
+- BlastRADIUS (CVE-2024-3596): the installer sets `require_message_authenticator = auto` and
+  `limit_proxy_state = auto` in FreeRADIUS (`deploy/radius/enable_blastradius.sh`); needs FreeRADIUS 3.2.5 or a
+  package with the fix, otherwise the installer says to update it. Keep RADIUS on a management network or VPN
+  where you can, and update device firmware so devices send and check Message-Authenticator
+- Every device login is recorded in Authentication Audit, without the password: the packaged FreeRADIUS query
+  writes the typed password of every PAP login into `radpostauth.pass`; the installer changes it to write an
+  empty value and clears the passwords already stored (`deploy/radius/enable_login_log.sh`)
+- Accepted logins are kept as long as **System Settings > Keep logs and backup files for** (Forever, 12, 24 or 48 months); rejected ones are kept for 24 hours only (an hourly clean-up)
+
+**Session Log (syslog)**
+- The receiver runs as the unprivileged `vault` user; systemd gives it only the right to use port 514
+- TCP and UDP 514 are open in the firewall only for NAS Clients, and the receiver also drops every message
+  from any other address
+- A UDP sender address can be forged; a TCP one cannot. Once a device has sent over TCP, UDP messages with its
+  address are refused. Device Setup gives Cisco the TCP command; `DBMS_SYSLOG_UDP=0` closes UDP completely when
+  every device uses TCP. For devices that can send UDP only, block forged internal addresses at the network
+  edge (anti-spoofing ACL / uRPF)
+- Each device may send at most 200 messages a second; the rest are dropped and counted
+- TCP: at most 4 open connections per device and 4,000 in all; a connection silent for an hour is closed (the
+  device opens a new one)
+- Cisco: the event manager applet from Device Setup catches view commands only (show, ping, configure, ...),
+  so a password typed in a configuration command never leaves the device in clear text; configuration
+  commands come from the archive log with `hidekeys`
+- Kept as long as **System Settings > Keep logs and backup files for** (Forever, 12, 24 or 48 months; a daily clean-up)
+
+**Server**
+- Runs as an unprivileged `vault` user; automatic security updates are enabled
+- `.env` and `data/` are excluded from Git, so a clone never contains secrets
+
+**Known limitations** (plan around these)
+- The installer's HTTPS certificate is self-signed; use `deploy/maintenance/set-domain.sh` (a public domain) or your own
+  certificate authority, and keep the portal on a management network or VPN
+- RADIUS shared secrets must be readable by FreeRADIUS, so protect the `radius` database and its backups
+- A read-write level on a device can delete configuration; rely on the Session Log and the saved versions
+- Cisco view commands appear in the Session Log only on models whose software supports the event manager applet
+- Where several people share one account and the device log carries no address, commands are attributed to the
+  most recently active session
+- One server is one point of failure: keep a local administrator account on every device
+- Syslog is not encrypted (no TLS) and SSH host keys are trusted on the first backup: keep device management on a
+  management network, and take the first backup of a new device over a trusted path
+- People behind one shared address who have not signed in from that browser before wait 5 minutes while that
+  address is blocked
+
+The current security review, with every finding and its status: [docs/security/AUDIT_REPORT.md](docs/security/AUDIT_REPORT.md).
+
+To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -369,29 +473,6 @@ issued and renewed automatically; the IP address keeps working.
 
 ---
 
-## Updating
-
-```bash
-cd ~/BdREN-VAULT
-git remote -v          # must show https://github.com/ahsanulhaqueromman/VAULT.git
-git pull
-sudo bash deploy/install.sh
-```
-
-A clone made before the repository was renamed still points at the old address; fix it once with
-`git remote set-url origin https://github.com/ahsanulhaqueromman/VAULT.git`.
-
-Run it in your clone (the home folder), never in `/opt/vault`: the installer builds `/opt/vault` from the clone.
-An update keeps `.env`, `data/` (saved configurations and keys) and both databases. It replaces the program
-files, migrates the database and restarts the services, including the Session Log receiver and its firewall
-rules. The previous version is saved in
-`/var/backups/vault/` and restored automatically if the update fails. Afterwards, reload the portal once
-with **Ctrl+F5**.
-
-The history of changes is the Git log (`git log --oneline`).
-
----
-
 ## Configuration
 
 Settings live in `/opt/vault/.env`; [.env.example](.env.example) documents every option. The most common:
@@ -416,127 +497,26 @@ After editing `.env`, run `sudo systemctl restart vault`.
 
 ---
 
-## Data and retention
+## Updating
 
-| What | Where |
-|---|---|
-| Saved configurations | `/opt/vault/data/backups/<device>/<year>/<month>/<day>/`, each file with a SHA-256 checksum |
-| Encryption key for device passwords | `/opt/vault/data/secret.key` (never in Git; back it up) |
-| Application data (devices, logs, users, Session Log) | PostgreSQL database `dbms` |
-| RADIUS users, NAS clients, login records | PostgreSQL database `radius` |
-| Settings and generated passwords | `/opt/vault/.env` |
+```bash
+cd ~/BdREN-VAULT
+git remote -v          # must show https://github.com/ahsanulhaqueromman/VAULT.git
+git pull
+sudo bash deploy/install.sh
+```
 
-**System Settings > Keep logs and backup files for** sets one period for every log: **Forever**, 12, 24 or
-48 months. A daily clean-up then deletes, older than that period:
+A clone made before the repository was renamed still points at the old address; fix it once with
+`git remote set-url origin https://github.com/ahsanulhaqueromman/VAULT.git`.
 
-- Activity Logs entries
-- saved configuration versions (the newest version of every device is always kept)
-- Session Log entries
-- accepted logins in Authentication Audit
-- the audit trail (who changed what in VAULT, and the RADIUS admin log)
+Run it in your clone (the home folder), never in `/opt/vault`: the installer builds `/opt/vault` from the clone.
+An update keeps `.env`, `data/` (saved configurations and keys) and both databases. It replaces the program
+files, migrates the database and restarts the services, including the Session Log receiver and its firewall
+rules. The previous version is saved in
+`/var/backups/vault/` and restored automatically if the update fails. Afterwards, reload the portal once
+with **Ctrl+F5**.
 
-Rejected (failed) logins are kept for **24 hours** only. **Forever deletes none of the other logs.**
-Expired sign-in sessions are removed once a day as well.
-
----
-
-## Roles
-
-| Role | Can do |
-|---|---|
-| **Viewer** | See devices, backups, reports, jobs and logs; cannot change anything or open saved configurations |
-| **Operator** | Viewer rights, plus add and edit devices and run backups (typing the device password; saved logins are for administrators) |
-| **Administrator** | Everything, including deleting, RADIUS / AAA, users and settings |
-
----
-
-## Security
-
-| Area | Protection at a glance |
-|---|---|
-| Transport and browser | HTTPS, HSTS and secure cookies when served over HTTPS, strict Content Security Policy |
-| Sign-in | Hashed passwords, address blocked after 4 wrong passwords, rate limit, fail2ban, idle sign-out |
-| Authorisation | Viewer / Operator / Administrator, checked on the server for every page and API call |
-| Device access | Backup sends read-only commands only (allow-list); SSH host keys are checked |
-| Stored secrets | Device passwords encrypted (key kept outside the database and Git); RADIUS passwords (8+ characters) SHA-512-crypt plus NT hash (MS-CHAPv2) |
-| Network | RADIUS and syslog ports open only for registered devices (NAS Clients); syslog over TCP cannot be forged |
-| Traceability | Portal audit trail, Authentication Audit, Session Log |
-
-**Portal**
-- HTTPS with HSTS, secure cookies, a strict Content Security Policy, no-sniff and clickjacking protection
-- Passwords hashed by Django, minimum 12 characters
-- 4 wrong passwords from one address block that address for 5 minutes (any username). The visitor's real
-  address is used, also behind nginx; nobody outside can fake it with a header
-- A browser that signed in as a user before is not stopped by a block of its whole address (colleagues behind
-  one office NAT address are not locked out by someone else's guessing); per-username limits still apply:
-  5 wrong passwords per address and username, 15 per username from anywhere
-- nginx rate-limits the login page; fail2ban bans addresses that keep failing
-- Idle sign-out after 15 minutes (configurable)
-- Role-based access; RADIUS / AAA and user management are for administrators only
-- CSRF protection on every form; every sign-in and change is recorded with time, user and IP
-
-**Device credentials and backups**
-- Device SSH passwords are encrypted with Fernet; the key (`data/secret.key`) never leaves the server and
-  is never in Git
-- Saved passwords and RADIUS shared secrets are hidden until **Show** is pressed, and revealing one is logged
-- Every saved configuration has a SHA-256 checksum
-
-**RADIUS**
-- UDP 1812 / 1813 is open only to devices on the NAS Clients list; the firewall is updated by a root-owned
-  script that takes no arguments, so the website cannot choose a firewall rule
-- User passwords are never stored in clear text, so the `radius` database and its backups hold no readable
-  password. Each password is kept twice: SHA-512-crypt (`Crypt-Password`) for
-  PAP logins (SSH / Telnet on Cisco, Huawei, Juniper, FortiGate ...) and the NT hash (`NT-Password`) for
-  MS-CHAP / MS-CHAPv2, which MikroTik RouterOS uses for its management logins (SSH, Winbox, web). CHAP does
-  not work. The NT hash is unsalted, so keep the `radius` database and its backups private
-- User passwords need at least 8 characters
-- Shared secrets are 24 random characters per device when generated; a typed one needs at least 12 characters
-- BlastRADIUS (CVE-2024-3596): the installer sets `require_message_authenticator = auto` and
-  `limit_proxy_state = auto` in FreeRADIUS (`deploy/radius/enable_blastradius.sh`); needs FreeRADIUS 3.2.5 or a
-  package with the fix, otherwise the installer says to update it. Keep RADIUS on a management network or VPN
-  where you can, and update device firmware so devices send and check Message-Authenticator
-- Every device login is recorded in Authentication Audit, without the password: the packaged FreeRADIUS query
-  writes the typed password of every PAP login into `radpostauth.pass`; the installer changes it to write an
-  empty value and clears the passwords already stored (`deploy/radius/enable_login_log.sh`)
-- Accepted logins are kept as long as **System Settings > Keep logs and backup files for** (Forever, 12, 24 or 48 months); rejected ones are kept for 24 hours only (an hourly clean-up)
-
-**Session Log (syslog)**
-- The receiver runs as the unprivileged `vault` user; systemd gives it only the right to use port 514
-- TCP and UDP 514 are open in the firewall only for NAS Clients, and the receiver also drops every message
-  from any other address
-- A UDP sender address can be forged; a TCP one cannot. Once a device has sent over TCP, UDP messages with its
-  address are refused. Device Setup gives Cisco the TCP command; `DBMS_SYSLOG_UDP=0` closes UDP completely when
-  every device uses TCP. For devices that can send UDP only, block forged internal addresses at the network
-  edge (anti-spoofing ACL / uRPF)
-- Each device may send at most 200 messages a second; the rest are dropped and counted
-- TCP: at most 4 open connections per device and 4,000 in all; a connection silent for an hour is closed (the
-  device opens a new one)
-- Cisco: the event manager applet from Device Setup catches view commands only (show, ping, configure, ...),
-  so a password typed in a configuration command never leaves the device in clear text; configuration
-  commands come from the archive log with `hidekeys`
-- Kept as long as **System Settings > Keep logs and backup files for** (Forever, 12, 24 or 48 months; a daily clean-up)
-
-**Server**
-- Runs as an unprivileged `vault` user; automatic security updates are enabled
-- `.env` and `data/` are excluded from Git, so a clone never contains secrets
-
-**Known limitations** (plan around these)
-- The installer's HTTPS certificate is self-signed; use `deploy/maintenance/set-domain.sh` (a public domain) or your own
-  certificate authority, and keep the portal on a management network or VPN
-- RADIUS shared secrets must be readable by FreeRADIUS, so protect the `radius` database and its backups
-- A read-write level on a device can delete configuration; rely on the Session Log and the saved versions
-- Cisco view commands appear in the Session Log only on models whose software supports the event manager applet
-- Where several people share one account and the device log carries no address, commands are attributed to the
-  most recently active session
-- One server is one point of failure: keep a local administrator account on every device
-- Syslog is not encrypted (no TLS) and SSH host keys are trusted on the first backup: keep device management on a
-  management network, and take the first backup of a new device over a trusted path
-- People behind one shared address who have not signed in from that browser before wait 5 minutes while that
-  address is blocked
-
-The current security review, with every finding and its status: [docs/security/AUDIT_REPORT.md](docs/security/AUDIT_REPORT.md).
-
-To report a security problem, see [SECURITY.md](SECURITY.md).
+The history of changes is the Git log (`git log --oneline`).
 
 ---
 
@@ -563,6 +543,30 @@ sudo bash /opt/vault/deploy/maintenance/backup_vault.sh            # add --with-
 This dumps both databases and copies `secret.key`, `session.key` and the SSH host keys to
 `/var/backups/vault-dr/`. **Copy that directory to another machine or off-site storage**, and schedule it
 nightly with cron. Without `secret.key`, saved device passwords cannot be recovered.
+
+---
+
+## Data and retention
+
+| What | Where |
+|---|---|
+| Saved configurations | `/opt/vault/data/backups/<device>/<year>/<month>/<day>/`, each file with a SHA-256 checksum |
+| Encryption key for device passwords | `/opt/vault/data/secret.key` (never in Git; back it up) |
+| Application data (devices, logs, users, Session Log) | PostgreSQL database `dbms` |
+| RADIUS users, NAS clients, login records | PostgreSQL database `radius` |
+| Settings and generated passwords | `/opt/vault/.env` |
+
+**System Settings > Keep logs and backup files for** sets one period for every log: **Forever**, 12, 24 or
+48 months. A daily clean-up then deletes, older than that period:
+
+- Activity Logs entries
+- saved configuration versions (the newest version of every device is always kept)
+- Session Log entries
+- accepted logins in Authentication Audit
+- the audit trail (who changed what in VAULT, and the RADIUS admin log)
+
+Rejected (failed) logins are kept for **24 hours** only. **Forever deletes none of the other logs.**
+Expired sign-in sessions are removed once a day as well.
 
 ---
 
@@ -631,14 +635,17 @@ The usual Clean Architecture names, and where they are in VAULT:
 
 | Step | Layer | File | What happens |
 |---|---|---|---|
-| 1 | Presentation | `presentation/backups/views.py` | `start_backup()` checks the Operator role; `record_audit()` (`presentation/shared/audit.py` -> the `audit` feature) records who pressed it and from where |
-| 2 | Infrastructure | `infrastructure/backups/services.py` | `start_manual_backup()` picks the devices and starts one job |
-| 3 | Infrastructure | `infrastructure/backups/backup_jobs.py` | `run_job()` pings every device, then backs up many devices in parallel |
-| 4 | Infrastructure | `infrastructure/backups/ssh_client.py` | `fetch_config()` logs in over SSH and runs the vendor command from `domain/devices/vendors.py` (read only) |
-| 5 | Infrastructure | `infrastructure/backups/services.py` | `backup_device()` compares with the last version: changed or unchanged |
-| 6 | Infrastructure | `infrastructure/backups/repositories.py` | `stage_backup()` saves the file under `data/backups/` (all or nothing, SHA-256) |
-| 7 | Infrastructure | `infrastructure/backups/models.py` | `BackupLog` records the result in PostgreSQL |
-| 8 | Domain | `domain/backups/secret_masking.py` | hides secrets when a non-administrator opens the file |
+| 1 | Presentation | `presentation/backups/views.py` | `start_backup()` accepts `POST /api/backup` from an Operator or Administrator; `record_audit()` (`presentation/shared/audit.py`) records who pressed it and from where |
+| 2 | Application | `application/backups/use_cases.py` (via `config/container.py`) | `BackupUseCases.start()` cleans the selected ids with `domain/backups/rules.py` `device_ids()` |
+| 3 | Infrastructure | `infrastructure/backups/services.py` | `start_manual_backup()` picks the devices, creates the `BackupJob` and starts it in a background thread; the page gets the job id at once |
+| 4 | Infrastructure | `infrastructure/backups/backup_jobs.py` | `run_job()` pings every device first, then runs up to 200 SSH sessions at once and gives failed devices a second try |
+| 5 | Infrastructure | `infrastructure/backups/services.py` | `backup_device()` compares the new configuration with the last version: unchanged, changed, or much smaller (`domain/backups/config_guard.py`: not saved) |
+| 6 | Infrastructure | `infrastructure/backups/ssh_client.py` | `fetch_config()` logs in over SSH (host key pinned) and runs the read-only command from `domain/devices/vendors.py` |
+| 7 | Infrastructure | `infrastructure/backups/repositories.py` | `stage_backup()` writes the file under `data/backups/`; `commit_result()` records `BackupLog` and the device status and publishes the file in one transaction, then the SHA-256 checksum and a `ConfigChange` to review |
+| 8 | Presentation | `presentation/backups/views.py` | `job_status()` gives the page the job's progress until it finishes |
+
+Later, when a non-administrator opens the saved file, `domain/backups/secret_masking.py` hides passwords, keys and
+SNMP communities.
 
 More in [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md). Server scripts: [deploy/README.md](deploy/README.md).
 A file-by-file guide is in [docs/architecture/FILE_GUIDE.md](docs/architecture/FILE_GUIDE.md).
