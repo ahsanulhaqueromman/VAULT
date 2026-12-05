@@ -10,13 +10,14 @@ const slug=g=>g.toLowerCase().replace(/[^a-z0-9]+/g,"-");
 /* Type column: shows the vendor name only (Cisco, Huawei ...), the full platform name is the tooltip */
 const VENDOR_LOGO={Cisco:"cisco.svg",Huawei:"huawei.svg",Juniper:"juniper.svg",MikroTik:"mikrotik.svg",Fortinet:"fortinet.svg"};
 const brandMark=t=>{const g=vInfo(t).group||t;if(VENDOR_LOGO[g])return `<img src="/static/img/vendors/${VENDOR_LOGO[g]}" alt="${esc(g)} logo" loading="lazy">`;const marks={Cisco:"cisco",Huawei:"H",Juniper:"J",BDCOM:"BD", "V-SOL":"VS", "TP-Link Omada":"TP",MikroTik:"M",Arista:"A",HPE:"HPE",Fortinet:"F",Other:"SSH"};return marks[g]||esc(String(g).slice(0,3).toUpperCase())};
-const vBadge=(t,d)=>{const v=vInfo(t),g=v.group||t,st=d?(devBad(d)?"st-bad":"st-ok"):"";return `<span class="vt v-${slug(g)} ${st}"${d?` data-vid="${d.id}"`:""} title="${esc(v.label)}">${esc(g==="Other"?v.label:g)}</span>`};
+/* the line under the device name: a reachability dot and the address the backups connect to (the vendor is the logo) */
+const addrLine=d=>`<span class="vt addr ${devBad(d)?"st-bad":"st-ok"}" data-vid="${d.id}" title="${esc(vInfo(d.device_type).label)}"><span>${esc(d.ip)}<span class="port">:${d.port}</span></span></span>`;
 let devs=[];
 /* the five numbers above the table */
 let devFilter="all",devSort={k:"priority",dir:1};
 const pUp=d=>pingMap[d.id]&&pingMap[d.id].up,pDown=d=>pingMap[d.id]&&!pingMap[d.id].up;
 /* status square: red when the device is down (ping) or its last backup failed, green otherwise */
-/* The dot by the vendor name shows reachability only: a failed backup is already shown by the red pill and the row bar. */
+/* The dot by the address shows reachability only: a failed backup is already shown by the red pill and the row bar. */
 const devBad=d=>!!pDown(d);
 const FILTERS=[["all","All",()=>true],["online","Online",pUp],["offline","Offline",pDown],["failed","Backup failed",d=>d.last_status==="FAILED"]];
 /* totals are in the filter chips (All / Online / Offline / Backup failed) and on the Dashboard,
@@ -48,10 +49,10 @@ function renderDevices(){
     const sf=SORTERS[devSort.k];found.sort((a,b)=>{const x=sf(a),y=sf(b);return (x<y?-1:x>y?1:0)*devSort.dir});
   }
   const {rows:list,bar}=paginate("devices",found);
-  morph($("#devList"),found.length?`<div class="mcheck"><label class="ck"><input type="checkbox" id="allM"> Select all on this page</label></div><div class="tbl cards"><table class="dt"><thead><tr><th class="c"><input type="checkbox" id="all" aria-label="Select all"></th>${th("name","Device")}${th("ip","IP address")}${th("ping","Ping")}<th>User</th><th>Added by</th>${th("status","Backup status")}${th("when","Last backup")}<th class="ac">Action</th></tr></thead><tbody>`+
+  morph($("#devList"),found.length?`<div class="mcheck"><label class="ck"><input type="checkbox" id="allM"> Select all on this page</label></div><div class="tbl cards"><table class="dt"><thead><tr><th class="c"><input type="checkbox" id="all" aria-label="Select all"></th>${th("name","Device")}${th("ping","Ping")}<th>User</th><th class="added-by">Added by</th>${th("status","Backup status")}${th("when","Last backup")}<th class="ac">Action</th></tr></thead><tbody>`+
   list.map(d=>`<tr data-key="${d.id}" class="${d.last_status==="FAILED"?"bad":""}"><td class="c"><input type="checkbox" class="sel" value="${d.id}"${selected.has(d.id)?" checked":""} aria-label="Select ${esc(d.ip)}"></td>
-   <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div>${d.name?`<span class="dn">${esc(d.name)}</span>`:'<span class="none">Awaiting first backup</span>'}<span class="sub">${vBadge(d.device_type,d)}</span></div></div></td>
-   <td class="m ip">${esc(d.ip)}<span class="port">:${d.port}</span></td><td class="ping pg" data-id="${d.id}" data-morph-skip></td>
+   <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div>${d.name?`<span class="dn">${esc(d.name)}</span>`:'<span class="none">Awaiting first backup</span>'}<span class="sub">${addrLine(d)}</span></div></div></td>
+   <td class="ping pg" data-id="${d.id}" data-morph-skip></td>
    <td class="usr" data-l="User">${esc(d.username||"-")}</td>
    <td class="added-by" data-l="Added by" title="${esc(d.created_at||"")}">${esc(d.created_by||"Unknown")}</td>
    <td class="st">${pill(d.last_status)}</td><td class="when" data-l="Last backup" title="${esc(d.last_run||"")}">${fmtWhen(d.last_run)}</td>
