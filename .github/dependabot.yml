@@ -1,0 +1,23 @@
+# Weekly pull requests for newer Python packages (requirements*.txt) and GitHub Actions.
+# Each one runs the unit, architecture, browser and pip-audit checks before it can be merged.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      security-fixes:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      # paramiko is held on 4.0.0 on purpose (SHA-1 SSH algorithms for old Cisco / Huawei devices)
+      - dependency-name: paramiko
+      # stay on the Django 5.2 LTS line; move to the next LTS by hand
+      - dependency-name: django
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly

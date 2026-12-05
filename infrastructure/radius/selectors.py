@@ -15,7 +15,9 @@ from infrastructure.radius.models import NO_DEVICE, AuditLog, Nas, NasRole, RadC
 from infrastructure.radius.repositories import DB
 
 logger = logging.getLogger("dbms")
-PASSWORD_ATTRS = ("SSHA2-256-Password", "NT-Password")
+# Crypt-Password (SHA-512-crypt) is written now; SSHA2-256-Password is the older hash, still read and removed
+# when a user's password is set again
+PASSWORD_ATTRS = ("Crypt-Password", "SSHA2-256-Password", "NT-Password")
 REJECTED_KEEP = timedelta(hours=24)   # rejected logins are shown, and kept, for this long only (accepted ones follow Settings)
 
 

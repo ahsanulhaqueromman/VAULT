@@ -2,10 +2,7 @@
 
 Every change to the `radius` database (see infrastructure/radius/repositories.py), the same one FreeRADIUS reads. Reads are in selectors.py.
 """
-import base64
-import hashlib
 import logging
-import os
 import secrets
 import shlex
 import subprocess
@@ -16,6 +13,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from core.nthash import nt_hash
+from core.sha512crypt import sha512_crypt
 from domain.radius import rules
 
 from infrastructure.radius import selectors
@@ -109,18 +107,18 @@ def prune_old_admin_log(now=None):
 
 
 def hash_password(password):
-    """(attribute, value) of the salted SHA-256 for a password, in the form FreeRADIUS expects for
-    SSHA2-256-Password, base64(digest + salt). Checks PAP logins (SSH / Telnet on most network devices)."""
-    salt = os.urandom(16)
-    digest = hashlib.sha256(password.encode("utf-8") + salt).digest()
-    return "SSHA2-256-Password", base64.b64encode(digest + salt).decode("ascii")
+    """(attribute, value) of the SHA-512-crypt for a password ("$6$<salt>$<hash>", 5000 rounds), the
+    Crypt-Password FreeRADIUS checks PAP logins against (SSH / Telnet on most network devices). Slow on purpose:
+    a leaked radius database cannot be guessed through at GPU speed, as the single SHA-256 used before could."""
+    return "Crypt-Password", sha512_crypt(password)
 
 
 def password_rows(password):
     """Every radcheck row stored for a password. The password itself is never stored:
-    - SSHA2-256-Password (salted SHA-256) answers PAP logins;
+    - Crypt-Password (SHA-512-crypt) answers PAP logins;
     - NT-Password (NT hash, MD4) answers MS-CHAP / MS-CHAPv2, which MikroTik RouterOS uses for its
-      management logins. An NT hash is unsalted, so the radius database and its backups must stay private."""
+      management logins. An NT hash is unsalted, so the radius database and its backups must stay private.
+    A user saved before this change keeps the old SSHA2-256-Password until the password is set again."""
     return [hash_password(password), ("NT-Password", nt_hash(password))]
 
 
@@ -135,7 +133,7 @@ def seed_groups():
 
 def _set_password(username, password):
     RadCheck.objects.filter(username=username, attribute__in=PASSWORD_ATTRS).delete()
-    for attr, val in password_rows(password):        # SSHA2 first: PAP uses the first password row it finds
+    for attr, val in password_rows(password):        # Crypt-Password first: PAP uses the first password row it finds
         RadCheck.objects.create(username=username, attribute=attr, op=":=", value=val)
 
 

@@ -153,7 +153,11 @@ done
 say "5. Users"
 HAS_LIMITS=0
 [ "$(sql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='dbms_user_nas'")" = "1" ] && HAS_LIMITS=1
-USERS="$(sql "SELECT DISTINCT username FROM radcheck WHERE attribute = 'SSHA2-256-Password' ORDER BY username")"
+USERS="$(sql "SELECT DISTINCT username FROM radcheck WHERE attribute IN ('Crypt-Password','SSHA2-256-Password') ORDER BY username")"
+OLD_HASH="$(sql "SELECT COUNT(DISTINCT username) FROM radcheck WHERE attribute = 'SSHA2-256-Password'")"
+if [ "${OLD_HASH:-0}" != "0" ]; then
+  warn "$OLD_HASH user(s) still have the older SHA-256 password hash (fast to guess if the database leaks)"        "set their password again on RADIUS Users: it is then saved as SHA-512-crypt (Crypt-Password)"
+fi
 if [ -z "$USERS" ]; then
   warn "there are no RADIUS users yet" ""
 else
