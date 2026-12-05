@@ -14,6 +14,18 @@ How the VAULT is put together. For "which file does what", see
 - **FreeRADIUS** never talks to the app. Both use the `radius` database, so a user, level, device limit or new
   switch saved in the panel is used on the next login, with no restart.
 
+### Databases
+
+![Database schema](diagrams/database-er.svg)
+
+- **`dbms`**: the application's own tables, created by Django migrations. The only foreign keys are
+  `devices_device.created_by` → `accounts_user` and `commandlog_breakglasslogin.event_id` →
+  `commandlog_commandevent`; everything else that belongs to a device is matched by its address.
+- **`radius`**: FreeRADIUS's schema (`radcheck`, `radusergroup`, `radgroupreply`, `nas`, `radpostauth`,
+  `radacct`; VAULT never migrates them, and radacct is used by FreeRADIUS only) and the VAULT tables `dbms_user_nas`, `dbms_user_grant`,
+  `dbms_nas_role` and `radius_auditlog`. `infrastructure/radius/repositories.py` (`RadiusRouter`) sends these
+  models to this database and keeps every other table out of it.
+
 ## Clean Architecture (server)
 
 The code is split into four layers, one top-level folder each, with one folder per app inside every layer
@@ -57,15 +69,17 @@ the migration history are the same.
 
 | Step | Layer | File | What happens |
 |---|---|---|---|
-| 1 | Presentation | `presentation/backups/views.py` | `start_backup()` checks the Operator role; `record_audit()` (`presentation/shared/audit.py` -> the `audit` feature) records who pressed it and from where |
-| 2 | Application | `application/backups/use_cases.py` (via `container.backups()`) | `start()` checks the device list (`domain/backups/rules.py`) |
-| 3 | Infrastructure | `infrastructure/backups/services.py` | `start_manual_backup()` picks the devices and starts one job |
-| 4 | Infrastructure | `infrastructure/backups/backup_jobs.py` | `run_job()` pings every device, then backs up many devices in parallel |
-| 5 | Infrastructure | `infrastructure/backups/ssh_client.py` | `fetch_config()` logs in over SSH and runs the vendor command from `domain/devices/vendors.py` (read only) |
-| 6 | Infrastructure | `infrastructure/backups/services.py` | `backup_device()` compares with the last version: changed or unchanged |
-| 7 | Infrastructure | `infrastructure/backups/repositories.py` | `stage_backup()` saves the file under `data/backups/` (all or nothing, SHA-256) |
-| 8 | Infrastructure | `infrastructure/backups/models.py` | `BackupLog` records the result in PostgreSQL |
-| 9 | Domain | `domain/backups/secret_masking.py` | hides passwords, keys and communities when a non-administrator views the file |
+| 1 | Presentation | `presentation/backups/views.py` | `start_backup()` accepts `POST /api/backup` from an Operator or Administrator; `record_audit()` (`presentation/shared/audit.py`) records who pressed it and from where |
+| 2 | Application | `application/backups/use_cases.py` (via `config/container.py`) | `BackupUseCases.start()` cleans the selected ids with `domain/backups/rules.py` `device_ids()` |
+| 3 | Infrastructure | `infrastructure/backups/services.py` | `start_manual_backup()` picks the devices, creates the `BackupJob` and starts it in a background thread; the page gets the job id at once |
+| 4 | Infrastructure | `infrastructure/backups/backup_jobs.py` | `run_job()` pings every device first, then runs up to 200 SSH sessions at once and gives failed devices a second try |
+| 5 | Infrastructure | `infrastructure/backups/services.py` | `backup_device()` compares the new configuration with the last version: unchanged, changed, or much smaller (`domain/backups/config_guard.py`: not saved) |
+| 6 | Infrastructure | `infrastructure/backups/ssh_client.py` | `fetch_config()` logs in over SSH (host key pinned) and runs the read-only command from `domain/devices/vendors.py` |
+| 7 | Infrastructure | `infrastructure/backups/repositories.py` | `stage_backup()` writes the file under `data/backups/`; `commit_result()` records `BackupLog` and the device status and publishes the file in one transaction, then the SHA-256 checksum and a `ConfigChange` to review |
+| 8 | Presentation | `presentation/backups/views.py` | `job_status()` gives the page the job's progress until it finishes |
+
+Later, when a non-administrator opens the saved file, `domain/backups/secret_masking.py` hides passwords, keys and
+SNMP communities.
 
 | App | presentation: views.py | domain | infrastructure |
 |---|---|---|---|
@@ -198,6 +212,10 @@ panel. `deploy/radius/check_levels.sh` verifies the whole chain on a server.
   MS-CHAP / MS-CHAPv2, which MikroTik RouterOS uses for management logins. Both are written every time a
   password is set; a user saved before SHA-512-crypt keeps the older `SSHA2-256-Password` until the password
   is set again (`check_levels.sh` counts them).
+- **Deactivated users** (`POST /api/radius/users/<name>/active` with `{"active": false}`): one radcheck row
+  `Auth-Type := Reject` (`services.set_user_active`), so FreeRADIUS refuses every PAP and MS-CHAP login; password,
+  level and devices stay, and a password change keeps the row. Activating deletes it. Users warns when
+  `radpostauth` shows an Access-Accept for a user after it was deactivated (`selectors.disabled_but_accepted`).
 - **BlastRADIUS** (CVE-2024-3596): `deploy/radius/enable_blastradius.sh` (run by the installer) makes sure
   radiusd.conf has `require_message_authenticator = auto` and `limit_proxy_state = auto`.
 - **Firewall**: UDP 1812 / 1813 and 514 open only for NAS Clients addresses (`deploy/radius/vault-radius-firewall`,
