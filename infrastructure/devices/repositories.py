@@ -8,7 +8,7 @@ from domain.devices.entities import Device, SavedLogin
 from infrastructure.devices.models import Device as DeviceRow
 
 FIELDS = ("name", "ip", "device_type", "port", "username", "password", "secret", "command", "last_status",
-          "last_run", "schedule_override", "schedule_days", "schedule_time", "schedule_last_date")
+          "last_run", "schedule_override", "schedule_days", "schedule_time")
 
 
 def to_entity(row):

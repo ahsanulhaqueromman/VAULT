@@ -9,12 +9,10 @@ from django.http import Http404, HttpResponse, HttpResponseForbidden, JsonRespon
 from django.shortcuts import redirect, render
 from django.views.decorators.csrf import ensure_csrf_cookie
 
+from domain.accounts.entities import ROLE_LABELS
 from domain.devices.vendors import vendor_menu, vendor_meta
 
 from core.pages import BY_KEY, DEVICE_PAGE, HOME, menu_for, page_urls, url_of
-
-ROLE_LABEL = {"admin": "Administrator", "operator": "Operator", "viewer": "Viewer"}
-
 
 def _render_page(request, page, status=200, **extra):
     """base.html + the page's template, with the menu, breadcrumb and data the shared scripts need."""
@@ -27,7 +25,7 @@ def _render_page(request, page, status=200, **extra):
         "page_urls": page_urls(request.user),
         "vmeta": vendor_meta(),
         "vendor_menu": vendor_menu(),      # Device type list in the Add / Edit device pop-ups
-        "role_label": ROLE_LABEL.get(request.user.role, request.user.role),
+        "role_label": ROLE_LABELS.get(request.user.role, request.user.role),
         "session_idle_ms": settings.SESSION_MINUTES * 60 * 1000,
         "max_workers": settings.MAX_WORKERS,     # Settings page: parallel SSH sessions limit
         "denied": False,

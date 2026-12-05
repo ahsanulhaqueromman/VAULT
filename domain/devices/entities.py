@@ -20,7 +20,6 @@ class Device:
     schedule_override: bool = False
     schedule_days: str = "1,15"
     schedule_time: str = "02:00"
-    schedule_last_date: str = ""
     created_at: Optional[datetime] = None
     created_by_id: Optional[int] = None
     created_by_name: str = ""

@@ -59,7 +59,7 @@ class ReadPagedTests(unittest.TestCase):
     def test_large_configuration_is_read_quickly(self):
         """3,000 pages (~70,000 lines): only the latest screen is checked, and no pause while data keeps coming."""
         import time
-        pages = [f"config firewall address\n" + "".join(f"    edit \"h{p}-{i}\"\n" for i in range(22)) + "end\n"
+        pages = ["config firewall address\n" + "".join(f"    edit \"h{p}-{i}\"\n" for i in range(22)) + "end\n"
                  for p in range(3000)]
         conn = FakeConn(pages, STYLES["FortiOS: CR, spaces, CR"])
         started = time.monotonic()
