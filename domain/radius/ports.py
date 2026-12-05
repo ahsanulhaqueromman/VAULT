@@ -16,6 +16,8 @@ class RadiusDirectory(Protocol):
 
     def limit_violations(self, hours: int = 24) -> list: ...     # accepted logins outside a user's devices
 
+    def disabled_but_accepted(self, hours: int = 24) -> list: ...  # deactivated users FreeRADIUS still accepted
+
     def nas_rows(self) -> list: ...                              # NAS Clients without their secrets
 
     def get_nas(self, pk: int) -> NasClient: ...                 # NotFound when missing
@@ -32,6 +34,8 @@ class RadiusAdmin(Protocol):
     # None = leave as it is
     def update_user(self, username: str, level: Optional[str] = None, password: Optional[str] = None,
                     devices=None, types=None) -> None: ...
+
+    def set_user_active(self, username: str, active: bool) -> None: ...   # False = FreeRADIUS refuses every login
 
     def delete_user(self, username: str) -> None: ...
 

@@ -18,6 +18,8 @@ logger = logging.getLogger("dbms")
 # Crypt-Password (SHA-512-crypt) is written now; SSHA2-256-Password is the older hash, still read and removed
 # when a user's password is set again
 PASSWORD_ATTRS = ("Crypt-Password", "SSHA2-256-Password", "NT-Password")
+# A deactivated user has this radcheck row: FreeRADIUS then refuses every login of the user (services.set_user_active)
+DISABLED_ROW = {"attribute": "Auth-Type", "value": "Reject"}
 REJECTED_KEEP = timedelta(hours=24)   # rejected logins are shown, and kept, for this long only (accepted ones follow Settings)
 
 
@@ -82,14 +84,51 @@ def list_users(query=""):
     names = sorted(set(names.values_list("username", flat=True)), key=str.lower)
     groups = dict(RadUserGroup.objects.values_list("username", "groupname"))
     limits, grants = user_devices(), user_grants()
+    disabled = disabled_users()
     out = []
     for n in names:
         access = access_of(n, grants)
-        out.append({"username": n, "level": groups.get(n, "-"), "types": access["types"],
+        out.append({"username": n, "level": groups.get(n, "-"), "types": access["types"], "active": n not in disabled,
                     "devices": access["devices"],
                     # every address the user can log in on right now (types expanded); [] with types = none yet
                     "effective": limits.get(n, [])})
     return out
+
+
+def disabled_users():
+    """The usernames that are deactivated (FreeRADIUS refuses them on every device)."""
+    return set(RadCheck.objects.filter(**DISABLED_ROW).values_list("username", flat=True))
+
+
+def disabled_but_accepted(hours=24):
+    """Deactivated users FreeRADIUS still ACCEPTED after they were deactivated (last `hours`). Any row means the
+    radcheck Auth-Type is not applied (an authorize { } that skips sql, or a module run after it that sets
+    Auth-Type again): the deactivation does not work and the server must be checked."""
+    from django.db import connections
+    from django.db.models import Max
+    names = disabled_users()
+    if not names:
+        return []
+    try:
+        _login_columns()                              # also reads the database clock offset
+        off = (AuditLog.objects.filter(action="user.disable", target__in=names)
+               .values("target").annotate(at=Max("created_at")))
+        off = {r["target"]: _db_clock(r["at"]) for r in off if r["at"]}
+        if not off:
+            return []
+        sql = ("SELECT username, MAX(authdate), COUNT(*) FROM radpostauth WHERE reply = 'Access-Accept' "
+               "AND username = ANY(%s) AND authdate >= NOW() - make_interval(hours => %s) GROUP BY username")
+        with connections[DB].cursor() as cur:
+            cur.execute(sql, [sorted(off), int(hours)])
+            rows = cur.fetchall()
+    except Exception:
+        logger.warning("Could not check logins of deactivated RADIUS users", exc_info=True)
+        return []
+    from django.utils import timezone as dj_tz
+    local = lambda t: dj_tz.localtime(t) if getattr(t, "tzinfo", None) is not None else t
+    return [{"username": u, "count": n,
+             "last": local(t).strftime("%d %b %Y, %I:%M %p") if hasattr(t, "strftime") else str(t or "")}
+            for u, t, n in rows if t is not None and not _before(t, off.get(u))]
 
 
 def roles_by_nasname():

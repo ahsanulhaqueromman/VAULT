@@ -212,6 +212,10 @@ panel. `deploy/radius/check_levels.sh` verifies the whole chain on a server.
   MS-CHAP / MS-CHAPv2, which MikroTik RouterOS uses for management logins. Both are written every time a
   password is set; a user saved before SHA-512-crypt keeps the older `SSHA2-256-Password` until the password
   is set again (`check_levels.sh` counts them).
+- **Deactivated users** (`POST /api/radius/users/<name>/active` with `{"active": false}`): one radcheck row
+  `Auth-Type := Reject` (`services.set_user_active`), so FreeRADIUS refuses every PAP and MS-CHAP login; password,
+  level and devices stay, and a password change keeps the row. Activating deletes it. Users warns when
+  `radpostauth` shows an Access-Accept for a user after it was deactivated (`selectors.disabled_but_accepted`).
 - **BlastRADIUS** (CVE-2024-3596): `deploy/radius/enable_blastradius.sh` (run by the installer) makes sure
   radiusd.conf has `require_message_authenticator = auto` and `limit_proxy_state = auto`.
 - **Firewall**: UDP 1812 / 1813 and 514 open only for NAS Clients addresses (`deploy/radius/vault-radius-firewall`,
