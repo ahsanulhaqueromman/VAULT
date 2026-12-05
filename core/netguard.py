@@ -2,7 +2,7 @@
 
 Always refused: loopback, link-local, multicast, unspecified and reserved addresses.
 Optional allow-list: when DBMS_ALLOWED_NETWORKS is set (comma-separated networks, for example
-10.0.0.0/8,103.28.121.0/24), a device is used only when EVERY address it resolves to lies inside
+10.0.0.0/8,198.51.100.0/24), a device is used only when EVERY address it resolves to lies inside
 one of them. Unset = any ordinary address is allowed. DNS is resolved once and the chosen
 address is pinned for the SSH connection.
 """

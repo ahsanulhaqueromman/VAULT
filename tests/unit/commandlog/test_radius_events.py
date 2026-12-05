@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from domain.commandlog.radius_events import login_of, place_stops, user_address
 
 T0 = datetime(2026, 11, 29, 10, 0, tzinfo=timezone.utc)
-PUBLIC, PRIVATE = "103.88.140.188", "192.168.162.178"
+PUBLIC, PRIVATE = "203.0.113.10", "192.168.162.178"
 
 
 def at(seconds):

@@ -2,8 +2,8 @@
 
 ## Reporting a problem
 
-Please do **not** open a public GitHub issue for a security problem. Contact the BdREN VAULT maintainers
-directly through the BdREN network operations team, with:
+Please do **not** open a public GitHub issue for a security problem. Report it privately instead: on GitHub,
+open the repository's **Security** tab → **Report a vulnerability** (or contact the maintainer directly), with:
 
 - what you found and where (page, API path or script)
 - how to reproduce it
