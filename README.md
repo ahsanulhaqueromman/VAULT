@@ -6,16 +6,17 @@
 
 [![Tests](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/browser-smoke.yml/badge.svg?branch=main)](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/browser-smoke.yml)
 [![Security](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/security.yml)
-![Architecture](https://img.shields.io/badge/Architecture-Clean%20(checked%20in%20CI)-0f766e)
+[![Clean Architecture](https://img.shields.io/badge/architecture-clean%20%C2%B7%20checked%20in%20CI-0f766e?style=flat-square)](docs/architecture/ARCHITECTURE.md)
+[![Security review](https://img.shields.io/badge/security%20review-0%20critical%20%C2%B7%200%20high-0f766e?style=flat-square)](docs/security/AUDIT_REPORT.md)
 
-![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
-![Django](https://img.shields.io/badge/Django-5.2_LTS-092E20?logo=django&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14%2B-4169E1?logo=postgresql&logoColor=white)
-![FreeRADIUS](https://img.shields.io/badge/FreeRADIUS-3.x-D22128)
-![nginx](https://img.shields.io/badge/nginx-HTTPS-009639?logo=nginx&logoColor=white)
-![Netmiko](https://img.shields.io/badge/Netmiko-SSH%20read--only-555555)
-![Platform](https://img.shields.io/badge/Platform-Ubuntu%20%2F%20Debian-E95420?logo=ubuntu&logoColor=white)
-![Use](https://img.shields.io/badge/Use-Internal%20(BdREN)-blue)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#requirements)
+[![Django](https://img.shields.io/badge/Django-5.2%20LTS-092E20?style=flat-square&logo=django&logoColor=white)](#technology-stack)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-14%2B-4169E1?style=flat-square&logo=postgresql&logoColor=white)](#requirements)
+[![FreeRADIUS](https://img.shields.io/badge/FreeRADIUS-3.x-D22128?style=flat-square)](#radius--aaa)
+[![nginx](https://img.shields.io/badge/nginx-HTTPS-009639?style=flat-square&logo=nginx&logoColor=white)](#ports-and-services)
+[![Netmiko](https://img.shields.io/badge/Netmiko-read--only%20SSH-334155?style=flat-square)](#configuration-backup)
+[![Ubuntu / Debian](https://img.shields.io/badge/Ubuntu%20%2F%20Debian-22.04%2B%20%2F%2012%2B-E95420?style=flat-square&logo=ubuntu&logoColor=white)](#requirements)
+[![Internal use](https://img.shields.io/badge/use-internal%20%C2%B7%20BdREN-1d4ed8?style=flat-square)](#author)
 
 [Features](#features) ·
 [Technology](#technology-stack) ·
