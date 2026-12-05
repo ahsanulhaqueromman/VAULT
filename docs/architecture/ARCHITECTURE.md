@@ -14,6 +14,18 @@ How the VAULT is put together. For "which file does what", see
 - **FreeRADIUS** never talks to the app. Both use the `radius` database, so a user, level, device limit or new
   switch saved in the panel is used on the next login, with no restart.
 
+### Databases
+
+![Database schema](diagrams/database-er.svg)
+
+- **`dbms`**: the application's own tables, created by Django migrations. The only foreign keys are
+  `devices_device.created_by` → `accounts_user` and `commandlog_breakglasslogin.event_id` →
+  `commandlog_commandevent`; everything else that belongs to a device is matched by its address.
+- **`radius`**: FreeRADIUS's schema (`radcheck`, `radusergroup`, `radgroupreply`, `nas`, `radpostauth`,
+  `radacct`; VAULT never migrates them, and radacct is used by FreeRADIUS only) and the VAULT tables `dbms_user_nas`, `dbms_user_grant`,
+  `dbms_nas_role` and `radius_auditlog`. `infrastructure/radius/repositories.py` (`RadiusRouter`) sends these
+  models to this database and keeps every other table out of it.
+
 ## Clean Architecture (server)
 
 The code is split into four layers, one top-level folder each, with one folder per app inside every layer
