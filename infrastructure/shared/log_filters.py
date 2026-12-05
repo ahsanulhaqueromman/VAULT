@@ -10,23 +10,38 @@ import threading
 import time
 
 REPEAT_SECONDS = 300
+MAX_KEYS = 500               # different warnings remembered for REPEAT_SECONDS
 _HINTS = {
     "no password supplied": "set the database password in .env (DBMS_DB_PASSWORD / RADIUS_DB_PASSWORD)",
     "password authentication failed": "the database password in .env is wrong",
     "does not exist": "create the database or user, or fix the name in .env",
     "Connection refused": "PostgreSQL is not running or listens on another host/port",
+    "timeout expired": "PostgreSQL is not running or not reachable at that host/port",
 }
 
 
+# SQLSTATEs that mean "could not connect / connection lost": connection exception (08), login rejected (28),
+# no such database (3D), server shutting down or starting (57P01-57P03), too many connections (53300).
+# A query timeout, deadlock or lock wait is also an OperationalError, but the database is up: those keep their
+# traceback. A failure before the server answered (refused, no password) has no SQLSTATE.
+_CONNECTION_STATES = ("08", "28", "3D", "57P01", "57P02", "57P03", "53300")
+
+
 def _connection_error(exc):
-    """The first OperationalError in the exception chain (a connection failure), or None."""
-    seen = set()
+    """The first OperationalError in the exception chain when it is a connection failure, or None."""
+    chain, seen = [], set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
-        if type(exc).__name__ == "OperationalError":
-            return exc
+        chain.append(exc)
         exc = exc.__cause__ or exc.__context__
-    return None
+    found = next((e for e in chain if type(e).__name__ == "OperationalError"), None)
+    if found is None:
+        return None
+    for e in chain:
+        state = getattr(e, "sqlstate", None) or getattr(e, "pgcode", None)
+        if isinstance(state, str) and state and not state.startswith(_CONNECTION_STATES):
+            return None                    # the server answered with another error: not "not reachable"
+    return found
 
 
 class DatabaseDownFilter(logging.Filter):
@@ -48,6 +63,8 @@ class DatabaseDownFilter(logging.Filter):
             if last is not None and now - last < REPEAT_SECONDS:
                 self._last[key] = (last, skipped + 1)
                 return False
+            if len(self._last) >= MAX_KEYS:            # messages that differ every time: do not grow forever
+                self._last.clear()
             self._last[key] = (now, 0)
         record.msg = "%s (database not reachable: %s%s)%s" % (
             record.getMessage(), reason, f"; {hint}" if hint else "",

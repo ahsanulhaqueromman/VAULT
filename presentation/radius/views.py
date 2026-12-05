@@ -2,6 +2,7 @@
 
     /api/radius/users            GET list, POST create
     /api/radius/users/<name>     PUT change level / password, DELETE
+    /api/radius/users/<name>/active  POST {"active": false} deactivate, {"active": true} activate
     /api/radius/nas              GET list, POST add one or several (comma-separated IPs and names)
     /api/radius/nas/<id>         PATCH vendor / device group, DELETE (restarts FreeRADIUS)
     /api/radius/nas/<id>/secret  POST show one shared secret (audited)
@@ -37,6 +38,12 @@ def user_detail(request, username):
         radius.delete_user(*_actor(request), username)
         return JsonResponse({"ok": True})
     return JsonResponse(radius.update_user(*_actor(request), username, parse_json(request)))
+
+
+@api(POST="admin")
+def user_active(request, username):
+    """Deactivate or activate a RADIUS user (a deactivated user cannot log in to any device); audited."""
+    return JsonResponse(radius.set_active(*_actor(request), username, parse_json(request)))
 
 
 @api(GET="admin", POST="admin")

@@ -14,7 +14,7 @@ server itself (OS patches, open ports, SSH settings) and a live penetration test
 | Critical | 0 | 0 |
 | High | 0 | 0 |
 | Medium | 1 (S2, needed by MikroTik) + the UDP-only part of S1 | S1 (TCP part) |
-| Low | 5 | S4, S5, S8 |
+| Low | 7 | S4, S5, S8 |
 | Bugs | 0 | B1, B2, B3 |
 
 No way was found to use the portal without signing in, to raise a role, to run commands on the server or
@@ -55,6 +55,7 @@ on the devices, to read another folder's files, or to inject SQL, shell commands
 | S6 | Low | SSH host key of a new device is trusted on the first backup | Take the first backup over a trusted path; a changed key later is refused |
 | S7 | Low | Syslog over TCP is not encrypted | Send device logs over the management network; `hidekeys` keeps passwords out of Cisco logs |
 | S9 | Low | `X-Forwarded-For` is believed from 127.0.0.1 | Only a program on the server itself can use it; run no unknown services there |
+| S11 | Low | On Python 3.10 (Ubuntu 22.04) only Pillow 12.x installs, which has published image-parsing advisories fixed in Pillow 13 (Python 3.11+) | VAULT gives Pillow only its own logo (`summary_report.py`), never an uploaded or downloaded image. Python 3.11+ servers get Pillow 13. To close it: run VAULT on Python 3.11 or newer (Ubuntu 24.04, Debian 12) |
 
 ## Checks for the server
 

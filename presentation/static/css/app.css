@@ -363,6 +363,7 @@ button.kpi.kpi-link-success:hover .kpi-arrow{background:var(--ok);color:#fff}
 .vt::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--vc,#8b9bad);box-shadow:0 0 0 3px color-mix(in srgb,var(--vc,#8b9bad) 18%,transparent)}
 .vt.st-ok::before{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 20%,transparent)}
 .vt.st-bad::before{background:var(--bad);box-shadow:0 0 0 3px color-mix(in srgb,var(--bad) 22%,transparent)}
+.vt.addr{gap:8px;font:500 12.5px/1.4 var(--mono);font-variant-numeric:tabular-nums;color:var(--ink);overflow-wrap:anywhere}
 .brand-logo{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:11px;font:800 12px/1 var(--font);letter-spacing:-.5px;
   color:var(--brand-ink,#334155);background:#fff;border:1px solid var(--brand-border,var(--line));box-shadow:var(--shadow-sm)}
 .brand-logo img{width:70%;height:70%;object-fit:contain}
@@ -580,10 +581,6 @@ pre .r,.l.r{color:#ff9aa2;background:rgba(239,68,68,.12)}
 /* ---------- 10. Settings ---------- */
 .settings-page{max-width:1120px;margin:0 auto}
 .settings-save{min-width:140px}
-.settings-notice{display:flex;align-items:flex-start;gap:12px;margin:0 0 22px;padding:14px 16px;border:1px solid color-mix(in srgb,var(--blue) 25%,var(--line));border-radius:var(--r);background:var(--info-bg)}
-.settings-notice-icon{display:grid;place-items:center;flex:0 0 28px;height:28px;border-radius:9px;background:var(--panel);color:var(--blue);font-weight:800}
-.settings-notice strong{font-size:13.5px}
-.settings-notice p{margin:2px 0 0;color:var(--mute);font-size:13px}
 .settings-stack{display:flex;flex-direction:column;gap:12px}
 .settings-section-label{display:flex;align-items:center;gap:12px;margin:14px 0 0;padding:0 2px}
 .settings-section-label>span{display:grid;place-items:center;flex:0 0 36px;height:36px;border-radius:11px;background:var(--grad);color:#fff;font:700 12px var(--mono);box-shadow:0 6px 14px -6px rgba(47,91,234,.6)}
@@ -594,7 +591,6 @@ pre .r,.l.r{color:#ff9aa2;background:rgba(239,68,68,.12)}
 .schedule-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;margin-bottom:18px}
 .schedule-heading h3{margin:2px 0 4px;font-size:17px}
 .schedule-heading .d{max-width:740px;margin:0}
-.eyebrow{display:inline-block;font-size:12px;font-weight:750;letter-spacing:.12em;color:var(--blue)}
 .schedule-mark{display:grid;place-items:center;flex:0 0 46px;height:46px;border-radius:13px;background:var(--info-bg);color:var(--blue);font-size:24px;border:1px solid color-mix(in srgb,var(--blue) 20%,transparent);transition:transform .35s var(--ease)}
 .card:hover .schedule-mark{transform:rotate(-8deg) scale(1.04)}
 .schedule-card::before{content:"";position:absolute;inset:0 auto 0 0;width:4px;border-radius:var(--r) 0 0 var(--r);background:var(--grad)}
@@ -643,7 +639,6 @@ pre .r,.l.r{color:#ff9aa2;background:rgba(239,68,68,.12)}
 .sound-pref-copy strong{font-size:13.5px}
 .sound-pref-copy small{color:var(--mute);font-size:12px;line-height:1.45}
 .sound-test{min-height:32px!important;padding:6px 10px!important;font-size:12px!important}
-.sound-note{margin-top:14px}
 .settings-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:8px;padding:16px 2px 4px;border-top:1px solid var(--line)}
 .settings-footer p{margin:0;color:var(--mute);font-size:12.5px}
 
@@ -778,7 +773,7 @@ main>section:not([hidden]){animation:fadeUp .2s var(--ease) both}
 
 /* ---------- 12b. Responsive ---------- */
 @media (max-width:1280px){
-  .dt thead th:nth-child(6),.dt td.added-by{display:none}
+  .dt thead th.added-by,.dt td.added-by{display:none}
 }
 
 /* tablets and below: the side menu becomes a slide-out drawer */
@@ -880,7 +875,7 @@ main>section:not([hidden]){animation:fadeUp .2s var(--ease) both}
   .tbl.cards{overflow:visible;background:none;border:0;box-shadow:none;border-radius:0}
   .dt,.dt tbody{display:block;width:100%;min-width:0}
   .dt thead{display:none}
-  .dt tr{display:grid;grid-template-columns:26px minmax(0,1fr) max-content;grid-template-areas:"c dv acts" ". ip ip" ". pg st" ". usr when";
+  .dt tr{display:grid;grid-template-columns:26px minmax(0,1fr) max-content;grid-template-areas:"c dv acts" ". pg st" ". usr when";
     align-items:center;gap:10px 10px;margin-bottom:12px;padding:14px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
   .dt tbody tr:hover{background:var(--panel)}
   .dt tr.bad{box-shadow:inset 3px 0 0 var(--bad),var(--shadow)}
@@ -889,9 +884,8 @@ main>section:not([hidden]){animation:fadeUp .2s var(--ease) both}
   .dt td.c{grid-area:c;width:auto}
   .dt td.dv{grid-area:dv}
   .dt td.acts{grid-area:acts;justify-self:end}
-  .dt td.ip{grid-area:ip;overflow-wrap:anywhere;padding-top:10px;border-top:1px dashed var(--line)}
-  .dt td.pg{grid-area:pg}
-  .dt td.st{grid-area:st;justify-self:end;text-align:right}
+  .dt td.pg{grid-area:pg;align-self:stretch;padding-top:10px;border-top:1px dashed var(--line)}
+  .dt td.st{grid-area:st;justify-self:stretch;text-align:right;padding-top:10px;border-top:1px dashed var(--line)}
   .dt td.usr{grid-area:usr;font-size:12.5px;overflow-wrap:anywhere}
   .dt td.when{grid-area:when;text-align:right;font-size:12px}
   .dt td.added-by{display:none}
@@ -966,7 +960,7 @@ main>section:not([hidden]){animation:fadeUp .2s var(--ease) both}
   .title .tacts .b.p:last-child:nth-child(odd){grid-column:auto}
   #systemHealth .kpi:nth-child(even){border-left:0;padding-left:6px}
   #systemHealth .kpi:nth-child(2){border-top:1px solid var(--line)}
-  .dt tr{grid-template-areas:"c dv acts" ". ip ip" ". pg st" ". usr usr" ". when when"}
+  .dt tr{grid-template-areas:"c dv acts" ". pg st" ". usr usr" ". when when"}
   .dt td.when{text-align:left}
 }
 
@@ -1208,6 +1202,10 @@ kbd{display:inline-block;padding:2px 6px;border:1px solid var(--line);border-bot
 @media (max-width:760px){.gs{margin:0 auto auto;border-radius:0 0 18px 18px;width:100%;max-width:100%}.gs-f{display:none}}
 /* RADIUS device logins: search bar inside the card + one-time setup note */
 .rad-login-bar{margin:4px 0 12px;box-shadow:none}
+/* a deactivated RADIUS user: badge by the name, the rest of the row faded */
+.rad-off-pill{margin-left:8px;min-width:0;padding:2px 9px;font-size:11.5px;vertical-align:1px}
+tr.rad-off .dn{color:var(--mute)}
+tr.rad-off td:nth-child(2),tr.rad-off td:nth-child(3){opacity:.55}
 .rad-note{margin:0 0 12px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--warn) 35%,var(--line));border-left:4px solid var(--warn);border-radius:var(--r-sm);background:var(--warn-bg);font-size:13px;line-height:1.55}
 .rad-note code{display:block;margin:8px 0;padding:8px 10px;border-radius:8px;background:#0b1222;color:#d4deec;font:12.5px var(--mono);overflow-wrap:anywhere}
 .sub.m{font-family:var(--mono)}
@@ -1236,7 +1234,6 @@ kbd{display:inline-block;padding:2px 6px;border:1px solid var(--line);border-bot
 .su-form{display:grid;grid-template-columns:1.3fr 1fr 1.2fr;gap:18px}
 .su-field{display:flex;flex-direction:column;gap:7px;min-width:0}
 .su-field>label{font-size:12px;font-weight:650;letter-spacing:.01em;color:var(--mute)}
-.su-field .su-hint{margin:1px 0 0;font-size:12px;line-height:1.45;color:color-mix(in srgb,var(--mute) 85%,transparent)}
 #suServer,#suSecret{font-family:var(--mono);font-size:13.5px}
 .su-sec{display:flex;gap:8px}
 .su-sec input{flex:1;min-width:0}
@@ -1312,8 +1309,8 @@ kbd{display:inline-block;padding:2px 6px;border:1px solid var(--line);border-bot
 
 /* Phones: device cards are three lines (name, IP + status, ping + last backup) and every checkbox has a 44px touch area */
 @media (max-width:760px){
-  .dt tr{grid-template-columns:30px minmax(0,1fr) max-content;grid-template-areas:"c dv acts" ". ip st" ". pg when";gap:8px 10px;margin-bottom:10px;padding:12px 14px}
-  .dt td.ip{padding-top:8px}
+  .dt tr{grid-template-columns:30px minmax(0,1fr) max-content;grid-template-areas:"c dv acts" ". pg st" ". when when";gap:8px 10px;margin-bottom:10px;padding:12px 14px}
+  .dt td.pg{padding-top:8px}
   .dt td.st{padding-top:8px;border-top:1px dashed var(--line);align-self:stretch;display:flex;align-items:center;justify-content:flex-end}
   .dt td.usr{display:none}
   .dt td.c{display:grid;place-items:center;width:44px;height:44px;margin:-7px;cursor:pointer}
@@ -1353,7 +1350,6 @@ td .sub.bad-t{color:var(--bad-ink)}
 button.cmd-user{padding:0;border:0;background:none;color:var(--blue);font:inherit;font-weight:700;cursor:pointer;text-align:left}
 button.cmd-user:hover{text-decoration:underline;text-underline-offset:3px}
 button.cmd-user:focus-visible{outline:2px solid var(--blue);outline-offset:2px;border-radius:4px}
-.cmd-n{white-space:nowrap}.cmd-n.warn{color:var(--warn)}
 #cmdTabs[hidden],#radius-commands .card[hidden]{display:none}
 /* session log: one card per user (built on the Reports page cards), sessions as login -> commands -> logout */
 .cmd-card.has-chg{border-left-color:var(--warn)}
