@@ -35,12 +35,15 @@ jobs:
       RADIUS_DB_PASSWORD: unused
       DJANGO_SECRET_KEY: browser-tests-only
       DJANGO_ALLOWED_HOSTS: 127.0.0.1,localhost
-      DBMS_DATA: ${{ runner.temp }}/vault-e2e-data
       VAULT_E2E_ADMIN_USERNAME: e2e-admin
       VAULT_E2E_ADMIN_PASSWORD: E2e-admin-password-123!
       VAULT_E2E_VIEWER_USERNAME: e2e-viewer
       VAULT_E2E_VIEWER_PASSWORD: E2e-viewer-password-123!
     steps:
+      # DBMS_DATA is set here, not in env above: the runner context (runner.temp) is not allowed in a job's env,
+      # and using it there made GitHub reject the whole workflow before any step ran.
+      - name: Data folder for this run
+        run: echo "DBMS_DATA=${RUNNER_TEMP}/vault-e2e-data" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
