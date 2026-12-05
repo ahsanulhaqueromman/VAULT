@@ -31,6 +31,9 @@ class Directory:
     def limit_violations(self, hours=24):
         return []
 
+    def disabled_but_accepted(self, hours=24):
+        return [{"username": "bob", "count": 1, "last": "05 Dec 2026, 10:00 PM"}]
+
     def nas_rows(self):
         return [{"id": d.id, "nasname": d.nasname} for d in self.nas.values()]
 
@@ -59,6 +62,9 @@ class Admin:
 
     def update_user(self, username, level=None, password=None, devices=None, types=None):
         self.calls.append(("update", username, level, password, devices, types))
+
+    def set_user_active(self, username, active):
+        self.calls.append(("active", username, active))
 
     def delete_user(self, username):
         del self.d.users[username]
@@ -173,6 +179,26 @@ class UserTests(unittest.TestCase):
             uc.delete_user("admin", None, "ghost")
         uc.delete_user("admin", None, "bob")
         self.assertEqual(uc.admin.lines, [("user.delete", "bob", "")])
+
+    def test_deactivate_and_activate_are_audited(self):
+        uc = make()
+        self.assertEqual(uc.set_active("admin", "203.0.113.1", "bob", {"active": False}),
+                         {"username": "bob", "active": False})
+        uc.set_active("admin", "203.0.113.1", "bob", {"active": True})
+        self.assertEqual(uc.admin.calls, [("active", "bob", False), ("active", "bob", True)])
+        self.assertEqual(uc.admin.lines, [("user.disable", "bob", ""), ("user.enable", "bob", "")])
+
+    def test_deactivate_needs_a_true_or_false_and_an_existing_user(self):
+        uc = make()
+        for bad in ({}, {"active": "false"}, {"active": 0}, {"active": None}):
+            with self.assertRaises(ValidationError):
+                uc.set_active("admin", None, "bob", bad)
+        with self.assertRaises(NotFound):
+            uc.set_active("admin", None, "ghost", {"active": False})
+        self.assertEqual((uc.admin.calls, uc.admin.lines), ([], []))
+
+    def test_users_page_warns_when_a_deactivated_user_still_got_in(self):
+        self.assertEqual(make().users_page()["disabled_accepted"][0]["username"], "bob")
 
     def test_users_page(self):
         page = make().users_page("  bo ")
