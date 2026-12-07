@@ -180,21 +180,20 @@ function changesHTML(rows){
 }
 /* Remove from the Dashboard: the x on a Recent activity or System events row hides it on this Dashboard only,
    in this browser (localStorage). The Activity Logs and the audit trail keep every entry; nothing is deleted.
-   The card then shows the next newest row, and "Show N removed" brings the removed ones back. */
+   The card then shows the next newest row; a removed row does not come back to the card. */
 const DASH_SHOW=4,DASH_HIDE_KEY="vault_dash_hidden";
 function dashHidden(card){try{return (JSON.parse(localStorage.getItem(DASH_HIDE_KEY)||"{}")[card])||[]}catch(e){return []}}
 function dashSetHidden(card,keys){
   try{const all=JSON.parse(localStorage.getItem(DASH_HIDE_KEY)||"{}");all[card]=keys.slice(-300);localStorage.setItem(DASH_HIDE_KEY,JSON.stringify(all))}catch(e){}
 }
-/* rows -> the first DASH_SHOW not removed, and how many of the fetched rows are removed */
-function dashVisible(card,rows,key){const h=new Set(dashHidden(card)),gone=rows.filter(r=>h.has(key(r))).length;return {rows:rows.filter(r=>!h.has(key(r))).slice(0,DASH_SHOW),gone}}
+/* rows -> the first DASH_SHOW not removed, and whether any of the fetched rows was removed */
+function dashVisible(card,rows,key){const h=new Set(dashHidden(card));return {rows:rows.filter(r=>!h.has(key(r))).slice(0,DASH_SHOW),gone:rows.some(r=>h.has(key(r)))}}
 const dashX=(card,key,what)=>`<button class="hw-x" type="button" data-dash-hide="${card}" data-key="${esc(key)}" title="Remove from the Dashboard (the log keeps it)" aria-label="Remove ${esc(what)} from the Dashboard">×</button>`;
-const dashUndo=(card,n)=>n?`<button class="link dl-more" type="button" data-dash-unhide="${card}">Show ${fmtNum(n)} removed</button>`:"";
 document.addEventListener("click",e=>{
-  const x=e.target.closest("[data-dash-hide]"),u=e.target.closest("[data-dash-unhide]");if(!x&&!u)return;
+  const x=e.target.closest("[data-dash-hide]");if(!x)return;
   e.preventDefault();
-  const card=(x||u).dataset[x?"dashHide":"dashUnhide"];
-  dashSetHidden(card,x?[...dashHidden(card),x.dataset.key]:[]);
+  const card=x.dataset.dashHide;
+  dashSetHidden(card,[...dashHidden(card),x.dataset.key]);
   const entry=DASH_EXTRA.find(([sel])=>sel==="#"+card);if(entry)loadDashCard(entry);
 });
 const actKey=r=>String(r.id),evKey=r=>[r.ts,r.action,r.target,r.username].join("|");
@@ -202,18 +201,18 @@ const actKey=r=>String(r.id),evKey=r=>[r.ts,r.action,r.target,r.username].join("
 const LOG_DOT={SUCCESS:"ok",UNCHANGED:"info",FAILED:"bad"};
 function activityHTML(all){
   const {rows,gone}=dashVisible("activity",all,actKey);
-  if(!rows.length)return (gone?noData("Every recent result is removed from the Dashboard"):noData("No backup activity recorded yet"))+dashUndo("activity",gone);
+  if(!rows.length)return noData(gone?"No new backup results":"No backup activity recorded yet");
   return `<ul class="dl hw-l">${rows.map(r=>`<li><a href="/logs"><i class="dot ${LOG_DOT[r.status]||""}" aria-hidden="true"></i><span class="nm"><b>${esc(r.name||r.ip||"Unnamed device")}</b><span>${r.name?esc(r.ip):""}</span>
-    <small>${esc(LABEL[r.status]||"Not run")}${r.status==="FAILED"&&r.message?" · "+esc(r.message):""}</small></span><span class="when">${esc(fmtBdDateTime(r.ts))}</span></a>${dashX("activity",actKey(r),r.name||r.ip)}</li>`).join("")}</ul>${dashUndo("activity",gone)}`;
+    <small>${esc(LABEL[r.status]||"Not run")}${r.status==="FAILED"&&r.message?" · "+esc(r.message):""}</small></span><span class="when">${esc(fmtBdDateTime(r.ts))}</span></a>${dashX("activity",actKey(r),r.name||r.ip)}</li>`).join("")}</ul>`;
 }
 /* System events (administrators): the four newest entries of the audit trail; who did what to which target.
    The trail never records secrets; its free-text details are not shown here. */
 function eventsHTML(all){
   const {rows,gone}=dashVisible("events",all,evKey);
-  if(!rows.length)return (gone?noData("Every recent event is removed from the Dashboard"):noData("No changes recorded yet"))+dashUndo("events",gone);
+  if(!rows.length)return noData(gone?"No new events":"No changes recorded yet");
   const what=a=>{const t=String(a||"-").replace(/^radius\./,"").replace(/[._]+/g," ");return t.charAt(0).toUpperCase()+t.slice(1)};
   return `<ul class="dl hw-l">${rows.map(r=>`<li><a href="/logs#auditPanel"><i class="dot ${r.area==="RADIUS"?"info":"idle"}" aria-hidden="true"></i><span class="nm"><b>${esc(what(r.action))}${r.target?" · "+esc(r.target):""}</b>
-    <small>by ${esc(r.username||"System")}${r.area==="RADIUS"?" · RADIUS":""}${r.remote_addr?" · from "+esc(r.remote_addr):""}</small></span><span class="when">${esc(fmtBdDateTime(r.ts))}</span></a>${dashX("events",evKey(r),what(r.action))}</li>`).join("")}</ul>${dashUndo("events",gone)}`;
+    <small>by ${esc(r.username||"System")}${r.area==="RADIUS"?" · RADIUS":""}${r.remote_addr?" · from "+esc(r.remote_addr):""}</small></span><span class="when">${esc(fmtBdDateTime(r.ts))}</span></a>${dashX("events",evKey(r),what(r.action))}</li>`).join("")}</ul>`;
 }
 /* Portal access (administrators): VAULT accounts by role, who is active, sign-ins and failures in 24 h, and the
    latest failed sign-ins (User Management has the full history) */
