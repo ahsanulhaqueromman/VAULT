@@ -1,14 +1,31 @@
 /* VAULT - pages/dashboard.js
-   Dashboard page: KPI cards and the SVG charts.
+   Dashboard page: KPI cards, quick actions (server-rendered), alerts, recent activity, system events, portal
+   access and the SVG charts. Everything shown comes from the app's own APIs; nothing is estimated.
    Loaded by presentation/templates/base.html on every screen; all scripts share one global scope (see core/helpers.js). */
 
 /* ---- dashboard: graphs are plain SVG (no library), colours come from the CSS variables so dark mode works ---- */
-async function loadDashboard(){
+/* the cards beside the main numbers, each from its own API. A card the template did not draw (an administrator's
+   card for another role) is skipped, so its API is never called; one that fails shows its own error and a
+   "Try again" button while the others still draw. */
+const DASH_EXTRA=[
+  ["#activity",()=>api("/api/logs?limit=6"),activityHTML,"Could not load recent activity"],
+  ["#events",()=>api("/api/audit?limit=6"),eventsHTML,"Could not load system events"],
+  ["#portal",()=>Promise.all([api("/api/users"),api("/api/users/signins?result=Failed&limit=3")]),portalHTML,"Could not load portal access"],
+];
+const dhakaClock=()=>new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Dhaka",hour:"2-digit",minute:"2-digit"}).format(new Date());
+async function loadDashboard(manual){
   clearTimeout(dashTimer);
-  try{renderDashboard(await api("/api/dashboard"))}catch(e){toast(e.message,{type:"error",title:"Dashboard could not refresh"})}
+  const btn=$o("#dashRefresh");if(manual===true)setBusy(btn,true);
+  const extras=DASH_EXTRA.filter(([sel])=>$(sel)).map(async([sel,get,draw,what])=>{
+    try{setHTML(sel,draw(await get()))}catch(e){setHTML(sel,errorState(what,e))}
+  });
+  try{renderDashboard(await api("/api/dashboard"));$o("#dashUpd").textContent="Updated "+dhakaClock()}
+  catch(e){toast(e.message,{type:"error",title:"Dashboard could not refresh"})}
+  await Promise.allSettled(extras);
+  setBusy(btn,false);
   dashTimer=setTimeout(()=>{if(!document.hidden)loadDashboard()},30000);
 }
-$o("#dashRefresh").onclick=loadDashboard;
+$o("#dashRefresh").onclick=()=>loadDashboard(true);
 // Dashboard KPI shortcuts: make key totals useful navigation targets.
 $o("#kpis").addEventListener("click",e=>{const card=e.target.closest("[data-go]");if(card)showTab(card.dataset.go)});
 const noData=t=>`<div class="nodata">${t}</div>`;
@@ -162,6 +179,33 @@ function changesHTML(rows){
   /* name, then IP, then the date on its own line (the card can be narrow) */
   return `<ul class="dl">${rows.map(r=>`<li><a href="${r.id?`/devices/${r.id}`:"/backups"}"><i class="dot ok" aria-hidden="true"></i><span class="nm"><b>${esc(r.name||r.ip)}</b>${r.name?`<span>${esc(r.ip)}</span>`:""}<small>${esc(fmtBdDateTime(r.ts))}</small></span><span></span></a></li>`).join("")}</ul>`;
 }
+/* Recent activity: the newest backup results (Activity Logs), failed ones with their reason */
+const LOG_DOT={SUCCESS:"ok",UNCHANGED:"info",FAILED:"bad"};
+function activityHTML(rows){
+  if(!rows.length)return noData("No backup activity recorded yet");
+  return `<ul class="dl">${rows.map(r=>`<li><a href="/logs"><i class="dot ${LOG_DOT[r.status]||""}" aria-hidden="true"></i><span class="nm"><b>${esc(r.name||r.ip||"Unnamed device")}</b><span>${r.name?esc(r.ip):""}</span>
+    <small>${esc(LABEL[r.status]||"Not run")}${r.status==="FAILED"&&r.message?" · "+esc(r.message):""}</small></span><span class="when">${esc(fmtBdDateTime(r.ts))}</span></a></li>`).join("")}</ul>`;
+}
+/* System events (administrators): the newest entries of the audit trail; who did what to which target.
+   The trail never records secrets (application/backups audit_trail); its free-text details are not shown here. */
+function eventsHTML(rows){
+  if(!rows.length)return noData("No changes recorded yet");
+  const what=a=>{const t=String(a||"-").replace(/^radius\./,"").replace(/[._]+/g," ");return t.charAt(0).toUpperCase()+t.slice(1)};
+  return `<ul class="dl">${rows.map(r=>`<li><a href="/logs#auditPanel"><i class="dot ${r.area==="RADIUS"?"info":"idle"}" aria-hidden="true"></i><span class="nm"><b>${esc(what(r.action))}${r.target?" · "+esc(r.target):""}</b>
+    <small>by ${esc(r.username||"System")}${r.area==="RADIUS"?" · RADIUS":""}${r.remote_addr?" · from "+esc(r.remote_addr):""}</small></span><span class="when">${esc(fmtBdDateTime(r.ts))}</span></a></li>`).join("")}</ul>`;
+}
+/* Portal access (administrators): VAULT accounts by role, who is active, sign-ins and failures in 24 h, and the
+   latest failed sign-ins (User Management has the full history) */
+function portalHTML([users,sig]){
+  const count=f=>users.filter(f).length,role=r=>fmtNum(count(u=>u.role===r)),s=sig.summary||{},fails=sig.rows||[];
+  const kpi=(l,v,c,d)=>`<div class="kpi"><small>${l}</small><strong class="${c}">${v}</strong><span class="d">${d}</span></div>`;
+  return `<div class="kpis">${kpi("Accounts",fmtNum(users.length),"",`${role("admin")} admin · ${role("operator")} operator · ${role("viewer")} viewer`)}
+    ${kpi("Active now",fmtNum(count(u=>u.active&&u.online)),"g","Signed in with VAULT open")}
+    ${kpi("Disabled",fmtNum(count(u=>!u.active)),"","Cannot sign in")}
+    ${kpi("Sign-ins",fmtNum(s.signins_24h),"",`${fmtNum(s.accounts_24h)} different account${s.accounts_24h===1?"":"s"}`)}
+    ${kpi("Failed sign-ins",fmtNum(s.failed_24h),s.failed_24h?"r":"g","Wrong password or unknown user")}</div>
+    ${fails.length?`<h4><span>Latest failed sign-ins</span></h4><ul class="dl">${fails.map(r=>`<li><a href="/users"><i class="dot bad" aria-hidden="true"></i><span class="nm"><b>${esc(r.account||"-")}</b><span>${esc(r.ip||"-")}</span>${r.reason?`<small>${esc(r.reason)}</small>`:""}</span><span class="when">${esc(fmtBdDateTime(r.ts))}</span></a></li>`).join("")}</ul>`:""}`;
+}
 /* Active Sessions (administrators): one row per open session, user initials, device, where from, how long */
 function sshHTML(x){
   if(!x.rows.length)return `<div class="ssh-empty"><i aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></i><b>No one is logged in</b><span>No user has an open session on a network device right now.</span></div>`;
@@ -220,7 +264,7 @@ function renderDashboard(d){
   setHTML("#kpis",`<button type="button" class="kpi kpi-link" data-go="devices" aria-label="View all devices"><span class="kpi-top"><small>Total devices</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong>${fmtNum(d.total)}</strong><span class="d">All configured devices</span></button>
    <div class="kpi"><small>Reachable (last ping)</small><strong class="g">${last?ofTotal(last.up,last.total):"-"}</strong><span class="d">${last&&last.avg_ms!=null?"Average ping "+last.avg_ms+" ms":"Reachable by ping"}</span></div>
    <div class="kpi"><small>Reachability, 24 h</small><strong>${up24}</strong><span class="d">Share of pings answered</span></div>
-   <button type="button" class="kpi kpi-link kpi-link-success" data-go="backups" aria-label="View backups"><span class="kpi-top"><small>Last backup OK</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong class="${failed?"":"g"}">${ofTotal(completed,d.total)}</strong><span class="d">${failed||neverRun?`${fmtNum(failed)} failed · ${fmtNum(neverRun)} not run`:"Saved or unchanged"}</span></button>
+   <button type="button" class="kpi kpi-link${failed?" k-bad":""}" data-go="backups" aria-label="View backups"><span class="kpi-top"><small>Last backup OK</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong class="${failed?"":"g"}">${ofTotal(completed,d.total)}</strong><span class="d">${failed||neverRun?`${fmtNum(failed)} failed · ${fmtNum(neverRun)} not run`:"Saved or unchanged"}</span></button>
    <button type="button" class="kpi kpi-link" data-go="jobs" aria-label="View backup jobs"><span class="kpi-top"><small>Last backup run</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong class="sm2">${lastRun}</strong><span class="d">${lastRunSub}</span></button>
    ${document.body.classList.contains("r-admin")
      ?`<button type="button" class="kpi kpi-link" data-go="settings" aria-label="Automatic backup settings"><span class="kpi-top"><small>Auto backup</small><span class="kpi-arrow" aria-hidden="true">↗</span></span>${autoBackupKpi(d)}</button>`
