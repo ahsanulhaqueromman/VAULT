@@ -13,6 +13,7 @@ from domain.devices.vendors import VENDORS
 from domain.backups import change_alert
 from domain.monitoring import rules
 from domain.scheduling import rules as schedule
+from domain.shared.errors import ValidationError
 
 logger = logging.getLogger("dbms")
 
@@ -30,7 +31,10 @@ class DashboardUseCases:
 
     # ---------- the Ping column ----------
     def ping(self, ids=()):
-        """{device id: {up, ms}}. No ids: the monitor's latest sweep (no new ping of the whole inventory)."""
+        """{device id: {up, ms}}. No ids: the monitor's latest sweep (no new ping of the whole inventory).
+        At most rules.PING_IDS_MAX ids per call, so one request cannot sweep the whole inventory on demand."""
+        if len(ids) > rules.PING_IDS_MAX:
+            raise ValidationError(f"Ping at most {rules.PING_IDS_MAX} devices at a time")
         return self.pings.ping(ids)
 
     # ---------- Dashboard cards ----------
