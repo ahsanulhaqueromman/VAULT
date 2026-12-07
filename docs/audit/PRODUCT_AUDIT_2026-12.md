@@ -84,6 +84,19 @@ check_move`). The codebase is already hardened; what was left were small gaps.
 - **Server step:** `/opt/vault/.venv/bin/python -m pip install -r requirements.txt`, then
   `sudo systemctl restart vault`.
 
+### P5: Update printed "cannot delete non-empty directory" and an empty syslog port. Deployment. **Fixed**
+
+- **File:** `deploy/install.sh:141` (rsync), `:510` (syslog line).
+- **Evidence (server update log, 07 Dec):** about 120 lines "cannot delete non-empty directory: VAULT/…" and
+  "tests/integration", then "Session Log: syslog receiver running ()". `--exclude='__pycache__/'` hides the
+  caches on the sender **and protects them on the server**, so a folder that is no longer in the package (an old
+  copy at `/opt/vault/VAULT/`, `tests/integration/`) keeps its `__pycache__` and cannot be removed. The syslog
+  line looked for "UDP 514", but `enable_syslog.sh` prints "UDP and TCP 514".
+- **Fix:** `--filter='-s __pycache__/'` (hidden on the sender only), so rsync may delete caches on the server;
+  `compileall` (line 231) writes them again in the same run. The syslog line now matches "UDP and TCP <port>".
+- **Not tested:** no rsync on this Windows machine; checked with `bash -n` and against the rsync manual only.
+  The next update on the server shows whether the old folders are gone.
+
 ## 3. Re-checked, no change needed
 
 | Area | Result (evidence) |
@@ -152,6 +165,7 @@ requirements.txt                                      paramiko 4.0.0 again (P4)
 infrastructure/backups/ssh_client.py                  warning and hint for paramiko 5 (P4)
 .github/workflows/security.yml, .github/dependabot.yml  accepted advisory skipped; paramiko not proposed (P4)
 README.md, docs/security/AUDIT_REPORT.md              paramiko 4.0.0, S10 back (P4)
+deploy/install.sh                                     stale folders removed on update; syslog port shown (P5)
 ```
 
 No schema change (`makemigrations --check`: no changes), no new dependency (paramiko goes back to 4.0.0), no
