@@ -8,10 +8,25 @@ let repData=null;
 /* month range "YYYY-MM": defaults to the last three months (two months ago -> this month), remembered in this browser */
 const ym=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;
 const MONTHS=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+/* repStartRange: begin */
+/* The range to open with. `saved` is the remembered {from,to,at} ("at" = the month it was saved in).
+   A range that ended at "this month" when it was saved moves forward with the calendar, so a range saved in
+   November still ends at the current month in December; otherwise new backups would be left out of the report.
+   A range that ended in an earlier month (a look back) is kept. Old entries without "at" get the default. */
+function repStartRange(saved,thisMonth){
+  const ok=v=>/^\d{4}-\d{2}$/.test(v||""),idx=v=>+v.slice(0,4)*12+ +v.slice(5,7)-1;
+  const str=i=>`${Math.floor(i/12)}-${String(i%12+1).padStart(2,"0")}`;
+  const def={from:str(idx(thisMonth)-2),to:thisMonth};
+  if(!saved||!ok(saved.from)||!ok(saved.to)||!ok(saved.at)||saved.from>saved.to||saved.to>thisMonth)return def;
+  if(saved.to<saved.at)return {from:saved.from,to:saved.to};           /* a chosen past range */
+  const shift=idx(thisMonth)-idx(saved.at);
+  return shift>0?{from:str(idx(saved.from)+shift),to:thisMonth}:{from:saved.from,to:saved.to};
+}
+/* repStartRange: end */
 (()=>{
-  const now=new Date(),thisMonth=ym(now),start=ym(new Date(now.getFullYear(),now.getMonth()-2,1));
-  let from=start,to=thisMonth;
-  try{const s=JSON.parse(localStorage.getItem("dbms_report_range")||"null");if(s&&/^\d{4}-\d{2}$/.test(s.from)&&/^\d{4}-\d{2}$/.test(s.to)){from=s.from;to=s.to}}catch(e){}
+  let saved=null;
+  try{saved=JSON.parse(localStorage.getItem("dbms_report_range")||"null")}catch(e){}
+  const {from,to}=repStartRange(saved,ym(new Date()));
   if(!$("#repFrom"))return;      /* not the Change Reports screen */
   setMonth($("#repFrom"),from);setMonth($("#repTo"),to);
 })();
@@ -66,7 +81,7 @@ async function loadReport(){
   if(!/^\d{4}-\d{2}$/.test(from)||!/^\d{4}-\d{2}$/.test(to))
     return toast("Pick both months, for example 2026-01 to 2026-03.",{type:"warning",title:"Choose a month range"});
   if(from>to)return toast("The From month must be the same as or before the To month.",{type:"warning",title:"Month range is reversed"});
-  try{localStorage.setItem("dbms_report_range",JSON.stringify({from,to}))}catch(e){}
+  try{localStorage.setItem("dbms_report_range",JSON.stringify({from,to,at:ym(new Date())}))}catch(e){}
   if(!repData)$("#repList").innerHTML='<div class="loading-block"><span class="spin"></span>Building the change report…</div>';
   try{repData=await api(`/api/reports/changes?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);renderReport()}
   catch(e){repData=null;$("#repKpis").innerHTML="";$("#repRange").textContent="";$("#repList").innerHTML=errorState("Could not build the change report",e)}
