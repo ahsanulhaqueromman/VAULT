@@ -135,6 +135,9 @@ function toastNextPage(m,opt={}){try{sessionStorage.setItem("dbms_toast_next",JS
 /* a section that could not load: what failed, why, and a "Try again" button that reloads the current page section */
 const errorState=(what,e)=>`<div class="empty err" role="alert"><b>${esc(what)}</b><span class="why">${esc(e&&e.message||"Something went wrong. Please try again.")}</span><button type="button" class="b" data-retry>Try again</button></div>`;
 document.addEventListener("click",e=>{if(e.target.closest("[data-retry]"))initPage()});
+/* a button waiting for the server: setBusy(btn, true) greys it out with a small spinner (app.css .b[aria-busy]) and
+   tells screen readers it is working; setBusy(btn, false) gives it back */
+function setBusy(btn,on){if(!btn)return;if(on)btn.setAttribute("aria-busy","true");else btn.removeAttribute("aria-busy")}
 /* the next step under an empty list: a button that presses the page's own button (`sel`). Drawn only when this
    user may use that button: a Viewer gets nothing for operator buttons (.op). It still works on phones, where the
    page's own button may be tucked into the More menu. */

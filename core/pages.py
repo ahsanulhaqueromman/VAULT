@@ -27,9 +27,9 @@ class Page:
 
 PAGES = [
     Page("dashboard", "dashboard", "Dashboard", "Overview", "dashboard/index.html", "dashboard"),
-    Page("devices", "devices", "Device Inventory", "Inventory", "devices/index.html", "devices"),
-    Page("backups", "backups", "Configuration Backups", "Configuration", "backups/index.html", "backups"),
-    Page("reports", "reports", "Change Reports", "Configuration", "reports/index.html", "reports"),
+    Page("devices", "devices", "Device Inventory", "Network", "devices/index.html", "devices"),
+    Page("backups", "backups", "Configuration Backups", "Network", "backups/index.html", "backups"),
+    Page("reports", "reports", "Change Reports", "Network", "reports/index.html", "reports"),
     Page("jobs", "jobs", "Backup Jobs", "Operations", "jobs/index.html", "jobs"),
     Page("logs", "logs", "Activity Logs", "Operations", "logs/index.html", "logs"),
     Page("radius-users", "radius/users", "Users", "Access Control", "radius/users.html", "aaa-users",
@@ -49,7 +49,7 @@ PAGES = [
 BY_KEY = {p.key: p for p in PAGES}
 
 # Not in the menu: one device's own backup page (/devices/<id>), shown under "Device Inventory".
-DEVICE_PAGE = Page("device", "devices/<id>", "Device details", "Inventory", "devices/detail.html", "devices")
+DEVICE_PAGE = Page("device", "devices/<id>", "Device details", "Network", "devices/detail.html", "devices")
 
 HOME = "dashboard"
 
