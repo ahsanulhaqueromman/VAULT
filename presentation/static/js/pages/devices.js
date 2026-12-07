@@ -349,4 +349,7 @@ document.addEventListener("click",e=>{if(!e.target.closest(".more"))setMore(fals
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!moreMenu.hidden){setMore(false);moreBtn.focus()}});
 
 $o("#addBtn").onclick=()=>openDeviceForm("add");
+/* the Dashboard's "Add device" quick action opens /devices#add: open the pop-up straight away (operators and
+   administrators; the API checks the role again), then drop the #add so a reload does not open it twice */
+if(PAGE==="devices"&&location.hash==="#add"){history.replaceState(null,"",location.pathname+location.search);if(!document.body.classList.contains("r-viewer"))openDeviceForm("add")}
 window.editDev=id=>openDeviceForm("edit",devRows.find(d=>d.id===id));
