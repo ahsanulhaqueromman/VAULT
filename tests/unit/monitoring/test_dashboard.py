@@ -268,6 +268,13 @@ class UseCaseTests(unittest.TestCase):
     def test_ping_passes_the_ids(self):
         self.assertEqual(make().ping({3, 1}), {"asked": [1, 3]})
 
+    def test_ping_refuses_more_ids_than_a_page_needs(self):
+        from domain.monitoring.rules import PING_IDS_MAX
+        from domain.shared.errors import ValidationError
+        self.assertEqual(len(make().ping(set(range(PING_IDS_MAX)))["asked"]), PING_IDS_MAX)
+        with self.assertRaises(ValidationError):
+            make().ping(set(range(PING_IDS_MAX + 1)))
+
 
 if __name__ == "__main__":
     unittest.main()
