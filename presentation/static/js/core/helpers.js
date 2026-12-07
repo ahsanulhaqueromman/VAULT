@@ -509,7 +509,7 @@ function actOpen(btn){
       if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();all[(i+(e.key==="ArrowDown"?1:all.length-1))%all.length]?.focus()}})}
   const items=[...(btn.nextElementSibling?.querySelectorAll("button")||[])];
   actBox._items=items;
-  actBox.innerHTML=items.map((b,i)=>`<button type="button" role="menuitem" data-i="${i}"${b.classList.contains("d")?' class="d"':""}>${esc(b.textContent.trim())}</button>`).join("");
+  actBox.innerHTML=items.map((b,i)=>`<button type="button" role="menuitem" data-i="${i}"${b.classList.contains("d")?' class="d"':b.classList.contains("w")?' class="w"':""}>${esc(b.textContent.trim())}</button>`).join("");
   actFrom=btn;actAt=Date.now();btn.setAttribute("aria-expanded","true");actBox.hidden=false;
   const r=btn.getBoundingClientRect(),w=actBox.offsetWidth,h=actBox.offsetHeight,below=r.bottom+4+h<=innerHeight;
   actBox.style.left=Math.max(8,Math.min(r.right-w,innerWidth-w-8))+"px";
