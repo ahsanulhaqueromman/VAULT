@@ -1669,6 +1669,8 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .card-load{display:flex;align-items:center;justify-content:center;gap:10px;min-height:140px;color:var(--mute);font-size:13px}
 .dl .dot.info{background:var(--info);box-shadow:0 0 0 3px color-mix(in srgb,var(--info) 18%,transparent)}
 .dl .dot.idle{background:var(--idle)}
+/* Recent activity / System events: a long reason stays within two lines */
+#activity .nm small,#events .nm small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 #access>.kpi,#portal .kpis>.kpi{background:var(--soft);border-color:transparent;box-shadow:none}
 #access>.kpi::before,#access>.kpi::after,#portal .kpis>.kpi::before,#portal .kpis>.kpi::after{content:none}
 #access>.kpi>small:first-child,#portal .kpis>.kpi>small:first-child{min-height:0;padding-right:0}

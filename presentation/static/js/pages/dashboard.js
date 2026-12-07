@@ -8,8 +8,8 @@
    card for another role) is skipped, so its API is never called; one that fails shows its own error and a
    "Try again" button while the others still draw. */
 const DASH_EXTRA=[
-  ["#activity",()=>api("/api/logs?limit=6"),activityHTML,"Could not load recent activity"],
-  ["#events",()=>api("/api/audit?limit=6"),eventsHTML,"Could not load system events"],
+  ["#activity",()=>api("/api/logs?limit=4"),activityHTML,"Could not load recent activity"],
+  ["#events",()=>api("/api/audit?limit=4"),eventsHTML,"Could not load system events"],
   ["#portal",()=>Promise.all([api("/api/users"),api("/api/users/signins?result=Failed&limit=3")]),portalHTML,"Could not load portal access"],
 ];
 const dhakaClock=()=>new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Dhaka",hour:"2-digit",minute:"2-digit"}).format(new Date());
@@ -179,14 +179,14 @@ function changesHTML(rows){
   /* name, then IP, then the date on its own line (the card can be narrow) */
   return `<ul class="dl">${rows.map(r=>`<li><a href="${r.id?`/devices/${r.id}`:"/backups"}"><i class="dot ok" aria-hidden="true"></i><span class="nm"><b>${esc(r.name||r.ip)}</b>${r.name?`<span>${esc(r.ip)}</span>`:""}<small>${esc(fmtBdDateTime(r.ts))}</small></span><span></span></a></li>`).join("")}</ul>`;
 }
-/* Recent activity: the newest backup results (Activity Logs), failed ones with their reason */
+/* Recent activity: the four newest backup results (Activity Logs), failed ones with their reason */
 const LOG_DOT={SUCCESS:"ok",UNCHANGED:"info",FAILED:"bad"};
 function activityHTML(rows){
   if(!rows.length)return noData("No backup activity recorded yet");
   return `<ul class="dl">${rows.map(r=>`<li><a href="/logs"><i class="dot ${LOG_DOT[r.status]||""}" aria-hidden="true"></i><span class="nm"><b>${esc(r.name||r.ip||"Unnamed device")}</b><span>${r.name?esc(r.ip):""}</span>
     <small>${esc(LABEL[r.status]||"Not run")}${r.status==="FAILED"&&r.message?" · "+esc(r.message):""}</small></span><span class="when">${esc(fmtBdDateTime(r.ts))}</span></a></li>`).join("")}</ul>`;
 }
-/* System events (administrators): the newest entries of the audit trail; who did what to which target.
+/* System events (administrators): the four newest entries of the audit trail; who did what to which target.
    The trail never records secrets (application/backups audit_trail); its free-text details are not shown here. */
 function eventsHTML(rows){
   if(!rows.length)return noData("No changes recorded yet");
