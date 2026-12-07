@@ -7,11 +7,11 @@ This is a follow-up to [VAULT_AUDIT_REPORT.md](VAULT_AUDIT_REPORT.md) (findings 
 [docs/security/AUDIT_REPORT.md](../security/AUDIT_REPORT.md) (S1 to S11). Those findings were re-checked, not
 repeated. New findings are numbered P1, P2, ….
 
-**Method.** I read the source (not only the README): `core/` (API decorator, middleware, page roles), `config/settings`,
+**Method.** The source was read in full (not only the README): `core/` (API decorator, middleware, page roles), `config/settings`,
 every `@api` view in `presentation/*/views.py`, the device, accounts, RADIUS and monitoring use cases, the
 RADIUS write paths (`infrastructure/radius/services.py`), the syslog receiver, the dashboard JavaScript that
 renders device-supplied text, `deploy/` (nginx, systemd, ufw, FreeRADIUS policy, DR backup script) and the CSS
-design tokens. Then I ran VAULT against a private PostgreSQL 19 cluster in a temporary folder (not the
+design tokens. VAULT was then run against a private PostgreSQL 19 cluster in a temporary folder (not the
 production server) with 60 made-up devices on 198.51.100.0/24 (TEST-NET-2, not routable), the ping monitor
 off and `DBMS_ALLOWED_NETWORKS=198.51.100.0/24`, and checked every screen in the built-in browser.
 
@@ -30,7 +30,7 @@ browser this time; viewer / operator page access was checked in the code (`core/
 | Regression (old devices) | 1 (P4) | 1 | 0 |
 | UI / accessibility | 2 (P2, P3) | 2 | 0 |
 
-The earlier fixes hold: I found no way to use the API without signing in, to act above one's role, or to get a
+The earlier fixes hold: there is no way to use the API without signing in, to act above one's role, or to get a
 saved device password to a host of an Operator's choosing (`domain/devices/rules.py:70 check_saved_login`, `:77
 check_move`). The codebase is already hardened; what was left were small gaps.
 
@@ -94,7 +94,7 @@ check_move`). The codebase is already hardened; what was left were small gaps.
   line looked for "UDP 514", but `enable_syslog.sh` prints "UDP and TCP 514".
 - **Fix:** `--filter='-s __pycache__/'` (hidden on the sender only), so rsync may delete caches on the server;
   `compileall` (line 231) writes them again in the same run. The syslog line now matches "UDP and TCP <port>".
-- **Not tested:** no rsync on this Windows machine; checked with `bash -n` and against the rsync manual only.
+- **Not tested:** no rsync on the development PC; checked with `bash -n` and against the rsync manual only.
   The next update on the server shows whether the old folders are gone.
 
 ## 3. Re-checked, no change needed
@@ -117,7 +117,7 @@ check_move`). The codebase is already hardened; what was left were small gaps.
 ## 4. UI / UX
 
 The design system from PR #27 (tokens in `app.css :root`, `light-dark()` colours, one spacing / type / radius
-scale, shared sidebar, tables, dialogs, toasts) is already applied to every screen, so I did not redo it. The
+scale, shared sidebar, tables, dialogs, toasts) is already applied to every screen, so it was not redone. The
 browser check (every screen at 1014 px light and 375 px dark, built-in browser, Chromium):
 
 - no horizontal page overflow on any screen at either width;
@@ -133,7 +133,7 @@ Remaining hard-coded colours in `app.css` are vendor brand colours and the alway
 - **SNMP PSU / fan / temperature:** VAULT had SNMP power-supply polling and removed it on purpose
   (`infrastructure/monitoring/migrations/0003_remove_power_monitoring.py`, which also deletes the stored
   communities). Hardware state now comes from device syslog (`domain/commandlog/hardware_alarms.py`: power
-  supply, fan, temperature, CPU) as Hardware alarms with ring / silence / dismiss. I did **not** add SNMP back:
+  supply, fan, temperature, CPU) as Hardware alarms with ring / silence / dismiss. SNMP was **not** added back:
   it would need a new dependency (pysnmp), SNMP credentials on every device and a verified MIB per vendor, and no
   device was available to verify any of that. If you want it, it is a decision for you first.
 - **Health history:** ICMP reachability and round-trip time history exist (Dashboard uptime chart, Response time

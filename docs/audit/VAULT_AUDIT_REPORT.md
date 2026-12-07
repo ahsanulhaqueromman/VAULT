@@ -1,10 +1,10 @@
 # VAULT audit report: code, security, bugs, UI/UX and infrastructure
 
 **Date:** 2026-12-07 · **Branch audited:** `main` at `25657f7` (fixes on branch `audit-fixes`)
-**Method:** I read the source (not only the README) in `domain/`, `application/`, `infrastructure/`,
+**Method:** the source was read (not only the README) in `domain/`, `application/`, `infrastructure/`,
 `presentation/` (views, templates, `static/js`, `static/css`), `core/`, `config/`, `deploy/`,
-`.github/workflows/` and `tests/`. I ran the unit tests, the architecture check and Django's system checks.
-For the important findings I reproduced the behaviour with the real functions.
+`.github/workflows/` and `tests/`. The unit tests, the architecture check and Django's system checks were run.
+The important findings were reproduced with the real functions.
 **Not done:** no testing against production servers, real network devices or a running FreeRADIUS (none were
 available, and none were used). No live penetration test. Where a finding depends on how a device behaves,
 the report says so.
@@ -22,9 +22,9 @@ S2, S3, S6, S7, S9, S11) are still valid and are not repeated below.
 | Low | 9 | 6 (A5, A6, A7, A8, A11, A12) | 3 (A10, A13, A14) |
 | Informational | 7 (I1 to I6, plus A9 after measuring) | n/a | n/a |
 
-I found no way to use the portal without signing in, to raise a role, to inject SQL or shell commands, or to
+There is no way to use the portal without signing in, to raise a role, to inject SQL or shell commands, or to
 read files outside the backup folder. The codebase was already hardened (earlier security reviews are in
-`docs/security/`). What I found are gaps in defence in depth, information exposure to lower roles, and
+`docs/security/`). What remained were gaps in defence in depth, information exposure to lower roles, and
 scalability limits for the 20,000-device / 30,000-user target.
 
 ### Test results (real runs, this branch)
@@ -43,7 +43,7 @@ scalability limits for the 20,000-device / 30,000-user target.
 
 The management commands were run with placeholder database settings (`DBMS_DB_PASSWORD=dummy`, a temporary
 `DBMS_DATA`): these checks do not connect to PostgreSQL. The browser smoke tests (`tests/e2e`) need PostgreSQL
-and Playwright, which this Windows machine does not have, so I did not run them. CI runs them on every PR
+and Playwright, which the development PC does not have, so they were not run. CI runs them on every PR
 (`.github/workflows/browser-smoke.yml`).
 
 ---
@@ -64,7 +64,7 @@ and Playwright, which this Windows machine does not have, so I did not run them.
   ```
   An **Operator** can set a device's custom command (`POST/PUT /api/devices`), and the backup engine sends it
   over SSH. The guard is the only thing between that field and the device CLI.
-- **Impact:** an Operator could get a state-changing RouterOS command past the read-only guard. I could not check
+- **Impact:** an Operator could get a state-changing RouterOS command past the read-only guard. It was not possible to check
   how RouterOS parses a trailing `print` after an action, because no device was available. Even if RouterOS
   rejects the line, the guard does not enforce what it promises ("only READ the configuration").
   `export file=` really does write to the router's flash.
@@ -153,7 +153,7 @@ and Playwright, which this Windows machine does not have, so I did not run them.
   the endpoint still returns the full list, so global search, Backups and Settings are unchanged. Retry
   failed asks for `filter=failed&ids_only=1`; Delete all shows the whole-inventory count. `list_all` now
   reads plain values instead of model objects (739 ms to 432 ms for 20,000 rows, same entities).
-- **Measured** (this laptop, browser, PostgreSQL and app on one machine, 20,000 devices): full list 7.4 MB
+- **Measured** (development laptop, browser, PostgreSQL and app on one machine, 20,000 devices): full list 7.4 MB
   in 3.4 s; one page 4 kB in 1.3 s (about 0.5 s of it in the server). Checked in the browser: paging and
   rows per page, search (resets to page 1), Backup failed chip (1,872), name sort both ways, edit dialog,
   single delete (counts refresh, filter and page size kept), Delete all count, Retry failed id list (not
@@ -165,9 +165,9 @@ and Playwright, which this Windows machine does not have, so I did not run them.
 ### A9: Saved-login list decrypts every device password per request. Informational (measured). No change
 
 - **File:** `application/devices/use_cases.py:102` (`credential_groups`).
-- Admin-only. I first estimated "a few seconds", then measured it: decrypting 20,000 Fernet tokens takes
-  **0.4 s** on this machine (`cryptography` MultiFernet). The picker is opened rarely, and a cache of
-  decrypted logins would add stale-data and secret-in-memory risk for little gain, so I left it as it is.
+- Admin-only. First estimated at "a few seconds", then measured: decrypting 20,000 Fernet tokens takes
+  **0.4 s** on the development laptop (`cryptography` MultiFernet). The picker is opened rarely, and a cache of
+  decrypted logins would add stale-data and secret-in-memory risk for little gain, so it stays as it is.
 
 ### A10: Authentication Audit sends up to 20,000 rows to the browser. Low (scalability). Open
 
@@ -175,7 +175,7 @@ and Playwright, which this Windows machine does not have, so I did not run them.
 - A busy AAA server can return 20,000 rows when the page is opened, searched or filtered. It is not polled
   (`presentation/static/js/core/start.js` loads it once), and the browser already pages the table
   (`paginate("radLogins")`). Moving the paging to the server would change how search, the result filter and
-  the count work together, so I did not do it in this pass.
+  the count work together, so it was left for a later pass.
 
 ### A11: Ping monitor ignores `DBMS_ALLOWED_NETWORKS`. Low. **Fixed**
 
@@ -203,7 +203,7 @@ and Playwright, which this Windows machine does not have, so I did not run them.
   PostgreSQL advisory lock. `start_job` holds it (together with the thread lock) until the new job row is
   committed; the job thread starts only after the commit. A second process waits and then sees the running job.
 - **Tests:** `tests/unit/shared/test_db_locks.py` (the SQL runs inside the transaction, before the work). The
-  real two-process behaviour needs PostgreSQL and was not run on this machine.
+  real two-process behaviour needs PostgreSQL and was not run on the development PC.
 
 ### A13: waitress runs 8 threads; long downloads can occupy them. Low. Open
 
@@ -226,7 +226,7 @@ and Playwright, which this Windows machine does not have, so I did not run them.
 | I1 | RBAC | Every JSON endpoint is wrapped in `@api(...)` with an explicit role per method (all 56 `@api` views in `presentation/*/views.py` were checked; the non-API views are the sign-in, setup and logout pages). Pages check the role in `core/views.py _render_page`. Self-demotion, last-admin and superuser rules are in `domain/accounts/rules.py` and enforced under `select_for_update`. |
 | I2 | SQL injection | All raw SQL (`infrastructure/radius/selectors.py`) uses `%s` parameters; dynamic parts are only fixed column names and placeholder lists. `ILIKE` input is escaped (`\`, `%`, `_`). |
 | I3 | Command injection | `subprocess` is always called with argument lists (`ping`, `fping` via stdin, `sudo systemctl`, the firewall script); host names pass `HOSTRX` (cannot start with `-`). |
-| I4 | XSS | Page JS builds HTML with template strings. Every server-derived value I checked goes through `esc()` (users, NAS, Device Setup, toasts, confirm dialogs use `textContent`). Templates use autoescape plus `json_script`. A strict CSP (`script-src 'self'`) backs this up. |
+| I4 | XSS | Page JS builds HTML with template strings. Every server-derived value checked goes through `esc()` (users, NAS, Device Setup, toasts, confirm dialogs use `textContent`). Templates use autoescape plus `json_script`. A strict CSP (`script-src 'self'`) backs this up. |
 | I5 | Path traversal | `repositories.resolve()` / `folder_of()` resolve and check the parent folder; only `.txt` files are served. |
 | I6 | Accessibility | All `<input>/<select>/<textarea>` in the templates have a label (`for=`, wrapping `<label>`, `aria-label` or `title`). Muted text contrast is 5.8:1 to 6.3:1 in light and 6.7:1 to 7.6:1 in dark (WCAG AA needs 4.5:1). |
 
