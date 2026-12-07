@@ -4,6 +4,7 @@ import logging
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone as dt_timezone
 
@@ -14,6 +15,7 @@ from django.utils import timezone
 from infrastructure.scheduling.services import put_settings, update_retry_queue
 from infrastructure.scheduling.selectors import get_id_list, get_setting, retry_info
 from core.netguard import resolve_allowed_host
+from infrastructure.shared.db_locks import advisory_xact_lock
 
 from infrastructure.backups import ssh_client
 from infrastructure.backups.models import BackupJob
@@ -25,6 +27,8 @@ from infrastructure.backups.services import STOPPED_MESSAGE, backup_device, fina
 
 logger = logging.getLogger("dbms")
 _START_LOCK = threading.Lock()
+# PostgreSQL advisory lock key ("VAULTJOB" in hex, fits a signed 64-bit integer): one key for "start a backup job"
+_START_ADVISORY_KEY = 0x5641554C544A4F42
 _PENDING_KEY = "pending_backup_device_ids"
 _QUEUE_KEY = "queued_backup_device_ids"
 _HEARTBEAT_KEY = "backup_job_heartbeat"      # "<job id>:<unix time>", written by the running job every few seconds
@@ -118,12 +122,24 @@ def cancel_job():
     return job.pk
 
 
+@contextmanager
+def _start_guard():
+    """Only one "is a backup running? then start one" at a time, in this process AND across processes.
+
+    The threading lock covers the supported setup (one `manage.py serve` process). With several processes
+    (gunicorn workers plus `manage.py run_background`) each has its own lock, so two could both see "no job"
+    and start two jobs at once. A PostgreSQL transaction-level advisory lock is held until the new job row is
+    committed, so the other process waits and then sees it."""
+    with _START_LOCK, advisory_xact_lock(_START_ADVISORY_KEY):
+        yield
+
+
 def start_job(devices, reason="", started_by=""):
     """Start one backup job; returns its id, or None when another job is still running."""
     devices = list(devices)
     if not devices:
         return None
-    with _START_LOCK:
+    with _start_guard():
         if reason == "device-added":
             # A new device's first backup waits only for a job that is running now (not for the retry
             # queue, which may hold devices that stay offline for days).

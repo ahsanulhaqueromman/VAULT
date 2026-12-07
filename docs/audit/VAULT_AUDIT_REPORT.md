@@ -19,8 +19,8 @@ S2, S3, S6, S7, S9, S11) are still valid and are not repeated below.
 | Critical | 0 | 0 | 0 |
 | High | 0 | 0 | 0 |
 | Medium | 4 | 4 (A1, A2, A3, A4) | 0 |
-| Low | 10 | 3 (A5, A6, A7) | 7 (A8 to A14) |
-| Informational | 6 | n/a | n/a |
+| Low | 9 | 6 (A5, A6, A7, A8, A11, A12) | 3 (A10, A13, A14) |
+| Informational | 7 (I1 to I6, plus A9 after measuring) | n/a | n/a |
 
 I found no way to use the portal without signing in, to raise a role, to inject SQL or shell commands, or to
 read files outside the backup folder. The codebase was already hardened (earlier security reviews are in
@@ -32,7 +32,10 @@ scalability limits for the 20,000-device / 30,000-user target.
 | Check | Command | Result |
 |---|---|---|
 | Unit tests (before the fixes, `main`) | `python -m unittest discover -s tests/unit` | **251 passed** |
-| Unit tests (after the fixes) | `python -m unittest discover -s tests/unit` | **258 passed** (7 new) |
+| Unit tests (after the first round of fixes) | `python -m unittest discover -s tests/unit` | **258 passed** (7 new) |
+| Unit tests (after the second round, A11 and A12) | `python -m unittest discover -s tests/unit -t .` | **265 passed** (14 new in total) |
+| Unit tests (after the third round, A8) | `python -m unittest discover -s tests/unit` | **273 passed** (22 new in total) |
+| Browser check of A8 | local PostgreSQL 16 on 127.0.0.1, 20,000 fake devices, built-in browser | see A8 below; no console errors |
 | Clean Architecture | `python manage.py check_architecture` | `Architecture OK: every dependency points inwards.` |
 | Django system check | `python manage.py check` | `System check identified no issues (0 silenced).` |
 | Django deployment check | `python manage.py check --deploy` with `DBMS_FORCE_HTTPS=1`, `DBMS_BEHIND_PROXY=1` | `no issues (2 silenced)`. The two silenced checks are the documented HSTS-subdomains / preload choice |
@@ -137,43 +140,70 @@ and Playwright, which this Windows machine does not have, so I did not run them.
 
 ### A7: Duplicate CSV-escaping helper. Low (tech debt). **Fixed together with A6**
 
-### A8: Device Inventory API returns the whole inventory in one response. Low (scalability). Open
+### A8: Device Inventory API returns the whole inventory in one response. Low (scalability). Fixed
 
-- **File:** `presentation/devices/views.py:19`, `application/devices/use_cases.py:17`.
-- `GET /api/devices` serialises every device (20,000 rows, about 6 MB of JSON before gzip) on every Device
-  Inventory load, and the Python sort runs on every request. It works, but it is the heaviest request in the
-  app. Server-side paging and search would need matching changes in `devices.js`, so I did not change it in
-  this pass.
+- **Files:** `domain/devices/rules.py` (`inventory_page`), `application/devices/use_cases.py`,
+  `presentation/devices/views.py`, `infrastructure/devices/repositories.py` (`list_all`),
+  `presentation/static/js/pages/devices.js`, `core/helpers.js` (`pagerBar`), `core/backup-jobs.js`.
+- **Before:** every Device Inventory load and every 15-second refresh fetched all devices (7.4 MB of JSON for
+  20,000 devices) and the browser filtered, sorted and paged them.
+- **Fix:** `GET /api/devices?page=N` returns one page (`q`, `filter` = all/online/offline/failed, `sort`, `dir`,
+  `size` = 10/50/100) plus the chip counts. Search, filter and sort rules are the ones `devices.js` used
+  (failed first, then newest; blank names last), now in the domain layer with 8 unit tests. Without `page`
+  the endpoint still returns the full list, so global search, Backups and Settings are unchanged. Retry
+  failed asks for `filter=failed&ids_only=1`; Delete all shows the whole-inventory count. `list_all` now
+  reads plain values instead of model objects (739 ms to 432 ms for 20,000 rows, same entities).
+- **Measured** (this laptop, browser, PostgreSQL and app on one machine, 20,000 devices): full list 7.4 MB
+  in 3.4 s; one page 4 kB in 1.3 s (about 0.5 s of it in the server). Checked in the browser: paging and
+  rows per page, search (resets to page 1), Backup failed chip (1,872), name sort both ways, edit dialog,
+  single delete (counts refresh, filter and page size kept), Delete all count, Retry failed id list (not
+  started, to avoid SSH to real 10.x addresses), Backups and Dashboard pages. No console errors.
+- **Left as is:** the server still loads the inventory once per request to sort it in Python (the IP sort
+  is the numeric order from `list_by_ip`). Moving paging into SQL would need an IP sort key in the
+  database; not worth it at 0.5 s.
 
-### A9: Saved-login list decrypts every device password per request. Low (scalability). Open
+### A9: Saved-login list decrypts every device password per request. Informational (measured). No change
 
 - **File:** `application/devices/use_cases.py:102` (`credential_groups`).
-- Admin-only. Decrypting 20,000 Fernet tokens takes a few seconds of CPU per open of the credential picker.
-  Grouping by the ciphertext's plaintext is needed for correctness, so a cache keyed by device `updated` would
-  be the fix.
+- Admin-only. I first estimated "a few seconds", then measured it: decrypting 20,000 Fernet tokens takes
+  **0.4 s** on this machine (`cryptography` MultiFernet). The picker is opened rarely, and a cache of
+  decrypted logins would add stale-data and secret-in-memory risk for little gain, so I left it as it is.
 
 ### A10: Authentication Audit sends up to 20,000 rows to the browser. Low (scalability). Open
 
 - **File:** `application/radius/use_cases.py:124` (`limit=20000`).
-- A busy AAA server can return 20,000 rows on each open of the page. Paging (or a lower default with "load
-  more") is recommended.
+- A busy AAA server can return 20,000 rows when the page is opened, searched or filtered. It is not polled
+  (`presentation/static/js/core/start.js` loads it once), and the browser already pages the table
+  (`paginate("radLogins")`). Moving the paging to the server would change how search, the result filter and
+  the count work together, so I did not do it in this pass.
 
-### A11: Ping monitor ignores `DBMS_ALLOWED_NETWORKS`. Low. Open
+### A11: Ping monitor ignores `DBMS_ALLOWED_NETWORKS`. Low. **Fixed**
 
 - **File:** `infrastructure/monitoring/services.py:102,160`, and the retry pre-check in
   `infrastructure/scheduling/services.py:82`.
 - `core/netguard.py` says SSH **and ping** go only to allowed networks. SSH does (`open_session`), but the
   inventory-wide ICMP sweep and the retry-queue ping use `device.ip` as stored. Literal special-use addresses
   are refused at input (`domain/devices/rules.py`), so the gap is limited to ICMP towards non-allowed but
-  ordinary addresses. Fix: filter literal IPs against the allow-list before `ping_many`.
+  ordinary addresses.
+- **Fix:** `core.netguard.may_ping()` uses the same rule as SSH. Without an allow-list nothing changes for
+  ordinary addresses and host names (no DNS lookups added to the sweep); literal special-use addresses are
+  refused. With `DBMS_ALLOWED_NETWORKS` set, the address must lie inside it. `ping_many` (used by the monitor,
+  the Ping column and the retry pre-check) never pings a refused address and reports it as down, in the same
+  order as the input (checked at runtime with a patched `ping_host`).
+- **Tests:** `tests/unit/shared/test_may_ping.py` (5 tests).
 
-### A12: Backup start is serialised only within one process. Low. Open
+### A12: Backup start is serialised only within one process. Low. **Fixed**
 
 - **File:** `infrastructure/backups/backup_jobs.py:27,126`.
 - `job_running()` followed by `BackupJob.create` is guarded by a `threading.Lock`. The supported deployment is
   one `manage.py serve` process (systemd unit), where this is correct. With gunicorn workers plus
   `run_background` (mentioned in `config/background.py`), two jobs could start at once. A PostgreSQL advisory
   lock (`pg_advisory_xact_lock`) around the check-and-create would make it safe across processes.
+- **Fix:** `infrastructure/shared/db_locks.py` `advisory_xact_lock(key)` opens a transaction and takes the
+  PostgreSQL advisory lock. `start_job` holds it (together with the thread lock) until the new job row is
+  committed; the job thread starts only after the commit. A second process waits and then sees the running job.
+- **Tests:** `tests/unit/shared/test_db_locks.py` (the SQL runs inside the transaction, before the work). The
+  real two-process behaviour needs PostgreSQL and was not run on this machine.
 
 ### A13: waitress runs 8 threads; long downloads can occupy them. Low. Open
 
@@ -212,6 +242,10 @@ validating every address, and the sudoers rule limited to one command.
 
 ```
 application/backups/use_cases.py            summary_pdf(show_users)
+core/netguard.py                            may_ping(): ping follows the SSH address rules (A11)
+infrastructure/backups/backup_jobs.py       start_job under a PostgreSQL advisory lock (A12)
+infrastructure/monitoring/services.py       ping_many skips refused addresses (A11)
+infrastructure/shared/db_locks.py           advisory_xact_lock() (A12)
 deploy/nginx/nginx-dbms.conf                long-running download / report location (600 s)
 domain/backups/ports.py                     SummaryReport.build_pdf(show_users)
 domain/devices/command_policy.py            MikroTik action verbs and file= refused
@@ -220,7 +254,7 @@ infrastructure/backups/ssh_client.py        probe only a vetted address
 infrastructure/backups/summary_report.py    names for admins only, escaped
 presentation/backups/views.py               passes the role to the PDF
 presentation/commandlog/views.py            csv_safe on every column, duplicate removed
-tests/unit/...                              7 new tests
+tests/unit/...                              14 new tests
 docs/audit/                                 this report and the remediation plan
 ```
 

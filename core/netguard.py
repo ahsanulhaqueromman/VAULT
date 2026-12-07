@@ -72,3 +72,24 @@ def resolve_allowed_host(host):
     if networks and not all(any(a.version == n.version and a in n for n in networks) for a in addresses):
         return None
     return str(addresses[0])
+
+
+def may_ping(host):
+    """May the ping monitor send ICMP to `host`? The same rule as SSH (resolve_allowed_host), kept cheap for a
+    sweep of 20,000 devices: without an allow-list only literal special-use addresses are refused and host names
+    are not looked up (as before); with DBMS_ALLOWED_NETWORKS set, the address (looked up for a host name) must
+    lie inside it."""
+    try:
+        networks = _networks()
+    except ValueError:
+        return False                     # a broken allow-list must not silently allow everything
+    if networks:
+        return resolve_allowed_host(host) is not None
+    if not _valid_host_input(host):
+        return False
+    try:
+        address = _unwrap_ip(ipaddress.ip_address(host))
+    except ValueError:
+        return True                      # a host name: ping resolves it, as it always did
+    return not (address.is_loopback or address.is_link_local or address.is_multicast
+                or address.is_unspecified or address.is_reserved)

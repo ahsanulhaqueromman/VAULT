@@ -10,13 +10,20 @@ from domain.shared.errors import Conflict, NotFound, OperationFailed, Validation
 
 
 class DeviceUseCases:
-    def __init__(self, repo, box, initial_backup):
-        self.repo, self.box, self.initial_backup = repo, box, initial_backup
+    def __init__(self, repo, box, initial_backup, pings=None):
+        """pings: the ping monitor (latest() -> {"<id>": {"up", "ms"}} or None); used by inventory_page."""
+        self.repo, self.box, self.initial_backup, self.pings = repo, box, initial_backup, pings
 
     # ---------- reads ----------
     def list_by_ip(self):
         """Every device in IP order (the Device Inventory table)."""
         return sorted(self.repo.list_all(), key=rules.ip_sort_key)
+
+    def inventory_page(self, q="", flt="all", sort="priority", direction=1, page=1, size=10):
+        """One page of the Device Inventory table (search, filter chip, sort, page) plus the chip counts, so the
+        browser never loads 20,000 devices to show 10. Online / Offline come from the ping monitor's latest sweep."""
+        ping = (self.pings.latest() if self.pings else None) or {}
+        return rules.inventory_page(self.list_by_ip(), ping, q, flt, sort, direction, page, size)
 
     def list_by_id(self):
         """Every device in the order it was added (exports)."""
