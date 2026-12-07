@@ -109,6 +109,12 @@ def ping_many(ips, recheck=True):
     """
     if not ips:
         return []
+    from core.netguard import may_ping
+    allowed = [may_ping(ip) for ip in ips]
+    if not all(allowed):
+        # addresses outside DBMS_ALLOWED_NETWORKS (or special-use) are never pinged: they count as down
+        checked = iter(ping_many([ip for ip, ok in zip(ips, allowed) if ok], recheck) if any(allowed) else [])
+        return [next(checked) if ok else {"up": False, "ms": None} for ok in allowed]
     import time
     from django.conf import settings
     # A 500-device inventory is checked in parallel, but never launches one process
