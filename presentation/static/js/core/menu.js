@@ -44,7 +44,28 @@ document.addEventListener("click",e=>{
   if(!userMenu.open)return;
   if(!userMenu.contains(e.target)||e.target.closest("#pwBtn,#outBtn"))userMenu.open=false;   /* the sound switch keeps the menu open */
 });
-document.addEventListener("keydown",e=>{if(e.key==="Escape")userMenu.open=false});
+
+/* ---- keyboard for the two top-bar menus (account, notifications): opening one closes the other, the arrow
+   keys / Home / End move between its buttons, Esc closes it and puts focus back on its button, and it closes
+   when focus leaves it (Tab) ---- */
+const BAR_MENUS=["#userMenu","#notifMenu"].map(s=>$(s)).filter(Boolean);
+const menuItems=m=>[...m.querySelectorAll(".umenu-pop button,.notif-pop button")].filter(b=>!b.disabled&&b.getClientRects().length);
+BAR_MENUS.forEach(m=>{
+  m.addEventListener("toggle",()=>{
+    if(!m.open)return;
+    BAR_MENUS.forEach(o=>{if(o!==m)o.open=false});
+    if(m.matches(":focus-within"))requestAnimationFrame(()=>{const f=menuItems(m)[0];if(f)f.focus()});
+  });
+  m.addEventListener("keydown",e=>{
+    if(!m.open)return;
+    if(e.key==="Escape"){e.preventDefault();e.stopPropagation();m.open=false;m.querySelector("summary").focus();return}
+    const items=menuItems(m);if(!items.length)return;
+    const i=items.indexOf(document.activeElement);
+    const go={ArrowDown:(i+1)%items.length,ArrowUp:(i<=0?items.length:i)-1,Home:0,End:items.length-1}[e.key];
+    if(go!=null){e.preventDefault();items[go].focus()}
+  });
+  m.addEventListener("focusout",e=>{if(m.open&&e.relatedTarget&&!m.contains(e.relatedTarget))m.open=false});
+});
 
 /* timers and state shared by several page scripts, declared here because this file loads first */
 let dashTimer=0;      /* refresh timer of the dashboard */
