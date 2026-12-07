@@ -60,6 +60,10 @@ function paintRadViolations(){
     Usually the "where this user can log in" rule is not installed in FreeRADIUS. Install it once on the server (this also checks and restarts FreeRADIUS):
     <code>sudo bash /opt/vault/deploy/install.sh</code>If the rule is installed, the device sends its requests from a different address than the one in NAS: register that address.</div>`:"");
 }
+/* Status column: Active (green, glowing dot) or Deactivated (red, block icon) */
+const RAD_BAN='<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.7 12.3l8.6-8.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+const radStatus=off=>off?`<span class="pill rad-st off" title="FreeRADIUS refuses every login of this user">${RAD_BAN}Deactivated</span>`
+  :`<span class="pill rad-st on" title="Can log in to the devices it is allowed on">Active</span>`;
 function renderRadUsers(){
   paintRadViolations();paintRadDisabledOk();
   const q=$("#radQ").value.trim().toLowerCase(),lv=$("#radLevel").value;
@@ -68,8 +72,8 @@ function renderRadUsers(){
   radKpis("#radUserKpis",[["RADIUS users",radUsers.length,off?`${off} deactivated`:"All access levels"],...radLevels.map(l=>[lvLabel(l),radUsers.filter(u=>u.level===l).length,RAD_LEVEL_NOTE[l]||"Access level"])]);
   $("#radUserCount").textContent=`${list.length} of ${radUsers.length} users`;
   const {rows,bar}=paginate("radUsers",list);
-  $("#radUserList").innerHTML=list.length?`<div class="tbl"><table><thead><tr><th>Username</th><th>Access level</th><th>Can log in on</th><th class="acts">Action</th></tr></thead><tbody>`+
-    rows.map(u=>{const off=u.active===false;return `<tr${off?' class="rad-off"':""}><td><span class="dn">${esc(u.username)}</span>${off?'<span class="pill DOWN rad-off-pill" title="FreeRADIUS refuses every login of this user">Deactivated</span>':""}</td><td>${lvPill(u.level)}</td><td>${radScope(u)}</td>
+  $("#radUserList").innerHTML=list.length?`<div class="tbl"><table><thead><tr><th>Username</th><th>Access level</th><th>Can log in on</th><th>Status</th><th class="acts">Action</th></tr></thead><tbody>`+
+    rows.map(u=>{const off=u.active===false;return `<tr${off?' class="rad-off"':""}><td><span class="dn">${esc(u.username)}</span></td><td>${lvPill(u.level)}</td><td>${radScope(u)}</td><td>${radStatus(off)}</td>
      <td class="acts">${actMenu(esc(u.username),`<button class="link" type="button" data-rad-edit="${esc(u.username)}">Edit</button><button class="link${off?"":" d"}" type="button" data-rad-active="${esc(u.username)}" data-on="${off?1:0}">${off?"Enable":"Disable"}</button><button class="link d" type="button" data-rad-del="${esc(u.username)}">Delete</button>`)}</td></tr>`}).join("")+`</tbody></table></div>`+bar
     :`<div class="empty"><b>${radUsers.length?"No matching users":"No RADIUS users yet"}</b>${radUsers.length?"Try changing the search or the access level.":"Use Add user to create the first device login."}${radUsers.length?"":emptyAct("Add user","#radAddUser")}</div>`;
 }
