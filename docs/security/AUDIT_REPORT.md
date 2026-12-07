@@ -55,6 +55,7 @@ on the devices, to read another folder's files, or to inject SQL, shell commands
 | S6 | Low | SSH host key of a new device is trusted on the first backup | Take the first backup over a trusted path; a changed key later is refused |
 | S7 | Low | Syslog over TCP is not encrypted | Send device logs over the management network; `hidekeys` keeps passwords out of Cisco logs |
 | S9 | Low | `X-Forwarded-For` is believed from 127.0.0.1 | Only a program on the server itself can use it; run no unknown services there |
+| S10 | Low | paramiko 4.0.0 accepts SHA-1 RSA signatures (GHSA-r374-rxx8-8654 / PYSEC-2026-2858) | Held on purpose: paramiko 5 removed the SHA-1 key exchanges and `ssh-rsa` host keys, so old Cisco / Huawei devices could no longer be backed up. Host keys are pinned per device and backups run over the management network. pip-audit skips both identifiers of this one advisory (`.github/workflows/security.yml`); move to paramiko 5 once no device needs SHA-1 |
 | S11 | Low | On Python 3.10 (Ubuntu 22.04) only Pillow 12.x installs, which has published image-parsing advisories fixed in Pillow 13 (Python 3.11+) | VAULT gives Pillow only its own logo (`summary_report.py`), never an uploaded or downloaded image. Python 3.11+ servers get Pillow 13. To close it: run VAULT on Python 3.11 or newer (Ubuntu 24.04, Debian 12) |
 
 ## Checks for the server

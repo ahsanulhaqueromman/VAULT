@@ -27,6 +27,7 @@ browser this time; viewer / operator page access was checked in the code (`core/
 | Critical / High | 0 | 0 | 0 |
 | Medium | 0 | 0 | 0 |
 | Low | 1 (P1) | 1 | 0 |
+| Regression (old devices) | 1 (P4) | 1 | 0 |
 | UI / accessibility | 2 (P2, P3) | 2 | 0 |
 
 The earlier fixes hold: I found no way to use the API without signing in, to act above one's role, or to get a
@@ -64,6 +65,25 @@ check_move`). The codebase is already hardened; what was left were small gaps.
   confi…" (`white-space:nowrap` + ellipsis, measured with `scrollWidth > clientWidth`).
 - **Fix:** on narrow screens the label may wrap to two lines. Checked again: no label is cut.
 
+### P4: Old devices could no longer be backed up (paramiko 5.1.0). Regression. **Fixed**
+
+- **Files:** `requirements.txt`, `infrastructure/backups/ssh_client.py:34`, `.github/workflows/security.yml`,
+  `.github/dependabot.yml`, `README.md`, `docs/security/AUDIT_REPORT.md` (S10).
+- **Evidence:** commit `44d9a35` (5 Dec, "Fix Paramiko pip-audit failure") moved paramiko from the deliberately held
+  4.0.0 to 5.1.0 and removed S10. Comparing `paramiko.Transport` of both versions: 5.1.0 no longer has
+  `diffie-hellman-group1-sha1`, `diffie-hellman-group14-sha1`, `diffie-hellman-group-exchange-sha1` (key exchange)
+  or `ssh-rsa` (host key / public key). Old Cisco IOS ("Cisco-1.25") and Huawei devices offer only those, so
+  their backups fail with "SSH negotiation failed". Paramiko 5 cannot turn them back on. The administrator
+  confirmed that old devices are in use.
+- **Fix:** paramiko 4.0.0 again (netmiko 4.8.0 needs `paramiko>=3.5.1`). Its one advisory (SHA-1 RSA signatures,
+  `GHSA-r374-rxx8-8654` / `PYSEC-2026-2858`, fixed in 5.0.0) is accepted as S10 and skipped by pip-audit by
+  both identifiers; Dependabot no longer proposes paramiko. The start-up warning and the failure hint again say
+  how to fix a server that has paramiko 5 installed.
+- **Risk kept:** a device that negotiates SHA-1 gets weaker SSH. Host keys stay pinned per device (S6) and
+  backups run over the management network. Move to paramiko 5 once no device needs SHA-1.
+- **Server step:** `/opt/vault/.venv/bin/python -m pip install -r requirements.txt`, then
+  `sudo systemctl restart vault`.
+
 ## 3. Re-checked, no change needed
 
 | Area | Result (evidence) |
@@ -74,11 +94,12 @@ check_move`). The codebase is already hardened; what was left were small gaps.
 | Sessions / CSRF / headers | 15-min idle, 24-h absolute, HttpOnly, SameSite=Lax, strict CSP `script-src 'self'`, `frame-ancestors 'none'`, no-store. `check --deploy` clean with HTTPS settings. |
 | XSS from device syslog | Hardware-alarm text and break-glass usernames go through `esc()` in `devRow` (`dashboard.js:67`). |
 | RADIUS Deactivate | `Auth-Type := Reject` row is not removed by a password change (`_set_password` deletes only password attributes), so a deactivated user stays deactivated. |
+| MikroTik MS-CHAP | Every RADIUS password is stored as `Crypt-Password` plus `NT-Password` (`infrastructure/radius/services.py:116 password_rows`), so MikroTik logins work; a user saved before NT-Password existed needs the password set once again. The NT hash is unsalted (S2). |
 | FreeRADIUS SQL policy | `dbms_device_limit` uses `%{User-Name}` inside `%{sql:…}`, which rlm_sql escapes. |
 | Syslog receiver | Only NAS Clients accepted; UDP copies of TCP senders refused; 200 msg/s per device; 8 KB datagrams; 20,000 pending max. UDP spoofing stays S1 (network edge). |
 | Deployment | nginx overwrites `X-Forwarded-For`, TLS 1.2/1.3 only, login rate limit; ufw opens RADIUS and syslog only for NAS Clients; systemd `ProtectSystem=full`, `PrivateTmp`. |
 | DR backup | `backup_vault.sh` saves both databases, `secret.key`, `session.key` and `data/hostkeys/` (same folder the SSH client uses, `ssh_client.py:367`); optional GPG. |
-| Dependencies | `pip-audit -r requirements.txt` (pip-audit in a throw-away venv, Python 3.13): **No known vulnerabilities found**. S11 (Pillow 12 on Python 3.10) still applies to Ubuntu 22.04 servers. |
+| Dependencies | `pip-audit -r requirements.txt` (pip-audit in a throw-away venv, Python 3.13): **No known vulnerabilities found** with paramiko 5.1.0; with paramiko 4.0.0 (P4) one accepted advisory, S10. S11 (Pillow 12 on Python 3.10) still applies to Ubuntu 22.04 servers. |
 
 ## 4. UI / UX
 
@@ -127,9 +148,14 @@ presentation/templates/devices/detail.html            device title is <h1> (P2)
 presentation/static/css/app.css                       .title h1, .dp-head h1 (P2); quick-action labels wrap on phones (P3)
 presentation/templates/base.html                      app.css ?v=1304
 docs/audit/PRODUCT_AUDIT_2026-12.md                   this report
+requirements.txt                                      paramiko 4.0.0 again (P4)
+infrastructure/backups/ssh_client.py                  warning and hint for paramiko 5 (P4)
+.github/workflows/security.yml, .github/dependabot.yml  accepted advisory skipped; paramiko not proposed (P4)
+README.md, docs/security/AUDIT_REPORT.md              paramiko 4.0.0, S10 back (P4)
 ```
 
-No schema change (`makemigrations --check`: no changes), no new dependency, no JavaScript change.
+No schema change (`makemigrations --check`: no changes), no new dependency (paramiko goes back to 4.0.0), no
+JavaScript change.
 
 ## 8. Tests run (real results, this branch)
 
@@ -141,15 +167,17 @@ No schema change (`makemigrations --check`: no changes), no new dependency, no J
 | `python manage.py check_architecture` | Architecture OK |
 | `python manage.py makemigrations --check --dry-run` | No changes detected |
 | `node --check` on all 22 JS files | OK |
-| `pip-audit -r requirements.txt` | No known vulnerabilities found |
+| `pip-audit --strict -r requirements.txt -r requirements-e2e.txt --ignore-vuln GHSA-r374-rxx8-8654 --ignore-vuln PYSEC-2026-2858` (after P4) | No known vulnerabilities found, 2 ignored |
 | Browser: 13 screens + device page, 1014 px light and 375 px dark, local PostgreSQL, fake devices | P2 and P3 found and fixed; P1 checked with real requests |
 
 ## 9. Deployment
 
-Ordinary update, nothing by hand: pull, `sudo systemctl restart vault`. No migration, no nginx change.
+Pull, then reinstall the packages (paramiko goes back to 4.0.0) and restart:
+`/opt/vault/.venv/bin/python -m pip install -r requirements.txt` and `sudo systemctl restart vault`.
+No migration, no nginx change.
 
 ## 10. Remaining risks
 
-S1 (UDP syslog spoofing), S2 (NT hash for MS-CHAP), S3 (NAS secrets readable by FreeRADIUS), S6 (trust on first
+S10 (paramiko 4.0.0 SHA-1 signatures, accepted for old devices), S1 (UDP syslog spoofing), S2 (NT hash for MS-CHAP), S3 (NAS secrets readable by FreeRADIUS), S6 (trust on first
 SSH key), S7 (unencrypted syslog TCP), S9, S11 and A10, A13, A14 as documented. Viewer and operator screens were
 not opened in the browser this time.
