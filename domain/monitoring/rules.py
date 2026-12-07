@@ -51,6 +51,9 @@ def inventory_counts(type_and_status, vendor_group):
 
 
 # ---------- what a network engineer looks at first ----------
+# /api/ping?ids=: at most this many devices per request. The Ping column asks for the rows on screen (100 at most);
+# without a cap any signed-in Viewer could make the server ping the whole inventory on every request.
+PING_IDS_MAX = 200
 SLOW_MS = 200                       # a reply slower than this is listed under Response time
 AGE_BUCKETS = (("day", 1), ("week", 7), ("month", 30))   # last good backup at most N days old; older -> "older"
 

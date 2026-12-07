@@ -74,7 +74,7 @@ function renderRadUsers(){
   const {rows,bar}=paginate("radUsers",list);
   $("#radUserList").innerHTML=list.length?`<div class="tbl"><table><thead><tr><th>Username</th><th>Access level</th><th>Can log in on</th><th>Status</th><th class="acts">Action</th></tr></thead><tbody>`+
     rows.map(u=>{const off=u.active===false;return `<tr${off?' class="rad-off"':""}><td><span class="dn">${esc(u.username)}</span></td><td>${lvPill(u.level)}</td><td>${radScope(u)}</td><td>${radStatus(off)}</td>
-     <td class="acts">${actMenu(esc(u.username),`<button class="link" type="button" data-rad-edit="${esc(u.username)}">Edit</button><button class="link${off?"":" d"}" type="button" data-rad-active="${esc(u.username)}" data-on="${off?1:0}">${off?"Activate":"Deactivate"}</button><button class="link d" type="button" data-rad-del="${esc(u.username)}">Delete</button>`)}</td></tr>`}).join("")+`</tbody></table></div>`+bar
+     <td class="acts">${actMenu(esc(u.username),`<button class="link" type="button" data-rad-edit="${esc(u.username)}">Edit</button><button class="link${off?"":" d"}" type="button" data-rad-active="${esc(u.username)}" data-on="${off?1:0}">${off?"Enable":"Disable"}</button><button class="link d" type="button" data-rad-del="${esc(u.username)}">Delete</button>`)}</td></tr>`}).join("")+`</tbody></table></div>`+bar
     :`<div class="empty"><b>${radUsers.length?"No matching users":"No RADIUS users yet"}</b>${radUsers.length?"Try changing the search or the access level.":"Use Add user to create the first device login."}${radUsers.length?"":emptyAct("Add user","#radAddUser")}</div>`;
 }
 /* Access is granted by device TYPE (follows the type: a device of that type added later is included at once)
@@ -285,9 +285,9 @@ document.addEventListener("click",async e=>{
     const name=ds.radActive,on=ds.on==="1",send=()=>api("/api/radius/users/"+encodeURIComponent(name)+"/active",{method:"POST",body:JSON.stringify({active:on})});
     if(on){
       try{await send()}catch(err){return toast(err.message,{type:"error"})}
-      toast("They can log in to their devices again, with the same password, level and devices.",{title:"RADIUS user activated"});sfx.play("add");loadRadUsers();return;
+      sfx.play("add");toast("They can log in to their devices again, with the same password, level and devices.",{title:"RADIUS user activated"});loadRadUsers();return;
     }
-    if(await confirmAction({title:"Deactivate this RADIUS user?",message:"FreeRADIUS will refuse every login of this user on every device, from the next login. The password, access level and devices are kept: Activate gives the same access back. A session that is already open stays until the user logs out.",detail:name,confirm:"Deactivate user",danger:false,run:send})){toast("They can no longer log in to any network device.",{title:"RADIUS user deactivated"});sfx.play("del");loadRadUsers()}
+    if(await confirmAction({title:"Deactivate this RADIUS user?",message:"FreeRADIUS will refuse every login of this user on every device, from the next login. The password, access level and devices are kept: Activate gives the same access back. A session that is already open stays until the user logs out.",detail:name,confirm:"Deactivate user",danger:false,run:send})){sfx.play("del");toast("They can no longer log in to any network device.",{title:"RADIUS user deactivated"});loadRadUsers()}
     return;
   }
   if(ds.radDel!==undefined){

@@ -32,11 +32,11 @@ from domain.devices.vendors import ALIASES, get_vendor
 logger = logging.getLogger("dbms")
 
 PARAMIKO_VER = pkg_version("paramiko")
-PARAMIKO_HINT = (f'Installed paramiko {PARAMIKO_VER} has no SHA-1 SSH algorithms. Run: '
-                 'python -m pip install "paramiko==4.0.0" and restart VAULT')
+PARAMIKO_HINT = ("The device may require deprecated SHA-1 SSH algorithms; update its firmware or SSH "
+                 "configuration to use modern algorithms.")
 if int(PARAMIKO_VER.split(".")[0]) >= 5:
-    logger.warning("paramiko %s cannot connect to old devices (e.g. Cisco IOS 'Cisco-1.25'). "
-                   'Fix: python -m pip install "paramiko==4.0.0"', PARAMIKO_VER)
+    logger.warning("paramiko %s does not support deprecated SHA-1 SSH algorithms; old devices may not connect",
+                   PARAMIKO_VER)
 
 # First lines of CLI error replies (Cisco, Huawei, Junos, MikroTik, Fortinet ...)
 BAD_OUTPUT = re.compile(
@@ -609,7 +609,11 @@ def explain_failure(exc, device):
         # Netmiko reports a failed SSH negotiation (e.g. no common key-exchange) as "No existing session"
         if "No existing session" in text:
             return f"SSH negotiation failed; the device may only offer old SSH algorithms. {PARAMIKO_HINT}"
-        return f"SSH connection failed: {probe_tcp(device.ip, device.port or 22)} [{first_line[:120] or 'no detail'}]"
+        # probe only an address netguard allows: a hostname that now resolves elsewhere (loopback, an address
+        # outside DBMS_ALLOWED_NETWORKS) must not be connected to just to explain the failure
+        target = resolve_allowed_host(device.ip)
+        reach = probe_tcp(target, device.port or 22) if target else "the address is not allowed or does not resolve"
+        return f"SSH connection failed: {reach} [{first_line[:120] or 'no detail'}]"
     if isinstance(exc, (EOFError, ConnectionResetError)) or re.search(r"(?i)socket is closed|connection (reset|closed)", text):
         return ("The SSH session was closed by the device before the backup finished. The partial output was "
                 "discarded and nothing was saved; it is tried again automatically. If it keeps happening, check "

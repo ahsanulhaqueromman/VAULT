@@ -5,7 +5,6 @@ Each run also updates run.json in its day folder. Unchanged runs write metadata 
 never a duplicate configuration file.
 """
 from django.core.cache import cache
-import io
 import json
 import os
 import re
@@ -518,10 +517,15 @@ def _archive_snapshot_name(folder, path):
     return f"{safe_name(folder.name)}_{date_part}.txt"
 
 
+ZIP_SPOOL_BYTES = 32 * 1024 * 1024     # a ZIP bigger than this is written to a temporary file, not kept in RAM
+
+
 def zip_of(folders, every_version=False, transform=None):
-    """Create an in-memory ZIP. Latest mode contains one dated TXT per device. transform(text) -> text
-    rewrites each file on the way in (secret masking for non-administrators)."""
-    buf, count = io.BytesIO(), 0
+    """Create a ZIP (file object at position 0). Latest mode contains one dated TXT per device.
+    transform(text) -> text rewrites each file on the way in (secret masking for non-administrators).
+    Small archives stay in memory; "every version of 20,000 devices" spills to a temporary file that is
+    deleted when the download response closes it, so one download cannot use up the server's memory."""
+    buf, count = tempfile.SpooledTemporaryFile(max_size=ZIP_SPOOL_BYTES, prefix="vault-zip-"), 0
     used_names = set()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for folder in folders:

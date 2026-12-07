@@ -186,9 +186,10 @@ class BackupUseCases:
         window = rules.report_window(months, from_month, to_month, self.clock())
         return rules.protect_previews(self.reports.change_report(**window), can_read, masked)
 
-    def summary_pdf(self, period):
-        """(pdf, file name) of the weekly or monthly summary."""
-        return self.summary.build_pdf(rules.summary_period(period))
+    def summary_pdf(self, period, show_users=True):
+        """(pdf, file name) of the weekly or monthly summary. show_users=False (everyone but administrators)
+        leaves out the names of the RADIUS users who logged in: the RADIUS pages are for administrators only."""
+        return self.summary.build_pdf(rules.summary_period(period), show_users=bool(show_users))
 
     def compliance_rows(self):
         return self.queries.compliance_rows()

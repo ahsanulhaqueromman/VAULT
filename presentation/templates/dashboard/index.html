@@ -1,20 +1,37 @@
 {% extends "base.html" %}
-{# Dashboard (/dashboard): KPIs and charts. Data: pages/dashboard.js #}
+{# Dashboard (/dashboard): status, quick actions, alerts, activity, access, charts. Data: pages/dashboard.js.
+   Cards only an administrator may read (System events, Portal access) are rendered for administrators alone
+   (page_urls holds the pages this user may open); their APIs check the role again (core/api.py). #}
 {% block content %}
 <section id="dashboard">
     <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Network status at a glance." %}</div>
-      <div class="dash-acts"><span class="dash-status" id="dashStatus" role="status" hidden></span><button class="b" id="dashRefresh" type="button">Refresh</button></div></div>
-    <div class="kpis" id="kpis"></div>
+      <div class="dash-acts"><span class="dash-status" id="dashStatus" role="status" hidden></span><span class="dash-upd" id="dashUpd"></span><button class="b" id="dashRefresh" type="button">Refresh</button></div></div>
+    <div class="kpis" id="kpis">{% for i in "123456" %}<div class="kpi sk" aria-hidden="true"><small>&nbsp;</small><strong>&nbsp;</strong><span class="d">&nbsp;</span></div>{% endfor %}</div>
+
+    <nav class="qa" aria-label="Quick actions">
+      {% if request.user.role != "viewer" %}<a class="qa-i" href="{{ page_urls.devices }}#add"><span class="qa-ic" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></span><span><b>Add device</b><small>One IP or a list</small></span></a>
+      <a class="qa-i" href="{{ page_urls.devices }}"><span class="qa-ic" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.2-8.5"/><path d="M21 3v6h-6"/></svg></span><span><b>Back up devices</b><small>Device Inventory</small></span></a>{% endif %}
+      <a class="qa-i" href="{{ page_urls.backups }}"><span class="qa-ic" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span><span><b>Search configurations</b><small>Configuration Backups</small></span></a>
+      <a class="qa-i" href="{{ page_urls.reports }}"><span class="qa-ic" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/></svg></span><span><b>Change report</b><small>What changed, and when</small></span></a>
+      {% for key, url in page_urls.items %}{% if key == "radius-users" %}<a class="qa-i" href="{{ url }}"><span class="qa-ic" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg></span><span><b>RADIUS users</b><small>Device logins and access</small></span></a>{% endif %}{% endfor %}
+      {% if page_urls.users %}<a class="qa-i" href="{{ page_urls.users }}"><span class="qa-ic" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg></span><span><b>Portal users</b><small>Accounts and sign-ins</small></span></a>{% endif %}
+    </nav>
+
     <div class="grid2 even">
-      <div class="card"><div class="title"><div><h3>Needs attention</h3><p class="d" id="attSub">Down devices, failed backups, hardware alarms</p></div></div><div id="attention"></div></div>
+      <div class="card"><div class="title"><div><h3>Needs attention</h3><p class="d" id="attSub">Down devices, failed backups, hardware alarms</p></div></div><div id="attention"><div class="card-load" role="status"><span class="spin"></span>Loading…</div></div></div>
       <div class="card ssh-card" id="sshCard" hidden><div class="title"><div><h3>Active Sessions <span class="ssh-live" id="sshLive" hidden><i aria-hidden="true"></i><span></span></span></h3><p class="d" id="sshSub">Logged in to a device now</p></div><a class="link" href="/radius/commands">Session Log</a></div><div id="ssh"></div></div>
-      <div class="card" id="changesCard"><div class="title"><div><h3>Recent configuration changes</h3><p class="d">Newest saved changes</p></div><a class="link" href="/backups">All backups</a></div><div id="changes"></div></div>
+      <div class="card" id="changesCard"><div class="title"><div><h3>Recent configuration changes</h3><p class="d">Newest saved changes</p></div><a class="link" href="/backups">All backups</a></div><div id="changes"><div class="card-load" role="status"><span class="spin"></span>Loading…</div></div></div>
     </div>
+    <div class="grid2 even">
+      <div class="card"><div class="title"><div><h3>Recent activity</h3><p class="d">Newest backup results</p></div><a class="link" href="{{ page_urls.logs }}">Activity Logs</a></div><div id="activity"><div class="card-load" role="status"><span class="spin"></span>Loading…</div></div></div>
+      {% if page_urls.users %}<div class="card"><div class="title"><div><h3>System events</h3><p class="d">Newest changes made in VAULT and on the RADIUS pages</p></div><a class="link" href="{{ page_urls.logs }}#auditPanel">Audit trail</a></div><div id="events"><div class="card-load" role="status"><span class="spin"></span>Loading…</div></div></div>{% endif %}
+    </div>
+    {% if page_urls.users %}<div class="card" id="portalCard"><div class="title"><div><h3>Portal access</h3><p class="d">VAULT accounts now, sign-ins in the last 24 hours</p></div><a class="link" href="{{ page_urls.users }}">User Management</a></div><div id="portal"><div class="card-load" role="status"><span class="spin"></span>Loading…</div></div></div>{% endif %}
+    <div class="card" id="accessCard" hidden><div class="title"><div><h3>Device logins, last 24 hours</h3><p class="d">Through RADIUS</p></div><a class="link" href="/radius/audit">Authentication Audit</a></div><div id="access" class="kpis"></div></div>
     <div class="grid2 even">
       <div class="card"><div class="title"><div><h3>Backup age</h3><p class="d">Since the last good backup</p></div><a class="link" href="/backups">Configuration Backups</a></div><div id="age"></div></div>
       <div class="card"><div class="title"><div><h3>Response time</h3><p class="d" id="rttSub">Ping, last check</p></div><a class="link" href="/devices">Device Inventory</a></div><div id="rtt"></div></div>
     </div>
-    <div class="card" id="accessCard" hidden><div class="title"><div><h3>Device logins, last 24 hours</h3><p class="d">Through RADIUS</p></div><a class="link" href="/radius/audit">Authentication Audit</a></div><div id="access" class="kpis"></div></div>
     <div class="grid2">
       <div class="card"><h3>Backups per day</h3><p class="d">Last 14 days</p><div id="chDays"></div>
         <div class="lg"><span class="k ok">Saved</span><span class="k same">Unchanged</span><span class="k bad">Failed</span></div></div>
@@ -24,6 +41,6 @@
       <div class="card"><h3>Device reachability</h3><p class="d" id="upSub">Answering ping, last 24 hours</p><div id="chUp"></div></div>
       <div class="card"><h3>Devices by vendor</h3><p class="d">Share of all devices</p><div id="chVendor"></div></div>
     </div>
-    <div class="card" style="margin-top:16px"><div class="title"><div><h3>System health</h3><p class="d">Disk, database, storage and syslog</p></div></div><div id="systemHealth" class="kpis"></div></div>
+    <div class="card"><div class="title"><div><h3>System health</h3><p class="d">Disk, database, storage and syslog</p></div></div><div id="systemHealth" class="kpis"></div></div>
   </section>
 {% endblock %}
