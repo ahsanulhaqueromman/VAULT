@@ -465,6 +465,9 @@ input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:var(--primary)
 #rowMenu button:hover,#actMenu button:hover,#actMenu button:focus-visible,.pop-menu>*:hover{background:var(--info-bg)}
 #rowMenu button.d,#actMenu button.d,.pop-menu>.d{color:var(--bad)}
 #rowMenu button.d:hover,#actMenu button.d:hover,#actMenu button.d:focus-visible,.pop-menu>.d:hover{background:var(--bad-bg)}
+/* a step back that can be undone (Deactivate): amber, kept apart from the red of Delete */
+#rowMenu button.w,#actMenu button.w,.pop-menu>.w{color:var(--warn)}
+#rowMenu button.w:hover,#actMenu button.w:hover,#actMenu button.w:focus-visible,.pop-menu>.w:hover{background:var(--warn-bg)}
 .pager{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:12px 2px;color:var(--mute);font-size:13px}
 .pager .pg-size{display:inline-flex;flex-direction:row;align-items:center;gap:8px;font-weight:500;color:var(--mute)}
 .pager select{min-height:34px;padding:4px 28px 4px 10px}

@@ -74,7 +74,7 @@ function renderRadUsers(){
   const {rows,bar}=paginate("radUsers",list);
   $("#radUserList").innerHTML=list.length?`<div class="tbl"><table><thead><tr><th>Username</th><th>Access level</th><th>Can log in on</th><th>Status</th><th class="acts">Action</th></tr></thead><tbody>`+
     rows.map(u=>{const off=u.active===false;return `<tr${off?' class="rad-off"':""}><td><span class="dn">${esc(u.username)}</span></td><td>${lvPill(u.level)}</td><td>${radScope(u)}</td><td>${radStatus(off)}</td>
-     <td class="acts">${actMenu(esc(u.username),`<button class="link" type="button" data-rad-edit="${esc(u.username)}">Edit</button><button class="link${off?"":" d"}" type="button" data-rad-active="${esc(u.username)}" data-on="${off?1:0}">${off?"Enable":"Disable"}</button><button class="link d" type="button" data-rad-del="${esc(u.username)}">Delete</button>`)}</td></tr>`}).join("")+`</tbody></table></div>`+bar
+     <td class="acts">${actMenu(esc(u.username),`<button class="link" type="button" data-rad-edit="${esc(u.username)}">Edit</button><button class="link${off?"":" w"}" type="button" data-rad-active="${esc(u.username)}" data-on="${off?1:0}">${off?"Activate":"Deactivate"}</button><button class="link d" type="button" data-rad-del="${esc(u.username)}">Delete</button>`)}</td></tr>`}).join("")+`</tbody></table></div>`+bar
     :`<div class="empty"><b>${radUsers.length?"No matching users":"No RADIUS users yet"}</b>${radUsers.length?"Try changing the search or the access level.":"Use Add user to create the first device login."}${radUsers.length?"":emptyAct("Add user","#radAddUser")}</div>`;
 }
 /* Access is granted by device TYPE (follows the type: a device of that type added later is included at once)
