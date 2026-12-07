@@ -1,6 +1,6 @@
 # VAULT audit report: code, security, bugs, UI/UX and infrastructure
 
-**Date:** 2026-12-07 · **Branch audited:** `main` at `25657f7` (fixes on branch `audit-fixes`)
+**Date:** 2026-12-07 · **Branch audited:** `main` at `9bbb674` (fixes on branch `audit-fixes`)
 **Method:** the source was read (not only the README) in `domain/`, `application/`, `infrastructure/`,
 `presentation/` (views, templates, `static/js`, `static/css`), `core/`, `config/`, `deploy/`,
 `.github/workflows/` and `tests/`. The unit tests, the architecture check and Django's system checks were run.

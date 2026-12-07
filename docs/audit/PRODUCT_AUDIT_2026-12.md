@@ -1,6 +1,6 @@
 # VAULT product audit, December 2026 (follow-up)
 
-**Date:** 2026-12-07 · **Branch audited:** `main` at `dae14f0` (after PR #26 audit-fixes, PR #27 UI redesign and
+**Date:** 2026-12-07 · **Branch audited:** `main` at `95c9450` (after PR #26 audit-fixes, PR #27 UI redesign and
 PR #28 report range) · **Fixes on:** branch `product-audit`
 
 This is a follow-up to [VAULT_AUDIT_REPORT.md](VAULT_AUDIT_REPORT.md) (findings A1 to A14, I1 to I6) and
@@ -69,7 +69,7 @@ check_move`). The codebase is already hardened; what was left were small gaps.
 
 - **Files:** `requirements.txt`, `infrastructure/backups/ssh_client.py:34`, `.github/workflows/security.yml`,
   `.github/dependabot.yml`, `README.md`, `docs/security/AUDIT_REPORT.md` (S10).
-- **Evidence:** commit `44d9a35` (5 Dec, "Fix Paramiko pip-audit failure") moved paramiko from the deliberately held
+- **Evidence:** commit `9f3d1e0` (5 Dec, "Fix Paramiko pip-audit failure") moved paramiko from the deliberately held
   4.0.0 to 5.1.0 and removed S10. Comparing `paramiko.Transport` of both versions: 5.1.0 no longer has
   `diffie-hellman-group1-sha1`, `diffie-hellman-group14-sha1`, `diffie-hellman-group-exchange-sha1` (key exchange)
   or `ssh-rsa` (host key / public key). Old Cisco IOS ("Cisco-1.25") and Huawei devices offer only those, so
