@@ -31,7 +31,8 @@ function paintChips(){
   box.querySelectorAll(".chip").forEach(c=>c.classList.toggle("on",c.dataset.f===devFilter));
   FILTERS.forEach(([k])=>{const el=box.querySelector(`[data-c="${k}"]`),n=devMeta.counts[k];const v=n==null?"":fmtNum(n);if(el&&el.textContent!==v)el.textContent=v});
 }
-const th=(k,l)=>`<th class="sortable" data-sort="${k}" aria-sort="${devSort.k===k?(devSort.dir>0?"ascending":"descending"):"none"}">${l}</th>`;
+/* a sortable heading holds a real button, so the keyboard (Tab, Enter, Space) can sort too */
+const th=(k,l)=>`<th class="sortable" data-sort="${k}" aria-sort="${devSort.k===k?(devSort.dir>0?"ascending":"descending"):"none"}"><button type="button" class="th-sort">${l}</button></th>`;
 const devQuery=(extra={})=>new URLSearchParams({page:PAGES.devices,size:SIZES.devices,q:($("#q")?.value||"").trim(),filter:devFilter,sort:devSort.k,dir:devSort.dir,...extra});
 /* fetch the page the controls ask for; false when a newer request (typing, paging) already answered */
 let devSeq=0;
@@ -54,7 +55,7 @@ function drawDevices(){
   const list=devRows,total=devMeta.total,any=devMeta.counts.all,bar=pagerBar("devices",devMeta);
   morph($("#devList"),total?`<div class="mcheck"><label class="ck"><input type="checkbox" id="allM"> Select all on this page</label></div><div class="tbl cards"><table class="dt"><thead><tr><th class="c"><input type="checkbox" id="all" aria-label="Select all"></th>${th("name","Device")}${th("ping","Ping")}<th>User</th><th class="added-by">Added by</th>${th("status","Backup status")}${th("when","Last backup")}<th class="ac">Action</th></tr></thead><tbody>`+
   list.map(d=>`<tr data-key="${d.id}" class="${d.last_status==="FAILED"?"bad":""}"><td class="c"><input type="checkbox" class="sel" value="${d.id}"${selected.has(d.id)?" checked":""} aria-label="Select ${esc(d.ip)}"></td>
-   <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div>${d.name?`<span class="dn">${esc(d.name)}</span>`:'<span class="none">Awaiting first backup</span>'}<span class="sub">${addrLine(d)}</span></div></div></td>
+   <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div><a class="dv-a" href="/devices/${Number(d.id)}">${d.name?`<span class="dn">${esc(d.name)}</span>`:'<span class="none">Awaiting first backup</span>'}</a><span class="sub">${addrLine(d)}</span></div></div></td>
    <td class="ping pg" data-id="${d.id}" data-morph-skip></td>
    <td class="usr" data-l="User">${esc(d.username||"-")}</td>
    <td class="added-by" data-l="Added by" title="${esc(d.created_at||"")}">${esc(d.created_by||"Unknown")}</td>
@@ -67,7 +68,7 @@ function drawDevices(){
 }
 $o("#devChips").addEventListener("click",e=>{const c=e.target.closest(".chip");if(!c)return;devFilter=c.dataset.f;PAGES.devices=1;renderDevices()});
 $o("#devList").addEventListener("click",e=>{const h=e.target.closest("th.sortable");if(!h)return;const k=h.dataset.sort;devSort=devSort.k===k?{k,dir:-devSort.dir}:{k,dir:1};PAGES.devices=1;renderDevices()});
-$o("#devList").addEventListener("click",e=>{const cell=e.target.closest("td[data-device-backups]");if(!cell)return;openDevice(cell.dataset.deviceBackups)});   /* opens the device's own page (see "device page" below) */
+$o("#devList").addEventListener("click",e=>{const cell=e.target.closest("td[data-device-backups]");if(!cell||e.target.closest("a"))return;openDevice(cell.dataset.deviceBackups)});   /* opens the device's own page (see "device page" below) */
 $o("#clrSel").onclick=()=>{selected.clear();document.querySelectorAll(".sel").forEach(c=>c.checked=false);updSel()};
 function fmtWhen(s){
   if(!s)return '<span class="none">Never</span>';

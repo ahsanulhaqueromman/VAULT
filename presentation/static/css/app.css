@@ -442,6 +442,8 @@ input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:var(--primary)
 .dt th,.dt td{padding-left:12px;padding-right:12px}
 .dt td.when{white-space:normal;min-width:120px}
 .dt th.sortable{cursor:pointer;user-select:none}
+.th-sort{padding:0;border:0;background:none;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer}
+.th-sort:focus-visible{outline:2px solid var(--focus);outline-offset:3px;border-radius:3px}
 .dt th.sortable:hover{color:var(--ink)}
 .dt th.sortable::after{content:"\2195";margin-left:6px;opacity:.35;font-size:12px}
 .dt th[aria-sort=ascending]::after{content:"\2191";opacity:1;color:var(--blue)}
@@ -452,6 +454,8 @@ input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:var(--primary)
 .dcell{display:flex;align-items:center;gap:12px;min-width:0}
 .dcell>div{min-width:0}
 .dcell .dn,.dcell .sub{display:block}
+/* the device name is a link (keyboard and middle-click open the device page); the whole cell still opens it on click */
+.dv-a{display:block;color:inherit;text-decoration:none;border-radius:4px}
 .mcheck{display:none}
 .menu-btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:5px 12px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer;transition:border-color .15s,background .15s}
 .menu-btn i{font-style:normal;font-size:10px;color:var(--mute)}
@@ -522,7 +526,7 @@ pre .r,.l.r{color:#ff9aa2;background:rgba(239,68,68,.12)}
 .log-table tr.lg-FAILED .log-message{color:color-mix(in srgb,var(--bad) 75%,var(--ink))}
 .log-table .lg-ts{color:var(--mute)}
 .log-table tbody tr:hover .log-message{color:var(--ink)}
-#auditPanel{margin-top:22px}
+#auditPanel,#signinPanel{margin-top:22px}
 #auditPanel .tbl,#radius-audit .card .tbl{box-shadow:none}
 #radius-audit .card .empty{padding:30px 20px}
 .rad-sec{white-space:nowrap}
@@ -714,7 +718,6 @@ textarea{min-height:130px;font-family:var(--mono);font-size:13px;resize:vertical
 @keyframes pop{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:none}}
 @keyframes toastIn{from{opacity:0;transform:translateY(16px) scale(.96)}to{opacity:1;transform:none}}
 @keyframes spin{to{transform:rotate(360deg)}}
-@keyframes jobspin{to{transform:rotate(360deg)}}
 @keyframes blink{50%{opacity:.25}}
 @keyframes beacon{0%,100%{box-shadow:0 0 0 0 rgba(52,211,153,.55)}60%{box-shadow:0 0 0 6px rgba(52,211,153,0)}}
 @keyframes shimmer{to{background-position:-200% 0}}

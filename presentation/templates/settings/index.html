@@ -11,7 +11,7 @@
       <div class="card schedule-card"><div class="schedule-heading"><div><h3>Scheduled backup</h3><p class="d">Backs up every device. A new file is saved only when the configuration changed.</p></div><span class="schedule-mark" aria-hidden="true">↻</span></div>
         <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="schedOnLbl">Enable scheduled backup</strong><small>Runs on the server, no sign-in needed.</small></div>
           <label class="switch-control"><input type="checkbox" name="sched_on" aria-labelledby="schedOnLbl"><span class="switch-slider"></span></label></div>
-        <div class="fg schedule-config-grid" style="margin-top:14px">
+        <div class="fg schedule-config-grid">
           <label>Backup frequency<select name="sched_mode" aria-describedby="schedModeHelp"><option value="semimonthly">Monthly — selected dates</option><option value="daily">Every day</option><option value="days">Every N days</option><option value="interval">Every N minutes</option></select></label>
           <label id="lAt">Run time (Bangladesh time, AM/PM)<input name="sched_at" type="text" inputmode="text" autocomplete="off" placeholder="02:00 AM" aria-label="Scheduled backup run time in Bangladesh time (AM/PM)" pattern="(0?[1-9]|1[0-2]):[0-5][0-9]\s?(AM|PM|am|pm)" data-label="Run time" data-msg="Enter the run time like 02:00 AM."></label>
           <label id="lEvery">Repeat interval<input name="sched_every" type="number" min="5" max="10080" step="1" required inputmode="numeric"></label>
