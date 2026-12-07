@@ -41,7 +41,7 @@
   --panel:light-dark(#ffffff,#111725); --soft:light-dark(#f7f9fb,#151c2b);
   --ink:light-dark(#0f172a,#e7ebf3); --mute:light-dark(#566174,#98a3b7);
   --line:light-dark(#e3e7ee,#1f2838); --line-2:light-dark(#cdd4df,#2c374b);
-  --field:light-dark(#8a95a8,#5d6880);   /* input, select and textarea borders: 3:1 against the panel */
+  --field:light-dark(#7f8a9e,#5d6880);   /* input, select and textarea borders: 3:1 against the panel */
   /* brand */
   --primary:light-dark(#2557d6,#2f62e8); --primary-h:light-dark(#1f4cc4,#3d6ff0); --cyan:light-dark(#0891b2,#22b8d6);
   --blue:light-dark(#2557d6,#8aaeff); --blue-d:light-dark(#1c47b8,#a9c3ff);
