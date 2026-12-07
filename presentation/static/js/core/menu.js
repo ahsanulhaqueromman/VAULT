@@ -54,7 +54,7 @@ BAR_MENUS.forEach(m=>{
   m.addEventListener("toggle",()=>{
     if(!m.open)return;
     BAR_MENUS.forEach(o=>{if(o!==m)o.open=false});
-    if(m.matches(":focus-within"))requestAnimationFrame(()=>{const f=menuItems(m)[0];if(f)f.focus()});
+    if(m.matches(":focus-within")){const f=menuItems(m)[0];if(f)f.focus()}   /* opened from the keyboard */
   });
   m.addEventListener("keydown",e=>{
     if(!m.open)return;
