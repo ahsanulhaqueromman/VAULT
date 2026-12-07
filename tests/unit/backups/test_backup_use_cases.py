@@ -68,7 +68,8 @@ class Reports:
 
 
 class Summary:
-    def build_pdf(self, period):
+    def build_pdf(self, period, show_users=True):
+        self.show_users = show_users
         return b"%PDF", f"{period}.pdf"
 
 
@@ -231,6 +232,13 @@ class UseCaseTests(unittest.TestCase):
         self.assertEqual(make().summary_pdf("monthly"), (b"%PDF", "monthly.pdf"))
         with self.assertRaises(ValidationError):
             make().summary_pdf("daily")
+
+    def test_summary_pdf_hides_radius_user_names_unless_asked(self):
+        uc = make()
+        uc.summary_pdf("weekly")
+        self.assertTrue(uc.summary.show_users)
+        uc.summary_pdf("weekly", show_users=False)
+        self.assertFalse(uc.summary.show_users)
 
 
 if __name__ == "__main__":
