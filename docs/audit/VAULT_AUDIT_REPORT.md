@@ -19,7 +19,7 @@ S2, S3, S6, S7, S9, S11) are still valid and are not repeated below.
 | Critical | 0 | 0 | 0 |
 | High | 0 | 0 | 0 |
 | Medium | 4 | 4 (A1, A2, A3, A4) | 0 |
-| Low | 9 | 5 (A5, A6, A7, A11, A12) | 4 (A8, A10, A13, A14) |
+| Low | 9 | 6 (A5, A6, A7, A8, A11, A12) | 3 (A10, A13, A14) |
 | Informational | 7 (I1 to I6, plus A9 after measuring) | n/a | n/a |
 
 I found no way to use the portal without signing in, to raise a role, to inject SQL or shell commands, or to
@@ -34,6 +34,8 @@ scalability limits for the 20,000-device / 30,000-user target.
 | Unit tests (before the fixes, `main`) | `python -m unittest discover -s tests/unit` | **251 passed** |
 | Unit tests (after the first round of fixes) | `python -m unittest discover -s tests/unit` | **258 passed** (7 new) |
 | Unit tests (after the second round, A11 and A12) | `python -m unittest discover -s tests/unit -t .` | **265 passed** (14 new in total) |
+| Unit tests (after the third round, A8) | `python -m unittest discover -s tests/unit` | **273 passed** (22 new in total) |
+| Browser check of A8 | local PostgreSQL 16 on 127.0.0.1, 20,000 fake devices, built-in browser | see A8 below; no console errors |
 | Clean Architecture | `python manage.py check_architecture` | `Architecture OK: every dependency points inwards.` |
 | Django system check | `python manage.py check` | `System check identified no issues (0 silenced).` |
 | Django deployment check | `python manage.py check --deploy` with `DBMS_FORCE_HTTPS=1`, `DBMS_BEHIND_PROXY=1` | `no issues (2 silenced)`. The two silenced checks are the documented HSTS-subdomains / preload choice |
@@ -138,13 +140,27 @@ and Playwright, which this Windows machine does not have, so I did not run them.
 
 ### A7: Duplicate CSV-escaping helper. Low (tech debt). **Fixed together with A6**
 
-### A8: Device Inventory API returns the whole inventory in one response. Low (scalability). Open
+### A8: Device Inventory API returns the whole inventory in one response. Low (scalability). Fixed
 
-- **File:** `presentation/devices/views.py:19`, `application/devices/use_cases.py:17`.
-- `GET /api/devices` serialises every device (20,000 rows, about 6 MB of JSON before gzip) on every Device
-  Inventory load, and the Python sort runs on every request. It works, but it is the heaviest request in the
-  app. Server-side paging and search would need matching changes in `devices.js`, so I did not change it in
-  this pass.
+- **Files:** `domain/devices/rules.py` (`inventory_page`), `application/devices/use_cases.py`,
+  `presentation/devices/views.py`, `infrastructure/devices/repositories.py` (`list_all`),
+  `presentation/static/js/pages/devices.js`, `core/helpers.js` (`pagerBar`), `core/backup-jobs.js`.
+- **Before:** every Device Inventory load and every 15-second refresh fetched all devices (7.4 MB of JSON for
+  20,000 devices) and the browser filtered, sorted and paged them.
+- **Fix:** `GET /api/devices?page=N` returns one page (`q`, `filter` = all/online/offline/failed, `sort`, `dir`,
+  `size` = 10/50/100) plus the chip counts. Search, filter and sort rules are the ones `devices.js` used
+  (failed first, then newest; blank names last), now in the domain layer with 8 unit tests. Without `page`
+  the endpoint still returns the full list, so global search, Backups and Settings are unchanged. Retry
+  failed asks for `filter=failed&ids_only=1`; Delete all shows the whole-inventory count. `list_all` now
+  reads plain values instead of model objects (739 ms to 432 ms for 20,000 rows, same entities).
+- **Measured** (this laptop, browser, PostgreSQL and app on one machine, 20,000 devices): full list 7.4 MB
+  in 3.4 s; one page 4 kB in 1.3 s (about 0.5 s of it in the server). Checked in the browser: paging and
+  rows per page, search (resets to page 1), Backup failed chip (1,872), name sort both ways, edit dialog,
+  single delete (counts refresh, filter and page size kept), Delete all count, Retry failed id list (not
+  started, to avoid SSH to real 10.x addresses), Backups and Dashboard pages. No console errors.
+- **Left as is:** the server still loads the inventory once per request to sort it in Python (the IP sort
+  is the numeric order from `list_by_ip`). Moving paging into SQL would need an IP sort key in the
+  database; not worth it at 0.5 s.
 
 ### A9: Saved-login list decrypts every device password per request. Informational (measured). No change
 

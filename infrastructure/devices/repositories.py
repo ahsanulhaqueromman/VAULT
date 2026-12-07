@@ -27,7 +27,12 @@ class DjangoDeviceRepository:
         return to_entity(row) if row else None
 
     def list_all(self):
-        return [to_entity(r) for r in self._rows().order_by("id")]      # one query, not one per device
+        """Every device, in one query. Plain values, not model objects: building 20,000 model instances was most of
+        the time of every Device Inventory request."""
+        cols = ("pk", "created_at", "created_by_id", "created_by__username", *FIELDS)
+        return [Device(id=v[0], created_at=v[1], created_by_id=v[2], created_by_name=(v[3] or "") if v[2] else "",
+                       **dict(zip(FIELDS, v[4:])))
+                for v in DeviceRow.objects.order_by("id").values_list(*cols)]
 
     def ip_in_use(self, ip, exclude_id=None):
         rows = DeviceRow.objects.filter(ip=ip)
