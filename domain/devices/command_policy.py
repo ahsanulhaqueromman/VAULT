@@ -19,6 +19,16 @@ SAFE_DISPLAY = {"set", "inheritance", "omit", "detail", "changed", "unhide", "re
 UNSAFE_COMMAND = re.compile(            # second line of defence behind SAFE_START
     r"(?i)(?:^|[\s|])(?:configure|system-view|reload|reboot|erase|delete|shutdown|poweroff|tftp|ftp|scp|sftp|"
     r"ssh|telnet|ping|traceroute|undo|redirect|tee|show-sensitive)\b")
+# MikroTik: "/<menu path> print|export". SAFE_START accepted any words in the menu path, so an action verb could
+# sit in front of the read-only one ("/user remove admin print", "/system reset-configuration print"). The words
+# before print / export must be menu names, never one of RouterOS's actions.
+MIKROTIK_PATH = re.compile(r"(?i)^\s*/([a-z0-9 /-]*?)\s*(?:print|export)\b")
+MIKROTIK_ACTIONS = {"add", "remove", "set", "unset", "edit", "enable", "disable", "reset", "reset-configuration",
+                    "reset-counters", "reset-counters-all", "run", "import", "move", "comment", "upgrade", "install",
+                    "downgrade", "uninstall", "release", "renew", "flush", "make-static", "clear", "send", "fetch",
+                    "generate-key", "check-for-updates", "remove-all", "cancel"}
+# "export file=name" / "print file=name" write a file to the device's own storage: not a read
+WRITES_FILE = re.compile(r"(?i)(?:^|\s)(?:to-)?file\s*=")
 
 
 def command_problem(cmd):
@@ -34,6 +44,11 @@ def command_problem(cmd):
         return "must be ONE command: no ; & ` $ < > or line breaks"
     if not SAFE_START.search(cmd):
         return "must start with a read-only verb such as show, display, get or export"
+    path = MIKROTIK_PATH.match(cmd)
+    if path and any(w in MIKROTIK_ACTIONS for w in re.split(r"[\s/]+", path.group(1).lower())):
+        return "may only name a menu before print / export, not an action such as add, set or remove"
+    if WRITES_FILE.search(cmd):
+        return "may not write a file on the device (file=)"
     parts = [p.strip() for p in cmd.split("|")]
     for extra in parts[1:]:
         words = extra.lower().split()

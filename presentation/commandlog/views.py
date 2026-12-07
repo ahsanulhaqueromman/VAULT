@@ -20,7 +20,7 @@ from django.utils import timezone
 from config import container
 from core import period as periods
 from core.api import api
-from core.utils import DT_FORMAT
+from core.utils import DT_FORMAT, csv_safe
 from presentation.shared.audit import record_audit
 
 session_log = container.session_log()
@@ -130,12 +130,7 @@ def _csv(data):
     out = csv.writer(response)
     out.writerow(["Time", "User", "Device", "Device IP", "From", "Type", "Command", "Result"])
     for e in data["events"]:
-        out.writerow([_when(e["ts"]), _safe(e["username"]), _safe(e["device"]), e["device_ip"], e["source_ip"],
-                      e["kind"], _safe(e["command"]), _safe(e["result"])])
+        # every text cell: the From address and the kind come from device syslog too
+        out.writerow([_when(e["ts"]), *(csv_safe(e[k]) for k in ("username", "device", "device_ip", "source_ip",
+                                                                 "kind", "command", "result"))])
     return response
-
-
-def _safe(value):
-    """A cell that starts with = + - @ is run as a formula by spreadsheet programs: keep it text."""
-    value = value or ""
-    return "'" + value if value[:1] in ("=", "+", "-", "@", "\t", "\r") else value

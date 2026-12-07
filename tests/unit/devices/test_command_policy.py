@@ -24,6 +24,20 @@ class CommandPolicyTests(unittest.TestCase):
                     "show run | save /tmp/x", ""):
             self.assertNotEqual(command_problem(cmd), "", cmd)
 
+    def test_mikrotik_menu_paths_may_not_hide_an_action(self):
+        # the old check accepted any words before print / export
+        for cmd in ("/user remove admin print", "/system reset-configuration print", "/ip service disable www print",
+                    "/interface disable ether1 print", "/system script run s1 export", "/user set admin print",
+                    "/ip address add print", "/export file=backup", "/export compact file=x",
+                    "/ip firewall filter export file=fw", "/log print file=x"):
+            self.assertNotEqual(command_problem(cmd), "", cmd)
+
+    def test_mikrotik_read_only_paths_still_allowed(self):
+        for cmd in ("/export", "/export terse", "/export compact", "/ip address print", "/ip firewall filter export",
+                    "/interface print detail", "/system identity print", "/ip route print terse",
+                    "/routing bgp connection print"):
+            self.assertEqual(command_problem(cmd), "", cmd)
+
     def test_line_editing_keys_cannot_smuggle_a_second_command(self):
         # a CLI line editor acts on these: Ctrl-U erased "show ..." and the device ran what followed
         for cmd in ("show configuration\x15clear bgp neighbor all", "show run\x15reload", "show\x17x reload",

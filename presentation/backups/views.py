@@ -235,9 +235,10 @@ def change_report(request):
 @api(GET="viewer")
 def summary_report(request):
     """Weekly (last 7 days) or monthly (last 30 days) summary PDF: devices changed, backups failed,
-    configuration lines added/removed and RADIUS logins. No configuration content, so Viewers may read it."""
+    configuration lines added/removed and RADIUS logins. No configuration content, so Viewers may read it;
+    the names of the RADIUS users who logged in are in it for administrators only."""
     period = request.GET.get("period", "weekly")
-    pdf, filename = backups_uc.summary_pdf(period)
+    pdf, filename = backups_uc.summary_pdf(period, show_users=request.user.has_role("admin"))
     record_audit(request, "backup.summary_report", period)
     response = HttpResponse(pdf, content_type="application/pdf")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'

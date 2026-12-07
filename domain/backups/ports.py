@@ -67,7 +67,7 @@ class ChangeReports(Protocol):
 
 
 class SummaryReport(Protocol):
-    def build_pdf(self, period: str) -> tuple: ...       # (pdf bytes, file name)
+    def build_pdf(self, period: str, show_users: bool = True) -> tuple: ...   # (pdf bytes, file name)
 
 
 class RadiusNotices(Protocol):
