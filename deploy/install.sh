@@ -138,9 +138,11 @@ fi
 if [ "$SRC" != "$APP_DIR" ]; then
   # exact copy of the program: files that no longer exist in the package are removed (no stale migrations);
   # .env, data/ (database, backups, keys), logs/ and the Python environment are never touched.
+  # __pycache__ is never copied but not protected either, so a folder that left the package goes together with its
+  # __pycache__ ("cannot delete non-empty directory" otherwise); compileall below writes the caches again.
   rsync -a --delete \
     --exclude='/.env' "${KEEP[@]}" --exclude='/logs/' --exclude='/.venv/' --exclude='/staticfiles/' \
-    --exclude='__pycache__/' --exclude='/.git/' \
+    --filter='-s __pycache__/' --exclude='/.git/' \
     "$SRC/" "$APP_DIR/"
   ok "program files updated from $SRC"
 else warn "running from $APP_DIR itself: files left as they are"; fi
@@ -505,7 +507,7 @@ else rollback; die "The new version did not start (see: journalctl -u vault -n 5
 
 # ---- 9b. Session Log: syslog receiver (who ran which command on the devices) ----------------------------
 if APP_DIR="$APP_DIR" ENV_FILE="$APP_DIR/.env" SVC_USER="$SVC_USER" bash "$APP_DIR/deploy/maintenance/enable_syslog.sh" >"$WORK/vault-syslog" 2>&1; then
-  ok "Session Log: syslog receiver running ($(grep -oE 'UDP [0-9]+' "$WORK/vault-syslog" | head -n1))"
+  ok "Session Log: syslog receiver running ($(grep -oE 'UDP and TCP [0-9]+' "$WORK/vault-syslog" | head -n1))"
 else
   warn "the syslog receiver for Session Log could not start; the reason:"
   { grep -q "ERROR" "$WORK/vault-syslog" && sed -n '/ERROR/,$p' "$WORK/vault-syslog" || tail -n 8 "$WORK/vault-syslog"; } | sed 's/^/      /' >&2

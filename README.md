@@ -263,7 +263,7 @@ More: [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) and
 |---|---|---|
 | Language and framework | Python 3.10+, Django 5.2 | Pages, JSON API, database access, sessions, CSRF protection, password hashing |
 | Web serving | nginx (HTTPS) in front of Waitress; WhiteNoise | TLS, the application server, static files |
-| Device access | Netmiko, Paramiko 5.1.0 | SSH login, read-only commands, host-key checking; devices must support modern SSH algorithms |
+| Device access | Netmiko, Paramiko 4.0.0 (held for the SHA-1 SSH algorithms of older devices) | SSH login, read-only commands, host-key checking |
 | Encryption | `cryptography` (Fernet) | Saved device passwords |
 | Databases | PostgreSQL 14+ with psycopg 3 | `dbms` (application) and `radius` (shared with FreeRADIUS) |
 | AAA | FreeRADIUS 3 with the SQL module | Device logins and accounting |
