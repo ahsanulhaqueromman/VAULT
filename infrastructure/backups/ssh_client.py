@@ -609,7 +609,11 @@ def explain_failure(exc, device):
         # Netmiko reports a failed SSH negotiation (e.g. no common key-exchange) as "No existing session"
         if "No existing session" in text:
             return f"SSH negotiation failed; the device may only offer old SSH algorithms. {PARAMIKO_HINT}"
-        return f"SSH connection failed: {probe_tcp(device.ip, device.port or 22)} [{first_line[:120] or 'no detail'}]"
+        # probe only an address netguard allows: a hostname that now resolves elsewhere (loopback, an address
+        # outside DBMS_ALLOWED_NETWORKS) must not be connected to just to explain the failure
+        target = resolve_allowed_host(device.ip)
+        reach = probe_tcp(target, device.port or 22) if target else "the address is not allowed or does not resolve"
+        return f"SSH connection failed: {reach} [{first_line[:120] or 'no detail'}]"
     if isinstance(exc, (EOFError, ConnectionResetError)) or re.search(r"(?i)socket is closed|connection (reset|closed)", text):
         return ("The SSH session was closed by the device before the backup finished. The partial output was "
                 "discarded and nothing was saved; it is tried again automatically. If it keeps happening, check "

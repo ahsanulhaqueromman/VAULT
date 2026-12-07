@@ -67,9 +67,12 @@ def _logo_path():
     return str(p) if p.exists() else None
 
 
-def build_pdf(period):
+def build_pdf(period, show_users=True):
     """(bytes, filename): a branded PDF (reportlab, no system package needed) with the summary,
-    styled after the app's own palette: a blue header band, coloured stat cards and a striped table."""
+    styled after the app's own palette: a blue header band, coloured stat cards and a striped table.
+    show_users=False leaves out the names of the RADIUS users who logged in (only administrators may see
+    RADIUS users; the count stays)."""
+    from xml.sax.saxutils import escape
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -186,8 +189,9 @@ def build_pdf(period):
                   striped_table(["Device", "Changes"],
                                 [[r["device"], str(r["changes"])] for r in s["top_changed"]],
                                 [PAGE_W - 30 * mm, 30 * mm])]
-    if s["login_users"]:
-        names = ", ".join(s["login_users"][:100]) + (" ..." if len(s["login_users"]) > 100 else "")
+    if s["login_users"] and show_users:
+        # Paragraph reads mini-markup: a name is text, never a tag
+        names = escape(", ".join(s["login_users"][:100])) + (" ..." if len(s["login_users"]) > 100 else "")
         box = Table([[Paragraph(names, normal)]], colWidths=[PAGE_W])
         box.setStyle(TableStyle([("BACKGROUND", (0, 0), (0, 0), c(_NEUTRAL_BG)),
                                  ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
