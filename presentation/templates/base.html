@@ -92,14 +92,14 @@
 {{ vmeta|json_script:"vendors-data" }}
 {{ page_urls|json_script:"page-urls" }}
 {# core first, then one file per screen, then search / start / responsive (start.js must stay after every loader) #}
-<script src="{% static 'js/core/helpers.js' %}?v=140"></script>
+<script src="{% static 'js/core/helpers.js' %}?v=141"></script>
 <script src="{% static 'js/core/menu.js' %}?v=126"></script>
 <script src="{% static 'js/core/account.js' %}?v=126"></script>
 <script src="{% static 'js/core/alarm.js' %}?v=128"></script>
 <script src="{% static 'js/core/notifications.js' %}?v=129"></script>
 <script src="{% static 'js/pages/dashboard.js' %}?v=143"></script>
-<script src="{% static 'js/pages/devices.js' %}?v=136"></script>
-<script src="{% static 'js/core/backup-jobs.js' %}?v=126"></script>
+<script src="{% static 'js/pages/devices.js' %}?v=137"></script>
+<script src="{% static 'js/core/backup-jobs.js' %}?v=127"></script>
 <script src="{% static 'js/pages/backups.js' %}?v=131"></script>
 <script src="{% static 'js/pages/logs.js' %}?v=126"></script>
 <script src="{% static 'js/pages/users.js' %}?v=128"></script>

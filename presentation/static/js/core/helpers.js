@@ -415,14 +415,20 @@ function paginate(key,items){
   const pages=Math.max(1,Math.ceil(items.length/size));
   PAGES[key]=Math.min(Math.max(1,PAGES[key]),pages);
   const p=PAGES[key],from=(p-1)*size;
-  /* always shown when there is something to list, so "Rows per page" (10 / 50 / 100) is always available */
-  const bar=!items.length?"":`<div class="pager" data-pager="${key}">
-    <span class="pg-info">Showing ${from+1}&ndash;${Math.min(from+size,items.length)} of ${items.length}</span><span class="sp"></span>
+  return {rows:items.slice(from,from+size),bar:pagerBar(key,{page:p,pages,total:items.length,size})};
+}
+/* the pager bar for list `key` at page `page` of `pages` ({total} rows, {size} per page); also used by lists the
+   server pages itself (Device Inventory). Always shown when there is something to list, so "Rows per page"
+   (10 / 50 / 100) is always available. */
+function pagerBar(key,{page:p,pages,total,size}){
+  if(!total)return "";
+  const from=(p-1)*size;
+  return `<div class="pager" data-pager="${key}">
+    <span class="pg-info">Showing ${fmtNum(from+1)}&ndash;${fmtNum(Math.min(from+size,total))} of ${fmtNum(total)}</span><span class="sp"></span>
     <label class="pg-size"><span>Rows per page</span><select aria-label="Rows per page">${PAGE_SIZES.map(n=>`<option${n===size?" selected":""}>${n}</option>`).join("")}</select></label>
     <button type="button" class="b" data-pg="${p-1}"${p<=1?" disabled":""}>Previous</button>
-    <span class="pg-num">Page ${p} of ${pages}</span>
+    <span class="pg-num">Page ${fmtNum(p)} of ${fmtNum(pages)}</span>
     <button type="button" class="b" data-pg="${p+1}"${p>=pages?" disabled":""}>Next</button></div>`;
-  return {rows:items.slice(from,from+size),bar};
 }
 const REDRAW={devices:()=>renderDevices(),backups:()=>renderBackups(),logs:()=>renderLogs(),audit:()=>renderAudit(),radUsers:()=>renderRadUsers(),radNas:()=>renderRadNas(),radLogins:()=>renderRadLogins(),reports:()=>renderReport(),signins:()=>renderSignins(),jobs:()=>renderJobs(),retry:()=>renderRetryQueue()};
 /* after a page change the new page starts at the top of its list: when the list's top has scrolled out of

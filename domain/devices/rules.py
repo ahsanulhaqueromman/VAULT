@@ -112,3 +112,71 @@ def ip_sort_key(device):
     """10.1.0.2 sorts before 10.1.0.10 (numeric order, not text order)."""
     parts = device.ip.split(".")
     return (0, [int(x) for x in parts]) if len(parts) == 4 and all(x.isdigit() for x in parts) else (1, device.ip)
+
+
+# ---------- Device Inventory table: search, filter chips, sort and paging on the server ----------
+PAGE_SIZES = (10, 50, 100)
+INVENTORY_FILTERS = ("all", "online", "offline", "failed")
+INVENTORY_SORTS = ("priority", "name", "ip", "ping", "status", "when")
+
+
+def _vendor_label(device_type):
+    vendor = VENDORS.get(ALIASES.get(device_type, device_type))
+    return vendor.label if vendor else ""
+
+
+def _matches(device, q):
+    return any(q in (value or "").lower() for value in
+               (device.name, device.ip, device.device_type, _vendor_label(device.device_type), device.username))
+
+
+def _ping_of(device, ping):
+    return ping.get(str(device.id)) if ping else None
+
+
+def inventory_page(devices, ping=None, q="", flt="all", sort="priority", direction=1, page=1, size=10):
+    """One page of the Device Inventory table, as the page used to work it out in the browser.
+
+    devices: every device in IP order (list_by_ip). ping: {"<id>": {"up", "ms"}} from the ping monitor's latest
+    sweep, or None/{} when there is none yet (Online / Offline then match nothing and have no count).
+    q: text in the name, address, type, vendor or username. flt: all | online | offline | failed.
+    sort: priority (failed first, oldest failed first, then newest added) | name | ip | ping | status | when;
+    direction 1 or -1 (ties keep IP order). Returns {"rows", "total", "page", "pages", "size", "counts"}."""
+    flt = flt if flt in INVENTORY_FILTERS else "all"
+    sort = sort if sort in INVENTORY_SORTS else "priority"
+    direction = -1 if direction == -1 else 1
+    size = size if size in PAGE_SIZES else PAGE_SIZES[0]
+    q = (q or "").strip().lower()
+    up = lambda d: bool((_ping_of(d, ping) or {}).get("up"))
+    down = lambda d: _ping_of(d, ping) is not None and not _ping_of(d, ping).get("up")
+    failed = lambda d: d.last_status == "FAILED"
+    test = {"all": lambda d: True, "online": up, "offline": down, "failed": failed}[flt]
+    found = [d for d in devices if test(d) and (not q or _matches(d, q))]
+    if sort == "priority":
+        found.sort(key=lambda d: (0, d.id or 0) if failed(d) else (1, -(d.id or 0)))
+    else:
+        order = {d.id: i for i, d in enumerate(devices)}
+
+        def key(d):
+            if sort == "name":
+                return (d.name or "\uffff").lower()
+            if sort == "ip":
+                return order.get(d.id, 0)
+            if sort == "ping":
+                p = _ping_of(d, ping)
+                return -2 if p is None else ((p.get("ms") or 0) if p.get("up") else -1)
+            if sort == "status":
+                return d.last_status or ""
+            return d.last_run.timestamp() if d.last_run else float("-inf")
+        found.sort(key=key, reverse=direction == -1)
+    pages = max(1, -(-len(found) // size))
+    try:
+        page = min(max(1, int(page)), pages)
+    except (TypeError, ValueError):
+        page = 1
+    known = bool(ping)
+    counts = {"all": len(devices), "failed": sum(1 for d in devices if failed(d)),
+              "online": sum(1 for d in devices if up(d)) if known else None,
+              "offline": sum(1 for d in devices if down(d)) if known else None}
+    return {"rows": found[(page - 1) * size:page * size], "total": len(found), "page": page, "pages": pages,
+            "size": size, "counts": counts, "found": found}

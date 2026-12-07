@@ -12,44 +12,47 @@ const VENDOR_LOGO={Cisco:"cisco.svg",Huawei:"huawei.svg",Juniper:"juniper.svg",M
 const brandMark=t=>{const g=vInfo(t).group||t;if(VENDOR_LOGO[g])return `<img src="/static/img/vendors/${VENDOR_LOGO[g]}" alt="${esc(g)} logo" loading="lazy">`;const marks={Cisco:"cisco",Huawei:"H",Juniper:"J",BDCOM:"BD", "V-SOL":"VS", "TP-Link Omada":"TP",MikroTik:"M",Arista:"A",HPE:"HPE",Fortinet:"F",Other:"SSH"};return marks[g]||esc(String(g).slice(0,3).toUpperCase())};
 /* the line under the device name: a reachability dot and the address the backups connect to (the vendor is the logo) */
 const addrLine=d=>`<span class="vt addr ${devBad(d)?"st-bad":"st-ok"}" data-vid="${d.id}" title="${esc(vInfo(d.device_type).label)}"><span>${esc(d.ip)}<span class="port">:${d.port}</span></span></span>`;
+/* `devs` = the FULL inventory, shared with global search, Backups, Settings and the backup bar: they load it
+   themselves when it is empty. The Device Inventory table does not use it: the server searches, filters, sorts and
+   pages (GET /api/devices?page=...), so the browser holds only the rows on screen, even with 20,000 devices. */
 let devs=[];
-/* the five numbers above the table */
+let devRows=[],devMeta={total:0,page:1,pages:1,size:10,counts:{all:0,failed:0,online:null,offline:null}},devLoaded=false;
 let devFilter="all",devSort={k:"priority",dir:1};
 const pUp=d=>pingMap[d.id]&&pingMap[d.id].up,pDown=d=>pingMap[d.id]&&!pingMap[d.id].up;
-/* status square: red when the device is down (ping) or its last backup failed, green otherwise */
 /* The dot by the address shows reachability only: a failed backup is already shown by the red pill and the row bar. */
 const devBad=d=>!!pDown(d);
-const FILTERS=[["all","All",()=>true],["online","Online",pUp],["offline","Offline",pDown],["failed","Backup failed",d=>d.last_status==="FAILED"]];
-/* totals are in the filter chips (All / Online / Offline / Backup failed) and on the Dashboard,
-   so the page has no separate KPI row; this only refreshes the online counts */
+/* Online / Offline come from the ping monitor's latest sweep (the same numbers as the Dashboard) */
+const FILTERS=[["all","All"],["online","Online"],["offline","Offline"],["failed","Backup failed"]];
 function renderStats(){paintPing()}
-/* filter chips with live counts */
+/* filter chips with the server's counts for the whole inventory ("" while the monitor has no sweep yet) */
 function paintChips(){
   const box=$("#devChips");if(!box)return;
   if(!box.children.length)box.innerHTML=FILTERS.map(([k,l])=>`<button type="button" class="chip" data-f="${k}">${l}<small data-c="${k}"></small></button>`).join("");
   box.querySelectorAll(".chip").forEach(c=>c.classList.toggle("on",c.dataset.f===devFilter));
-  FILTERS.forEach(([k,,fn])=>{const el=box.querySelector(`[data-c="${k}"]`);if(el){const v=k==="all"?devs.length:(k==="online"||k==="offline")&&!Object.keys(pingMap).length?"":devs.filter(fn).length;if(el.textContent!==String(v))el.textContent=v}});
+  FILTERS.forEach(([k])=>{const el=box.querySelector(`[data-c="${k}"]`),n=devMeta.counts[k];const v=n==null?"":fmtNum(n);if(el&&el.textContent!==v)el.textContent=v});
 }
-const SORTERS={name:d=>(d.name||"\uffff").toLowerCase(),ip:d=>devs.indexOf(d),ping:d=>pingMap[d.id]?(pingMap[d.id].up?pingMap[d.id].ms||0:-1):-2,status:d=>d.last_status||"",when:d=>d.last_run||""};
 const th=(k,l)=>`<th class="sortable" data-sort="${k}" aria-sort="${devSort.k===k?(devSort.dir>0?"ascending":"descending"):"none"}">${l}</th>`;
-/* draw the devices table (search + filter chip + sort) */
+const devQuery=(extra={})=>new URLSearchParams({page:PAGES.devices,size:SIZES.devices,q:($("#q")?.value||"").trim(),filter:devFilter,sort:devSort.k,dir:devSort.dir,...extra});
+/* fetch the page the controls ask for; false when a newer request (typing, paging) already answered */
+let devSeq=0;
+async function fetchDevPage(){
+  const seq=++devSeq,query=devQuery().toString();
+  const d=await api("/api/devices?"+query);
+  if(seq!==devSeq)return false;
+  devRows=d.rows;devMeta=d;PAGES.devices=d.page;devLoaded=true;
+  try{sessionStorage.setItem("devPageCache",JSON.stringify({query:devQuery().toString(),d}))}catch(e){}
+  return true;
+}
+/* search, a filter chip, a sort or a page change: ask the server, then draw (REDRAW.devices in helpers.js) */
 function renderDevices(){
+  return fetchDevPage().then(ok=>{if(ok)drawDevices()}).catch(e=>{
+    if(!devLoaded)$("#devList").innerHTML=errorState("Could not load the devices",e);else toast(e.message,{type:"error"});
+  });
+}
+function drawDevices(){
   closeMenu();paintChips();
-  const q=$("#q").value.trim().toLowerCase(),fn=FILTERS.find(f=>f[0]===devFilter)[2];
-  const found=devs.filter(d=>fn(d)&&(!q||[d.name,d.ip,d.device_type,vInfo(d.device_type).label,d.username].some(v=>(v||"").toLowerCase().includes(q))));
-  if(devSort.k==="priority"){
-    /* Default order: failed devices first (oldest failed first); remaining devices newest-added first. */
-    found.sort((a,b)=>{
-      const af=a.last_status==="FAILED",bf=b.last_status==="FAILED";
-      if(af!==bf)return af?-1:1;
-      if(af)return (a.id||0)-(b.id||0);
-      return (b.id||0)-(a.id||0);
-    });
-  }else{
-    const sf=SORTERS[devSort.k];found.sort((a,b)=>{const x=sf(a),y=sf(b);return (x<y?-1:x>y?1:0)*devSort.dir});
-  }
-  const {rows:list,bar}=paginate("devices",found);
-  morph($("#devList"),found.length?`<div class="mcheck"><label class="ck"><input type="checkbox" id="allM"> Select all on this page</label></div><div class="tbl cards"><table class="dt"><thead><tr><th class="c"><input type="checkbox" id="all" aria-label="Select all"></th>${th("name","Device")}${th("ping","Ping")}<th>User</th><th class="added-by">Added by</th>${th("status","Backup status")}${th("when","Last backup")}<th class="ac">Action</th></tr></thead><tbody>`+
+  const list=devRows,total=devMeta.total,any=devMeta.counts.all,bar=pagerBar("devices",devMeta);
+  morph($("#devList"),total?`<div class="mcheck"><label class="ck"><input type="checkbox" id="allM"> Select all on this page</label></div><div class="tbl cards"><table class="dt"><thead><tr><th class="c"><input type="checkbox" id="all" aria-label="Select all"></th>${th("name","Device")}${th("ping","Ping")}<th>User</th><th class="added-by">Added by</th>${th("status","Backup status")}${th("when","Last backup")}<th class="ac">Action</th></tr></thead><tbody>`+
   list.map(d=>`<tr data-key="${d.id}" class="${d.last_status==="FAILED"?"bad":""}"><td class="c"><input type="checkbox" class="sel" value="${d.id}"${selected.has(d.id)?" checked":""} aria-label="Select ${esc(d.ip)}"></td>
    <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div>${d.name?`<span class="dn">${esc(d.name)}</span>`:'<span class="none">Awaiting first backup</span>'}<span class="sub">${addrLine(d)}</span></div></div></td>
    <td class="ping pg" data-id="${d.id}" data-morph-skip></td>
@@ -57,7 +60,7 @@ function renderDevices(){
    <td class="added-by" data-l="Added by" title="${esc(d.created_at||"")}">${esc(d.created_by||"Unknown")}</td>
    <td class="st">${pill(d.last_status)}</td><td class="when" data-l="Last backup" title="${esc(d.last_run||"")}">${fmtWhen(d.last_run)}</td>
    <td class="acts"><button type="button" class="menu-btn op" data-id="${d.id}" aria-haspopup="menu" aria-label="Actions for ${esc(d.ip)}">Action <i aria-hidden="true">&#9662;</i></button></td></tr>`).join("")+`</tbody></table></div>`+bar
-  :`<div class="empty"><b>${devs.length?"No matching devices":"No devices yet"}</b>${devs.length?"Try a different search or filter.":"Add a device: one IP adds one device, several IPs separated by commas add them all."}${devs.length?"":emptyAct("Add device","#addBtn")}</div>`);
+  :`<div class="empty"><b>${any?"No matching devices":"No devices yet"}</b>${any?"Try a different search or filter.":"Add a device: one IP adds one device, several IPs separated by commas add them all."}${any?"":emptyAct("Add device","#addBtn")}</div>`);
   updSel();
   paintPing();
   pingVisibleSoon();
@@ -86,30 +89,30 @@ $o("#devList").addEventListener("change",e=>{
   else if(e.target.classList.contains("sel"))e.target.checked?selected.add(+e.target.value):selected.delete(+e.target.value);
   updSel();
 });
+/* after a device was added, changed or deleted, or a backup finished: the full list is stale, the table reloads */
 async function loadDevices(){
-  /* show the last list at once from per-tab sessionStorage, then refresh it */
-  try{localStorage.removeItem("devListCache")}catch(e){}
-  const hit=sessionStorage.getItem("devListCache");
-  if(hit&&!devs.length&&PAGE==="devices"){try{devs=JSON.parse(hit);renderStats();renderDevices()}catch(e){}}
-  devs=await api("/api/devices");
-  try{sessionStorage.setItem("devListCache",JSON.stringify(devs))}catch(e){}
-  [...selected].forEach(i=>{if(!devs.some(d=>d.id===i))selected.delete(i)});
-  if(PAGE!=="devices")return;      /* other screens only need the data (search, capacity planner) */
-  renderStats();renderDevices();if(!Object.keys(pingMap).length){pingVisible();pingNow()}
+  devs=[];
+  try{sessionStorage.removeItem("devListCache");localStorage.removeItem("devListCache")}catch(e){}
+  if(PAGE!=="devices")return;
+  /* show the last page of this tab at once, then ask the server */
+  if(!devLoaded){try{const c=JSON.parse(sessionStorage.getItem("devPageCache")||"null");if(c&&c.query===devQuery().toString()){devRows=c.d.rows;devMeta=c.d;drawDevices()}}catch(e){}}
+  if(await fetchDevPage())drawDevices();
+  if(!Object.keys(pingMap).length)pingVisible();
 }
-/* Automatically refresh device names/status after background initial backups finish. */
+/* Keep names and backup status fresh while the page is open (initial backups finish in the background): only the
+   page on screen is asked for, so this stays cheap with any inventory size. */
 let deviceAutoRefreshBusy=false;
 setInterval(async()=>{
   if(PAGE!=="devices"||manualJob||document.querySelector("dialog[open]")||deviceAutoRefreshBusy)return;
   deviceAutoRefreshBusy=true;
-  try{await loadDevices()}catch(_e){}finally{deviceAutoRefreshBusy=false}
-},15000);  /* refresh inventory less often; avoids repeated full-database reads */
+  try{if(await fetchDevPage())drawDevices()}catch(_e){}finally{deviceAutoRefreshBusy=false}
+},15000);
 
-/* ---- live ping, designed to feel smooth ----
-   1. The rows on screen are pinged every 3 s (a small, fast request); all devices every 15 s for the "Online now" count.
+/* ---- live ping of the rows on screen ----
+   1. The rows on screen are pinged every 15 s (a small, fast request); the chip counts come from the server.
    2. A device that was Online needs two failed checks in a row before it turns Offline (one lost packet is ignored).
    3. Cells are updated in place, so the colour fades instead of the badge being redrawn. */
-let pingMap={},pingFails={},pingBusy=false,pingBusyVis=false;   /* pingMap = state shown on screen, id -> {up, ms} */
+let pingMap={},pingFails={},pingBusyVis=false;   /* pingMap = state shown on screen, id -> {up, ms} */
 function pingState(id){
   const p=pingMap[id];
   if(!p)return{cls:"chk",text:"Checking"};
@@ -117,13 +120,11 @@ function pingState(id){
 }
 /* merge a ping result into what is shown */
 function applyPing(res){
-  const before=devFilter==="online"||devFilter==="offline"?devs.filter(d=>pingMap[d.id]&&pingMap[d.id].up).map(d=>d.id).join():"";
   for(const id in res){
     const r=res[id],prev=pingMap[id];
     if(r.up){pingFails[id]=0;pingMap[id]=r}
     else{pingFails[id]=(pingFails[id]||0)+1;if(!prev||!prev.up||pingFails[id]>=2)pingMap[id]=r}
   }
-  if(before!==""||devFilter==="online"||devFilter==="offline"){if(before!==devs.filter(d=>pingMap[d.id]&&pingMap[d.id].up).map(d=>d.id).join())setTimeout(renderDevices,0)}
 }
 function paintPing(){
   document.querySelectorAll("td.ping").forEach(td=>{
@@ -131,10 +132,10 @@ function paintPing(){
     if(!sp){sp=document.createElement("span");td.append(sp)}
     const cls="pill "+s.cls;if(sp.className!==cls)sp.className=cls;if(sp.textContent!==s.text)sp.textContent=s.text;
   });
-  const byId=new Map(devs.map(d=>[String(d.id),d]));
+  const byId=new Map(devRows.map(d=>[String(d.id),d]));
   document.querySelectorAll(".vt[data-vid]").forEach(el=>{const d=byId.get(el.dataset.vid);if(!d)return;const bad=devBad(d);if(el.classList.contains("st-bad")!==bad){el.classList.toggle("st-bad",bad);el.classList.toggle("st-ok",!bad)}});
   paintChips();
-  const el=$("#onlineNow");if(el)el.innerHTML=Object.keys(pingMap).length?ofTotal(devs.filter(d=>pingMap[d.id]&&pingMap[d.id].up).length,devs.length):"-";
+  const c=devMeta.counts,el=$("#onlineNow");if(el)el.innerHTML=c.online!=null?ofTotal(c.online,c.all):"-";
 }
 const pingActive=()=>PAGE==="devices"&&!!$("#pingOn")?.checked&&!document.hidden;
 async function pingVisible(){   /* only the rows on screen */
@@ -143,22 +144,17 @@ async function pingVisible(){   /* only the rows on screen */
   try{applyPing(await api("/api/ping?ids="+ids.join(",")));paintPing()}catch(e){}
   pingBusyVis=false;
 }
-async function pingNow(){   /* every device */
-  if(pingBusy||!devs.length)return;pingBusy=true;
-  try{applyPing(await api("/api/ping"));paintPing()}catch(e){}
-  pingBusy=false;
-}
 let pingSoon=0;
 const pingVisibleSoon=()=>{clearTimeout(pingSoon);pingSoon=setTimeout(()=>{if(pingActive())pingVisible()},250)};   /* after a page change or search */
 (function loopVisible(){if(pingActive())pingVisible();setTimeout(loopVisible,15000)})();
-(function loopAll(){if(pingActive())pingNow();setTimeout(loopAll,devs.length>50?180000:60000)})();
-document.addEventListener("visibilitychange",()=>{if(pingActive()){pingVisible();pingNow()}});
-$o("#pingOn").onchange=e=>{if(e.target.checked){pingVisible();pingNow()}};
-$o("#q").oninput=()=>{PAGES.devices=1;renderDevices()};
+document.addEventListener("visibilitychange",()=>{if(pingActive())pingVisible()});
+$o("#pingOn").onchange=e=>{if(e.target.checked)pingVisible()};
+let devSearchT=0;
+$o("#q").oninput=()=>{clearTimeout(devSearchT);devSearchT=setTimeout(()=>{PAGES.devices=1;renderDevices()},250)};   /* the server searches */
 
 /* ---- delete one device (asks first) ---- */
 window.delDev=async id=>{
-  const d=devs.find(x=>x.id===id);
+  const d=devRows.find(x=>x.id===id);
   if(await confirmAction({title:"Delete this device?",message:"Saved backup files stay on disk.",detail:d?(d.name?d.name+"  -  ":"")+d.ip:"",confirm:"Delete device",run:()=>api("/api/devices/"+id,{method:"DELETE"})})){toast("The device was removed from the inventory. Its saved backup files stay on disk.",{title:"Device deleted"});sfx.play("del");loadDevices()}
 };
 
@@ -353,4 +349,4 @@ document.addEventListener("click",e=>{if(!e.target.closest(".more"))setMore(fals
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!moreMenu.hidden){setMore(false);moreBtn.focus()}});
 
 $o("#addBtn").onclick=()=>openDeviceForm("add");
-window.editDev=id=>openDeviceForm("edit",devs.find(d=>d.id===id));
+window.editDev=id=>openDeviceForm("edit",devRows.find(d=>d.id===id));
