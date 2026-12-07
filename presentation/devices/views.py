@@ -16,11 +16,32 @@ from presentation.devices import serializers
 
 
 
+def _int(value, default):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 @api(GET="viewer", POST="operator")
 def devices(request):
-    """GET: all devices in IP order. POST: add one device and take its first backup."""
+    """GET: all devices in IP order (global search, Backups, Settings use the full list).
+    GET ?page=N: one page of the Device Inventory table instead, with ?size=10|50|100, ?q=, ?filter=all|online|
+    offline|failed, ?sort=priority|name|ip|ping|status|when and ?dir=1|-1 -> {rows, total, page, pages, size,
+    counts}. Add ?ids_only=1 for just the ids of every matching device (Retry failed).
+    POST: add one device and take its first backup."""
     if request.method == "GET":
-        return JsonResponse([serializers.device_json(d) for d in container.devices().list_by_ip()], safe=False)
+        if "page" not in request.GET:
+            return JsonResponse([serializers.device_json(d) for d in container.devices().list_by_ip()], safe=False)
+        g = request.GET
+        data = container.devices().inventory_page(q=g.get("q", "")[:200], flt=g.get("filter", "all"),
+                                                  sort=g.get("sort", "priority"), direction=_int(g.get("dir"), 1),
+                                                  page=_int(g.get("page"), 1), size=_int(g.get("size"), 10))
+        found = data.pop("found")
+        if g.get("ids_only") == "1":
+            return JsonResponse({"ids": [d.id for d in found]})
+        data["rows"] = [serializers.device_json(d) for d in data["rows"]]
+        return JsonResponse(data)
     data, actor = parse_json(request), actor_of(request)
     device = container.devices().add(data, data.get("credential_id"), actor)
     job, state = container.devices().start_initial_backup([device], actor)

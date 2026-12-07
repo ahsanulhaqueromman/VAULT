@@ -3,7 +3,7 @@
 {% block content %}
 <section id="backups">
     <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Saved configuration versions: view, compare, download." %}</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><a class="b" href="/api/download-all">Download latest of every device (ZIP)</a><button class="b d adm" id="delBk">Delete all backups</button></div></div>
+      <div class="tacts"><a class="b" href="/api/download-all">Download latest of every device (ZIP)</a><button class="b d adm" id="delBk" type="button">Delete all backups</button></div></div>
     {% if request.user.role != "viewer" %}
     <form class="card cfg-search" id="cfgForm" role="search" autocomplete="off">
       <div class="cfg-head"><b>Search inside configurations</b><span class="t">Words match on one line, in any order; use "quotes" for an exact phrase. The newest configuration of each device is shown; if the text is not in it, the newest older version that has it.</span></div>

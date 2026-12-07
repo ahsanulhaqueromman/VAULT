@@ -55,14 +55,18 @@ $o("#delSel").onclick=async()=>{
   if(await confirmAction({title:`Delete ${ids.length} selected device${ids.length===1?"":"s"}?`,message:"Saved backup files stay on disk.",confirm:"Delete",run:async()=>{r=await api("/api/devices/delete",J("POST",{ids}))}})){toast(r.deleted+" device(s) deleted");sfx.play("del");loadDevices()}
 };
 $o("#delAll").onclick=async()=>{
-  if(!devs.length)return toast("The device list is already empty.",{type:"info",title:"Nothing to delete"});
+  const total=devMeta.counts.all;   /* the whole inventory, from the Device Inventory page (devices.js) */
+  if(!total)return toast("The device list is already empty.",{type:"info",title:"Nothing to delete"});
   let r;
-  if(await confirmAction({title:`Delete ALL ${devs.length} devices?`,message:"This cannot be undone. Saved backup files stay on disk.",confirm:"Delete all devices",typed:"DELETE",run:async()=>{r=await api("/api/devices/delete",J("POST",{all:true}))}})){pingMap={};toast(r.deleted+" device(s) deleted");sfx.play("del");loadDevices()}
+  if(await confirmAction({title:`Delete ALL ${fmtNum(total)} devices?`,message:"This cannot be undone. Saved backup files stay on disk.",confirm:"Delete all devices",typed:"DELETE",run:async()=>{r=await api("/api/devices/delete",J("POST",{all:true}))}})){pingMap={};toast(r.deleted+" device(s) deleted");sfx.play("del");loadDevices()}
 };
 $o("#runAll").onclick=()=>runBackup([]);
 $o("#runSel").onclick=()=>{const ids=[...selected];ids.length?runBackup(ids):toast("Tick the box next to one or more devices first.",{type:"warning",title:"No device selected"})};
-$o("#retryFailed").onclick=()=>{
-  const failed=devs.filter(d=>String(d.last_status||"").toUpperCase()==="FAILED");
+$o("#retryFailed").onclick=async()=>{
+  /* every device whose last backup failed, from the server (the table holds only the page on screen) */
+  let failed;
+  try{failed=(await api("/api/devices?"+new URLSearchParams({page:1,filter:"failed",ids_only:1}))).ids}
+  catch(e){return toast(e.message,{type:"error"})}
   if(!failed.length)return toast("Every device's last backup succeeded, so there is nothing to retry.",{type:"info",title:"Nothing to retry"});
-  runBackup(failed.map(d=>d.id));
+  runBackup(failed);
 };

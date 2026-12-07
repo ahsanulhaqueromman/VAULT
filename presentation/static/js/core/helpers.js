@@ -135,6 +135,9 @@ function toastNextPage(m,opt={}){try{sessionStorage.setItem("dbms_toast_next",JS
 /* a section that could not load: what failed, why, and a "Try again" button that reloads the current page section */
 const errorState=(what,e)=>`<div class="empty err" role="alert"><b>${esc(what)}</b><span class="why">${esc(e&&e.message||"Something went wrong. Please try again.")}</span><button type="button" class="b" data-retry>Try again</button></div>`;
 document.addEventListener("click",e=>{if(e.target.closest("[data-retry]"))initPage()});
+/* a button waiting for the server: setBusy(btn, true) greys it out with a small spinner (app.css .b[aria-busy]) and
+   tells screen readers it is working; setBusy(btn, false) gives it back */
+function setBusy(btn,on){if(!btn)return;if(on)btn.setAttribute("aria-busy","true");else btn.removeAttribute("aria-busy")}
 /* the next step under an empty list: a button that presses the page's own button (`sel`). Drawn only when this
    user may use that button: a Viewer gets nothing for operator buttons (.op). It still works on phones, where the
    page's own button may be tucked into the More menu. */
@@ -415,14 +418,20 @@ function paginate(key,items){
   const pages=Math.max(1,Math.ceil(items.length/size));
   PAGES[key]=Math.min(Math.max(1,PAGES[key]),pages);
   const p=PAGES[key],from=(p-1)*size;
-  /* always shown when there is something to list, so "Rows per page" (10 / 50 / 100) is always available */
-  const bar=!items.length?"":`<div class="pager" data-pager="${key}">
-    <span class="pg-info">Showing ${from+1}&ndash;${Math.min(from+size,items.length)} of ${items.length}</span><span class="sp"></span>
+  return {rows:items.slice(from,from+size),bar:pagerBar(key,{page:p,pages,total:items.length,size})};
+}
+/* the pager bar for list `key` at page `page` of `pages` ({total} rows, {size} per page); also used by lists the
+   server pages itself (Device Inventory). Always shown when there is something to list, so "Rows per page"
+   (10 / 50 / 100) is always available. */
+function pagerBar(key,{page:p,pages,total,size}){
+  if(!total)return "";
+  const from=(p-1)*size;
+  return `<div class="pager" data-pager="${key}">
+    <span class="pg-info">Showing ${fmtNum(from+1)}&ndash;${fmtNum(Math.min(from+size,total))} of ${fmtNum(total)}</span><span class="sp"></span>
     <label class="pg-size"><span>Rows per page</span><select aria-label="Rows per page">${PAGE_SIZES.map(n=>`<option${n===size?" selected":""}>${n}</option>`).join("")}</select></label>
     <button type="button" class="b" data-pg="${p-1}"${p<=1?" disabled":""}>Previous</button>
-    <span class="pg-num">Page ${p} of ${pages}</span>
+    <span class="pg-num">Page ${fmtNum(p)} of ${fmtNum(pages)}</span>
     <button type="button" class="b" data-pg="${p+1}"${p>=pages?" disabled":""}>Next</button></div>`;
-  return {rows:items.slice(from,from+size),bar};
 }
 const REDRAW={devices:()=>renderDevices(),backups:()=>renderBackups(),logs:()=>renderLogs(),audit:()=>renderAudit(),radUsers:()=>renderRadUsers(),radNas:()=>renderRadNas(),radLogins:()=>renderRadLogins(),reports:()=>renderReport(),signins:()=>renderSignins(),jobs:()=>renderJobs(),retry:()=>renderRetryQueue()};
 /* after a page change the new page starts at the top of its list: when the list's top has scrolled out of
