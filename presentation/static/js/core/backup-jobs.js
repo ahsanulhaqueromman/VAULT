@@ -52,13 +52,13 @@ $o("#delSel").onclick=async()=>{
   const ids=[...selected];
   if(!ids.length)return toast("Select one or more devices first.",{type:"warning",title:"No device selected"});
   let r;
-  if(await confirmAction({title:`Delete ${ids.length} selected device${ids.length===1?"":"s"}?`,message:"Saved backup files stay on disk.",confirm:"Delete",run:async()=>{r=await api("/api/devices/delete",J("POST",{ids}))}})){toast(r.deleted+" device(s) deleted");sfx.play("del");loadDevices()}
+  if(await confirmAction({title:`Delete ${ids.length} selected device${ids.length===1?"":"s"}?`,message:"Saved backup files stay on disk.",confirm:"Delete",run:async()=>{r=await api("/api/devices/delete",J("POST",{ids}))}})){selected.clear();toast(r.deleted+" device(s) deleted");sfx.play("del");loadDevices()}
 };
 $o("#delAll").onclick=async()=>{
   const total=devMeta.counts.all;   /* the whole inventory, from the Device Inventory page (devices.js) */
   if(!total)return toast("The device list is already empty.",{type:"info",title:"Nothing to delete"});
   let r;
-  if(await confirmAction({title:`Delete ALL ${fmtNum(total)} devices?`,message:"This cannot be undone. Saved backup files stay on disk.",confirm:"Delete all devices",typed:"DELETE",run:async()=>{r=await api("/api/devices/delete",J("POST",{all:true}))}})){pingMap={};toast(r.deleted+" device(s) deleted");sfx.play("del");loadDevices()}
+  if(await confirmAction({title:`Delete ALL ${fmtNum(total)} devices?`,message:"This cannot be undone. Saved backup files stay on disk.",confirm:"Delete all devices",typed:"DELETE",run:async()=>{r=await api("/api/devices/delete",J("POST",{all:true}))}})){selected.clear();pingMap={};toast(r.deleted+" device(s) deleted");sfx.play("del");loadDevices()}
 };
 $o("#runAll").onclick=()=>runBackup([]);
 $o("#runSel").onclick=()=>{const ids=[...selected];ids.length?runBackup(ids):toast("Select one or more devices first.",{type:"warning",title:"No device selected"})};

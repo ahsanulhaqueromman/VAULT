@@ -16,6 +16,7 @@ class SecretMaskingTests(unittest.TestCase):
     def test_cisco(self):
         self.hidden("enable secret 9 $9$abcDEF123", "$9$abcDEF123")
         self.hidden("username admin privilege 15 password 7 0822455D0A16", "0822455D0A16")
+        self.hidden("username admin remark <hidden> secret 9 $9$RealHash1", "$9$RealHash1")
         self.hidden("snmp-server community S3cretRO RO 10", "S3cretRO")
         self.hidden("tacacs-server key 7 104D000A0618", "104D000A0618")
         self.hidden(" key 7 104D000A0618", "104D000A0618")

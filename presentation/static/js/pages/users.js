@@ -14,7 +14,7 @@ async function loadUsers(){
         :u.online?'<span class="pill UP" title="Signed in right now">Active</span>'
         :'<span class="pill" title="Not signed in at the moment">Inactive</span>'}</td>
    <td class="when" title="${esc(u.last_login_ip||"")}">${fmtWhen(u.last_login)}${u.last_login_ip?`<span class="sub">IP: ${esc(u.last_login_ip)}</span>`:""}</td><td class="when">${esc((u.created||"").slice(0,10))}</td>
-   <td class="acts">${actMenu(esc(u.username),`<button class="link" type="button" data-user-history="${esc(u.username)}">Sign-in history</button><button class="link" type="button" data-user-edit="${u.id}">Edit</button>${u.id===ME.id||u.first?"":`<button class="link d" type="button" data-user-del="${u.id}">Delete</button>`}`)}</td></tr>`).join("")+`</tbody></table></div>`;
+   <td class="acts">${actMenu(u.username,`<button class="link" type="button" data-user-history="${esc(u.username)}">Sign-in history</button><button class="link" type="button" data-user-edit="${u.id}">Edit</button>${u.id===ME.id||u.first?"":`<button class="link d" type="button" data-user-del="${u.id}">Delete</button>`}`)}</td></tr>`).join("")+`</tbody></table></div>`;
   const sel=$("#signinAccount"),keep=sel.value;
   sel.innerHTML=`<option value="">All accounts</option>`+users.map(u=>`<option value="${esc(u.username)}">${esc(u.username)}</option>`).join("");
   sel.value=users.some(u=>u.username===keep)?keep:"";

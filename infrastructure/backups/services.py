@@ -72,6 +72,8 @@ def backup_folder_name(device, wanted):
     with _CLAIMS_LOCK:
         owner = (BackupLog.objects.filter(name=wanted, status__in=(Status.SUCCESS, Status.UNCHANGED))
                  .order_by("-id").values_list("ip", flat=True).first()) or _CLAIMS.get(wanted)
+        if not owner:
+            owner = devices.owner_ip_by_name(wanted, exclude_ip=device.ip)
         in_inventory = bool(owner) and owner != device.ip and bool(devices.devices_with_ips([owner]))
         name = folder_for(wanted, device.ip, owner, in_inventory)
         _CLAIMS.setdefault(name, device.ip)

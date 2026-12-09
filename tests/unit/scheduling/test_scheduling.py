@@ -67,6 +67,15 @@ class WhenTests(unittest.TestCase):
         self.assertTrue(rules.is_due(v, NOW))
         self.assertFalse(rules.is_due({**v, "sched_catchup": "0"}, NOW))
 
+    def test_catch_up_early_today_does_not_skip_todays_regular_run(self):
+        v = values(sched_on="1", sched_mode="daily", sched_at="23:00", sched_catchup="1")
+        catchup_at = NOW.replace(hour=1, minute=0)
+        self.assertTrue(rules.is_due(v, catchup_at))
+        after_catchup = {**v, "sched_last": str(catchup_at.timestamp())}
+        self.assertFalse(rules.is_due(after_catchup, NOW.replace(hour=2, minute=0)))
+        self.assertEqual(rules.next_run(after_catchup, NOW.replace(hour=2, minute=0)), "2026-11-15 23:00")
+        self.assertTrue(rules.is_due(after_catchup, NOW.replace(hour=23, minute=0)))
+
     def test_interval(self):
         v = values(sched_on="1", sched_mode="interval", sched_every="60", sched_last=str(NOW.timestamp() - 1800))
         self.assertFalse(rules.is_due(v, NOW))

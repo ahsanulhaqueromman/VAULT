@@ -161,7 +161,7 @@ class DashboardUseCases:
             now = self.clock()
             since = float(values.get("change_backup_since") or 0)
             start = max(since, now.timestamp() - schedule.CHANGE_LOOKBACK_S)
-            real, saved, _autosave = self.session_log.change_state(datetime.fromtimestamp(start, now.tzinfo))
+            real, saved, _autosave = self.session_log.change_state(datetime.fromtimestamp(start, now.tzinfo), ips=ips)
             tried = self.scheduling.change_backup_tried()
             last_job = float(values.get("change_backup_last") or 0)
             running = bool(last_job) and self.backups.job_is_running()

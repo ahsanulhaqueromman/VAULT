@@ -176,7 +176,6 @@ def next_run(values, now):
     if values["sched_on"] != "1":
         return ""
     last = last_run(values)
-    last_day = datetime.fromtimestamp(last, now.tzinfo).date() if last > 0 else None
     if values["sched_mode"] == "semimonthly":
         at = datetime.strptime(values["sched_at"], "%H:%M").time()
         days = schedule_days(values)
@@ -188,7 +187,7 @@ def next_run(values, now):
                 if day > calendar.monthrange(year, month)[1]:
                     continue
                 candidate = datetime(year, month, day, at.hour, at.minute, tzinfo=now.tzinfo)
-                if candidate >= now and candidate.date() != last_day:
+                if candidate >= now and (last <= 0 or last < candidate.timestamp()):
                     candidates.append(candidate)
         if not candidates:
             month_index = now.month + 1
@@ -200,7 +199,7 @@ def next_run(values, now):
         at = datetime.strptime(values["sched_at"], "%H:%M").time()
         candidate = datetime.combine(now.date(), at, tzinfo=now.tzinfo)
         if candidate <= now:
-            candidate = now if last_day != now.date() else candidate + timedelta(days=1)
+            candidate = now if (last <= 0 or last < candidate.timestamp()) else candidate + timedelta(days=1)
         return candidate.strftime("%Y-%m-%d %H:%M")
     seconds = int(values["sched_every"]) * (86400 if values["sched_mode"] == "days" else 60)
     due = max(now.timestamp(), last + seconds)
@@ -213,17 +212,18 @@ def is_due(values, now):
         return False
     last = last_run(values)
     mode = values["sched_mode"]
-    last_day = datetime.fromtimestamp(last, now.tzinfo).date() if last > 0 else None
     if mode in ("semimonthly", "daily"):
         scheduled_days = schedule_days(values) if mode == "semimonthly" else list(range(1, 32))
-        if now.day in scheduled_days and now.strftime("%H:%M") >= values["sched_at"] and last_day != now.date():
-            return True
+        at = datetime.strptime(values["sched_at"], "%H:%M").time()
+        if now.day in scheduled_days:
+            occurrence_today = datetime.combine(now.date(), at, tzinfo=now.tzinfo)
+            if now >= occurrence_today and (last <= 0 or last < occurrence_today.timestamp()):
+                return True
         # Catch-up: the service was down at the scheduled time -> run the missed backup within 24 hours,
         # but never repeat an occurrence already recorded as run.
         if values.get("sched_catchup", "1") == "1":
             previous = now.date() - timedelta(days=1)
             if previous.day in scheduled_days:
-                at = datetime.strptime(values["sched_at"], "%H:%M").time()
                 occurrence = datetime.combine(previous, at, tzinfo=now.tzinfo)
                 return (now >= occurrence and now - occurrence <= timedelta(hours=24)
                         and (last <= 0 or last < occurrence.timestamp()))
