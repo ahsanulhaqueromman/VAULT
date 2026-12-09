@@ -65,11 +65,14 @@ class DjangoSessionLogStore:
         return {ip: (ts, user) for ip, ts, user in
                 CommandEvent.objects.filter(id__in=newest).values_list("device_ip", "received_at", "username")}
 
-    def change_state(self, since):
-        """(real, saved, autosave) of every device's change events from `since`
+    def change_state(self, since, ips=None):
+        """(real, saved, autosave) of the change events from `since` of the devices `ips` (None = every device)
         (domain.commandlog.syslog_parsers.change_state). Every change is read in the order received, so a save,
         the lines it writes itself and the answer to its prompt are told apart from a real change."""
-        return change_state(CommandEvent.objects.filter(kind="change", received_at__gte=since)
+        rows = CommandEvent.objects.filter(kind="change", received_at__gte=since)
+        if ips is not None:
+            rows = rows.filter(device_ip__in=list(ips))
+        return change_state(rows
                             .order_by("id").values_list("device_ip", "received_at", "vendor", "command", "result")
                             .iterator())
 

@@ -16,6 +16,7 @@ from domain.scheduling import rules as schedule
 from domain.shared.errors import ValidationError
 
 logger = logging.getLogger("dbms")
+CHANGED_DAYS = 7     # "Changed since the last backup": the Session Log changes of this many days (= last_changes)
 
 
 def _vendor_group(device_type):
@@ -131,6 +132,14 @@ class DashboardUseCases:
             # not the 2-minute cache: a device just backed up must leave the list at once
             good = self.backups.newest_good(list(changes)) if changes else {}
             rows = rules.changed_after_backup(changes, good)
+            if rows:
+                # real changes only, as backup on change counts them: a save, the lines it writes itself and the
+                # answer to its prompt after the last backup leave nothing to back up
+                real, _saved, _autosave = self.session_log.change_state(
+                    self.clock() - timedelta(days=CHANGED_DAYS), {r["ip"] for r in rows})
+                rows = sorted(({**r, "ts": real[r["ip"]][-1]} for r in rows
+                               if real.get(r["ip"]) and (good.get(r["ip"]) is None or real[r["ip"]][-1] > good[r["ip"]])),
+                              key=lambda r: r["ts"], reverse=True)
         except Exception:
             logger.info("Dashboard: Session Log changes unavailable", exc_info=True)
             return None
