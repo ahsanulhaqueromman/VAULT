@@ -62,7 +62,7 @@ def text(data, key, limit):
 
 def username(value):
     if not _USERNAME.match(value or "") or not value.strip("."):
-        raise ValidationError("Username: letters, digits and . _ @ - only (1-64 characters)", field="username")
+        raise ValidationError("Username can use letters, numbers and . _ @ - only (1–64 characters)", field="username")
     return value
 
 
@@ -73,7 +73,7 @@ def password(data, required):
     if not value and not required:
         return ""
     if len(value) < 8:
-        raise ValidationError("Password needs at least 8 characters", field="password")
+        raise ValidationError("Password must be at least 8 characters", field="password")
     if len(value) > 253:
         raise ValidationError("Password can be at most 253 characters", field="password")
     return value
@@ -105,7 +105,7 @@ def devices(data, known):
     Clients entries that may be picked."""
     raw = data.get("devices", [])
     if not isinstance(raw, list) or not all(isinstance(ip, str) for ip in raw):
-        raise ValidationError("Choose the switches from the list")
+        raise ValidationError("Choose the devices from the list")
     ips = sorted(set(raw), key=lambda ip: tuple(int(p) for p in ip.split(".")) if is_single_ip(ip) else ())
     unknown = [ip for ip in ips if ip not in known]
     if unknown:
@@ -199,7 +199,7 @@ def nas_batch(addresses_text, names_text, vendor_, secret="", description=""):
         if len(name) > 32:
             raise ValidationError(f"Name can be at most 32 characters: {name}", field="name")
     if secret and len(secret) < 12:
-        raise ValidationError("Shared secret needs at least 12 characters (leave it empty to generate a strong one)", field="secret")
+        raise ValidationError("Shared secret must be at least 12 characters (leave it empty to generate a strong one)", field="secret")
     if any(ch in secret for ch in ('"', "'", "\\")) or any(ord(ch) < 32 for ch in secret):
         raise ValidationError("Shared secret cannot contain quotes, backslashes, or control characters", field="secret")
     if len(secret) > 60:

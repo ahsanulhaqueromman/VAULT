@@ -71,7 +71,7 @@ function renderRetryQueue(){
   if(!q.length){box.innerHTML="";return}
   const {rows,bar}=paginate("retry",q);
   morph(box,`<section class="card retry-card">
-    <div class="job-fh"><b>Waiting to retry (${q.length})</b><span class="d">VAULT tries these again by itself: offline devices as soon as they answer ping, temporary failures after a short wait.</span></div>
+    <div class="job-fh"><b>Waiting to retry (${q.length})</b><span class="d">VAULT retries these automatically: offline devices as soon as they answer ping, temporary failures after a short wait.</span></div>
     <div class="tbl"><table><thead><tr><th>Device</th><th>IP address</th><th>Why</th><th>Tries</th><th>Waiting since</th><th>Next check</th></tr></thead><tbody>${rows.map(r=>`<tr>
       <td><strong>${esc(r.name)}</strong></td><td class="m">${esc(r.ip)}</td>
       <td><span class="pill retry-${esc(r.kind)}">${esc(RETRY_LABEL[r.kind]||r.kind)}</span><span class="sub" title="${esc(r.message)}">${esc(r.why)}</span></td>

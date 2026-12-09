@@ -3,10 +3,10 @@
 {% block content %}
 <section id="backups">
     <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Saved configuration versions: view, compare, download." %}</div>
-      <div class="tacts"><a class="b" href="/api/download-all">Download latest of every device (ZIP)</a><button class="b d adm" id="delBk" type="button">Delete all backups</button></div></div>
+      <div class="tacts"><a class="b" href="/api/download-all">Download latest of all devices (ZIP)</a><button class="b d adm" id="delBk" type="button">Delete all backups</button></div></div>
     {% if request.user.role != "viewer" %}
     <form class="card cfg-search" id="cfgForm" role="search" autocomplete="off">
-      <div class="cfg-head"><b>Search inside configurations</b><span class="t">Words match on one line, in any order; use "quotes" for an exact phrase. The newest configuration of each device is shown; if the text is not in it, the newest older version that has it.</span></div>
+      <div class="cfg-head"><b>Search inside configurations</b><span class="t">All words must be on the same line, in any order. Use "quotes" for an exact phrase. For each device, the newest configuration that contains the text is shown.</span></div>
       <div class="backup-search"><input id="cfgQ" type="search" maxlength="200" spellcheck="false" placeholder='e.g. snmp-server community, ip route 10.20, "ntp server"' aria-label="Text to find inside configurations"><button class="b p" type="submit" id="cfgGo">Search</button><button class="b" id="cfgClear" type="button" hidden>Clear</button></div>
       <div id="cfgOut" aria-live="polite"></div>
     </form>

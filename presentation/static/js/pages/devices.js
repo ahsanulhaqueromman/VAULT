@@ -270,7 +270,7 @@ async function openDeviceForm(mode,d){
   const f=DEVFORMS[mode],e=f.frm.elements;
   f.frm.reset();f.origType=d?d.device_type:null;f.editId=d?d.id:null;f.autoPw="";f.groupIds=[];f.selectedCred=null;
   e.password.type="password";e.password.value="";e.credential_id.value="";e.password.placeholder="Enter password or select a saved username";f.frm.querySelector(".eye").textContent="Show";
-  e.secret.placeholder=d&&d.has_secret?"Saved - leave empty to keep":"";
+  e.secret.placeholder=d&&d.has_secret?"Saved. Leave empty to keep it.":"";
   await loadCreds();
   if(d){
     for(const k of["ip","name","port","username","command"])if(e[k])e[k].value=d[k]??"";

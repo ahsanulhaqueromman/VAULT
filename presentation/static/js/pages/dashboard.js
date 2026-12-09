@@ -140,10 +140,10 @@ document.addEventListener("click",async e=>{
       const ok=await confirmAction({title:`Mark all ${all.dataset.rvAll} changes reviewed?`,message:"Use this after a planned change window, once you know what changed. Each change stays in the backups and the audit trail.",
         confirm:"Mark all reviewed",danger:false,run:()=>api("/api/changes/reviewed",J("POST",{}))});
       if(!ok)return;
-      toast("Every change is marked reviewed.",{title:"Reviewed"});
+      toast("All changes are marked as reviewed.",{title:"Reviewed"});
     }else{
       await api(`/api/changes/${encodeURIComponent(one.dataset.rvOk)}/reviewed`,J("POST",{}));
-      toast("The change is marked reviewed.",{title:"Reviewed"});
+      toast("The change is marked as reviewed.",{title:"Reviewed"});
     }
   }catch(err){toast(err.message,{type:"error"});return}
   loadNotifications();
@@ -265,7 +265,7 @@ function autoBackupKpi(d){
   const on=[];
   if(d.sched_on)on.push(["Scheduled",d.next_run?"next "+fmtBdDateTime(d.next_run):"waiting for the next run"]);
   if(d.change_on)on.push(["On change",`${d.change_wait_min} min after a configuration change`]);
-  if(!on.length)return `<strong class="sm2">Off</strong><span class="d">Scheduled and on-change backup are off</span>`;
+  if(!on.length)return `<strong class="sm2">Off</strong><span class="d">Scheduled and on-change backups are off</span>`;
   const head=d.job_running?"Running now":on.map(o=>o[0]).join(" + ");
   return `<strong class="sm2 g">${esc(head)}</strong><span class="d ab-lines">${on.map(([k,v])=>`<span><b>${k}:</b> ${esc(v)}</span>`).join("")}</span>`;
 }

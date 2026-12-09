@@ -1,6 +1,6 @@
 {# One set of form fields, used by the three pop-ups in index.html (mode = add, edit or import) #}
   {% if mode == "import" %}
-  <label class="w">IP list (separate with new line, comma or space)<textarea name="lines" required placeholder="192.168.1.1,192.168.1.2"></textarea></label>
+  <label class="w">IP list (one per line, or separated by commas or spaces)<textarea name="lines" required placeholder="192.168.1.1,192.168.1.2"></textarea></label>
   {% elif mode == "add" %}
   <label class="w">IP address<input name="ip" required autocomplete="off" spellcheck="false" data-label="IP address" placeholder="192.168.1.1 or several, comma-separated"><small class="ipnote" data-ipcount hidden></small></label>
   <label>Name (optional)<input name="name" maxlength="100" placeholder="Read from the device hostname"></label>
@@ -14,7 +14,7 @@
   <input type="hidden" name="credential_id" value="">
   <label>Password<div class="pwwrap"><input name="password" type="password" autocomplete="new-password" placeholder="Enter password or select a saved username"><button type="button" class="eye">Show</button></div></label>
   <label>Enable / super password (optional)<input name="secret" type="password" autocomplete="new-password"></label>
-  <label>Custom command (optional)<input name="command" maxlength="500" spellcheck="false" placeholder="Vendor default if empty"></label>
+  <label>Custom command (optional)<input name="command" maxlength="500" spellcheck="false" placeholder="Leave empty to use the vendor default"></label>
 
   {% if mode == "edit" %}<label class="ck w" data-group hidden><input type="checkbox"><span></span></label>{% endif %}
   <div class="act"><button class="b" type="button" data-close>Cancel</button><button class="b p" type="submit">Save</button></div>

@@ -10,7 +10,7 @@ function selectedSchedDays(){return String(schedDaysInput.value||"1,15").split("
 function updateSchedDays(){
   const selected=selectedSchedDays();
   schedDatePicker.querySelectorAll("button[data-day]").forEach(btn=>{const on=selected.includes(Number(btn.dataset.day));btn.classList.toggle("selected",on);btn.setAttribute("aria-pressed",on?"true":"false")});
-  $("#schedDaysSummary").textContent=selected.length?selected.map(d=>d+(d===1?"st":d===2?"nd":d===3?"rd":"th")).join(", ")+" selected":"Choose at least one day";
+  $("#schedDaysSummary").textContent=selected.length?selected.map(d=>d+(d%10===1&&d!==11?"st":d%10===2&&d!==12?"nd":d%10===3&&d!==13?"rd":"th")).join(", ")+" selected":"Choose at least one day";
 }
 function buildSchedDatePicker(){
   if(!schedDatePicker||schedDatePicker.dataset.ready)return;
@@ -55,7 +55,7 @@ async function loadSettings(){
   $("#bgState").textContent=s.break_glass!=="0"?"On · checked every minute":"Off";
   $(".bg-card").classList.toggle("is-on",s.break_glass!=="0");
   $("#chgLast").textContent=s.change_backup_last_text?`${fmtBdDateTime(s.change_backup_last_text,true)} · ${fmtNum(+s.change_backup_last_count||0)} device${s.change_backup_last_count==="1"?"":"s"}`:"None yet";
-  $("#schedState").textContent=s.sched_on==="1"?(s.running?"Enabled · backup in progress":"Enabled · waiting for next run"):"Disabled";
+  $("#schedState").textContent=s.sched_on==="1"?(s.running?"Enabled · backup in progress":"Enabled · waiting for the next run"):"Disabled";
   $("#schedNextText").textContent=(s.next_run?fmtBdDateTime(s.next_run):"Off");
   $("#schedLastText").textContent=(s.sched_last_text?fmtBdDateTime(s.sched_last_text,true):"None yet");
   schedUi();

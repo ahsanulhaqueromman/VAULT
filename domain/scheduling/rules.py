@@ -58,7 +58,7 @@ def clean_settings(data, current, max_workers):
     out["sched_every"] = str(every)
     at = data.get("sched_at") or "02:00"
     if not isinstance(at, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
-        raise ValidationError("Daily time must look like 02:00", field="sched_at")
+        raise ValidationError("Daily time must be in HH:MM format, for example 02:00", field="sched_at")
     out["sched_at"] = at
     raw_days = str(data.get("sched_days", current.get("sched_days", DEFAULTS["sched_days"]))).strip()
     try:
