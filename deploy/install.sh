@@ -468,7 +468,7 @@ if command -v nginx >/dev/null 2>&1; then
       else cp -p "$BACKUP_ROOT/nginx-h2-$(basename "$SITE")-$STAMP" "$SITE"; warn "nginx refused HTTP/2; left as it was"; fi
     fi
     # API rate limit of older installs: 2 requests a second refused a page refresh ("Too many requests")
-    OLDRATE="$(grep -RlE "zone=vault_api(:10m rate=120r/m| burst=40 )" /etc/nginx 2>/dev/null || true)"
+    OLDRATE="$(grep -RlE --exclude="*.vault-bak-*" "zone=vault_api(:10m rate=120r/m| burst=40 )" /etc/nginx 2>/dev/null || true)"
     if [ -n "$OLDRATE" ]; then
       for f in $OLDRATE; do cp -p "$f" "$BACKUP_ROOT/nginx-rate-$(basename "$f")-$STAMP"; done
       sed -i -E "s/zone=vault_api:10m rate=120r\/m/zone=vault_api:10m rate=600r\/m/; s/zone=vault_api burst=40 /zone=vault_api burst=120 /" $OLDRATE
