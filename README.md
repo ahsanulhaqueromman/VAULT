@@ -109,7 +109,8 @@ Tested with **20,000+ devices** and **30,000+ RADIUS users / NAS clients** on ge
 - Up to 200 parallel SSH sessions (`DBMS_MAX_WORKERS`, default 50)
 - **Retention:** one setting keeps every log (Activity Logs, saved configurations, Session Log, accepted
   logins) for Forever, 12, 24 or 48 months. The newest configuration of every device is always kept.
-  Rejected (failed) logins are kept for 24 hours only; Forever deletes no other log.
+  Rejected (failed) logins are kept for 24 hours only; Forever deletes no other log, except that Activity Logs
+  keep about 45 backup runs per device (each device's last good backup always stays).
 
 ### Configuration secrets
 - Passwords, enable secrets, SNMP communities, RADIUS / TACACS+ / IKE keys and private keys are hidden from
@@ -568,7 +569,9 @@ nightly with cron. Without `secret.key`, saved device passwords cannot be recove
 - accepted logins in Authentication Audit
 - the audit trail (who changed what in VAULT, and the RADIUS admin log)
 
-Rejected (failed) logins are kept for **24 hours** only. **Forever deletes none of the other logs.**
+Rejected (failed) logins are kept for **24 hours** only. **Forever deletes none of the other logs**, with one
+limit: Activity Logs keep at most about 45 backup runs per device (at least 20,000 lines), so the table cannot grow
+without end. Each device's last good backup line is always kept, as is its newest configuration file.
 Expired sign-in sessions are removed once a day as well.
 
 ---
