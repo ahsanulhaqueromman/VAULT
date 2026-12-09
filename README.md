@@ -36,35 +36,36 @@
 **Product**
 
 1. [Overview](#overview)
-2. [Features](#features)
-3. [Pages in the portal](#pages-in-the-portal)
-4. [Roles](#roles)
+2. [Screenshots](#screenshots)
+3. [Features](#features)
+4. [Pages in the portal](#pages-in-the-portal)
+5. [Roles](#roles)
 
 **Design**
 
-5. [Architecture](#architecture)
-6. [Technology stack](#technology-stack)
-7. [Security](#security)
+6. [Architecture](#architecture)
+7. [Technology stack](#technology-stack)
+8. [Security](#security)
 
 **Deployment**
 
-8. [Requirements](#requirements)
-9. [Ports and services](#ports-and-services)
-10. [Installation](#installation)
-11. [Configuration](#configuration)
-12. [Updating](#updating)
+9. [Requirements](#requirements)
+10. [Ports and services](#ports-and-services)
+11. [Installation](#installation)
+12. [Configuration](#configuration)
+13. [Updating](#updating)
 
 **Operations**
 
-13. [Operations](#operations)
-14. [Data and retention](#data-and-retention)
+14. [Operations](#operations)
+15. [Data and retention](#data-and-retention)
 
 **Reference**
 
-15. [Project structure](#project-structure)
-16. [Documentation](#documentation)
-17. [License](#license)
-18. [Author](#author)
+16. [Project structure](#project-structure)
+17. [Documentation](#documentation)
+18. [License](#license)
+19. [Author](#author)
 
 </details>
 
@@ -85,6 +86,20 @@ working while the web application restarts or is updated.
 > VAULT only **reads** device configuration. It never sends a command that changes a device.
 
 Tested with **20,000+ devices** and **30,000+ RADIUS users / NAS clients** on generated data.
+
+---
+
+## Screenshots
+
+Taken on a test installation with made-up devices, users and documentation-range addresses (RFC 5737).
+Re-take them with [docs/screenshots/capture.py](docs/screenshots/capture.py).
+
+| | |
+|---|---|
+| **Dashboard** | **Configuration Backups** (comparing two versions) |
+| [![Dashboard](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png) | [![Configuration Backups, comparing two versions](docs/screenshots/configuration-backups.png)](docs/screenshots/configuration-backups.png) |
+| **RADIUS Users** | **Session Log** |
+| [![RADIUS Users](docs/screenshots/radius-users.png)](docs/screenshots/radius-users.png) | [![Session Log](docs/screenshots/session-log.png)](docs/screenshots/session-log.png) |
 
 ---
 
