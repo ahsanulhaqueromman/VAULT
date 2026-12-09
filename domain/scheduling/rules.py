@@ -22,8 +22,11 @@ DEFAULTS = {"workers": None, "sched_on": "0", "sched_mode": "semimonthly", "sche
 MODES = ("interval", "daily", "days", "semimonthly")   # every N minutes / every day at HH:MM / every N days / days 1,15
 LOG_RETENTION_CHOICES = ("0", "12", "24", "48")         # months; "0" = keep logs forever
 # retry back-off per failure kind (docs/architecture/BACKUP_RELIABILITY.md)
-# backup on configuration change (Session Log)
-CHANGE_QUIET_S = 600            # 10 minutes: wait until the device was quiet this long: one backup after a burst of commands
+# backup on configuration change (Session Log): every change is backed up within CHANGE_DEADLINE_S
+CHANGE_SAVED_QUIET_S = 120      # 2 minutes after a save (save / write memory / commit): the engineer is done
+CHANGE_QUIET_S = 600            # 10 minutes without a change: done, though nothing was saved (or the device saves
+                                # on its own, or does not report its saves)
+CHANGE_DEADLINE_S = 1200        # 20 minutes after the first change not backed up yet: backed up even mid-work
 CHANGE_RETRY_S = 1800           # a device whose change backup did not succeed is tried again after this long
 CHANGE_LOOKBACK_S = 24 * 3600   # changes older than this are left to the scheduled backup
 CHANGE_MAX_DEVICES = 50         # devices in one change-backup job; the rest go in the next one
@@ -101,18 +104,38 @@ def change_backup_starts(new, current_on, now_ts):
 
 
 # ---------- backup on configuration change ----------
-def change_backups_due(changes, newest_good, tried, now_ts, since_ts):
-    """Device addresses to back up because their configuration changed, oldest change first.
+def change_backups_due(changes, newest_good, tried, now_ts, since_ts, saved=None):
+    """Device addresses to back up because their configuration changed, oldest first change first.
 
-    changes: {ip: time of its newest change (Session Log)}; newest_good: {ip: time of its newest saved or unchanged
-    backup}; tried: {ip: time of its last change backup}; times are Unix seconds. A device is due when its newest
-    change came after the switch was turned on (since_ts) and within CHANGE_LOOKBACK_S, after its last good backup,
-    at least CHANGE_QUIET_S ago (the engineer has finished), and it was not tried in the last CHANGE_RETRY_S."""
+    changes: {ip: times of its real changes (a list), or the time of its newest one}; newest_good: {ip: time of its
+    newest saved or unchanged backup}; tried: {ip: time of its last change backup}; saved: {ip: time up to which a
+    save (save / write memory / commit) covers it}; times are Unix seconds.
+
+    Only changes after the switch was turned on (since_ts), within CHANGE_LOOKBACK_S and after the last good backup
+    count. A device with such changes is due at the earliest of:
+      - CHANGE_SAVED_QUIET_S after a save that came after its last change (the engineer has finished);
+      - CHANGE_QUIET_S after its last change (finished without saving, or a device that saves on its own);
+      - CHANGE_DEADLINE_S after its first change not backed up yet - so no change waits longer than that.
+    A device whose last change backup did not succeed waits CHANGE_RETRY_S before it is tried again."""
     start = max(since_ts, now_ts - CHANGE_LOOKBACK_S)
-    due = [(ts, ip) for ip, ts in changes.items()
-           if start <= ts <= now_ts - CHANGE_QUIET_S
-           and (newest_good.get(ip) is None or ts > newest_good[ip])
-           and now_ts - tried.get(ip, 0) >= CHANGE_RETRY_S]
+    saved = saved or {}
+    due = []
+    for ip, times in changes.items():
+        times = sorted(times) if isinstance(times, (list, tuple)) else [times]
+        good = newest_good.get(ip)
+        pending = [t for t in times if start <= t <= now_ts and (good is None or t > good)]
+        if not pending:
+            continue
+        first, last = pending[0], pending[-1]
+        save = saved.get(ip)
+        ready = (now_ts - last >= CHANGE_QUIET_S
+                 or now_ts - first >= CHANGE_DEADLINE_S
+                 or (save is not None and save >= last and now_ts - save >= CHANGE_SAVED_QUIET_S))
+        last_try = tried.get(ip)
+        failed_lately = (last_try is not None and (good is None or good < last_try)
+                         and now_ts - last_try < CHANGE_RETRY_S)
+        if ready and not failed_lately:
+            due.append((first, ip))
     return [ip for _, ip in sorted(due)]
 
 

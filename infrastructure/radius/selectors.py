@@ -415,6 +415,39 @@ def accounting_stops(since, nas_ips, username="", limit=20000, until=None, usern
     return out
 
 
+
+def accounting_open(since, nas_ips, username="", limit=5000, usernames=()):
+    """Sessions RADIUS accounting still holds open (a Start, no Stop yet), heard from since `since`:
+    [(username, nas_ip, session start in UTC or None, last word in UTC (Interim-Update, else the Start),
+    Calling-Station-Id or "")]. Rows of the given device addresses, plus the rows of `usernames` on any address
+    (a device behind NAT, see accounting_stops). Session Log keeps such a session Active while the user is idle.
+    Per-command accounting (a Start / Stop of length 0) never stays open, so it is not here."""
+    from datetime import timedelta
+    from django.db import connections
+    ips = sorted({ip for ip in nas_ips if ip and is_single_ip(ip)})[:500]
+    if not ips:
+        return []
+    names = sorted({u for u in usernames if u and (not username or u == username)})[:500]
+    _login_columns()
+    shift = timedelta(seconds=_LOGIN_COLS.get("offset", 0))
+    where = "nasipaddress IN (" + ",".join(["%s::inet"] * len(ips)) + ")"
+    if names:
+        where = "(" + where + " OR username IN (" + ",".join(["%s"] * len(names)) + "))"
+    sql = ("SELECT username, host(nasipaddress), acctstarttime, COALESCE(acctupdatetime, acctstarttime), "
+           "callingstationid FROM radacct WHERE acctstoptime IS NULL "
+           "AND COALESCE(acctupdatetime, acctstarttime) >= %s AND " + where
+           + (" AND username = %s" if username else "") + " ORDER BY acctstarttime DESC LIMIT %s")
+    params = [_db_clock(since), *ips, *names] + ([username] if username else []) + [max(1, int(limit))]
+    with connections[DB].cursor() as cur:
+        cur.execute(sql, params)
+        rows = cur.fetchall()
+    out = []
+    for u, ip, start, seen, fr in reversed(rows):
+        seen = _from_db_clock(seen, shift)
+        if seen is not None:
+            out.append((u, ip, _from_db_clock(start, shift), seen, fr or ""))
+    return out
+
 SUMMARY_WINDOWS = (24, 24 * 7, 24 * 30, 24 * 90, 24 * 365)   # = core.period.PRESETS
 
 

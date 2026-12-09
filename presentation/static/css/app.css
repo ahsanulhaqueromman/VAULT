@@ -1324,6 +1324,9 @@ button.cmd-user:focus-visible{outline:2px solid var(--blue);outline-offset:2px;b
 .cmd-card .rep-badge.chg{background:var(--warn-bg);color:var(--warn)}
 .cmd-card .rep-badge.fail{background:var(--bad-bg);color:var(--bad-ink)}
 .cmd-card .rep-badge.is-live{background:var(--ok-bg);color:var(--ok)}
+.cmd-card .rep-badge.saved{background:var(--info-bg);color:var(--info)}
+.cmd-card .rep-badge.unsaved{background:var(--warn-bg);color:var(--warn)}
+.cmd-card .cmd-none{color:var(--muted);font-size:12px}
 .rep-bar .chg{background:var(--warn)}.rep-bar .cmdv{background:var(--info)}
 .cmd-c{color:var(--warn)}.cmd-v{color:var(--info)}
 .cmd-tl{border-left-color:color-mix(in srgb,var(--info) 35%,var(--line))}
@@ -1351,6 +1354,7 @@ button.cmd-user:focus-visible{outline:2px solid var(--blue);outline-offset:2px;b
 .cmd-log .l.risk{color:#ffb4ba;background:rgba(239,68,68,.22);box-shadow:inset 3px 0 0 #f87171;font-weight:700}
 .cmd-log .l.risk i{color:#f87171;font-weight:800}
 .cmd-log .l.none{color:#7f8ea8;font-style:italic}
+.cmd-log .l.unsaved{color:#ffc56b;font-weight:700}
 .cmd-log em{color:#ff9aa2;font-style:normal}
 .cmd-head-r{display:flex;align-items:center;gap:12px;text-transform:none;letter-spacing:0;font-weight:600}
 .cmd-sum{font-size:12.5px;color:var(--mute)}.cmd-sum b{font-weight:700}
@@ -1631,7 +1635,13 @@ select{height:38px;min-height:38px;padding:0 30px 0 11px;font-size:13.5px;line-h
 .change-rules{list-style:none;margin:14px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .change-rules li{padding:11px 13px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--soft);font-size:13px;line-height:1.45;color:var(--mute)}
 .change-rules b{display:block;margin-bottom:2px;font-size:13px;color:var(--ink)}
-@media (max-width:760px){.change-rules{grid-template-columns:1fr}}
+.change-timing,.change-notes{grid-template-columns:repeat(3,minmax(0,1fr))}
+.change-notes{margin-top:10px}
+.change-rules em{display:block;margin-bottom:3px;font-style:normal;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--mute)}
+.change-timing b{font-size:17px;font-weight:750;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.change-timing li.change-limit{border-color:color-mix(in srgb,var(--info) 40%,var(--line));background:var(--info-bg)}
+.change-timing li.change-limit em,.change-timing li.change-limit b{color:var(--info)}
+@media (max-width:760px){.change-rules,.change-timing,.change-notes{grid-template-columns:1fr}}
 /* Dashboard Auto backup tile: one line per automatic backup that is on */
 .ab-lines span{display:block}
 .ab-lines b{font-weight:600;color:var(--ink)}

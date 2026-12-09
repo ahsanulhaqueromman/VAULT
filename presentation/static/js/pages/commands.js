@@ -206,6 +206,13 @@ function renderCmdSessionCards(){
     if(el){el.open=true;cmdScrollTo(el)}
   }
 }
+/* were the session's changes saved on the device (save / write memory / commit; MikroTik and FortiGate save on
+   their own)? Same rule as Backup on configuration change. Nothing shown when the session changed nothing. */
+function cmdSaved(s){
+  if(s.saved==null||s.failed)return "";
+  return s.saved?`<span class="rep-badge saved" title="The configuration was saved on the device after the last change">Saved</span>`:
+    `<span class="rep-badge unsaved" title="No save (save / write memory / commit) after the last change: the change is only in the running configuration and a reload loses it. Backup on configuration change waits for the save.">Not saved</span>`;
+}
 function cmdSessCard(s,isOpen){
   const work=s.changes+s.commands,chgPct=work?Math.round(s.changes/work*100):0;
   const at=s.start||s.end||s.last,until=s.failed?"":s.status==="active"?"now":s.end?bdClock(s.end):"no logout";
@@ -214,9 +221,9 @@ function cmdSessCard(s,isOpen){
       <span class="cmd-sid"><span class="cmd-av-s">${esc(s.username.slice(0,1).toUpperCase())}</span>
         <span class="rep-dev"><b>${esc(s.username)} <span class="cmd-on">on</span> ${esc(s.device||s.device_ip)}</b>
         <small>${s.device?`<span class="m">${esc(s.device_ip)}</span>`:""}${s.source_ip?`${s.device?" · ":""}from <span class="m">${esc(s.source_ip)}</span>`:""}</small></span></span>
-      <span class="cmd-badges">${cmdPill(s.status)}${s.risky?`<span class="rep-badge fail" title="Reload, erase, delete, format and similar commands">${cmdPlural(s.risky,"risky command")}</span>`:""}${s.of>1&&!s.failed?`<span class="cmd-no">Session ${s.no} of ${s.of}</span>`:""}</span>
+      <span class="cmd-badges">${cmdPill(s.status)}${cmdSaved(s)}${s.risky?`<span class="rep-badge fail" title="Reload, erase, delete, format and similar commands">${cmdPlural(s.risky,"risky command")}</span>`:""}</span>
       <span class="rep-bar" title="${cmdPlural(s.changes,"change")} / ${cmdPlural(s.commands,"view command")}"><i class="chg" style="width:${chgPct}%"></i><i class="cmdv" style="width:${work?100-chgPct:0}%"></i></span>
-      <span class="rep-lines">${s.failed?'<span class="bad-t">Login refused</span>':`<span class="cmd-c">${cmdPlural(s.changes,"change")}</span><span class="cmd-v">${fmtNum(s.commands)} view</span>`}</span>
+      <span class="rep-lines">${s.failed?'<span class="bad-t">Login refused</span>':!work?'<span class="cmd-none">No commands</span>':`<span class="cmd-c">${cmdPlural(s.changes,"change")}</span><span class="cmd-v">${fmtNum(s.commands)} view</span>`}</span>
       <span class="rep-last cmd-when"><b>${s.start?esc(bdClock(s.start)):"Before period"}${until?` → ${esc(until)}`:""}</b><br><span>${cmdDate(at)}${s.failed?"":" · "+cmdDur(s.duration)}</span></span>
       <svg class="rep-chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </summary>
@@ -277,6 +284,9 @@ const CMD_REMOVE=/^(undo|no|delete|deactivate|unset|purge)\b|(^\/|\s)remove\b/i;
    XR), save (Huawei), write / copy running-config startup-config (Cisco), execute cfg save (FortiGate) */
 const CMD_COMMIT=/^commit\b/i, CMD_SAVE=/^(?:save\b|wr(?:ite)?(?:\s+(?:mem(?:ory)?|startup-config))?$|copy\s+run\S*\s+start\S*|execute\s+cfg\s+save\b)/i;
 const cmdMark=e=>{if(e.kind!=="change")return ["cmd","view"];const c=(e.command||"").trim().replace(/^do\s+/i,"");
+  if(e.save==="reply")return ["chg save","✓ answer"];        // the answer to the save prompt (Huawei [Y/N])
+  if(e.save==="echo")return ["chg save","✓ applied"];        // a line the save or commit writes itself
+  if(e.save==="save")return CMD_COMMIT.test(c)?["chg save","✓ commit"]:["chg save","✓ save"];
   if(/^configuration finished\b/i.test(c))return ["chg save","✓ done"];   // Cisco: left configuration mode
   return CMD_COMMIT.test(c)?["chg save","✓ commit"]:CMD_SAVE.test(c)?["chg save","✓ save"]:CMD_REMOVE.test(c)?["chg del","− remove"]:["chg add","+ add"]};
 function cmdLog(s){
@@ -290,6 +300,7 @@ function cmdLog(s){
       return line(e.ts,cls,`<i>${tag}</i>${esc(e.command)}${bad?` <em>(${esc(e.result)})</em>`:""}`)}).join("");
     log=(s.start?line(s.start,"in",`▶ Logged in${s.source_ip?" from "+esc(s.source_ip):""}`):line(null,"in","▶ Logged in before this period"))+
       (steps||`<span class="l none"><time></time><span>No commands in this session</span></span>`)+
+      (s.saved===false?`<span class="l unsaved"><time></time><span>⚠ Changes not saved on the device: a reload loses them</span></span>`:"")+
       (s.status==="closed"?line(s.end,"out",`◀ Logged out · ${cmdDur(s.duration)} on the device`):
        s.status==="active"?line(null,"now","● Still logged in"):line(s.last,"out","◀ No logout recorded (last activity)"));
   }

@@ -13,6 +13,11 @@ class SessionLogStore(Protocol):
 
     def last_changes(self, since) -> dict: ...               # {device ip: (time, username) of its newest change}
 
+    # (real {ip: [change times]}, saved {ip: time a save covers}, autosave {ip}) - syslog_parsers.change_state
+    def change_state(self, since) -> tuple: ...
+
+    def save_reporters(self, since) -> set: ...              # addresses that reported a configuration save
+
     def syslog_devices(self) -> set: ...                     # addresses that ever sent syslog
 
     def hostnames(self) -> dict: ...                         # {ip: host name the device sends in syslog}
@@ -56,6 +61,9 @@ class RadiusLogins(Protocol):
     def accepted_logins(self, since, nas_ips, username: str, until) -> list: ...    # [(u, ip, time, calling id)]
 
     def accounting_stops(self, since, nas_ips, username: str, until, usernames) -> list: ...
+
+    # sessions accounting still holds open: [(u, nas ip, start, last update, calling id)]
+    def accounting_open(self, since, nas_ips, username: str, usernames) -> list: ...
 
     def radius_devices(self, since) -> set: ...              # device addresses with an Access-Accept since `since`
 

@@ -10,6 +10,7 @@ import ipaddress
 from datetime import timedelta
 
 SAME_LOGIN = timedelta(minutes=2)   # the accounting Start follows the Access-Accept within this long
+OPEN_FRESH = timedelta(hours=12)    # an accounting session still open, heard from this recently: the user is on
 
 
 def user_address(calling_station_id):

@@ -30,13 +30,17 @@
         </div>
 
       <div class="card schedule-card change-card"><div class="schedule-heading"><div><h3>Backup on configuration change</h3><p class="d">Backs up a device on its own after someone changes its configuration (seen in the Session Log).</p></div><span class="schedule-mark" aria-hidden="true">⇄</span></div>
-        <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="chgOnLbl">Back up a device after its configuration changes</strong><small>Only changes made after it is turned on count.</small></div>
+        <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="chgOnLbl">Back up a device after its configuration changes</strong><small>Every change is backed up within 20 minutes. Only changes made after it is turned on count.</small></div>
           <label class="switch-control"><input type="checkbox" name="change_backup" aria-labelledby="chgOnLbl"><span class="switch-slider"></span></label></div>
-        <ul class="change-rules">
-          <li><b>Waits 10 minutes</b><span>after the last change, so a burst of commands gives one backup.</span></li>
-          <li><b>One job at a time</b><span>up to 50 devices per job.</span></li>
-          <li><b>Retry</b><span>a failed device after 30 minutes.</span></li>
-          <li><b>Needs</b><span>device in Device Inventory and NAS, with command logging on.</span></li>
+        <ul class="change-rules change-timing" aria-label="When a changed device is backed up">
+          <li><em>Saved</em><b>2 minutes</b><span>after save, write memory or commit.</span></li>
+          <li><em>Not saved</em><b>10 minutes</b><span>after the last change, with no change since.</span></li>
+          <li class="change-limit"><em>At most</em><b>20 minutes</b><span>after the first change, even while work goes on.</span></li>
+        </ul>
+        <ul class="change-rules change-notes">
+          <li><b>Retry</b><span>a device that could not be backed up, after 30 minutes.</span></li>
+          <li><b>One job at a time</b><span>up to 50 devices; waits while another backup job runs.</span></li>
+          <li><b>Needs</b><span>the device in Device Inventory and NAS, with command logging on.</span></li>
         </ul>
         <div class="schedule-summary change-summary" aria-live="polite" aria-label="Backup on configuration change status">
           <div><span class="schedule-dot"></span><div><strong>Status</strong><p id="chgState">Off</p></div></div>
