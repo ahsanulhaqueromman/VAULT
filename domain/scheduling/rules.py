@@ -24,7 +24,8 @@ LOG_RETENTION_CHOICES = ("0", "12", "24", "48")         # months; "0" = keep log
 # retry back-off per failure kind (docs/architecture/BACKUP_RELIABILITY.md)
 # backup on configuration change (Session Log)
 CHANGE_QUIET_S = 600            # 10 minutes: wait until the device was quiet this long: one backup after a burst of commands
-CHANGE_RETRY_S = 1800           # a device whose change backup did not succeed is tried again after this long
+CHANGE_SAVED_QUIET_S = 120      # 2 minutes after the save: the engineer is done; lets a second save settle
+CHANGE_RETRY_S = 1800          # a device whose change backup did not succeed is tried again after this long
 CHANGE_LOOKBACK_S = 24 * 3600   # changes older than this are left to the scheduled backup
 CHANGE_MAX_DEVICES = 50         # devices in one change-backup job; the rest go in the next one
 RETRY_BACKOFF = {"transient": (600, 1800, 7200),     # 10 min, 30 min, 2 h, then give up
@@ -101,18 +102,29 @@ def change_backup_starts(new, current_on, now_ts):
 
 
 # ---------- backup on configuration change ----------
-def change_backups_due(changes, newest_good, tried, now_ts, since_ts):
+def change_backups_due(changes, newest_good, tried, now_ts, since_ts, saved=None):
     """Device addresses to back up because their configuration changed, oldest change first.
 
     changes: {ip: time of its newest change (Session Log)}; newest_good: {ip: time of its newest saved or unchanged
     backup}; tried: {ip: time of its last change backup}; times are Unix seconds. A device is due when its newest
     change came after the switch was turned on (since_ts) and within CHANGE_LOOKBACK_S, after its last good backup,
-    at least CHANGE_QUIET_S ago (the engineer has finished), and it was not tried in the last CHANGE_RETRY_S."""
+    at least CHANGE_QUIET_S ago (the engineer has finished), and it was not tried in the last CHANGE_RETRY_S.
+
+    saved: {ip: time of its newest configuration save (save / write memory / commit; every change on a vendor that
+    saves on its own)}. When given, a device whose newest change has not been saved yet is NOT due: it waits for
+    the save, so the backup holds what the device boots with. A save is itself the newest change, so once saved
+    the device waits only CHANGE_SAVED_QUIET_S."""
     start = max(since_ts, now_ts - CHANGE_LOOKBACK_S)
-    due = [(ts, ip) for ip, ts in changes.items()
-           if start <= ts <= now_ts - CHANGE_QUIET_S
-           and (newest_good.get(ip) is None or ts > newest_good[ip])
-           and now_ts - tried.get(ip, 0) >= CHANGE_RETRY_S]
+    due = []
+    for ip, ts in changes.items():
+        is_saved = saved is not None and saved.get(ip) is not None and saved[ip] >= ts
+        if saved is not None and not is_saved:
+            continue                                    # changed, but not saved yet
+        quiet = CHANGE_SAVED_QUIET_S if is_saved else CHANGE_QUIET_S
+        if (start <= ts <= now_ts - quiet
+                and (newest_good.get(ip) is None or ts > newest_good[ip])
+                and now_ts - tried.get(ip, 0) >= CHANGE_RETRY_S):
+            due.append((ts, ip))
     return [ip for _, ip in sorted(due)]
 
 

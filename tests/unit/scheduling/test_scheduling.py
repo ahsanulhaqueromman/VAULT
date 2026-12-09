@@ -122,6 +122,16 @@ class ChangeBackupTests(unittest.TestCase):
     def due(self, changes, good=None, tried=None, since=0.0):
         return rules.change_backups_due(changes, good or {}, tried or {}, self.T, since)
 
+    def test_waits_until_the_change_is_saved_on_the_device(self):
+        due = lambda changes, saved: rules.change_backups_due(changes, {}, {}, self.T, 0.0, saved)
+        changed = self.T - 3600
+        self.assertEqual(due({"a": changed}, {}), [])                            # never saved
+        self.assertEqual(due({"a": changed}, {"a": changed - 60}), [])           # saved before the change
+        self.assertEqual(due({"a": changed}, {"a": changed}), ["a"])             # the save is the newest change
+        # once saved, only CHANGE_SAVED_QUIET_S (2 minutes) of quiet is needed, not 10
+        self.assertEqual(due({"a": self.T - 60}, {"a": self.T - 60}), [])
+        self.assertEqual(due({"a": self.T - 120}, {"a": self.T - 120}), ["a"])
+
     def test_waits_until_the_device_is_quiet(self):
         self.assertEqual(self.due({"a": self.T - 60}), [])                       # changed a minute ago
         self.assertEqual(self.due({"a": self.T - 540}), [])                      # 9 minutes: still waiting

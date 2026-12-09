@@ -13,6 +13,8 @@ class SessionLogStore(Protocol):
 
     def last_changes(self, since) -> dict: ...               # {device ip: (time, username) of its newest change}
 
+    def last_saves(self, since) -> dict: ...                 # {device ip: time of its newest configuration save}
+
     def syslog_devices(self) -> set: ...                     # addresses that ever sent syslog
 
     def hostnames(self) -> dict: ...                         # {ip: host name the device sends in syslog}

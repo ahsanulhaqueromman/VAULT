@@ -33,6 +33,34 @@ def is_change(command):
     return bool(text) and not READ_ONLY.match(text) and not MODE_ONLY.match(text)
 
 
+# ---- has the configuration been saved? ------------------------------------------------------------------------
+# A change lives only in the running configuration until it is saved; a reload loses it. Backup on configuration
+# change waits for the save, so the backup holds what the device will boot with.
+#   Huawei / H3C        save, save force, save vrpcfg.zip
+#   Cisco / BDCOM       write, wr, write memory, copy running-config startup-config   (never "write erase")
+#   Juniper             commit (also "commit confirmed", "commit and-quit"; never "commit check")
+#   MikroTik, FortiGate save every change on their own (FortiGate's default cfg-save automatic)
+AUTOSAVE_VENDORS = ("mikrotik", "fortinet")
+_SAVE = {
+    "huawei": re.compile(r"^save\b", re.I),
+    "cisco": re.compile(r"^(?:do\s+)?(?:wr(?:i(?:te?)?)?(?:\s+mem(?:o(?:ry?)?)?)?|"
+                        r"copy\s+(?:system:)?run\S*\s+(?:nvram:)?start\S*)\s*$", re.I),
+    "juniper": re.compile(r"^commit\b(?!\s+check\b)", re.I),
+}
+
+
+def saves_config(vendor, command, result=""):
+    """True when this change event saved the configuration (or the vendor saves every change on its own).
+    A save the device reports as failed is not one."""
+    vendor = (vendor or "").lower()
+    if vendor in AUTOSAVE_VENDORS:
+        return True
+    if (result or "").strip().lower().startswith("fail"):
+        return False
+    pattern = _SAVE.get(vendor)
+    return bool(pattern and pattern.match((command or "").strip()))
+
+
 # ---- the device's host name, from the syslog header ----------------------------------------------------------
 # <189>Nov 24 2026 11:19:00 Training-Room-AS-04 %%01SHELL/5/CMDRECORD...     (Huawei)
 # <189>Nov 24 11:19:00 core-rtr mgd[1234]: UI_CMDLINE_READ_LINE...            (Juniper, RFC 3164)
@@ -171,6 +199,9 @@ def cisco(text):
     m = _CISCO_EEM.search(text)
     if m:
         user, command = m.group(1), m.group(2).strip()
+        if not user.startswith("$") and saves_config("cisco", command):
+            # write memory / copy run start: an exec command, so the archive never logs it; only the applet does
+            return _event("cisco", "change", user, command)
         if user.startswith("$") or is_change(command) or _CISCO_MODE.match(command):
             # $_cli_username not known on this IOS; changes are logged by the archive (CFGLOG) message already;
             # end / exit / quit are already in the log from the archive (see _CISCO_MODE)

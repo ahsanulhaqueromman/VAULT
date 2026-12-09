@@ -5,6 +5,7 @@ from django.db import Error as DatabaseError
 from django.db.models import Count, Max, Q
 
 from domain.commandlog import rules
+from domain.commandlog.syslog_parsers import AUTOSAVE_VENDORS, saves_config
 from domain.shared.errors import Unavailable
 from infrastructure.commandlog.models import BreakGlassLogin, CommandEvent, HardwareAlarm, ReceiverState, SyslogSource
 from infrastructure.commandlog import services
@@ -62,6 +63,18 @@ class DjangoSessionLogStore:
                   .values("device_ip").annotate(last=Max("id")).values("last"))
         return {ip: (ts, user) for ip, ts, user in
                 CommandEvent.objects.filter(id__in=newest).values_list("device_ip", "received_at", "username")}
+
+    def last_saves(self, since):
+        """{device ip: time of its newest configuration save} from `since`: save / write memory / commit, or any
+        change on a vendor that saves on its own (domain.commandlog.syslog_parsers.saves_config)."""
+        maybe = Q(vendor__in=AUTOSAVE_VENDORS) | Q(command__iregex=r"^(do )?(save|wr|copy|commit)")
+        out = {}
+        for ip, ts, vendor, command, result in (CommandEvent.objects.filter(maybe, kind="change", received_at__gte=since)
+                                                .order_by("received_at").values_list(
+                                                    "device_ip", "received_at", "vendor", "command", "result")):
+            if saves_config(vendor, command, result):
+                out[ip] = ts
+        return out
 
     def syslog_devices(self):
         return set(SyslogSource.objects.values_list("ip", flat=True))

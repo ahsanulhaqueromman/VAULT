@@ -30,7 +30,7 @@
         </div>
 
       <div class="card schedule-card change-card"><div class="schedule-heading"><div><h3>Backup on configuration change</h3><p class="d">Backs up a device on its own after someone changes its configuration (seen in the Session Log).</p></div><span class="schedule-mark" aria-hidden="true">⇄</span></div>
-        <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="chgOnLbl">Back up a device after its configuration changes</strong><small>Only changes made after it is turned on count.</small></div>
+        <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="chgOnLbl">Back up a device after its configuration changes</strong><small>Waits until the change is saved on the device (save, write memory, commit). Only changes made after it is turned on count.</small></div>
           <label class="switch-control"><input type="checkbox" name="change_backup" aria-labelledby="chgOnLbl"><span class="switch-slider"></span></label></div>
         <ul class="change-rules">
           <li><b>Waits 10 minutes</b><span>after the last change, so a burst of commands gives one backup.</span></li>

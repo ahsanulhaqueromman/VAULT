@@ -128,7 +128,8 @@ CHANGE_TRIED_KEY = "change_backup_tried"     # {ip: time of its last change back
 
 def change_backup_tick():
     """Once a minute: when the switch is on, back up the devices whose configuration changed (Session Log) after
-    their last good backup, once the engineer has been quiet for rules.CHANGE_QUIET_S. Read-only, like every
+    their last good backup, once the change has been SAVED on the device (save / write memory / commit) and the
+    engineer has been quiet for rules.CHANGE_SAVED_QUIET_S. Read-only, like every
     backup; waits while another backup job runs."""
     from infrastructure.backups.backup_jobs import job_running, start_job
     from infrastructure.backups.selectors import newest_good_backups
@@ -144,13 +145,15 @@ def change_backup_tick():
     except ValueError:
         since = 0
     start = max(since, now - rules.CHANGE_LOOKBACK_S)
-    changes = {ip: ts.timestamp() for ip, (ts, _user) in
-               DjangoSessionLogStore().last_changes(datetime.fromtimestamp(start, dt_timezone.utc)).items()}
+    store, start_at = DjangoSessionLogStore(), datetime.fromtimestamp(start, dt_timezone.utc)
+    changes = {ip: ts.timestamp() for ip, (ts, _user) in store.last_changes(start_at).items()}
     if not changes:
         return
+    # a change that is only in the running configuration is not backed up until someone saves it
+    saved = {ip: ts.timestamp() for ip, ts in store.last_saves(start_at).items()}
     good = {ip: ts.timestamp() for ip, ts in newest_good_backups(changes.keys()).items()}
     tried = rules.prune_tried({ip: float(t) for ip, t in get_json_dict(CHANGE_TRIED_KEY).items()}, now)
-    due = rules.change_backups_due(changes, good, tried, now, since)
+    due = rules.change_backups_due(changes, good, tried, now, since, saved)
     by_ip = {d.ip: d for d in devices.devices_with_ips(due)}      # only devices in Device Inventory
     targets = [by_ip[ip] for ip in due if ip in by_ip][:rules.CHANGE_MAX_DEVICES]
     if not targets or not start_job(targets, "config-change"):
