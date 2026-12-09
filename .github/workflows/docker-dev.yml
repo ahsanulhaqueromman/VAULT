@@ -53,6 +53,8 @@ jobs:
           docker compose exec -T db psql -U dbms -d dbms -tAc "SELECT count(*) FROM django_migrations" | grep -E '^[1-9]'
           docker compose exec -T db psql -U radius -d radius -tAc "SELECT count(*) FROM radcheck"
           docker compose exec -T db psql -U radius -d radius -tAc "SELECT count(*) FROM nas"
+          docker compose exec -T db psql -U radius -d radius -tAc "SELECT count(*) FROM radgroupreply" | grep -E '^[1-9]'
+          docker compose exec -T db psql -U radius -d radius -tAc "SELECT count(*) FROM dbms_user_grant"
       - name: Logs
         if: always()
         run: docker compose logs --no-color

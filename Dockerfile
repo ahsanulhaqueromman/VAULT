@@ -19,4 +19,5 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 EXPOSE 8000
-CMD ["sh", "-c", "python manage.py migrate --noinput && python manage.py collectstatic --noinput -v 0 && python manage.py serve --host 0.0.0.0 --port 8000"]
+# radius_init: VAULT's own tables and access-level groups in the RADIUS database (safe to run again)
+CMD ["sh", "-c", "python manage.py migrate --noinput && python manage.py radius_init && python manage.py collectstatic --noinput -v 0 && python manage.py serve --host 0.0.0.0 --port 8000"]
