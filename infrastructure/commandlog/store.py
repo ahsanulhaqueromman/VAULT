@@ -80,10 +80,16 @@ class DjangoSessionLogStore:
         """Addresses of the devices that reported a configuration save (save / write memory / commit) since
         `since`: only for these does the Session Log say whether a session's changes were saved. A Cisco without
         the Device Setup EEM applet never reports its saves."""
+        # Every device is looked at, in address order: a cut at N rows (unordered) used to leave out whole devices
+        # on a large network. A device already known to save is skipped; the distinct rows are few per device.
         rows = (CommandEvent.objects.filter(kind="change", received_at__gte=since,
                                             command__iregex=r"^(do +)?(save|wr|write|copy|commit)")
-                .values_list("device_ip", "vendor", "command", "result").distinct()[:20000])
-        return {ip for ip, vendor, command, result in rows if saves_config(vendor, command, result)}
+                .values_list("device_ip", "vendor", "command", "result").distinct().order_by("device_ip"))
+        found = set()
+        for ip, vendor, command, result in rows.iterator(chunk_size=2000):
+            if ip not in found and saves_config(vendor, command, result):
+                found.add(ip)
+        return found
 
     def syslog_devices(self):
         return set(SyslogSource.objects.values_list("ip", flat=True))

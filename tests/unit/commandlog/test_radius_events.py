@@ -2,7 +2,7 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from domain.commandlog.radius_events import login_of, place_stops, user_address
+from domain.commandlog.radius_events import login_of, place_stops, still_open, user_address
 
 T0 = datetime(2026, 11, 29, 10, 0, tzinfo=timezone.utc)
 PUBLIC, PRIVATE = "203.0.113.10", "192.168.162.178"
@@ -60,6 +60,17 @@ class LoginOfTests(unittest.TestCase):
         self.assertIsNone(login_of(at(500), logins))
         self.assertIsNone(login_of(None, logins))
         self.assertIsNone(login_of(at(0), []))
+
+
+
+class StillOpenTests(unittest.TestCase):
+    def test_interim_updates_end_a_session_whose_stop_was_lost(self):
+        now = at(3600)
+        self.assertTrue(still_open(at(3600 - 500), 300, now))          # one update late: still on
+        self.assertFalse(still_open(at(3600 - 1000), 300, now))        # three missed: the Stop was lost
+        self.assertTrue(still_open(at(0), None, now))                   # no interim updates: 12 hours
+        self.assertFalse(still_open(T0 - timedelta(hours=13), 0, now))
+        self.assertFalse(still_open(None, 300, now))
 
 
 if __name__ == "__main__":

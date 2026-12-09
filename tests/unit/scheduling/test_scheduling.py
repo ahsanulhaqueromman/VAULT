@@ -55,6 +55,15 @@ class FormTests(unittest.TestCase):
 
 
 class WhenTests(unittest.TestCase):
+    def test_a_day_the_month_lacks_runs_on_its_last_day(self):
+        v = values(sched_on="1", sched_mode="semimonthly", sched_days="31", sched_at="02:00")
+        tz = timezone(timedelta(hours=6))
+        self.assertTrue(rules.is_due(v, datetime(2026, 2, 28, 2, 5, tzinfo=tz)))
+        self.assertTrue(rules.is_due(v, datetime(2026, 4, 30, 2, 5, tzinfo=tz)))
+        self.assertFalse(rules.is_due(v, datetime(2026, 4, 29, 2, 5, tzinfo=tz)))
+        self.assertEqual(rules.next_run(v, datetime(2026, 2, 10, 9, 0, tzinfo=tz)), "2026-02-28 02:00")
+        self.assertEqual(rules.days_in_month([30, 31], 2026, 2), [28])
+
     def test_semimonthly_due_after_the_time_once(self):
         v = values(sched_on="1", sched_mode="semimonthly", sched_days="1,15", sched_at="02:00")
         self.assertFalse(rules.is_due(v, NOW))

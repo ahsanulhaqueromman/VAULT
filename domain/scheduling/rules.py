@@ -162,6 +162,13 @@ def schedule_days(values):
         return [1, 15]
 
 
+def days_in_month(days, year, month):
+    """The configured days as they fall in this month: a day the month does not have (29-31) becomes its last
+    day, so "the 31st" is a month-end backup every month instead of being skipped in shorter months."""
+    last = calendar.monthrange(year, month)[1]
+    return sorted({min(day, last) for day in days})
+
+
 def last_run(values):
     """time.time() of the last automatic backup, 0 when it never ran."""
     try:
@@ -183,9 +190,7 @@ def next_run(values, now):
         for offset in range(0, 14):
             month_index = now.month - 1 + offset
             year, month = now.year + month_index // 12, month_index % 12 + 1
-            for day in days:
-                if day > calendar.monthrange(year, month)[1]:
-                    continue
+            for day in days_in_month(days, year, month):
                 candidate = datetime(year, month, day, at.hour, at.minute, tzinfo=now.tzinfo)
                 if candidate >= now and (last <= 0 or last < candidate.timestamp()):
                     candidates.append(candidate)
@@ -193,7 +198,7 @@ def next_run(values, now):
             month_index = now.month + 1
             year, month = now.year + (month_index - 1) // 12, (month_index - 1) % 12 + 1
             candidates = [datetime(year, month, day, at.hour, at.minute, tzinfo=now.tzinfo)
-                          for day in days if day <= calendar.monthrange(year, month)[1]]
+                          for day in days_in_month(days, year, month)]
         return min(candidates).strftime("%Y-%m-%d %H:%M")
     if values["sched_mode"] == "daily":
         at = datetime.strptime(values["sched_at"], "%H:%M").time()
@@ -213,9 +218,9 @@ def is_due(values, now):
     last = last_run(values)
     mode = values["sched_mode"]
     if mode in ("semimonthly", "daily"):
-        scheduled_days = schedule_days(values) if mode == "semimonthly" else list(range(1, 32))
+        configured = schedule_days(values) if mode == "semimonthly" else list(range(1, 32))
         at = datetime.strptime(values["sched_at"], "%H:%M").time()
-        if now.day in scheduled_days:
+        if now.day in days_in_month(configured, now.year, now.month):
             occurrence_today = datetime.combine(now.date(), at, tzinfo=now.tzinfo)
             if now >= occurrence_today and (last <= 0 or last < occurrence_today.timestamp()):
                 return True
@@ -223,7 +228,7 @@ def is_due(values, now):
         # but never repeat an occurrence already recorded as run.
         if values.get("sched_catchup", "1") == "1":
             previous = now.date() - timedelta(days=1)
-            if previous.day in scheduled_days:
+            if previous.day in days_in_month(configured, previous.year, previous.month):
                 occurrence = datetime.combine(previous, at, tzinfo=now.tzinfo)
                 return (now >= occurrence and now - occurrence <= timedelta(hours=24)
                         and (last <= 0 or last < occurrence.timestamp()))
