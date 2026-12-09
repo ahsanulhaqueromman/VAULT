@@ -233,15 +233,21 @@ class JobControl(threading.Event):
     accept_smaller = False
 
 
-def _finalize_deferred(results, devices, reason):
+def _finalize_deferred(results, devices, reason, job_id=None):
     """Write the failures that were held back for the second pass but are final now (no second try ran, it was
-    stopped, or it failed too). Nothing about a device reaches the database before its outcome is final."""
+    stopped, or it failed too). Nothing about a device reaches the database before its outcome is final.
+    Keeps the job's heartbeat going: thousands of failures take a while, and close_stale_jobs must not take the
+    job for dead meanwhile."""
     by_id = {int(d.id): d for d in devices}
+    last_beat = time.monotonic()
     for row in results:
         if isinstance(row, dict) and row.pop("deferred", False) and str(row.get("device_id", "")).isdigit():
             device = by_id.get(int(row["device_id"]))
             if device is not None:
                 finalize_failure(device, row.get("name") or device.ip, row.get("message", ""))
+            if job_id and time.monotonic() - last_beat > HEARTBEAT_EVERY:
+                _beat(job_id)
+                last_beat = time.monotonic()
 
 
 def _mark_blocked_logins(results, devices, guard):
@@ -474,13 +480,15 @@ def run_job(job_id, devices, reason=""):
         except Exception:
             logger.exception("Could not mark the blocked logins of job %s", job_id)
         try:
-            _finalize_deferred(results, devices, reason)
+            _beat(job_id)
+            _finalize_deferred(results, devices, reason, job_id)
         except Exception:
             logger.exception("Could not write the held-back failures of job %s", job_id)
         # Every job (manual or automatic) updates the retry queue: offline devices wait for their ping,
         # temporary failures are retried with back-off, successes and permanent failures leave the queue.
         offline_before = still_waiting = None
         try:
+            _beat(job_id)                       # the queue update can take a while on a large network
             offline_before = _offline_ids()
             still_waiting = update_retry_queue(results, intended=[d.id for d in devices],
                                                cancelled=stopped == "cancelled")

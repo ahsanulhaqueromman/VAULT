@@ -45,8 +45,14 @@ if command -v nginx >/dev/null 2>&1; then
         if [ -f "$(bk "$f")" ]; then cp -p "$(bk "$f")" "$f"; else rm -f "$f"; fi
       done
     }
-    # copies an older harden.sh left in sites-enabled/ (nginx reads them too): move them out
-    for f in /etc/nginx/sites-enabled/*.vault-bak-* /etc/nginx/sites-enabled/*.new; do
+    # copies an older harden.sh left in sites-enabled/ (nginx reads them too): move them out. Only its own:
+    # "<site>.vault-bak-*" and "<site>.new" next to a site; any other *.new there is someone else's file
+    for f in /etc/nginx/sites-enabled/*.vault-bak-* "/etc/nginx/sites-enabled/$(basename "$SITE").new"; do
+      [ -f "$f" ] && mv -f "$f" "$BK/" && ok "moved $(basename "$f") out of sites-enabled"
+    done
+    for e in /etc/nginx/sites-enabled/*; do
+      case "$e" in *.new|*.vault-bak-*) continue ;; esac
+      f="$e.new"
       [ -f "$f" ] && mv -f "$f" "$BK/" && ok "moved $(basename "$f") out of sites-enabled"
     done
     cat > "$LIMIT" <<'EOF'
