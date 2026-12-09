@@ -52,7 +52,7 @@ class Backups:
     def retry_count(self):
         return 1
 
-    def newest_good(self):
+    def newest_good(self, ips=None):
         return {"10.0.0.1": NOW - timedelta(hours=30)}               # sw2 was never backed up
 
     def recent_changes(self, limit):
@@ -254,6 +254,43 @@ class UseCaseTests(unittest.TestCase):
         self.assertEqual((row["backup"]["in_s"], row["backup"]["why"]), (360, "quiet"))   # 10 min after the change
         self.assertEqual(row["backup"]["at"], NOW + timedelta(minutes=6))
         self.assertIsNone(make().unsaved_changes()["rows"][0]["backup"])                 # the switch is off
+
+    def test_a_device_being_backed_up_is_not_shown_as_a_failed_try(self):
+        started = (NOW - timedelta(seconds=20)).timestamp()
+
+        class On(Scheduling):
+            def current(self):
+                return {**super().current(), "change_backup": "1", "change_backup_since": "0",
+                        "change_backup_last": str(started)}
+
+            def change_backup_tried(self):
+                return {"10.0.0.2": started}
+
+        class Log(SessionLog):
+            def last_changes(self):
+                return {"10.0.0.2": (NOW - timedelta(minutes=12), "bob")}
+
+            def change_state(self, since):
+                return {"10.0.0.2": [NOW - timedelta(minutes=12)]}, {}, set()
+
+        class Running(Backups):
+            def job_is_running(self):
+                return True
+
+        def plan(backups):
+            uc = DashboardUseCases(Devices(), backups, Health(), Pings(None), Radius(), Cache(), On(), Log(),
+                                   clock=lambda: NOW, ping_seconds=60)
+            return uc.unsaved_changes()["rows"][0]["backup"]
+
+        self.assertEqual((plan(Running())["in_s"], plan(Running())["why"]), (0, "running"))
+        self.assertEqual(plan(Backups())["why"], "retry")          # the job ended and the device has no new backup
+
+        class Done(Backups):
+            def newest_good(self, ips=None):
+                return {"10.0.0.2": NOW - timedelta(seconds=5)}
+
+        self.assertEqual(DashboardUseCases(Devices(), Done(), Health(), Pings(None), Radius(), Cache(), On(), Log(),
+                                           clock=lambda: NOW, ping_seconds=60).unsaved_changes()["count"], 0)
 
     def test_dashboard_hides_internals_from_others(self):
         data = make().dashboard(show_internals=False)

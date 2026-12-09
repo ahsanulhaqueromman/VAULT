@@ -116,11 +116,11 @@ function rvRow(r,can){
 }
 /* backup on configuration change: when this changed device is backed up, and why then (domain/scheduling/rules.py) */
 const CHANGE_WHY={saved:"2 minutes after the save",quiet:"10 minutes after the last change",
-  deadline:"20 minutes after the first change",retry:"the last try failed; tried again 30 minutes later"};
+  deadline:"20 minutes after the first change",retry:"the last try failed; tried again 30 minutes later",running:"being backed up now"};
 function changeBackupTag(b){
   if(!b)return "";
   const when=b.in_s>0?`Backup in ${ago(b.in_s)}`:"Backing up now";
-  const tip=b.in_s>0?`Automatic backup at ${fmtBdDateTime(b.at)}: ${CHANGE_WHY[b.why]||""}`:"Due now: starts within a minute, or after the backup job that is running";
+  const tip=b.why==="running"?"Being backed up now by backup on configuration change":b.in_s>0?`Automatic backup at ${fmtBdDateTime(b.at)}: ${CHANGE_WHY[b.why]||""}`:"Due now: starts within a minute, or after the backup job that is running";
   return `<span class="tagx warn chg-bk" title="${esc(tip)}">${when}</span>`;
 }
 function attentionHTML(a,bg){
