@@ -161,7 +161,8 @@ set_owners() {
 rollback() {
   [ -n "$CODE_BACKUP" ] || return 0
   warn "putting the previous version back"
-  find "$APP_DIR" -mindepth 1 -maxdepth 1 ! -name .env ! -name data ! -name "${KEEP_TOP:-data}" ! -name logs ! -name .venv -exec rm -rf {} +
+  find "$APP_DIR" -mindepth 1 -maxdepth 1 ! -name .env ! -name data ! -name "${KEEP_TOP:-data}" ! -name logs ! -name staticfiles ! -name .venv -exec rm -rf {} +
+  mkdir -p "$APP_DIR/staticfiles"
   tar -C "$APP_DIR" -xzf "$CODE_BACKUP"; set_owners
   systemctl restart vault 2>/dev/null || true
   warn "previous version restored and restarted"

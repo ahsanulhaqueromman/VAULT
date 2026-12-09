@@ -60,6 +60,14 @@ def find_by_name_or_ip(value):
     return DeviceRow.objects.filter(Q(name__iexact=value) | Q(ip__iexact=value)).exists()
 
 
+def owner_ip_by_name(name, exclude_ip=""):
+    """IP of another configured device that already uses this hostname, or ''."""
+    rows = DeviceRow.objects.filter(name=name)
+    if exclude_ip:
+        rows = rows.exclude(ip=exclude_ip)
+    return rows.order_by("id").values_list("ip", flat=True).first() or ""
+
+
 def id_ip_pairs(ids=None):
     """[(id, ip)] of these devices (all when ids is empty) - what the ping monitor needs."""
     rows = DeviceRow.objects.all()

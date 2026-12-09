@@ -245,15 +245,20 @@ class UseCaseTests(unittest.TestCase):
                 return {}
 
         class Log(SessionLog):
+            seen_ips = []
+
             def last_changes(self):
                 return {"10.0.0.2": (NOW - timedelta(minutes=4), "bob")}
 
             def change_state(self, since, ips=None):
+                self.seen_ips.append(ips)
                 return {"10.0.0.2": [NOW - timedelta(minutes=4)]}, {}, set()
 
-        uc = DashboardUseCases(Devices(), Backups(), Health(), Pings(None), Radius(), Cache(), On(), Log(),
+        log = Log()
+        uc = DashboardUseCases(Devices(), Backups(), Health(), Pings(None), Radius(), Cache(), On(), log,
                                clock=lambda: NOW, ping_seconds=60)
         row = uc.unsaved_changes()["rows"][0]
+        self.assertEqual(log.seen_ips, [{"10.0.0.2"}, {"10.0.0.2"}])
         self.assertEqual((row["backup"]["in_s"], row["backup"]["why"]), (360, "quiet"))   # 10 min after the change
         self.assertEqual(row["backup"]["at"], NOW + timedelta(minutes=6))
         self.assertIsNone(make().unsaved_changes()["rows"][0]["backup"])                 # the switch is off

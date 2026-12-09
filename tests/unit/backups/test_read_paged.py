@@ -5,7 +5,7 @@ reaches VAULT as an empty line and a line of spaces. Those must not end up in th
 indentation of the line after a page break must be kept."""
 import unittest
 
-from infrastructure.backups.ssh_client import FortinetReadOnlySSH, _READ_ONLY_DRIVERS, read_paged
+from infrastructure.backups.ssh_client import DeviceSilent, FortinetReadOnlySSH, _READ_ONLY_DRIVERS, read_paged
 
 PROMPT = "FGT-TEST # "
 
@@ -82,6 +82,17 @@ class ReadPagedTests(unittest.TestCase):
             return chunk
         conn.read_channel = split_read
         self.assertEqual(read_paged(conn, "show full-configuration", timeout=10, idle=5), EXPECTED)
+
+    def test_empty_prompt_does_not_truncate_on_trailing_hash(self):
+        class NoPromptConn(FakeConn):
+            base_prompt = ""
+
+            def read_channel(self):
+                return self.chunks.pop(0) if self.chunks else ""
+
+        conn = NoPromptConn(["! banner #\n"], ("", ""))
+        with self.assertRaises(DeviceSilent):
+            read_paged(conn, "show full-configuration", timeout=5, idle=0.05)
 
 
 class FortinetDriverTests(unittest.TestCase):
