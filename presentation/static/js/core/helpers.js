@@ -370,7 +370,7 @@ function format12hTime(value){
 }
 function parse12hTime(value){
   const m=String(value||"").trim().match(/^(0?[1-9]|1[0-2]):([0-5]\d)\s*(AM|PM)$/i);
-  if(!m)throw new Error("Enter schedule time as 02:00 AM or 02:00 PM (Bangladesh time)");
+  if(!m)throw new Error("Enter the run time as 02:00 AM or 02:00 PM (Bangladesh time).");
   let h=+m[1]%12;if(m[3].toUpperCase()==="PM")h+=12;return `${String(h).padStart(2,"0")}:${m[2]}`;
 }
 /* ---- confirmation pop-up: replaces the browser's plain confirm() box.
@@ -397,7 +397,7 @@ function confirmAction({title,message,detail="",confirm:label="Delete",danger=tr
     no.onclick=()=>{if(!cfmBusy)end(false)};
     yes.onclick=async()=>{
       if(cfmBusy||yes.disabled)return;
-      cfmBusy=true;yes.disabled=no.disabled=true;yes.textContent="Working...";err.hidden=true;
+      cfmBusy=true;yes.disabled=no.disabled=true;yes.textContent="Working…";err.hidden=true;
       try{if(run)await run();end(true)}
       catch(e){sfx.play("error");cfmBusy=false;no.disabled=false;yes.textContent=label;ready();err.textContent=e&&e.message||"Something went wrong. Please try again.";err.hidden=false}
     };

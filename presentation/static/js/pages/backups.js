@@ -22,7 +22,7 @@ async function loadBackups(){bkData=await api("/api/backups");[...selBk].forEach
 async function renderDeviceTree(tree, box){
   box.innerHTML='<div class="row">Loading dated folders…</div>';
   try{
-    if(!tree.years.length){box.innerHTML='<div class="empty"><b>No backup folders yet</b>Run a backup for this device. Scheduled folders will be created on configured dates.</div>';return}
+    if(!tree.years.length){box.innerHTML='<div class="empty"><b>No backup folders yet</b>Back up this device to create its first folder. Scheduled backups add a folder on each scheduled date.</div>';return}
     // Year > short Month > Day hierarchy.
     const monthNames=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
     const normalizedYears=tree.years.map(y=>{
@@ -64,7 +64,7 @@ async function renderDeviceTree(tree, box){
                 ? `<span class="t">Configuration changed: ${esc(meta.last_change_date)}</span>`
                 : '<span class="t">Configuration saved on this date</span>');
           return `<div class="tree-day"><div class="tree-day-title">📁 ${esc(d.day)} ${isLatest?'<span class="tag latest-tag">Latest</span>':""}${changeLabel}</div>`+
-            (sortedFiles.length?sortedFiles.map(f=>`<div class="row tree-file${String(f.file||"")===latestFilePath?' latest-jump-target':""}"${String(f.file||"")===latestFilePath?' data-latest-file="1"':""}><span class="n">${esc(f.name)}${String(f.file||"")===latestFilePath?' <span class="tag latest-tag">Latest</span>':""}</span><span class="t">${(f.size/1024).toFixed(1)} KB · ${esc(fmtBdDateTime(f.time))}</span><span><button class="link" ${bkAttr("view",tree.device,f.file)}>View</button><a class="link" data-seen="${esc(f.file)}" href="/api/backups/${encodeURIComponent(tree.device)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a><button class="link d adm" ${bkAttr("del",tree.device,f.file)}>Delete</button></span></div>`).join(""):`<div class="row tree-file"><span class="t">Configuration Verified. No Changes Detected. ${meta.last_change_file ? `Last Saved: ${esc(meta.last_change_file)}` : 'No configuration has been saved yet.'}</span></div>`)+`</div>`;
+            (sortedFiles.length?sortedFiles.map(f=>`<div class="row tree-file${String(f.file||"")===latestFilePath?' latest-jump-target':""}"${String(f.file||"")===latestFilePath?' data-latest-file="1"':""}><span class="n">${esc(f.name)}${String(f.file||"")===latestFilePath?' <span class="tag latest-tag">Latest</span>':""}</span><span class="t">${(f.size/1024).toFixed(1)} KB · ${esc(fmtBdDateTime(f.time))}</span><span><button class="link" ${bkAttr("view",tree.device,f.file)}>View</button><a class="link" data-seen="${esc(f.file)}" href="/api/backups/${encodeURIComponent(tree.device)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a><button class="link d adm" ${bkAttr("del",tree.device,f.file)}>Delete</button></span></div>`).join(""):`<div class="row tree-file"><span class="t">Configuration checked. No changes found. ${meta.last_change_file ? `Last saved: ${esc(meta.last_change_file)}` : 'No configuration has been saved yet.'}</span></div>`)+`</div>`;
         }).join("")+`</details>`).join("")+`</details>`).join("");
   }catch(err){box.innerHTML=errorState("Could not load the backup folders",err)}
 }
@@ -203,7 +203,7 @@ async function dlZip(all){
     if(r.status===401){location.href="/login";return}
     if(!r.ok){let m="";try{m=(await r.json()).error}catch(e){}throw new Error(m||`Download failed (HTTP ${r.status})`)}
     const blob=await r.blob();
-    if(!blob.size)throw new Error("The server returned an empty ZIP. Check that selected devices have saved backups.");
+    if(!blob.size)throw new Error("The server returned an empty ZIP. Check that the selected devices have saved backups.");
     const cd=r.headers.get("content-disposition")||"";
     const m=cd.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)/i);
     const filename=m?decodeURIComponent(m[1]||m[2]):(all?"Selected_All_Backups.zip":"Selected_Latest_Backups.zip");
@@ -211,7 +211,7 @@ async function dlZip(all){
     a.href=url;a.download=filename;a.style.display="none";document.body.append(a);a.click();a.remove();
     setTimeout(()=>URL.revokeObjectURL(url),15000);
     toast(`ZIP ready: ${filename}`);
-  }catch(e){toast(e&&e.message||"The download failed. Please try again.",{type:"error"});console.error("VAULT ZIP download failed",e)}
+  }catch(e){toast(e&&e.message||"The download failed. Please try again.",{type:"error"});console.error("ZIP download failed",e)}
   finally{button.disabled=false;button.textContent=oldLabel;updBk()}
 }
 $o("#bkDlSel").onclick=()=>dlZip(false);
@@ -219,9 +219,9 @@ $o("#bkDlAll").onclick=()=>dlZip(true);
 $o("#bkDelSel").onclick=async()=>{
   if(!selBk.size)return;
   let r;const names=[...selBk];
-  if(await confirmAction({title:`Delete backups of ${names.length} device${names.length===1?"":"s"}?`,message:"Every saved version of the selected devices will be removed from disk. This cannot be undone.",detail:names.length>6?names.slice(0,6).join(", ")+` and ${names.length-6} more`:names.join(", "),confirm:"Delete backups",run:async()=>{r=await api("/api/backups/delete",J("POST",{names}))}})){selBk.clear();toast(r.deleted+" backup file(s) deleted");sfx.play("del");loadBackups()}
+  if(await confirmAction({title:`Delete backups of ${names.length} device${names.length===1?"":"s"}?`,message:"Every saved version of the selected devices will be removed from disk. This cannot be undone.",detail:names.length>6?names.slice(0,6).join(", ")+` and ${names.length-6} more`:names.join(", "),confirm:"Delete backups",run:async()=>{r=await api("/api/backups/delete",J("POST",{names}))}})){selBk.clear();toast(`${r.deleted} backup file${r.deleted===1?"":"s"} deleted`);sfx.play("del");loadBackups()}
 };
-$o("#delBk").onclick=async()=>{let r;if(await confirmAction({title:"Delete ALL backup files?",message:"Every backup of every device will be removed from disk. This cannot be undone.",confirm:"Delete everything",typed:"DELETE",run:async()=>{r=await api("/api/backups/delete-all",{method:"POST"})}})){selBk.clear();toast(r.deleted+" backup file(s) deleted");sfx.play("del");loadBackups()}};
+$o("#delBk").onclick=async()=>{let r;if(await confirmAction({title:"Delete ALL backup files?",message:"Every backup of every device will be removed from disk. This cannot be undone.",confirm:"Delete everything",typed:"DELETE",run:async()=>{r=await api("/api/backups/delete-all",{method:"POST"})}})){selBk.clear();toast(`${r.deleted} backup file${r.deleted===1?"":"s"} deleted`);sfx.play("del");loadBackups()}};
 /* ---- device page (/devices/<id>, presentation/templates/devices/detail.html): ONE device's backups ----
    Shows: summary cards, then one card like the Backups page (latest version blinking, "Compare with previous",
    dated folder tree, older versions). The page is opened with openDevice(id) (helpers.js). */
@@ -272,10 +272,10 @@ $o("#devpage").addEventListener("click",e=>{if(e.target.closest("button[data-a]"
 
 /* ---- backup viewer pop-up (#vdlg): shows a config or a comparison, with Copy, Download and line wrap ---- */
 const vdlg=$("#vdlg");let vRaw="",vName="backup.txt";
-function openViewer(title,meta){vRaw="";vName=title;$("#vTitle").textContent=title;$("#vMeta").textContent=meta||"";$("#vBody").textContent="Loading...";["#vCopy","#vDl"].forEach(i=>$(i).disabled=true);if(!vdlg.open)vdlg.showModal();$("#vBody").scrollTop=0}
+function openViewer(title,meta){vRaw="";vName=title;$("#vTitle").textContent=title;$("#vMeta").textContent=meta||"";$("#vBody").textContent="Loading…";["#vCopy","#vDl"].forEach(i=>$(i).disabled=true);if(!vdlg.open)vdlg.showModal();$("#vBody").scrollTop=0}
 function fillViewer(text,html){vRaw=text;const pre=$("#vBody");if(html)pre.innerHTML=html;else pre.textContent=text;pre.scrollTop=0;
   const n=text?text.split("\n").length:0;$("#vMeta").textContent=n.toLocaleString()+" lines - "+(new Blob([text]).size/1024).toFixed(1)+" KB";["#vCopy","#vDl"].forEach(i=>$(i).disabled=!text)}
-function viewerError(m){const pre=$("#vBody");pre.textContent=m;$("#vMeta").textContent="Could not load"}
+function viewerError(m){const pre=$("#vBody");pre.textContent=m;$("#vMeta").textContent="Could not load the backup"}
 $("#vClose").onclick=()=>vdlg.close();
 vdlg.addEventListener("click",e=>{if(e.target===vdlg)vdlg.close()});   /* click on the dark area */
 $("#vWrap").onclick=e=>{const on=$("#vBody").classList.toggle("wrap");e.currentTarget.setAttribute("aria-pressed",on)};
@@ -283,7 +283,7 @@ $("#vCopy").onclick=async()=>{
   let ok=false;
   try{await navigator.clipboard.writeText(vRaw);ok=true}catch(e){   /* the clipboard API needs HTTPS; plain http://server-ip needs this fallback */
     const t=document.createElement("textarea");t.value=vRaw;t.style.cssText="position:fixed;opacity:0";vdlg.append(t);t.select();try{ok=document.execCommand("copy")}catch(x){}t.remove()}
-  toast(ok?"Copied to clipboard":"Copy failed. Select the text and press Ctrl+C")};
+  toast(ok?"Copied to clipboard":"Copy failed. Select the text and press Ctrl+C.")};
 $("#vDl").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([vRaw],{type:"text/plain"}));a.download=vName.endsWith(".txt")?vName:vName.replace(/[\\/:*?"<>|]+/g,"_")+".txt";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)};
 window.viewFile=async(d,f)=>{
   openViewer(f,d);

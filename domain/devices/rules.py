@@ -38,7 +38,7 @@ def validate(data):
     if ip and not HOSTRX.match(ip):
         raise ValidationError("IP address or hostname is not valid", field="ip")
     if ip and is_special_use(ip):
-        raise ValidationError("This address is loopback or special-use and cannot be backed up", field="ip")
+        raise ValidationError("This is a loopback or special-use address and cannot be backed up", field="ip")
     if command and (problem := command_problem(command)):
         raise ValidationError(f"Custom command {problem}", field="command")
     device_type = ALIASES.get(device_type, device_type)

@@ -46,7 +46,7 @@ let radViolations=[],radDisabledOk=[];
 function paintRadDisabledOk(){
   let box=$("#radDisabledWarn");
   if(!box){box=document.createElement("div");box.id="radDisabledWarn";$("#radUserList").before(box)}
-  box.innerHTML=radDisabledOk.length?`<div class="rad-note"><b>Deactivation is not being enforced.</b> FreeRADIUS accepted these deactivated users after they were deactivated:
+  box.innerHTML=radDisabledOk.length?`<div class="rad-note"><b>Deactivation is not being enforced.</b> FreeRADIUS still accepted logins from these users after they were deactivated:
     <ul>${radDisabledOk.map(v=>`<li><b>${esc(v.username)}</b> - ${v.count} login${v.count===1?"":"s"}, last at ${esc(v.last)}</li>`).join("")}</ul>
     The server's FreeRADIUS does not apply the user's <span class="m">Auth-Type := Reject</span> row (the sql module must run in authorize { }, and nothing after it may set Auth-Type again). Check the configuration and restart FreeRADIUS:
     <code>sudo freeradius -XC</code></div>`:"";
@@ -177,7 +177,7 @@ rufrm.onsubmit=async e=>{
   const b={username:f.username.value.trim(),level:f.level.value,password:f.password.value,devices:radPicked(),types:radPickedTypes()};   /* both [] = all devices */
   try{
     await api(radEdit?"/api/radius/users/"+encodeURIComponent(radEdit):"/api/radius/users",J(radEdit?"PUT":"POST",b));
-    sfx.play(radEdit?"ok":"add");rudlg.close();toast(radEdit?"The changes apply to the next device login.":"The new login can be used on the selected devices.",{title:radEdit?"RADIUS user updated":"RADIUS user added"});loadRadUsers();
+    sfx.play(radEdit?"ok":"add");rudlg.close();toast(radEdit?"The changes apply to the next device login.":"The new user can log in to the selected devices now.",{title:radEdit?"RADIUS user updated":"RADIUS user added"});loadRadUsers();
   }catch(err){formError(rufrm,err)}
 };
 
@@ -238,7 +238,7 @@ function rnCount(){
   if(ips.length>1||names.length>1){
     bad=names.length>0&&names.length!==ips.length;
     text=`${ips.length} IP address${ips.length===1?"":"es"} · ${names.length?names.length+" name"+(names.length===1?"":"s"):"names = the IPs"}`+
-         (bad?` - give one name per IP, in the same order.`:"")+(dup?` · ${dup} listed twice (added once).`:"");
+         (bad?` – give one name per IP, in the same order.`:"")+(dup?` · ${dup} listed twice (added once).`:"");
   }
   box.textContent=text;box.classList.toggle("bad",bad);
   btn.textContent=ips.length>1?`Add ${ips.length} devices`:"Add device";
@@ -267,7 +267,7 @@ rnfrm.onsubmit=async e=>{
     const what=n===1?"The device":`All ${n} devices`;
     toast(!r.reloaded?`${n===1?"Device":n+" devices"} added, `+RAD_RESTART_FAILED:
           (r.restarted?"FreeRADIUS restarted; ":"")+`${what} can log users in right away. Configure the shared secret shown in the list on ${n===1?"the device":"each device"}.`,
-          {type:r.reloaded?"success":"warning",title:r.reloaded?(n===1?"Device added":`${n} devices added`):"Added - action needed"});
+          {type:r.reloaded?"success":"warning",title:r.reloaded?(n===1?"Device added":`${n} devices added`):"Added – action needed"});
     if(r.skipped&&r.skipped.length)toast(r.skipped.slice(0,6).map(x=>`${x.nasname}: ${x.reason}`).join("; ")+(r.skipped.length>6?` and ${r.skipped.length-6} more`:"")+".",
           {type:"warning",title:`${r.skipped.length} skipped`});
     loadRadNas();
@@ -285,14 +285,14 @@ document.addEventListener("click",async e=>{
     const name=ds.radActive,on=ds.on==="1",send=()=>api("/api/radius/users/"+encodeURIComponent(name)+"/active",{method:"POST",body:JSON.stringify({active:on})});
     if(on){
       try{await send()}catch(err){return toast(err.message,{type:"error"})}
-      sfx.play("add");toast("They can log in to their devices again, with the same password, level and devices.",{title:"RADIUS user activated"});loadRadUsers();return;
+      sfx.play("add");toast("They can log in to their devices again with the same password, access level and devices.",{title:"RADIUS user activated"});loadRadUsers();return;
     }
-    if(await confirmAction({title:"Deactivate this RADIUS user?",message:"FreeRADIUS will refuse every login of this user on every device, from the next login. The password, access level and devices are kept: Activate gives the same access back. A session that is already open stays until the user logs out.",detail:name,confirm:"Deactivate user",danger:false,warn:true,run:send})){sfx.play("del");toast("They can no longer log in to any network device.",{title:"RADIUS user deactivated"});loadRadUsers()}
+    if(await confirmAction({title:"Deactivate this RADIUS user?",message:"FreeRADIUS will reject this user's next login on every device. The password, access level and devices are kept, so Activate restores the same access. A session that is already open stays until the user logs out.",detail:name,confirm:"Deactivate user",danger:false,warn:true,run:send})){sfx.play("del");toast("They can no longer log in to any network device.",{title:"RADIUS user deactivated"});loadRadUsers()}
     return;
   }
   if(ds.radDel!==undefined){
     const name=ds.radDel;
-    if(await confirmAction({title:"Delete this RADIUS user?",message:"They will no longer be able to log in to the network devices.",detail:name,confirm:"Delete user",run:()=>api("/api/radius/users/"+encodeURIComponent(name),{method:"DELETE"})})){toast("The login was removed; it can no longer log in to the network devices.",{title:"RADIUS user deleted"});sfx.play("del");loadRadUsers()}
+    if(await confirmAction({title:"Delete this RADIUS user?",message:"They will no longer be able to log in to the network devices.",detail:name,confirm:"Delete user",run:()=>api("/api/radius/users/"+encodeURIComponent(name),{method:"DELETE"})})){toast("The user was removed and can no longer log in to the network devices.",{title:"RADIUS user deleted"});sfx.play("del");loadRadUsers()}
     return;
   }
   const d=radNas.find(x=>x.id===Number(ds.radShow??ds.radCopy??ds.radNasdel));if(!d)return;
@@ -303,7 +303,7 @@ document.addEventListener("click",async e=>{
   }
   if(ds.radCopy!==undefined){try{radCopy(await radSecret(d.id))}catch(err){toast(err.message,{type:"error"})}return}
   let res=null;
-  if(await confirmAction({title:"Remove this NAS device?",message:"FreeRADIUS will stop answering its requests, so RADIUS logins on this device fail; its local accounts still work. FreeRADIUS restarts.",detail:`${d.name} (${d.nasname})`,confirm:"Remove NAS device",run:async()=>{res=await api("/api/radius/nas/"+d.id,{method:"DELETE"})}})){
+  if(await confirmAction({title:"Remove this NAS device?",message:"FreeRADIUS will stop answering this device, so RADIUS logins on it will fail. Its local accounts still work. FreeRADIUS will restart.",detail:`${d.name} (${d.nasname})`,confirm:"Remove NAS device",run:async()=>{res=await api("/api/radius/nas/"+d.id,{method:"DELETE"})}})){
     radShown.delete(d.id);radSecrets.delete(d.id);sfx.play("del");toast(res&&res.reloaded===false?"NAS device removed, "+RAD_RESTART_FAILED:"NAS device removed. FreeRADIUS restarted.");loadRadNas();
   }
 });
@@ -346,7 +346,7 @@ show aaa servers`]]},
  radius-server authentication ${v.server} 1812
  radius-server accounting ${v.server} 1813
  quit`],
-    ["Use it for admin logins","radius local = the switch's own accounts only when the RADIUS server does not answer. Newer models have vty 0 14 instead of 0 4.",
+    ["Use it for admin logins","radius local = the switch's own accounts, used only when the RADIUS server does not answer. Newer models have vty 0 14 instead of 0 4.",
 `aaa
  authentication-scheme VAULT
   authentication-mode radius local

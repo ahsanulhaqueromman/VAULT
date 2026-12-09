@@ -65,7 +65,7 @@ def check_update(target, actor, role, active, password_given, first_id):
         raise ValidationError("The first account cannot be demoted or disabled")
     if password_given:
         if target.id == actor.id:
-            raise ValidationError("Use Change Password in your account menu to change your own password")
+            raise ValidationError("Use Change password in your account menu to change your own password")
         if target.id == first_id and not actor.is_superuser:
             raise PermissionDenied("Only a superuser can reset the first account's password")
 

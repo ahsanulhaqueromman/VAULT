@@ -4,7 +4,7 @@
 <dialog id="rudlg">
   <div class="dh"><h2 id="ruTitle">Add RADIUS user</h2><button class="x" type="button" data-close-dlg="rudlg" aria-label="Close">&times;</button></div>
   <form method="dialog" id="rufrm" data-validate>
-    <label>Username<input name="username" autocomplete="off" maxlength="64" required pattern="[A-Za-z0-9._@\-]+" data-msg="Username can use letters, digits and . _ @ - only." spellcheck="false"></label>
+    <label>Username<input name="username" autocomplete="off" maxlength="64" required pattern="[A-Za-z0-9._@\-]+" data-msg="Username can use letters, numbers and . _ @ - only." spellcheck="false"></label>
     <label>Access level<select name="level"></select></label>
     <label class="w">Password<div class="pwwrap"><input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="253"><button type="button" class="eye">Show</button></div></label>
     <div class="cw">
@@ -23,7 +23,7 @@
       </details>
       <div class="ru-access" id="ruAccessNote" aria-live="polite"></div>
     </div>
-    <p class="hint">Login for network devices, not for the VAULT portal.</p>
+    <p class="hint">This account is for logging in to network devices, not to the VAULT portal.</p>
     <div class="act"><button class="b" type="button" data-close-dlg="rudlg">Cancel</button><button class="b p" type="submit">Save</button></div>
   </form>
 </dialog>
@@ -31,11 +31,11 @@
   <div class="dh"><h2>Add NAS devices</h2><button class="x" type="button" data-close-dlg="rndlg" aria-label="Close">&times;</button></div>
   <form method="dialog" id="rnfrm" data-validate>
     <label class="w">Device IP / network<input name="nasname" autocomplete="off" maxlength="6000" required data-label="Device IP" spellcheck="false" placeholder="10.0.0.1, 10.0.0.2 or 10.0.0.0/24"></label>
-    <label class="w">Name<input name="name" autocomplete="off" maxlength="8000" placeholder="Optional; same order as the IPs"></label>
+    <label class="w">Name<input name="name" autocomplete="off" maxlength="8000" placeholder="Optional, in the same order as the IPs"></label>
     <p class="hint w rn-count" id="rnCount" aria-live="polite">Separate several with commas. Empty Name uses the IPs.</p>
     <label>Vendor<select name="vendor"></select></label>
     <label>Device Group<input name="role" list="radRoleList" autocomplete="off" maxlength="50" placeholder="Choose or type"></label>
-    <label class="w">Shared secret<input name="secret" autocomplete="off" minlength="12" maxlength="60" spellcheck="false" placeholder="Empty = generate a strong one"></label>
+    <label class="w">Shared secret<input name="secret" autocomplete="off" minlength="12" maxlength="60" spellcheck="false" placeholder="Leave empty to generate a strong one"></label>
     <p class="hint">IPs already in NAS are skipped.</p>
     <div class="act"><button class="b" type="button" data-close-dlg="rndlg">Cancel</button><button class="b p" type="submit" id="rnSubmit">Add device</button></div>
   </form>

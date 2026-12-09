@@ -33,7 +33,7 @@
         <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="chgOnLbl">Back up a device after its configuration changes</strong><small>Only changes made after it is turned on count.</small></div>
           <label class="switch-control"><input type="checkbox" name="change_backup" aria-labelledby="chgOnLbl"><span class="switch-slider"></span></label></div>
         <ul class="change-rules">
-          <li><b>Waits 10 minutes</b><span>after the last change, so many commands give one backup.</span></li>
+          <li><b>Waits 10 minutes</b><span>after the last change, so a burst of commands gives one backup.</span></li>
           <li><b>One job at a time</b><span>up to 50 devices per job.</span></li>
           <li><b>Retry</b><span>a failed device after 30 minutes.</span></li>
           <li><b>Needs</b><span>device in Device Inventory and NAS, with command logging on.</span></li>
@@ -57,12 +57,12 @@
         <div class="schedule-summary change-summary" aria-live="polite" aria-label="Hardware alarms status">
           <div><span class="schedule-dot"></span><div><strong>Status</strong><p id="hwState">On</p></div></div>
         </div></div>
-      <div class="card schedule-card change-card ca-card"><div class="schedule-heading"><div><h3>Changes to review</h3><p class="d">Every backup that saves a changed configuration waits until someone has looked at what changed.</p></div><span class="schedule-mark" aria-hidden="true">±</span></div>
+      <div class="card schedule-card change-card ca-card"><div class="schedule-heading"><div><h3>Changes to review</h3><p class="d">Each backup that saves a changed configuration stays open until someone reviews the change.</p></div><span class="schedule-mark" aria-hidden="true">±</span></div>
         <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="caOnLbl">Show changes to review in the bell and on the Dashboard</strong><small>With the lines added and removed, and who changed the device (Session Log).</small></div>
           <label class="switch-control"><input type="checkbox" name="change_alert" aria-labelledby="caOnLbl"><span class="switch-slider"></span></label></div>
         <ul class="change-rules">
-          <li><b>Diff</b><span>opens the old and new version side by side; passwords and keys are hidden from operators.</span></li>
-          <li><b>Reviewed</b><span>operators and administrators mark a change reviewed; it is audited.</span></li>
+          <li><b>Diff</b><span>opens the old and new versions side by side; passwords and keys are hidden from operators.</span></li>
+          <li><b>Reviewed</b><span>operators and administrators mark a change as reviewed; this is recorded in the audit trail.</span></li>
           <li><b>First backup</b><span>of a device is not a change and opens nothing.</span></li>
         </ul>
         <div class="schedule-summary change-summary" aria-live="polite" aria-label="Changes to review status">
@@ -87,8 +87,8 @@
 </div>
       <div class="settings-section-label"><span>03</span><div><strong>Data retention</strong><small>How long logs and backup files are kept.</small></div></div>
       <div class="card settings-card retention-card"><div class="schedule-heading"><div><h3>Log and backup retention</h3></div><span class="schedule-mark" aria-hidden="true">▤</span></div>
-        <div class="fg retention-field"><label>Keep logs and backup files for<select name="log_retention_months"><option value="0">Forever (do not delete)</option><option value="12">12 months</option><option value="24">24 months</option><option value="48">48 months</option></select></label><p class="d">Older logs, audit entries and backup files are deleted daily. The newest backup of each device is always kept. Failed logins are kept 24 hours.</p></div></div>
-      <div class="settings-section-label"><span>04</span><div><strong>Notifications</strong><small>Sounds in this browser only.</small></div></div>
+        <div class="fg retention-field"><label>Keep logs and backup files for<select name="log_retention_months"><option value="0">Forever (do not delete)</option><option value="12">12 months</option><option value="24">24 months</option><option value="48">48 months</option></select></label><p class="d">Older logs, audit entries and backup files are deleted daily. The newest backup of each device is always kept. Failed logins are kept for 24 hours.</p></div></div>
+      <div class="settings-section-label"><span>04</span><div><strong>Notifications</strong><small>Sounds play in this browser only.</small></div></div>
       <div class="card sound-settings-card">
         <div class="schedule-heading"><div><h3>Notification sounds</h3></div><span class="schedule-mark" aria-hidden="true">♫</span></div>
         <div class="sound-preference-grid">
@@ -96,7 +96,7 @@
           <div class="sound-preference"><div class="sound-pref-icon delete-sound-icon" aria-hidden="true">×</div><div class="sound-pref-copy"><strong>Delete actions</strong><small>Device, user or backup deleted</small></div><label class="switch-control"><input type="checkbox" id="soundDelete"><span class="switch-slider"></span><span class="sr-only">Delete action sound</span></label><button type="button" class="b sound-test" data-test-sound="del">Test sound</button></div>
           <div class="sound-preference"><div class="sound-pref-icon add-sound-icon" aria-hidden="true">＋</div><div class="sound-pref-copy"><strong>Add device or user</strong><small>New item added</small></div><label class="switch-control"><input type="checkbox" id="soundAdd"><span class="switch-slider"></span><span class="sr-only">Add action sound</span></label><button type="button" class="b sound-test" data-test-sound="add">Test sound</button></div>
           <div class="sound-preference"><div class="sound-pref-icon system-sound-icon" aria-hidden="true">•</div><div class="sound-pref-copy"><strong>Other confirmations</strong><small>Settings saved and similar</small></div><label class="switch-control"><input type="checkbox" id="soundSystem"><span class="switch-slider"></span><span class="sr-only">Confirmation sound</span></label><button type="button" class="b sound-test" data-test-sound="ok">Test sound</button></div>
-          <div class="sound-preference"><div class="sound-pref-icon delete-sound-icon" aria-hidden="true">⚠</div><div class="sound-pref-copy"><strong>Hardware alarm</strong><small>Power supply, fan or temperature fault. On or off: Hardware alarms above</small></div><span aria-hidden="true"></span><button type="button" class="b sound-test" data-alarm-test>Test sound</button></div>
+          <div class="sound-preference"><div class="sound-pref-icon delete-sound-icon" aria-hidden="true">⚠</div><div class="sound-pref-copy"><strong>Hardware alarm</strong><small>Power supply, fan or temperature fault. Turn it on or off under Hardware alarms above.</small></div><span aria-hidden="true"></span><button type="button" class="b sound-test" data-alarm-test>Test sound</button></div>
         </div>
       </div>
 

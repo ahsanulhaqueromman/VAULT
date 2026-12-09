@@ -126,7 +126,7 @@ class DeviceUseCases:
         except Exception:
             raise OperationFailed("Saved credential could not be decrypted")
         if not password:
-            raise ValidationError("Selected saved credential is empty")
+            raise ValidationError("The selected saved login has no username or password")
         return login, password
 
     def apply_login(self, ids, username, password, credential_id, actor):
@@ -140,7 +140,7 @@ class DeviceUseCases:
         elif username and password:
             encrypted = self.box.encrypt(password)
         else:
-            raise ValidationError("Select a saved credential or enter a username and password")
+            raise ValidationError("Select a saved username or enter a username and password")
         return self.repo.set_login(ids, username, encrypted), username
 
     # ---------- results written by the backup engine ----------
@@ -159,7 +159,7 @@ class DeviceUseCases:
         if login is None:
             raise missing or ValidationError("Selected saved credential is no longer available")
         if not login.username or not login.password:
-            raise ValidationError("Selected saved credential is incomplete")
+            raise ValidationError("The selected saved login is incomplete")
         return login
 
     def _use_saved_login(self, device, credential_id):

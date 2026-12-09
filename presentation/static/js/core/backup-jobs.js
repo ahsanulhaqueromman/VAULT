@@ -16,7 +16,7 @@ async function trackJob(job){
     while(true){
       const j=await api("/api/jobs/"+job);fill.style.width=Math.max(2,j.done/j.total*100)+"%";
       /* j.phase: e.g. "Retrying 3 devices that failed" during the job's automatic second pass */
-      $o("#jobTx").textContent=jobStopping?"Stopping the backup...":j.phase?`${j.phase} (first pass: ${j.done} of ${j.total} done)`:`Backup running: ${j.done} of ${j.total} devices done`;
+      $o("#jobTx").textContent=jobStopping?"Stopping the backup…":j.phase?`${j.phase} (first pass: ${j.done} of ${j.total} done)`:`Backup running: ${j.done} of ${j.total} devices done`;
       $("#jobChipTx").textContent=jobStopping?"Stopping backup":j.phase?j.phase.replace(/ that failed.*/,""):`Backup ${j.done} / ${j.total}`;
       if(j.finished){
         const c=s=>j.results.filter(r=>r.status===s).length;
@@ -45,12 +45,12 @@ async function runBackup(ids){
 $("#jobChip").onclick=()=>showTab("devices");
 $o("#jobStop").onclick=async()=>{
   if(await confirmAction({title:"Stop the running backup?",message:"Devices that have not started yet are skipped. Sessions already in progress finish on their own.",confirm:"Stop backup",danger:false,run:()=>api("/api/jobs/cancel",{method:"POST"})})){
-    jobStopping=true;$o("#jobStop").disabled=true;$o("#jobTx").textContent="Stopping the backup...";
+    jobStopping=true;$o("#jobStop").disabled=true;$o("#jobTx").textContent="Stopping the backup…";
   }
 };
 $o("#delSel").onclick=async()=>{
   const ids=[...selected];
-  if(!ids.length)return toast("Tick the box next to one or more devices first.",{type:"warning",title:"No device selected"});
+  if(!ids.length)return toast("Select one or more devices first.",{type:"warning",title:"No device selected"});
   let r;
   if(await confirmAction({title:`Delete ${ids.length} selected device${ids.length===1?"":"s"}?`,message:"Saved backup files stay on disk.",confirm:"Delete",run:async()=>{r=await api("/api/devices/delete",J("POST",{ids}))}})){toast(r.deleted+" device(s) deleted");sfx.play("del");loadDevices()}
 };
@@ -61,7 +61,7 @@ $o("#delAll").onclick=async()=>{
   if(await confirmAction({title:`Delete ALL ${fmtNum(total)} devices?`,message:"This cannot be undone. Saved backup files stay on disk.",confirm:"Delete all devices",typed:"DELETE",run:async()=>{r=await api("/api/devices/delete",J("POST",{all:true}))}})){pingMap={};toast(r.deleted+" device(s) deleted");sfx.play("del");loadDevices()}
 };
 $o("#runAll").onclick=()=>runBackup([]);
-$o("#runSel").onclick=()=>{const ids=[...selected];ids.length?runBackup(ids):toast("Tick the box next to one or more devices first.",{type:"warning",title:"No device selected"})};
+$o("#runSel").onclick=()=>{const ids=[...selected];ids.length?runBackup(ids):toast("Select one or more devices first.",{type:"warning",title:"No device selected"})};
 $o("#retryFailed").onclick=async()=>{
   /* every device whose last backup failed, from the server (the table holds only the page on screen) */
   let failed;
