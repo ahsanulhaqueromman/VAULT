@@ -270,10 +270,68 @@ def fortinet(text):
     return None
 
 
-PARSERS = {"huawei": huawei, "cisco": cisco, "juniper": juniper, "fortinet": fortinet, "mikrotik": mikrotik}
+# ---- Arista EOS ------------------------------------------------------------------------------------------------
+# Logins (EOS writes them with "aaa authentication policy on-success log" / "on-failure log"):
+# Aaa: %AAA-5-LOGIN: Login from 10.0.0.5 on vty3 for user 'shamim' succeeded
+# Aaa: %AAA-4-LOGIN_FAILED: Login from 10.0.0.5 on vty3 for user 'x' failed: bad password
+# Aaa: %AAA-5-LOGOUT: Logout from 10.0.0.5 on vty3 for user 'shamim'
+# Accounting to syslog ("aaa accounting exec default start-stop logging" and
+# "aaa accounting commands all default start-stop logging"): user, line, address, start / stop, attributes
+# Aaa: %ACCOUNTING-6-EXEC: shamim vty3 10.0.0.5 start task_id=4 start_time=1765272600.0 timezone=UTC service=shell
+# Aaa: %ACCOUNTING-6-CMD: shamim vty3 10.0.0.5 stop task_id=7 start_time=1765272610.0 timezone=UTC service=shell
+#   priv-lvl=15 cmd=show version
+# A command is read from its "stop" record only (start-stop sends both), so it is counted once.
+# ConfigAgent: %SYS-5-CONFIG_E: Enter configuration mode from console by shamim on vty3 (10.0.0.5)
+# ConfigAgent: %SYS-5-CONFIG_I: Configured from console by shamim on vty3 (10.0.0.5)
+_ARISTA_AAA = re.compile(r"%AAA-\d-(LOGIN|LOGIN_FAILED|LOGOUT|LOGIN_FAIL)\b:?(.*)$", re.I)
+_ARISTA_AAA_USER = re.compile(r"\buser\s+'([^']*)'|\buser\s+([^\s',:]+)", re.I)
+_ARISTA_AAA_FROM = re.compile(r"\bfrom\s+([0-9A-Fa-f:.]+)\b")
+_ARISTA_ACCT = re.compile(r"%ACCOUNTING-\d-(EXEC|CMD):\s*(\S+)\s+\S+\s+(\S+)\s+(?:(start|stop)\b)?(.*)$", re.I)
+_ARISTA_CONFIG_E = re.compile(r"%SYS-\d-CONFIG_E:\s*Enter configuration mode from (\S+) by (\S+)"
+                              r"(?:\s+on\s+\S+)?(?:\s*\(([^)]*)\))?", re.I)
+
+
+def arista(text):
+    m = _ARISTA_AAA.search(text)
+    if m:
+        tag, rest = m.group(1).upper(), m.group(2)
+        u, ip = _ARISTA_AAA_USER.search(rest), _ARISTA_AAA_FROM.search(rest)
+        if not u:
+            return None
+        kind = {"LOGIN": "login", "LOGOUT": "logout"}.get(tag, "login-failed")
+        if kind == "login" and re.search(r"\bfail", rest, re.I):
+            kind = "login-failed"
+        return _event("arista", kind, u.group(1) or u.group(2), "", ip.group(1) if ip else "")
+    m = _ARISTA_ACCT.search(text)
+    if m:
+        tag, user, address, phase, attrs = m.groups()
+        phase = (phase or "").lower()
+        if tag.upper() == "EXEC":
+            if not phase:
+                return None
+            return _event("arista", "login" if phase == "start" else "logout", user, "", address)
+        if phase == "start":                       # the stop record of the same command follows
+            return None
+        c = re.search(r"\bcmd=(.*)$", attrs)
+        command = re.sub(r"\s*<cr>\s*$", "", c.group(1)) if c else ""
+        if not command:
+            return None
+        return _event("arista", "change" if is_change(command) else "command", user, command, address)
+    m = _ARISTA_CONFIG_E.search(text)
+    if m:
+        return _event("arista", "command", m.group(2), f"configure (from {m.group(1)})", m.group(3) or "")
+    m = _CISCO_CONFIG.search(text)
+    if m:
+        return _event("arista", "change", m.group(2), f"configuration finished (from {m.group(1)})", m.group(3) or "")
+    return None
+
+
+PARSERS = {"huawei": huawei, "cisco": cisco, "juniper": juniper, "fortinet": fortinet, "mikrotik": mikrotik,
+           "arista": arista}
 # NAS Clients vendor -> the parser tried first for messages from that device
 HINTS = {"huawei": "huawei", "huawei-3": "huawei", "cisco": "cisco", "bdcom": "cisco", "juniper": "juniper",
-         "fortinet": "fortinet", "mikrotik": "mikrotik"}
+         "fortinet": "fortinet", "mikrotik": "mikrotik",
+         "arista": "arista"}
 _PRI = re.compile(r"^\s*<\d{1,3}>\s*(?:1\s)?")
 
 
