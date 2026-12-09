@@ -36,16 +36,26 @@ def is_change(command):
 # ---- has the configuration been saved? ------------------------------------------------------------------------
 # A change lives only in the running configuration until it is saved; a reload loses it. Backup on configuration
 # change waits for the save, so the backup holds what the device will boot with.
-#   Huawei / H3C        save, save force, save vrpcfg.zip
-#   Cisco / BDCOM       write, wr, write memory, copy running-config startup-config   (never "write erase")
-#   Juniper             commit (also "commit confirmed", "commit and-quit"; never "commit check")
+#   Huawei / H3C        save, save force, save vrpcfg.zip   (VRP 8: commit only applies the change; save stores it)
+#   Cisco / BDCOM       write, wr, write memory, write all (BDCOM), copy running-config startup-config
+#                       (never "write erase"); IOS logs these only through the Device Setup EEM applet
+#   Juniper             commit, commit and-quit, commit synchronize; never "commit check", and never
+#                       "commit confirmed": Junos rolls it back on its own unless a later commit confirms it
 #   MikroTik, FortiGate save every change on their own (FortiGate's default cfg-save automatic)
 AUTOSAVE_VENDORS = ("mikrotik", "fortinet")
 _SAVE = {
     "huawei": re.compile(r"^save\b", re.I),
-    "cisco": re.compile(r"^(?:do\s+)?(?:wr(?:i(?:te?)?)?(?:\s+mem(?:o(?:ry?)?)?)?|"
+    "cisco": re.compile(r"^(?:do\s+)?(?:wr(?:i(?:te?)?)?(?:\s+(?:mem(?:o(?:ry?)?)?|all))?|"
                         r"copy\s+(?:system:)?run\S*\s+(?:nvram:)?start\S*)\s*$", re.I),
-    "juniper": re.compile(r"^commit\b(?!\s+check\b)", re.I),
+    "juniper": re.compile(r"^commit\b(?!\s+(?:check|confirmed)\b)", re.I),
+}
+# Change events a device writes as a result of the save itself, not a new change: Cisco "configuration finished"
+# (CONFIG_I, sent on leaving configuration mode after "do write"), Junos change-log lines (UI_CFG_AUDIT_*, written
+# while the commit runs: "set: [interfaces ...] ..."). Right after a save they leave the device saved.
+_SAVE_ECHO = {
+    "cisco": re.compile(r"^configuration finished\b", re.I),
+    "juniper": re.compile(r"^(?:set|delete|insert|rename|activate|deactivate|replace|annotate|protect|unprotect)"
+                          r":\s*\[", re.I),
 }
 
 
@@ -59,6 +69,23 @@ def saves_config(vendor, command, result=""):
         return False
     pattern = _SAVE.get(vendor)
     return bool(pattern and pattern.match((command or "").strip()))
+
+
+def newest_saves(changes):
+    """{device ip: time up to which its configuration is saved}, from its change events in the order received:
+    (ip, time, vendor, command, result). The time is that of the newest save, or of the save's own echo lines
+    (_SAVE_ECHO) that came right after it; any other change after the save leaves the device unsaved."""
+    out, saved_now = {}, {}
+    for ip, ts, vendor, command, result in changes:
+        if saves_config(vendor, command, result):
+            out[ip], saved_now[ip] = ts, True
+            continue
+        echo = _SAVE_ECHO.get((vendor or "").lower())
+        if saved_now.get(ip) and echo and echo.match((command or "").strip()):
+            out[ip] = ts
+        else:
+            saved_now[ip] = False
+    return out
 
 
 # ---- the device's host name, from the syslog header ----------------------------------------------------------

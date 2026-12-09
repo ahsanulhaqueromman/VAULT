@@ -1,7 +1,7 @@
 """Backup on configuration change waits for the save: which change events save the configuration, per vendor."""
 import unittest
 
-from domain.commandlog.syslog_parsers import parse, saves_config
+from domain.commandlog.syslog_parsers import newest_saves, parse, saves_config
 
 
 class SavesConfigTests(unittest.TestCase):
@@ -18,11 +18,53 @@ class SavesConfigTests(unittest.TestCase):
         for command in ("write erase", "write terminal", "interface Gi0/1", "copy tftp: startup-config"):
             self.assertFalse(saves_config("cisco", command), command)
 
+    def test_bdcom_write_all(self):
+        self.assertTrue(saves_config("cisco", "write all"))
+
     def test_juniper(self):
         self.assertTrue(saves_config("juniper", "commit"))
-        self.assertTrue(saves_config("juniper", "commit confirmed 5"))
+        self.assertTrue(saves_config("juniper", "commit and-quit"))
+        self.assertTrue(saves_config("juniper", "commit (comment: none)"))       # UI_COMMIT
         self.assertFalse(saves_config("juniper", "commit check"))
+        self.assertFalse(saves_config("juniper", "commit confirmed 5"))          # rolled back unless confirmed
         self.assertFalse(saves_config("juniper", "set system host-name mx1"))
+
+    def test_juniper_commit_is_parsed_as_a_save(self):
+        e = parse("<189>Dec  9 15:40:00 mx1 mgd[1234]: UI_COMMIT: User 'ahsan' requested 'commit' operation "
+                  "(comment: none)", "juniper")
+        self.assertTrue(saves_config(e["vendor"], e["command"], e["result"]))
+
+
+class NewestSavesTests(unittest.TestCase):
+    def test_a_change_after_the_save_leaves_the_device_unsaved(self):
+        rows = [("a", 1, "huawei", "sysname x", "Success"), ("a", 2, "huawei", "save", "Success"),
+                ("a", 3, "huawei", "vlan 10", "Success")]
+        self.assertEqual(newest_saves(rows), {"a": 2})
+
+    def test_cisco_configuration_finished_after_do_write(self):
+        rows = [("r", 1, "cisco", "hostname R1", ""), ("r", 2, "cisco", "do write memory", ""),
+                ("r", 3, "cisco", "configuration finished (from vty0)", "")]
+        self.assertEqual(newest_saves(rows), {"r": 3})
+        # but not when it closes a session that was never saved
+        self.assertEqual(newest_saves([("r", 1, "cisco", "hostname R1", ""),
+                                       ("r", 3, "cisco", "configuration finished (from vty0)", "")]), {})
+
+    def test_juniper_change_log_written_during_the_commit(self):
+        rows = [("j", 1, "juniper", "set system host-name mx1", ""), ("j", 2, "juniper", "commit", ""),
+                ("j", 3, "juniper", "commit (comment: none)", ""),
+                ("j", 4, "juniper", 'set: [system host-name] "mx0" -> "mx1"', "")]
+        self.assertEqual(newest_saves(rows), {"j": 4})
+
+    def test_juniper_commit_confirmed_waits_for_the_confirming_commit(self):
+        rows = [("j", 1, "juniper", "set system host-name mx1", ""), ("j", 2, "juniper", "commit confirmed 5", ""),
+                ("j", 3, "juniper", 'set: [system host-name] "mx0" -> "mx1"', "")]
+        self.assertEqual(newest_saves(rows), {})
+        self.assertEqual(newest_saves(rows + [("j", 4, "juniper", "commit", "")]), {"j": 4})
+
+    def test_devices_are_kept_apart(self):
+        rows = [("a", 1, "huawei", "save", ""), ("b", 2, "huawei", "vlan 10", ""),
+                ("a", 3, "mikrotik", "/ip address add address=10.1.1.1/24", "")]
+        self.assertEqual(newest_saves(rows), {"a": 3})
 
     def test_vendors_that_save_on_their_own(self):
         self.assertTrue(saves_config("mikrotik", "/ip address add address=10.1.1.1/24"))

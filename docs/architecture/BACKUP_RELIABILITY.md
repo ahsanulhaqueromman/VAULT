@@ -74,7 +74,16 @@ the Session Log and starts one "config-change" job for the devices that are due.
 `change_backups_due` in domain/scheduling/rules.py; a device is due when:
 - the switch is on and the change came after it was turned on, within the last 24 hours;
 - the change is newer than the device's last saved or unchanged backup;
-- the device has been quiet for 10 minutes (`CHANGE_QUIET_S`), so a session of many commands gives one backup;
+- the change has been saved on the device, and the device has been quiet for 2 minutes since
+  (`CHANGE_SAVED_QUIET_S`), so a session of many commands gives one backup. What counts as a save
+  (`saves_config` / `newest_saves` in domain/commandlog/syslog_parsers.py):
+  - Huawei / H3C: `save` (on VRP 8, `commit` only applies the change; `save` stores it);
+  - Cisco / BDCOM: `write`, `write memory`, `write all`, `copy running-config startup-config`; IOS sends these only
+    through the Device Setup EEM applet. A "configuration finished" line right after a `do write` keeps it saved;
+  - Juniper: `commit` (not `commit check`, not `commit confirmed`, which Junos rolls back unless a later commit
+    confirms it); the change-log lines written while the commit runs keep it saved;
+  - MikroTik, FortiGate: every change is saved on its own.
+  A change that is never saved is not backed up: it lives only in the running configuration;
 - it was not tried in the last 30 minutes (`CHANGE_RETRY_S`), so a failing device never loops.
 It waits while another job runs, takes at most 50 devices per job, and only devices in Device Inventory. Turning
 the switch on or off is recorded in the audit trail. The device must send its configuration changes in syslog

@@ -5,7 +5,7 @@ from django.db import Error as DatabaseError
 from django.db.models import Count, Max, Q
 
 from domain.commandlog import rules
-from domain.commandlog.syslog_parsers import AUTOSAVE_VENDORS, saves_config
+from domain.commandlog.syslog_parsers import newest_saves
 from domain.shared.errors import Unavailable
 from infrastructure.commandlog.models import BreakGlassLogin, CommandEvent, HardwareAlarm, ReceiverState, SyslogSource
 from infrastructure.commandlog import services
@@ -65,16 +65,12 @@ class DjangoSessionLogStore:
                 CommandEvent.objects.filter(id__in=newest).values_list("device_ip", "received_at", "username")}
 
     def last_saves(self, since):
-        """{device ip: time of its newest configuration save} from `since`: save / write memory / commit, or any
-        change on a vendor that saves on its own (domain.commandlog.syslog_parsers.saves_config)."""
-        maybe = Q(vendor__in=AUTOSAVE_VENDORS) | Q(command__iregex=r"^(do )?(save|wr|copy|commit)")
-        out = {}
-        for ip, ts, vendor, command, result in (CommandEvent.objects.filter(maybe, kind="change", received_at__gte=since)
-                                                .order_by("received_at").values_list(
-                                                    "device_ip", "received_at", "vendor", "command", "result")):
-            if saves_config(vendor, command, result):
-                out[ip] = ts
-        return out
+        """{device ip: time up to which its configuration is saved} from `since`: save / write memory / commit, or
+        any change on a vendor that saves on its own (domain.commandlog.syslog_parsers.newest_saves). Every change
+        is read, in the order received, so a change after the save is told apart from the save's own echo lines."""
+        return newest_saves(CommandEvent.objects.filter(kind="change", received_at__gte=since)
+                            .order_by("id").values_list("device_ip", "received_at", "vendor", "command", "result")
+                            .iterator())
 
     def syslog_devices(self):
         return set(SyslogSource.objects.values_list("ip", flat=True))

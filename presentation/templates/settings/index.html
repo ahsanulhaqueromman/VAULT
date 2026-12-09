@@ -33,7 +33,7 @@
         <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="chgOnLbl">Back up a device after its configuration changes</strong><small>Waits until the change is saved on the device (save, write memory, commit). Only changes made after it is turned on count.</small></div>
           <label class="switch-control"><input type="checkbox" name="change_backup" aria-labelledby="chgOnLbl"><span class="switch-slider"></span></label></div>
         <ul class="change-rules">
-          <li><b>Waits 10 minutes</b><span>after the last change, so a burst of commands gives one backup.</span></li>
+          <li><b>Waits for the save</b><span>then 2 minutes of quiet, so a burst of commands gives one backup.</span></li>
           <li><b>One job at a time</b><span>up to 50 devices per job.</span></li>
           <li><b>Retry</b><span>a failed device after 30 minutes.</span></li>
           <li><b>Needs</b><span>device in Device Inventory and NAS, with command logging on.</span></li>
