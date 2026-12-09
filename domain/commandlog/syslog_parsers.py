@@ -154,6 +154,13 @@ _CISCO_MODE = re.compile(r"^(?:end|exit|quit)$", re.I)
 # End of a session, sent by IOS as soon as it closes (quit / exit, or the window or connection just dropped):
 # %SSH-5-SSH2_CLOSE: SSH2 Session from 10.0.0.5 (tty = 0) for user 'shamim' using crypto cipher 'aes128-ctr' ... closed
 # %SYS-6-LOGOUT: User shamim has exited tty session 2(10.0.0.5)      (level 6: needs "logging trap informational")
+# A refused SSH login (wrong password, or RADIUS Access-Reject). IOS writes LOGIN_FAILED only with
+# "login on-failure log"; this one comes with "ip ssh logging events", which also sends SSH2_CLOSE for the
+# refused connection - so the failure must be known, or that close would look like a logout:
+# %SSH-5-SSH2_USERAUTH: User 'x' authentication for SSH2 Session from 10.0.0.5 (tty = 0) using crypto cipher
+#   'aes128-ctr', hmac 'hmac-sha1' Failed
+_CISCO_SSH_AUTH_FAIL = re.compile(r"%SSH-\d-SSH2_USERAUTH:\s*User\s+'([^']*)'\s+authentication for SSH2 Session"
+                                  r"\s+from\s+(\S+).*\bfail", re.I)
 _CISCO_SSH_CLOSE = re.compile(r"%SSH-\d-SSH2_CLOSE:\s*SSH2 Session from\s+(\S+).*?for user\s+'([^']*)'", re.I)
 _CISCO_EXIT = re.compile(r"%SYS-\d-LOGOUT:\s*User\s+(\S+)\s+has exited tty session\s+\d+(?:\(([^)]*)\))?", re.I)
 _CISCO_CONFIG = re.compile(r"%SYS-\d-CONFIG_I:\s*Configured from (\S+) by (\S+)(?:\s+on\s+\S+)?(?:\s*\(([^)]*)\))?",
@@ -177,6 +184,9 @@ def cisco(text):
     if m:
         kind = {"LOGIN_SUCCESS": "login", "LOGIN_FAILED": "login-failed", "LOGOUT": "logout"}[m.group(1).upper()]
         return _event("cisco", kind, m.group(2), "", m.group(3) or "")
+    m = _CISCO_SSH_AUTH_FAIL.search(text)
+    if m:
+        return _event("cisco", "login-failed", m.group(1), "ssh", m.group(2))
     m = _CISCO_SSH_CLOSE.search(text)
     if m and m.group(2):
         return _event("cisco", "logout", m.group(2), "", m.group(1))
@@ -195,10 +205,17 @@ def cisco(text):
 # UI_CFG_AUDIT_SET: User 'shamim' set: [interfaces ge-0/0/0 description] <unconfigured> -> "uplink"
 # UI_LOGIN_EVENT: User 'shamim' login, class 'j-super-user' [1234], ssh-connection '10.0.0.5 51234 10.0.0.1 22'
 # UI_LOGOUT_EVENT: User 'shamim' logout
+# SSHD_LOGIN_FAILED: Login failed for user 'x' from host '10.0.0.5'      (SSH: wrong password / RADIUS reject)
+# LOGIN_FAILED: Login failed for user x from host 10.0.0.5               (telnet / console)
 _JUN = re.compile(r"\b(UI_[A-Z_]+):\s*User '([^']*)'(.*)$")
+_JUN_FAIL = re.compile(r"\b(?:SSHD_)?LOGIN_FAILED:\s*Login failed for user\s+'?([^'\s]+)'?"
+                       r"(?:\s+from host\s+'?([0-9A-Fa-f:.]+))?", re.I)
 
 
 def juniper(text):
+    m = _JUN_FAIL.search(text)
+    if m:
+        return _event("juniper", "login-failed", m.group(1), "", m.group(2) or "")
     m = _JUN.search(text)
     if not m:
         return None

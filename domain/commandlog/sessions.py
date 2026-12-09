@@ -14,6 +14,7 @@ from domain.commandlog.radius_events import login_of
 SESSION_GAP = timedelta(minutes=30)      # this long without activity (and no logout) = the next action is a new session
 SAME_MOMENT = timedelta(seconds=15)      # two login (or logout) messages this close are the same login (or logout)
 OPEN_FOR = timedelta(minutes=5)        # no logout and active this recently = shown as "Active"
+REFUSED_CLOSE = timedelta(minutes=2)   # a disconnect this soon after a refused login is that connection closing
 
 
 # commands that can take a device down or wipe what it holds (Cisco / Huawei / Juniper / FortiGate / MikroTik);
@@ -52,11 +53,12 @@ def _radius_stop(out, cur, e):
 
 def build(items):
     """items of ONE user on ONE device, oldest first -> sessions. See SESSION_GAP / SAME_MOMENT."""
-    out, cur = [], None
+    out, cur, refused = [], None, None
     for e in items:
         t, kind = e["ts"], e["kind"]
         if kind == "login-failed":
-            continue                    # refused logins are not sessions (they are on Authentication Audit)
+            refused = t                 # refused logins are not sessions (they are on Authentication Audit)
+            continue
         if kind == "login":
             if cur and not cur["closed"] and not cur["events"] and t - cur["last"] <= SESSION_GAP:
                 cur["last"] = t                       # the same login reported twice (RADIUS + syslog, repeats)
@@ -77,6 +79,8 @@ def build(items):
             if cur and cur["closed"] and cur["end"] and t - cur["end"] <= SAME_MOMENT:
                 cur["source_ip"] = cur["source_ip"] or e["source_ip"]     # the same logout reported twice
                 continue
+            if (not cur or cur["closed"]) and refused and timedelta(0) <= t - refused <= REFUSED_CLOSE:
+                continue    # the refused connection closing (Cisco SSH2_CLOSE after a failed login): no session
             if not cur or cur["closed"] or t - cur["last"] > SESSION_GAP:
                 cur = new_session(e["username"], e["device_ip"], None, False)   # began before the period / not seen
                 out.append(cur)
