@@ -1,0 +1,61 @@
+name: Docker development setup
+
+# Starts docker-compose.yml the way a new contributor would (CONTRIBUTING.md, "Run with Docker") and checks that
+# VAULT answers and both databases are ready. Runs only when the Docker files change.
+on:
+  pull_request:
+    paths:
+      - docker-compose.yml
+      - Dockerfile
+      - .dockerignore
+      - deploy/docker/**
+      - requirements.txt
+      - .github/workflows/docker-dev.yml
+  push:
+    branches: [main]
+    paths:
+      - docker-compose.yml
+      - Dockerfile
+      - .dockerignore
+      - deploy/docker/**
+      - requirements.txt
+      - .github/workflows/docker-dev.yml
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: .env from .env.example (throwaway passwords for this run)
+        run: |
+          cp .env.example .env
+          sed -i -e 's/^DBMS_DB_PASSWORD=change-me$/DBMS_DB_PASSWORD=ci-dbms-password/' \
+                 -e 's/^RADIUS_DB_PASSWORD=change-me$/RADIUS_DB_PASSWORD=ci-radius-password/' \
+                 -e 's/^# POSTGRES_PASSWORD=change-me .*$/POSTGRES_PASSWORD=ci-postgres-password/' .env
+          grep -q '^POSTGRES_PASSWORD=ci-postgres-password$' .env
+      - name: docker compose up
+        run: docker compose up -d --build
+      - name: VAULT answers on 127.0.0.1:8000
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent --output /dev/null http://127.0.0.1:8000/login; then
+              echo "VAULT is up"; exit 0
+            fi
+            sleep 3
+          done
+          exit 1
+      - name: Both databases are ready
+        run: |
+          docker compose exec -T db psql -U dbms -d dbms -tAc "SELECT count(*) FROM django_migrations" | grep -E '^[1-9]'
+          docker compose exec -T db psql -U radius -d radius -tAc "SELECT count(*) FROM radcheck"
+          docker compose exec -T db psql -U radius -d radius -tAc "SELECT count(*) FROM nas"
+      - name: Logs
+        if: always()
+        run: docker compose logs --no-color
+      - name: Clean up
+        if: always()
+        run: docker compose down -v

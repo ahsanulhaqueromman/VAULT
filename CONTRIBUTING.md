@@ -22,6 +22,24 @@ python manage.py serve --port 8000
 Open http://127.0.0.1:8000. RADIUS pages need a FreeRADIUS PostgreSQL database (`RADIUS_DB_*` in `.env`); without
 one they show "RADIUS database is not reachable", and everything else works.
 
+## Run with Docker
+
+For development only (servers use `deploy/install.sh`). Needs Docker with Compose v2. `docker-compose.yml` starts
+PostgreSQL 16 with both databases (VAULT's and FreeRADIUS's, with the FreeRADIUS tables loaded), then VAULT:
+
+```bash
+cp .env.example .env
+# in .env: set DBMS_DB_PASSWORD and RADIUS_DB_PASSWORD, and uncomment and set POSTGRES_PASSWORD
+docker compose up --build
+```
+
+Open http://127.0.0.1:8000: the first visit creates the first administrator. The project folder is mounted into
+the container, so after a code change run `docker compose restart vault`; rebuild (`--build`) only when
+`requirements.txt` changes. Backups and keys stay in the `vault-data` volume. The databases are created on the first
+start only: after changing a database name, user or password in `.env`, run `docker compose down -v` (this deletes
+the development databases) and start again. The RADIUS pages work; FreeRADIUS itself and the Session Log syslog
+receiver are not started, so devices cannot log in through this setup.
+
 ## Add a page
 
 1. **Registry**: add a `Page(...)` to `PAGES` in `core/pages.py` (key, URL path, title, menu group,
