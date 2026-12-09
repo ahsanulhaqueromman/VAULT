@@ -79,14 +79,22 @@ def receiver_view(state, now, allowed):
 
 # ---------- Authentication Audit: From ----------
 def login_source(row, candidates):
-    """The address a RADIUS login came from, out of that device's syslog: candidates are (time, address,
-    is_login_line) of the same user on the same device. A login line first, then the closest in time, within
-    FROM_BEFORE / FROM_AFTER of the login. None when nothing fits."""
+    """The address a RADIUS login came from, out of that device's syslog: candidates are (time, address, kind)
+    of the same user on the same device; kind is the event kind ("login", "login-failed", "command", ...) or,
+    from older callers, True for a login line. Within FROM_BEFORE / FROM_AFTER of the login:
+    - a rejected login (reply Access-Reject) only takes a refused-login line: commands near it belong to another
+      session, which may come from somewhere else;
+    - an accepted one never takes a refused-login line: a login line first, then the closest in time.
+    None when nothing fits."""
+    rejected = "reject" in str(row.get("reply", "")).lower()
     best = None
-    for t, src, is_login in candidates:
+    for t, src, kind in candidates:
+        kind = kind if isinstance(kind, str) else ("login" if kind else "command")
         if not (row["authdate"] - FROM_BEFORE <= t <= row["authdate"] + FROM_AFTER):
             continue
-        rank = (not is_login, abs((t - row["authdate"]).total_seconds()))
+        if rejected != (kind == "login-failed"):
+            continue
+        rank = (kind != "login" and not rejected, abs((t - row["authdate"]).total_seconds()))
         if best is None or rank < best[0]:
             best = (rank, src)
     return best[1] if best else None

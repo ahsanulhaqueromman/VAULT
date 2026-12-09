@@ -164,7 +164,7 @@ class DjangoSessionLogStore:
                             received_at__gte=since, received_at__lte=until)
                     .exclude(source_ip="").values_list("username", "device_ip", "received_at", "source_ip", "kind")
                     [:20000])
-            return [(u, ip, t, src, kind == "login") for u, ip, t, src, kind in rows]
+            return [(u, ip, t, src, kind) for u, ip, t, src, kind in rows]
         except DatabaseError as exc:
             raise Unavailable("The Session Log could not be read.") from exc
 
