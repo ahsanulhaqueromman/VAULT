@@ -234,10 +234,10 @@ class SessionLogUseCases:
             logger.warning("Authentication Audit: Session Log could not be read for the From column")
             return
         found = {}
-        for user, ip, t, src, is_login in lines:
+        for user, ip, t, src, kind in lines:
             src = rules.user_source(src)
             if src:
-                found.setdefault((user, ip), []).append((t, src, is_login))
+                found.setdefault((user, ip), []).append((t, src, kind))
         for r in need:
             src = rules.login_source(r, found.get((r["username"], r["nas_ip"]), ()))
             if src:

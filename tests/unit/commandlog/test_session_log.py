@@ -144,6 +144,14 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(rules.login_source(row, cand[:1]), "10.2.2.2")
         self.assertIsNone(rules.login_source(row, cand[2:]))
 
+    def test_a_rejected_login_takes_only_a_refused_login_line(self):
+        rejected = {"authdate": NOW, "reply": "Access-Reject"}
+        cand = [(NOW + timedelta(seconds=5), "10.2.2.2", "command"),
+                (NOW + timedelta(seconds=20), "10.9.9.9", "login-failed")]
+        self.assertEqual(rules.login_source(rejected, cand), "10.9.9.9")
+        self.assertIsNone(rules.login_source(rejected, cand[:1]))       # another session's command: not its source
+        self.assertEqual(rules.login_source({"authdate": NOW, "reply": "Access-Accept"}, cand), "10.2.2.2")
+
 
 class UseCaseTests(unittest.TestCase):
     def test_history_cleans_the_filter(self):
