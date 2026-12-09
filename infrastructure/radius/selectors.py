@@ -164,6 +164,10 @@ def _login_columns():
             conn = connections[DB]
             with conn.cursor() as cur:
                 cols = {c.name.lower() for c in conn.introspection.get_table_description(cur, "radpostauth")}
+                try:
+                    acct = {c.name.lower() for c in conn.introspection.get_table_description(cur, "radacct")}
+                except Exception:
+                    acct = set()
                 # The PostgreSQL schema stores authdate / acctstoptime as timestamp WITH time zone, and Django
                 # runs every connection in UTC, so the offset is 0 unless a column was created without a time
                 # zone: then LOCALTIMESTAMP (the server's own clock) minus UTC is the shift to undo.
@@ -173,7 +177,7 @@ def _login_columns():
                     offset = int(cur.fetchone()[0] or 0)
                 except Exception:
                     pass
-            _LOGIN_COLS.update(at=time.monotonic(), cols=cols, offset=offset)
+            _LOGIN_COLS.update(at=time.monotonic(), cols=cols, offset=offset, acct=acct)
         return _LOGIN_COLS["cols"]
 
 
@@ -419,7 +423,7 @@ def accounting_stops(since, nas_ips, username="", limit=20000, until=None, usern
 def accounting_open(since, nas_ips, username="", limit=5000, usernames=()):
     """Sessions RADIUS accounting still holds open (a Start, no Stop yet), heard from since `since`:
     [(username, nas_ip, session start in UTC or None, last word in UTC (Interim-Update, else the Start),
-    Calling-Station-Id or "")]. Rows of the given device addresses, plus the rows of `usernames` on any address
+    Calling-Station-Id or "", Acct-Interim-Interval in seconds or None)]. Rows of the given device addresses, plus the rows of `usernames` on any address
     (a device behind NAT, see accounting_stops). Session Log keeps such a session Active while the user is idle.
     Per-command accounting (a Start / Stop of length 0) never stays open, so it is not here."""
     from datetime import timedelta
@@ -434,7 +438,8 @@ def accounting_open(since, nas_ips, username="", limit=5000, usernames=()):
     if names:
         where = "(" + where + " OR username IN (" + ",".join(["%s"] * len(names)) + "))"
     sql = ("SELECT username, host(nasipaddress), acctstarttime, COALESCE(acctupdatetime, acctstarttime), "
-           "callingstationid FROM radacct WHERE acctstoptime IS NULL "
+           "callingstationid, " + ("acctinterval" if "acctinterval" in _LOGIN_COLS.get("acct", ()) else "NULL")
+           + " FROM radacct WHERE acctstoptime IS NULL "
            "AND COALESCE(acctupdatetime, acctstarttime) >= %s AND " + where
            + (" AND username = %s" if username else "") + " ORDER BY acctstarttime DESC LIMIT %s")
     params = [_db_clock(since), *ips, *names] + ([username] if username else []) + [max(1, int(limit))]
@@ -442,10 +447,10 @@ def accounting_open(since, nas_ips, username="", limit=5000, usernames=()):
         cur.execute(sql, params)
         rows = cur.fetchall()
     out = []
-    for u, ip, start, seen, fr in reversed(rows):
+    for u, ip, start, seen, fr, interval in reversed(rows):
         seen = _from_db_clock(seen, shift)
         if seen is not None:
-            out.append((u, ip, _from_db_clock(start, shift), seen, fr or ""))
+            out.append((u, ip, _from_db_clock(start, shift), seen, fr or "", interval))
     return out
 
 SUMMARY_WINDOWS = (24, 24 * 7, 24 * 30, 24 * 90, 24 * 365)   # = core.period.PRESETS
