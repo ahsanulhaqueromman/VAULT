@@ -38,7 +38,7 @@ PROFILES = {
 LEVELS = list(PROFILES)
 VENDORS = [("cisco", "Cisco"), ("huawei", "Huawei (levels 0-15)"), ("huawei-3", "Huawei (levels 0-3 only)"),
            ("mikrotik", "MikroTik"), ("juniper", "Juniper"), ("fortinet", "Fortinet"), ("bdcom", "BDCOM"),
-           ("vsol", "V-SOL"), ("other", "Other")]
+           ("comware", "HPE Comware / H3C"), ("vsol", "V-SOL"), ("other", "Other")]
 VENDOR_KEYS = {key for key, _ in VENDORS}
 ROLE_SUGGESTIONS = ["Core router", "Distribution router", "Core switch", "Access switch", "Other"]
 ROLE_MAX_LEN = 50
