@@ -86,7 +86,20 @@ def _event(vendor, kind, username, command="", source_ip="", result=""):
 # SHELL/5/CMDRECORD(s)[3]:Recorded command information. (Task=VT0, Ip=10.0.0.5, VpnName=, User=shamim,
 #   AuthenticationMethod="RADIUS", Command="display interface brief", Result=Success)
 # SSH/5/SSH_USER_LOGIN(l): The SSH user succeeded in logging in. (UserName=shamim, IPAddress=10.0.0.5, ...)
+#   Huawei also writes the outcome of a login as a CMDRECORD whose Command is not a command at all:
+#   Command="log on fail" when the login was refused (wrong password, or RADIUS sent Access-Reject because the
+#   user may not log in to this device), "log on success" when it was accepted. These are logins, never changes.
 _HW_TAG = re.compile(r"(?:%%\d*|\b)([A-Z][A-Z0-9_]+)/\d/([A-Z][A-Z0-9_]+)")
+_HW_LOGIN_RECORD = re.compile(r"^log\s*(?:on|in)\s+(fail|succe)", re.I)
+
+
+def login_record(command):
+    """"login-failed" / "login" when a Huawei command record is really the outcome of a login
+    ("log on fail" / "log on success"), else None."""
+    m = _HW_LOGIN_RECORD.match((command or "").strip())
+    if not m:
+        return None
+    return "login-failed" if m.group(1).lower() == "fail" else "login"
 _HW_KV = re.compile(r'([A-Za-z][A-Za-z0-9_]*)=("(?:[^"\\]|\\.)*"|[^,)]*)')
 
 
@@ -107,6 +120,10 @@ def huawei(text):
     if name == "CMDRECORD":
         command = f.get("command", "")
         result = f.get("result", "")
+        login = login_record(command)
+        if login:
+            how = (f.get("authenticationmethod") or "").lower()
+            return _event("huawei", login, user, how, ip, result)
         return _event("huawei", "change" if is_change(command) else "command", user, command, ip, result)
     if "LOGIN" in name or "LOGOUT" in name or module in ("SSH", "TELNET") and "USER" in name:
         if "FAIL" in name:
