@@ -458,12 +458,13 @@ def delete_file(path):
     _changed(device_root)
 
 
-def prune_older_than(cutoff):
+def prune_older_than(cutoff, removed_from=None):
     """Delete configuration snapshots taken before `cutoff` (a Unix timestamp) in every device folder.
 
     The newest snapshot of each device is always kept, however old it is: a device whose configuration
     has not changed for a long time keeps its only (current) backup. Date folders left without any
-    snapshot are removed together with their run.json. Returns (files removed, bytes freed)."""
+    snapshot are removed together with their run.json. Returns (files removed, bytes freed); the device folders
+    that lost a file are appended to `removed_from` when it is a list."""
     count = freed = 0
     for folder, _ in device_folders():
         files = versions(folder)
@@ -489,7 +490,16 @@ def prune_older_than(cutoff):
                     break
         if removed:
             _changed(folder)
+            if removed_from is not None:
+                removed_from.append(folder)
     return count, freed
+
+
+def missing_files(folder, rows):
+    """Ids of the rows (id, file, previous; paths relative to the device folder) whose file or previous version
+    is no longer on disk."""
+    return [pk for pk, file, previous in rows
+            if not ((Path(folder) / file).is_file() and (Path(folder) / previous).is_file())]
 
 
 def delete_folders(folders):
