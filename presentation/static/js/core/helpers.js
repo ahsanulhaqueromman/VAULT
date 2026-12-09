@@ -378,16 +378,19 @@ function parse12hTime(value){
    While `run` works the buttons are locked (no double clicks); if it fails the error shows inside the pop-up and it stays open.
    `typed` makes the person type that word first. Every dangerous (delete) action now defaults to typing DELETE. ---- */
 const cfm=$("#cfm");let cfmEnd=null,cfmBusy=false;
-function confirmAction({title,message,detail="",confirm:label="Delete",danger=true,typed:typedIn="",run}){
+/* warn:true (with danger:false) = a step back that can be undone, such as Deactivate: amber icon and button,
+   kept apart from the red of Delete and the blue of an everyday action */
+function confirmAction({title,message,detail="",confirm:label="Delete",danger=true,warn=false,typed:typedIn="",run}){
   const typed=typedIn||(danger?"DELETE":"");   /* every delete must be confirmed by typing DELETE */
   return new Promise(res=>{
     const yes=$("#cfmYes"),no=$("#cfmNo"),err=$("#cfmE"),ty=$("#cfmTy");
     $("#cfmT").textContent=title;$("#cfmM").textContent=message;
     $("#cfmX").textContent=detail;$("#cfmX").hidden=!detail;
     err.hidden=true;err.textContent="";ty.value="";$("#cfmTyL").hidden=!typed;$("#cfmTyT").textContent=typed?`Type ${typed} to confirm`:"";
-    cfm.classList.toggle("safe",!danger);
+    const amber=warn&&!danger;
+    cfm.classList.toggle("safe",!danger&&!amber);cfm.classList.toggle("warn",amber);
     const ready=()=>{yes.disabled=cfmBusy||(!!typed&&ty.value.trim()!==typed)};
-    yes.className="b "+(danger?"dg":"p");yes.textContent=label;no.disabled=false;cfmBusy=false;ready();
+    yes.className="b "+(danger?"dg":amber?"wn":"p");yes.textContent=label;no.disabled=false;cfmBusy=false;ready();
     ty.oninput=ready;
     const end=ok=>{cfmEnd=null;cfmBusy=false;if(cfm.open)cfm.close();res(ok)};
     cfmEnd=end;
