@@ -14,7 +14,7 @@ class SessionLogStore(Protocol):
     def last_changes(self, since) -> dict: ...               # {device ip: (time, username) of its newest change}
 
     # (real {ip: [change times]}, saved {ip: time a save covers}, autosave {ip}) - syslog_parsers.change_state
-    def change_state(self, since) -> tuple: ...
+    def change_state(self, since, ips=None) -> tuple: ...
 
     def save_reporters(self, since) -> set: ...              # addresses that reported a configuration save
 

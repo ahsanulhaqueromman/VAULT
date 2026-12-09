@@ -130,6 +130,9 @@ class SessionLog:
     def last_changes(self):
         return {"10.0.0.1": (NOW - timedelta(hours=2), "alice"), "10.0.0.2": (NOW - timedelta(hours=1), "bob")}
 
+    def change_state(self, since, ips=None):
+        return {ip: [ts] for ip, (ts, _user) in self.last_changes().items()}, {}, set()
+
     def hardware_alarms(self, limit):
         return {"count": 2, "rows": [{"id": 7, "device_ip": "10.0.0.2", "name": "sw2", "kind": "power", "part": "1",
                                       "label": "Power supply 1", "severity": "critical", "text": "", "count": 1,
@@ -245,7 +248,7 @@ class UseCaseTests(unittest.TestCase):
             def last_changes(self):
                 return {"10.0.0.2": (NOW - timedelta(minutes=4), "bob")}
 
-            def change_state(self, since):
+            def change_state(self, since, ips=None):
                 return {"10.0.0.2": [NOW - timedelta(minutes=4)]}, {}, set()
 
         uc = DashboardUseCases(Devices(), Backups(), Health(), Pings(None), Radius(), Cache(), On(), Log(),
@@ -270,7 +273,7 @@ class UseCaseTests(unittest.TestCase):
             def last_changes(self):
                 return {"10.0.0.2": (NOW - timedelta(minutes=12), "bob")}
 
-            def change_state(self, since):
+            def change_state(self, since, ips=None):
                 return {"10.0.0.2": [NOW - timedelta(minutes=12)]}, {}, set()
 
         class Running(Backups):
@@ -291,6 +294,22 @@ class UseCaseTests(unittest.TestCase):
 
         self.assertEqual(DashboardUseCases(Devices(), Done(), Health(), Pings(None), Radius(), Cache(), On(), Log(),
                                            clock=lambda: NOW, ping_seconds=60).unsaved_changes()["count"], 0)
+
+    def test_a_save_after_the_backup_is_not_a_change_to_back_up(self):
+        class Log(SessionLog):
+            def last_changes(self):     # the newest change event is a write memory after the backup
+                return {"10.0.0.1": (NOW - timedelta(hours=1), "alice")}
+
+            def change_state(self, since, ips=None):
+                return {"10.0.0.1": [NOW - timedelta(days=6)]}, {"10.0.0.1": NOW - timedelta(hours=1)}, set()
+
+        class Backed(Backups):
+            def newest_good(self, ips=None):
+                return {"10.0.0.1": NOW - timedelta(days=2)}
+
+        uc = DashboardUseCases(Devices(), Backed(), Health(), Pings(None), Radius(), Cache(), Scheduling(), Log(),
+                               clock=lambda: NOW, ping_seconds=60)
+        self.assertEqual(uc.unsaved_changes()["count"], 0)
 
     def test_dashboard_hides_internals_from_others(self):
         data = make().dashboard(show_internals=False)
