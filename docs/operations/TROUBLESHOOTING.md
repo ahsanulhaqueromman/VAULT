@@ -136,6 +136,75 @@ sudo systemctl start freeradius
 
 > Every device must keep one **local** administrator account, so you can still log in when RADIUS is down.
 
+### Are requests arriving, and does the server answer?
+
+Leave this running, then log in on the device once (Ctrl+C to stop):
+
+```bash
+sudo tcpdump -ni any udp port 1812 or udp port 1813                     # every RADIUS packet, in and out
+sudo tcpdump -ni any host <device-ip> and udp port 1812                 # one device only
+```
+
+| What tcpdump shows | Meaning and next step |
+|---|---|
+| Nothing | The request never reaches the server: wrong RADIUS server IP on the device, or a firewall / route in between |
+| `<ip> > <server>.1812: Access-Request` repeated every few seconds with the same `id`, nothing back | The packet arrives but FreeRADIUS never answers it: check the three causes below, in this order |
+| `Access-Request` followed by `<server>.1812 > <ip>` | The server answers; read the result in **Authentication Audit** or with `freeradius -X` |
+
+tcpdump sees a packet **before** the firewall, so "it arrives" does not yet mean FreeRADIUS got it.
+
+1. **The firewall drops it.**
+
+   ```bash
+   sudo grep "SRC=<ip>" /var/log/ufw.log | tail -5        # [UFW BLOCK] ... DPT=1812 = dropped here
+   sudo ufw status | grep 1812                             # is <ip> allowed?
+   sudo ufw allow from <ip> to any port 1812:1813 proto udp
+   ```
+
+   Adding the device under **NAS Clients** opens it automatically when firewall sync is on
+   (`deploy/radius/enable_firewall_sync.sh`).
+
+2. **The address is not in NAS Clients.** A device behind NAT sends from its public address, not the
+   private one it may have been added with:
+
+   ```bash
+   sudo -u postgres psql radius -c "SELECT nasname, shortname, type FROM nas WHERE nasname LIKE '<first three octets>.%';"
+   ```
+
+   Add the exact source address from tcpdump under **RADIUS / AAA > NAS**, with the device's shared secret.
+
+3. **FreeRADIUS drops it** (wrong secret, Message-Authenticator). Stop the service briefly and filter the debug
+   output:
+
+   ```bash
+   sudo systemctl stop freeradius
+   sudo freeradius -X | grep -iE "<ip>|unknown client|Ignoring|Message-Authenticator|Shared secret"
+   sudo systemctl start freeradius                         # always start it again: no RADIUS logins meanwhile
+   ```
+
+### FreeRADIUS logs and the login tables
+
+```bash
+sudo systemctl status freeradius --no-pager
+sudo journalctl -u freeradius -n 100 --no-pager          # recent service log
+sudo journalctl -u freeradius -f                         # follow it live
+sudo tail -f /var/log/freeradius/radius.log              # Accept / Reject lines only with "auth = yes" in radiusd.conf
+```
+
+What **Authentication Audit** and **Session Log** read (use the database name from `RADIUS_DB_NAME` in `.env`):
+
+```bash
+# latest logins: who, accepted or rejected, which device, from where
+sudo -u postgres psql radius -c "SELECT authdate, username, reply, nasipaddress, callingstationid FROM radpostauth ORDER BY id DESC LIMIT 20;"
+# sessions still open (no Accounting-Stop yet)
+sudo -u postgres psql radius -c "SELECT username, nasipaddress, acctstarttime, acctupdatetime FROM radacct WHERE acctstoptime IS NULL ORDER BY acctstarttime DESC LIMIT 20;"
+# refused logins a device reported in its syslog (fills From for rejected logins)
+sudo -u postgres psql dbms -c "SELECT received_at, device_ip, username, source_ip FROM commandlog_commandevent WHERE kind='login-failed' ORDER BY id DESC LIMIT 20;"
+```
+
+A rejected login shows **From** only when the device sends its refused logins to syslog. On Huawei:
+`info-center source SSH channel loghost log level informational` (see **Device Setup**).
+
 ### Check RADIUS security (both servers)
 
 Make sure you are on the server you mean (both prompts may say `root@bdren`):
