@@ -2,6 +2,10 @@
 
 How to make the common changes without breaking anything. Background: [ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md).
 
+New here? Issues labelled [`good first issue`](https://github.com/ahsanulhaqueromman/VAULT/labels/good%20first%20issue)
+are small and self-contained. Comment on one before you start so two people do not work on it. Everyone taking
+part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Run it on your computer
 
 VAULT needs PostgreSQL 14+. Create a database as in the README

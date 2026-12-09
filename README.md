@@ -669,6 +669,7 @@ A file-by-file guide is in [docs/architecture/FILE_GUIDE.md](docs/architecture/F
 | [docs/architecture/FILE_GUIDE.md](docs/architecture/FILE_GUIDE.md) | Which file does what |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Running locally, adding a page, API or vendor, release checklist |
 | [SECURITY.md](SECURITY.md) | Security model and how to report a problem |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | How we work together in issues and pull requests |
 
 ---
 
