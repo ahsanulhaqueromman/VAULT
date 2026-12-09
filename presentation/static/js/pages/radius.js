@@ -498,7 +498,7 @@ Login order:         RADIUS first, then local accounts`],
 const SU_LOG_TITLE="Command logging (Session Log)";
 const SU_LOG_FROM=v=>`VAULT accepts logs only from addresses in NAS, so send them from ${v.ip}.`;
 const SU_LOG={
-  cisco:v=>[SU_LOG_TITLE,`Logs every configuration command with the user's name, and every login. ${SU_LOG_FROM(v)} Put the interface that holds it in place of Vlan1. Cisco itself logs configuration commands only: the event manager applet at the end adds show, ping, configure terminal and other view commands, and write memory / copy running-config startup-config: Backup on configuration change waits for that save (needs EEM 3.0 or newer: IOS 15 / IOS-XE). The applet catches view and save commands only, so a password typed in a configuration command never leaves the device in clear text (hidekeys hides it in the archive log). The part after a pipe (| include ...) is not logged: Cisco removes it before the applet sees the command. The logs go over TCP: nobody can fake this switch's address the way UDP allows.`,
+  cisco:v=>[SU_LOG_TITLE,`Logs every configuration command with the user's name, every login, and every logout (ip ssh logging events: sent as soon as the user quits or the window is closed). ${SU_LOG_FROM(v)} Put the interface that holds it in place of Vlan1. Cisco itself logs configuration commands only: the event manager applet at the end adds show, ping, configure terminal and other view commands, and write memory / copy running-config startup-config: Backup on configuration change waits for that save (needs EEM 3.0 or newer: IOS 15 / IOS-XE). The applet catches view and save commands only, so a password typed in a configuration command never leaves the device in clear text (hidekeys hides it in the archive log). The part after a pipe (| include ...) is not logged: Cisco removes it before the applet sees the command. The logs go over TCP: nobody can fake this switch's address the way UDP allows.`,
 `archive
  log config
   logging enable
@@ -508,6 +508,7 @@ const SU_LOG={
  exit
 login on-success log
 login on-failure log
+ip ssh logging events
 logging source-interface Vlan1
 logging trap notifications
 logging host ${v.server} transport tcp port 514

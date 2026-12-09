@@ -141,20 +141,28 @@ def _event(vendor, kind, username, command="", source_ip="", result=""):
 # SHELL/5/CMDRECORD(s)[3]:Recorded command information. (Task=VT0, Ip=10.0.0.5, VpnName=, User=shamim,
 #   AuthenticationMethod="RADIUS", Command="display interface brief", Result=Success)
 # SSH/5/SSH_USER_LOGIN(l): The SSH user succeeded in logging in. (UserName=shamim, IPAddress=10.0.0.5, ...)
-#   Huawei also writes the outcome of a login as a CMDRECORD whose Command is not a command at all:
-#   Command="log on fail" when the login was refused (wrong password, or RADIUS sent Access-Reject because the
-#   user may not log in to this device), "log on success" when it was accepted. These are logins, never changes.
+#   Huawei also writes the start and end of a session as a CMDRECORD whose Command is not a command at all:
+#   Command="log on" / "log on success" when a login was accepted, "log on fail" (or "log on" with
+#   Result=Fail) when it was refused (wrong password, or RADIUS sent Access-Reject because the user may not log in
+#   to this device), and Command="log off" when the user left (quit, or the window was closed). These are logins
+#   and logouts, never changes.
 _HW_TAG = re.compile(r"(?:%%\d*|\b)([A-Z][A-Z0-9_]+)/\d/([A-Z][A-Z0-9_]+)")
-_HW_LOGIN_RECORD = re.compile(r"^log\s*(?:on|in)\s+(fail|succe)", re.I)
+_HW_LOGIN_RECORD = re.compile(r"^log\s*(on|in|off|out)(?:\s+(fail|succe)\w*)?$", re.I)
 
 
-def login_record(command):
-    """"login-failed" / "login" when a Huawei command record is really the outcome of a login
-    ("log on fail" / "log on success"), else None."""
+def login_record(command, result=""):
+    """"login" / "login-failed" / "logout" when a Huawei command record is really the start or end of a session
+    ("log on", "log on success", "log on fail", "log off"), else None. Without an outcome word in the command,
+    the record's Result tells a refused login from an accepted one."""
     m = _HW_LOGIN_RECORD.match((command or "").strip())
     if not m:
         return None
-    return "login-failed" if m.group(1).lower() == "fail" else "login"
+    if m.group(1).lower() in ("off", "out"):
+        return "logout"
+    outcome = (m.group(2) or result or "").strip().lower()
+    return "login-failed" if outcome.startswith("fail") else "login"
+
+
 _HW_KV = re.compile(r'([A-Za-z][A-Za-z0-9_]*)=("(?:[^"\\]|\\.)*"|[^,)]*)')
 
 
@@ -175,9 +183,9 @@ def huawei(text):
     if name == "CMDRECORD":
         command = f.get("command", "")
         result = f.get("result", "")
-        login = login_record(command)
+        login = login_record(command, result)
         if login:
-            how = (f.get("authenticationmethod") or "").lower()
+            how = "" if login == "logout" else (f.get("authenticationmethod") or "").lower()
             return _event("huawei", login, user, how, ip, result)
         return _event("huawei", "change" if is_change(command) else "command", user, command, ip, result)
     if "LOGIN" in name or "LOGOUT" in name or module in ("SSH", "TELNET") and "USER" in name:
