@@ -6,6 +6,7 @@ Every name is invented and every address is from the documentation ranges (192.0
 
     python docs/screenshots/capture.py seed            # empty databases, after migrate and radius_init
     python manage.py serve --no-background &           # no ping monitor: it would mark the made-up devices offline
+    python manage.py syslog_receive --port 5514 &      # so Session Log shows a running receiver
     python docs/screenshots/capture.py shoot           # writes docs/screenshots/*.png (needs playwright + chromium)
 
 The administrator is created by "seed"; set SHOTS_ADMIN_PASSWORD for it (default: a throwaway value).
@@ -79,7 +80,7 @@ def seed():
     from infrastructure.accounts.models import User
     from infrastructure.backups import repositories as storage
     from infrastructure.backups.models import BackupLog, ConfigChange
-    from infrastructure.commandlog.models import CommandEvent
+    from infrastructure.commandlog.models import CommandEvent, SyslogSource
     from infrastructure.devices.models import Device
     from infrastructure.monitoring.models import PingHistory
     from infrastructure.radius import services as radius
@@ -114,7 +115,7 @@ def seed():
 
     for hours in range(24, 0, -1):
         PingHistory.objects.create(ts=now - timedelta(hours=hours), total=len(DEVICES),
-                                   up=len(DEVICES) - (1 if hours % 7 else 2), avg_ms=2.4 + (hours % 5) * 0.3)
+                                   up=len(DEVICES) - (1 if hours % 7 else 2), avg_ms=round(2.4 + (hours % 5) * 0.3, 1))
 
     nas = [("192.0.2.1", "core-rtr-01", "cisco"), ("192.0.2.11", "dist-sw-01", "huawei"),
            ("198.51.100.21", "access-sw-01", "cisco"), ("203.0.113.1", "edge-fw-01", "fortinet"),
@@ -154,6 +155,11 @@ def seed():
         CommandEvent.objects.create(received_at=now - timedelta(minutes=minutes), device_ip=device_ip,
                                     username=user, source_ip=src, kind=kind, command=command,
                                     vendor=vendor_of[device_ip])
+    for device_ip, short in [(ip, short) for ip, short, _ in nas]:
+        count = sum(1 for e in events if e[1] == device_ip)
+        SyslogSource.objects.update_or_create(ip=device_ip, defaults=dict(
+            first_seen=now - timedelta(days=3), last_seen=now - timedelta(minutes=2), received=40 + count * 9,
+            recognized=count, hostname=short))
     print(f"Seeded {len(DEVICES)} devices, {len(users)} RADIUS users and {len(events)} Session Log events.")
 
 
