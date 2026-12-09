@@ -122,21 +122,32 @@ class ChangeBackupTests(unittest.TestCase):
     def due(self, changes, good=None, tried=None, since=0.0):
         return rules.change_backups_due(changes, good or {}, tried or {}, self.T, since)
 
-    def test_waits_until_the_change_is_saved_on_the_device(self):
+    def test_two_minutes_after_a_save(self):
         due = lambda changes, saved: rules.change_backups_due(changes, {}, {}, self.T, 0.0, saved)
-        changed = self.T - 3600
-        self.assertEqual(due({"a": changed}, {}), [])                            # never saved
-        self.assertEqual(due({"a": changed}, {"a": changed - 60}), [])           # saved before the change
-        self.assertEqual(due({"a": changed}, {"a": changed}), ["a"])             # the save is the newest change
-        # once saved, only CHANGE_SAVED_QUIET_S (2 minutes) of quiet is needed, not 10
-        self.assertEqual(due({"a": self.T - 60}, {"a": self.T - 60}), [])
-        self.assertEqual(due({"a": self.T - 120}, {"a": self.T - 120}), ["a"])
+        changed = self.T - 300
+        self.assertEqual(due({"a": [changed]}, {}), [])                          # 5 min, not saved: still waiting
+        self.assertEqual(due({"a": [changed]}, {"a": changed - 60}), [])         # saved before the change
+        self.assertEqual(due({"a": [changed]}, {"a": self.T - 60}), [])          # saved a minute ago
+        self.assertEqual(due({"a": [changed]}, {"a": self.T - rules.CHANGE_SAVED_QUIET_S}), ["a"])
 
-    def test_waits_until_the_device_is_quiet(self):
-        self.assertEqual(self.due({"a": self.T - 60}), [])                       # changed a minute ago
+    def test_ten_minutes_after_the_last_change_without_a_save(self):
         self.assertEqual(self.due({"a": self.T - 540}), [])                      # 9 minutes: still waiting
-        self.assertEqual(rules.CHANGE_QUIET_S, 600)                              # 10 minutes
+        self.assertEqual(rules.CHANGE_QUIET_S, 600)
         self.assertEqual(self.due({"a": self.T - rules.CHANGE_QUIET_S}), ["a"])
+
+    def test_never_later_than_twenty_minutes_after_the_first_change(self):
+        self.assertEqual(rules.CHANGE_DEADLINE_S, 1200)
+        busy = [self.T - 1140 + 60 * i for i in range(19)]                      # a change every minute since 19 min
+        self.assertEqual(self.due({"a": busy}), [])
+        busy = [self.T - 1200 + 60 * i for i in range(20)]                      # 20 minutes, still typing
+        self.assertEqual(self.due({"a": busy}), ["a"])
+        # changes already in the last good backup do not count towards the 20 minutes
+        self.assertEqual(self.due({"a": busy}, good={"a": self.T - 900}), [])
+
+    def test_a_good_backup_does_not_hold_back_the_next_change(self):
+        # backed up 25 minutes ago, changed again 10 minutes ago: due now, without the 30-minute wait of a failed try
+        self.assertEqual(self.due({"a": [self.T - 600]}, good={"a": self.T - 1500}, tried={"a": self.T - 1560}),
+                         ["a"])
 
     def test_only_when_the_change_is_newer_than_the_last_good_backup(self):
         changes = {"a": self.T - 900, "b": self.T - 900}

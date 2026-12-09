@@ -90,6 +90,22 @@ class SplitBySourceTests(unittest.TestCase):
         self.assertEqual(by_src["203.0.113.80"]["start"], at(0))
 
 
+class RadiusStopTests(unittest.TestCase):
+    def test_a_stop_ends_a_login_reported_twice(self):
+        # RADIUS Access-Accept at 0 s, the device's own login line 1 s later; the accounting Start is nearest the
+        # RADIUS copy: the Stop still ends the session (it used to be ignored: "No logout")
+        events = [radius_login(0), ev(1, "login", source="10.10.10.7"), ev(60, "command", "show version"),
+                  radius_stop(600, 0)]
+        self.assertEqual(shape(build(events)), [(True, 600)])
+        huawei = [radius_login(0), ev(1, "login", source="10.10.10.7"), ev(1, "login", "radius", "10.10.10.7"),
+                  ev(60, "change", "vlan 10"), radius_stop(600, 0)]
+        self.assertEqual(shape(build(huawei)), [(True, 600)])
+
+    def test_the_stop_of_an_earlier_login_leaves_a_reconnect_open(self):
+        events = [radius_login(0), ev(30, "command", "show version"), radius_login(200), radius_stop(201, 0)]
+        self.assertEqual(shape(build(events)), [(True, 201), (False, None)])
+
+
 class SavedStateTests(unittest.TestCase):
     def saved(self, *events):
         sessions, _ = assemble([ev(0, "login", source="10.0.0.1"), *events], at(-60), at(600))
@@ -106,6 +122,23 @@ class SavedStateTests(unittest.TestCase):
                                    ev(9, "change", "commit", vendor="juniper")))
         self.assertTrue(self.saved(ev(5, "change", "/ip address add address=10.1.1.1/24", vendor="mikrotik")))
         self.assertTrue(self.saved(ev(5, "change", "Edit system.interface port1", vendor="fortinet")))
+
+    def test_huawei_answer_to_the_save_prompt(self):
+        hw = lambda s, c: ev(s, "change", c, vendor="huawei")
+        self.assertTrue(self.saved(hw(5, "vlan 10"), hw(9, "save"), hw(11, "y")))
+        self.assertFalse(self.saved(hw(5, "vlan 10"), hw(9, "save"), hw(11, "n")))     # N: not saved
+
+    def test_saves_and_their_echo_lines_are_not_counted_as_changes(self):
+        def changes(*events):
+            sessions, _ = assemble([ev(0, "login", source="10.0.0.1"), *events], at(-60), at(600))
+            return sessions[0]["changes"], sessions[0]["saved"]
+        jun = lambda s, c: ev(s, "change", c, vendor="juniper")
+        self.assertEqual(changes(jun(5, "set system host-name mx1"), jun(9, "commit"), jun(9, "commit (comment: none)"),
+                                 jun(10, 'set: [system host-name] "a" -> "mx1"')), (1, True))
+        cis = lambda s, c: ev(s, "change", c, vendor="cisco")
+        self.assertEqual(changes(cis(5, "write memory")), (0, None))                  # a save alone changes nothing
+        self.assertEqual(changes(cis(5, "hostname R1"), cis(8, "configuration finished (from console)"),
+                                 cis(9, "copy system:/running-config nvram:startup-config")), (1, True))
 
 
 class AssembleTests(unittest.TestCase):

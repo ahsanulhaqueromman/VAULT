@@ -128,9 +128,9 @@ CHANGE_TRIED_KEY = "change_backup_tried"     # {ip: time of its last change back
 
 def change_backup_tick():
     """Once a minute: when the switch is on, back up the devices whose configuration changed (Session Log) after
-    their last good backup, once the change has been SAVED on the device (save / write memory / commit) and the
-    engineer has been quiet for rules.CHANGE_SAVED_QUIET_S. Read-only, like every
-    backup; waits while another backup job runs."""
+    their last good backup: 2 minutes after a save, 10 minutes after the last change, and never later than
+    20 minutes after the first one (rules.change_backups_due). Read-only, like every backup; waits while another
+    backup job runs."""
     from infrastructure.backups.backup_jobs import job_running, start_job
     from infrastructure.backups.selectors import newest_good_backups
     from infrastructure.commandlog.store import DjangoSessionLogStore
@@ -146,11 +146,14 @@ def change_backup_tick():
         since = 0
     start = max(since, now - rules.CHANGE_LOOKBACK_S)
     store, start_at = DjangoSessionLogStore(), datetime.fromtimestamp(start, dt_timezone.utc)
-    changes = {ip: ts.timestamp() for ip, (ts, _user) in store.last_changes(start_at).items()}
+    if not store.last_changes(start_at):
+        return
+    # real changes only: a save, the lines it writes itself and the answer to its prompt are not changes
+    real, saved_at, _autosave = store.change_state(start_at)
+    changes = {ip: [ts.timestamp() for ts in times] for ip, times in real.items()}
     if not changes:
         return
-    # a change that is only in the running configuration is not backed up until someone saves it
-    saved = {ip: ts.timestamp() for ip, ts in store.last_saves(start_at).items()}
+    saved = {ip: ts.timestamp() for ip, ts in saved_at.items()}
     good = {ip: ts.timestamp() for ip, ts in newest_good_backups(changes.keys()).items()}
     tried = rules.prune_tried({ip: float(t) for ip, t in get_json_dict(CHANGE_TRIED_KEY).items()}, now)
     due = rules.change_backups_due(changes, good, tried, now, since, saved)

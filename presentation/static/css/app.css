@@ -1635,7 +1635,13 @@ select{height:38px;min-height:38px;padding:0 30px 0 11px;font-size:13.5px;line-h
 .change-rules{list-style:none;margin:14px 0 0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .change-rules li{padding:11px 13px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--soft);font-size:13px;line-height:1.45;color:var(--mute)}
 .change-rules b{display:block;margin-bottom:2px;font-size:13px;color:var(--ink)}
-@media (max-width:760px){.change-rules{grid-template-columns:1fr}}
+.change-timing,.change-notes{grid-template-columns:repeat(3,minmax(0,1fr))}
+.change-notes{margin-top:10px}
+.change-rules em{display:block;margin-bottom:3px;font-style:normal;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--mute)}
+.change-timing b{font-size:17px;font-weight:750;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.change-timing li.change-limit{border-color:color-mix(in srgb,var(--info) 40%,var(--line));background:var(--info-bg)}
+.change-timing li.change-limit em,.change-timing li.change-limit b{color:var(--info)}
+@media (max-width:760px){.change-rules,.change-timing,.change-notes{grid-template-columns:1fr}}
 /* Dashboard Auto backup tile: one line per automatic backup that is on */
 .ab-lines span{display:block}
 .ab-lines b{font-weight:600;color:var(--ink)}

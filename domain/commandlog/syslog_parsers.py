@@ -34,11 +34,14 @@ def is_change(command):
 
 
 # ---- has the configuration been saved? ------------------------------------------------------------------------
-# A change lives only in the running configuration until it is saved; a reload loses it. Backup on configuration
-# change waits for the save, so the backup holds what the device will boot with.
-#   Huawei / H3C        save, save force, save vrpcfg.zip   (VRP 8: commit only applies the change; save stores it)
-#   Cisco / BDCOM       write, wr, write memory, write all (BDCOM), copy running-config startup-config
-#                       (never "write erase"); IOS logs these only through the Device Setup EEM applet
+# A change lives only in the running configuration until it is saved; a reload loses it. The Session Log shows
+# whether a session's changes were saved, and Backup on configuration change backs a device up sooner once they are.
+#   Huawei / H3C        save, save force, save vrpcfg.zip   (VRP 8: commit only applies the change; save stores it);
+#                       the answer to "Are you sure to continue?[Y/N]" may come as a record of its own: Y keeps the
+#                       save, N cancels it
+#   Cisco / BDCOM       write, wr, write memory, write all (BDCOM), copy running-config startup-config (also as IOS
+#                       expands it: copy system:/running-config nvram:startup-config); never "write erase".
+#                       IOS logs these only through the Device Setup EEM applet
 #   Juniper             commit, commit and-quit, commit synchronize; never "commit check", and never
 #                       "commit confirmed": Junos rolls it back on its own unless a later commit confirms it
 #   MikroTik, FortiGate save every change on their own (FortiGate's default cfg-save automatic)
@@ -46,7 +49,7 @@ AUTOSAVE_VENDORS = ("mikrotik", "fortinet")
 _SAVE = {
     "huawei": re.compile(r"^save\b", re.I),
     "cisco": re.compile(r"^(?:do\s+)?(?:wr(?:i(?:te?)?)?(?:\s+(?:mem(?:o(?:ry?)?)?|all))?|"
-                        r"copy\s+(?:system:)?run\S*\s+(?:nvram:)?start\S*)\s*$", re.I),
+                        r"copy\s+(?:system:/?)?run\S*\s+(?:nvram:/?)?start\S*)\s*$", re.I),
     "juniper": re.compile(r"^commit\b(?!\s+(?:check|confirmed)\b)", re.I),
 }
 # Change events a device writes as a result of the save itself, not a new change: Cisco "configuration finished"
@@ -57,6 +60,8 @@ _SAVE_ECHO = {
     "juniper": re.compile(r"^(?:set|delete|insert|rename|activate|deactivate|replace|annotate|protect|unprotect)"
                           r":\s*\[", re.I),
 }
+# Huawei records the answer to its own confirmation prompts ("[Y/N]:") as a command of its own: never a change
+_HW_REPLY = re.compile(r"^(?:y|yes|n|no)$", re.I)
 
 
 def saves_config(vendor, command, result=""):
@@ -71,21 +76,53 @@ def saves_config(vendor, command, result=""):
     return bool(pattern and pattern.match((command or "").strip()))
 
 
-def newest_saves(changes):
-    """{device ip: time up to which its configuration is saved}, from its change events in the order received:
-    (ip, time, vendor, command, result). The time is that of the newest save, or of the save's own echo lines
-    (_SAVE_ECHO) that came right after it; any other change after the save leaves the device unsaved."""
-    out, saved_now = {}, {}
+def classify_change(state, ts, vendor, command, result=""):
+    """What one change event of a device is, read in the order received: "save" (save / write memory / commit),
+    "echo" (a line the save writes itself), "reply" (the answer to a Huawei confirmation prompt) or "change"
+    (a real change). state is the device's own dict, kept between calls: state["saved"] is the time up to which
+    an explicit save covers the configuration (absent: no save seen yet). A vendor that saves every change on its
+    own gives "change" and sets state["autosave"]."""
+    vendor = (vendor or "").lower()
+    text = (command or "").strip()
+    if vendor in AUTOSAVE_VENDORS:
+        state["autosave"] = True
+        return "change"
+    right_after = state.get("now", False)
+    if saves_config(vendor, text, result):
+        state.update(before=state.get("saved"), saved=ts, now=True)
+        return "save"
+    if vendor == "huawei" and _HW_REPLY.match(text):
+        if right_after:
+            state["saved"] = ts if text[:1].lower() == "y" else state.get("before")    # N cancels the save
+            state["now"] = False
+        return "reply"
+    echo = _SAVE_ECHO.get(vendor)
+    if right_after and echo and echo.match(text):
+        state["saved"] = ts
+        return "echo"
+    state["now"] = False
+    return "change"
+
+
+def change_state(changes):
+    """Change events (ip, time, vendor, command, result), in the order received -> (real, saved, autosave):
+    real {ip: [times of its real changes]} (saves, their echo lines and prompt answers left out); saved {ip: time
+    up to which an explicit save covers it}; autosave: the addresses whose vendor saves every change on its own."""
+    real, states = {}, {}
     for ip, ts, vendor, command, result in changes:
-        if saves_config(vendor, command, result):
-            out[ip], saved_now[ip] = ts, True
-            continue
-        echo = _SAVE_ECHO.get((vendor or "").lower())
-        if saved_now.get(ip) and echo and echo.match((command or "").strip()):
-            out[ip] = ts
-        else:
-            saved_now[ip] = False
-    return out
+        if classify_change(states.setdefault(ip, {}), ts, vendor, command, result) == "change":
+            real.setdefault(ip, []).append(ts)
+    saved = {ip: st["saved"] for ip, st in states.items() if st.get("saved") is not None}
+    return real, saved, {ip for ip, st in states.items() if st.get("autosave")}
+
+
+def newest_saves(changes):
+    """{device ip: time up to which its configuration is saved}: by an explicit save (change_state), or - on a
+    vendor that saves every change on its own - by its newest change."""
+    real, saved, autosave = change_state(changes)
+    for ip in autosave:
+        saved[ip] = real[ip][-1]
+    return saved
 
 
 # ---- the device's host name, from the syslog header ----------------------------------------------------------

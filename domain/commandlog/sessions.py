@@ -10,7 +10,7 @@ import re
 from datetime import timedelta
 
 from domain.commandlog.radius_events import login_of
-from domain.commandlog.syslog_parsers import newest_saves
+from domain.commandlog.syslog_parsers import AUTOSAVE_VENDORS, change_state, classify_change
 
 SESSION_GAP = timedelta(minutes=30)      # this long without activity (and no logout) = the next action is a new session
 SAME_MOMENT = timedelta(seconds=15)      # two login (or logout) messages this close are the same login (or logout)
@@ -39,7 +39,10 @@ def _radius_stop(out, cur, e):
     Stop must not close the new one. A Stop whose start is unknown, or that matches no login seen, ends the open
     session only when its login was not seen (it began before the period)."""
     started = e.get("started")
-    logins = [(t, s, i == len(s["logins"]) - 1) for s in out for i, t in enumerate(s["logins"])]
+    # One login is often reported more than once (the RADIUS Access-Accept, and the device's own syslog login
+    # line or lines): every copy within SAME_MOMENT of the session's newest login is that newest login, so a Stop
+    # whose start is nearest the RADIUS copy still ends the session.
+    logins = [(t, s, s["logins"][-1] - t <= SAME_MOMENT) for s in out for t in s["logins"]]
     which = login_of(started, [t for t, _, _ in logins])
     if which is not None:
         _, s, latest = logins[which]
@@ -93,6 +96,14 @@ def build(items):
             out.append(cur)
         counted = True
         if kind == "change":
+            what = classify_change(cur.setdefault("save_state", {}), t, e.get("vendor", ""), e["command"], e["result"])
+            if what != "change":
+                # a save (write memory / save / commit), a line the save writes itself, or the answer to its
+                # [Y/N] prompt: shown in the session, never counted as a change
+                cur["events"].append({**e, "save": what})
+                cur["last"] = t
+                cur["source_ip"] = cur["source_ip"] or e["source_ip"]
+                continue
             if e["command"].startswith("configuration finished"):
                 # Cisco sends this whenever configuration mode is left, changed or not. Where the device also
                 # logs each configuration command, one that follows no command of its own changed nothing.
@@ -165,22 +176,44 @@ def split_by_source(items):
     return list(streams.values())
 
 
-def saved_state(session):
-    """Were this session's configuration changes saved on the device? None when it changed nothing; else True
-    when a save (save / write memory / commit, or a vendor that saves every change) came after its last change,
-    by the same rule as Backup on configuration change (syslog_parsers.newest_saves)."""
-    changes = [e for e in session["events"] if e["kind"] == "change"]
-    if not changes:
-        return None
+def saved_state(session, save_known=None):
+    """Were this session's configuration changes saved on the device? None when it changed nothing, or when the
+    device does not report its saves (save_known: the addresses that do; None = every device); else True when a
+    save (save / write memory / commit) came after its last real change, or the vendor saves every change on its
+    own. Same rule as Backup on configuration change (syslog_parsers.change_state)."""
     ip = session["device_ip"]
-    saved_to = newest_saves((ip, e["ts"], e.get("vendor", ""), e["command"], e["result"]) for e in changes).get(ip)
-    return saved_to is not None and saved_to >= changes[-1]["ts"]
+    rows = [(ip, e["ts"], e.get("vendor", ""), e["command"], e["result"])
+            for e in session["events"] if e["kind"] == "change"]
+    real, saved, autosave = change_state(rows)
+    if not real.get(ip):
+        return None
+    if ip in autosave or any((r[2] or "").lower() in AUTOSAVE_VENDORS for r in rows):
+        return True
+    if save_known is not None and ip not in save_known:
+        return None
+    return saved.get(ip) is not None and saved[ip] >= real[ip][-1]
 
 
-def assemble(events, since, now, q="", name_of=lambda ip: "", limit=500, with_events=False):
+def _held_open(session, starts):
+    """Is the newest login of this session one that RADIUS accounting still holds open (no Stop yet)?"""
+    logins = session["logins"]
+    if not logins:
+        return False
+    newest = [t for t in logins if logins[-1] - t <= SAME_MOMENT]
+    return any(login_of(started, newest) is not None for started in starts)
+
+
+def assemble(events, since, now, q="", name_of=lambda ip: "", limit=500, with_events=False, online=(),
+             save_known=None):
     """events (oldest first) -> (sessions, totals): the sessions active in the period that began at `since`,
     "Active" ones first, then newest first; at most `limit`. q matches user, device address or name, the
-    user's address or a command. name_of(device_ip) gives the device name."""
+    user's address or a command. name_of(device_ip) gives the device name.
+    online: [(username, device ip, accounting start)] of the sessions RADIUS accounting still holds open; a
+    session whose login is one of them stays "Active" however long the user is idle.
+    save_known: the devices that report their configuration saves (see saved_state); None = every device."""
+    held = {}
+    for username, ip, started in online:
+        held.setdefault((username, ip), []).append(started)
     groups = {}
     for e in events:
         groups.setdefault((e["username"], e["device_ip"]), []).append(e)
@@ -198,12 +231,13 @@ def assemble(events, since, now, q="", name_of=lambda ip: "", limit=500, with_ev
         if s["closed"]:
             s["status"] = "closed"
         else:
-            s["status"] = "active" if now - last <= OPEN_FOR and not s.get("superseded") else "no-logout"
+            open_now = now - last <= OPEN_FOR or _held_open(s, held.get((s["username"], s["device_ip"]), ()))
+            s["status"] = "active" if open_now and not s.get("superseded") else "no-logout"
         s["duration"] = int((last - s["start"]).total_seconds()) if s["start"] and last else None
         for e in s["events"]:
             e["risky"] = bool(RISKY.search(e["command"] or ""))
         s["risky"] = sum(e["risky"] for e in s["events"])
-        s["saved"] = saved_state(s)
+        s["saved"] = saved_state(s, save_known)
         s["key"] = f'{s["username"]}|{s["device_ip"]}|{(s["start"] or last).isoformat()}'
         out.append(s)
     # sessions still open ("Active") first, then newest login first (a session whose login was not seen
@@ -224,4 +258,5 @@ def assemble(events, since, now, q="", name_of=lambda ip: "", limit=500, with_ev
         s.pop("real", None)
         s.pop("pending", None)
         s.pop("logins", None)
+        s.pop("save_state", None)
     return out, totals

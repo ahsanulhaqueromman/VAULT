@@ -498,7 +498,7 @@ Login order:         RADIUS first, then local accounts`],
 const SU_LOG_TITLE="Command logging (Session Log)";
 const SU_LOG_FROM=v=>`VAULT accepts logs only from addresses in NAS, so send them from ${v.ip}.`;
 const SU_LOG={
-  cisco:v=>[SU_LOG_TITLE,`Logs every configuration command with the user's name, every login, and every logout (ip ssh logging events: sent as soon as the user quits or the window is closed). ${SU_LOG_FROM(v)} Put the interface that holds it in place of Vlan1. Cisco itself logs configuration commands only: the event manager applet at the end adds show, ping, configure terminal and other view commands, and write memory / copy running-config startup-config: Backup on configuration change waits for that save (needs EEM 3.0 or newer: IOS 15 / IOS-XE). The applet catches view and save commands only, so a password typed in a configuration command never leaves the device in clear text (hidekeys hides it in the archive log). The part after a pipe (| include ...) is not logged: Cisco removes it before the applet sees the command. The logs go over TCP: nobody can fake this switch's address the way UDP allows.`,
+  cisco:v=>[SU_LOG_TITLE,`Logs every configuration command with the user's name, every login, and every logout (ip ssh logging events: sent as soon as the user quits or the window is closed). ${SU_LOG_FROM(v)} Put the interface that holds it in place of Vlan1. Cisco itself logs configuration commands only: the event manager applet at the end adds show, ping, configure terminal and other view commands, and write memory / copy running-config startup-config: Backup on configuration change backs the switch up 2 minutes after that save (needs EEM 3.0 or newer: IOS 15 / IOS-XE). The applet catches view and save commands only, so a password typed in a configuration command never leaves the device in clear text (hidekeys hides it in the archive log). The part after a pipe (| include ...) is not logged: Cisco removes it before the applet sees the command. The logs go over TCP: nobody can fake this switch's address the way UDP allows.`,
 `archive
  log config
   logging enable
@@ -513,7 +513,7 @@ logging source-interface Vlan1
 logging trap notifications
 logging host ${v.server} transport tcp port 514
 event manager applet VAULT-CLI-LOG
- event cli pattern "^(show|ping|traceroute|configure|telnet|ssh|clear|debug|undebug|terminal|write|copy running-config startup-config)" sync no skip no
+ event cli pattern "^(show|ping|traceroute|configure|telnet|ssh|clear|debug|undebug|terminal|write|copy .*running-config .*startup-config)" sync no skip no
  action 1.0 syslog priority notifications msg "user=$_cli_username cmd=$_cli_msg"
  exit`],
   huawei:v=>[SU_LOG_TITLE,`Every command a user runs (SHELL/5/CMDRECORD) already goes to the log host; the SSH line adds logins and logouts. ${SU_LOG_FROM(v)} Only when the switch has several addresses, add: info-center loghost source <interface that holds it>.`,

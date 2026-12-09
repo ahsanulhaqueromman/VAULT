@@ -284,6 +284,9 @@ const CMD_REMOVE=/^(undo|no|delete|deactivate|unset|purge)\b|(^\/|\s)remove\b/i;
    XR), save (Huawei), write / copy running-config startup-config (Cisco), execute cfg save (FortiGate) */
 const CMD_COMMIT=/^commit\b/i, CMD_SAVE=/^(?:save\b|wr(?:ite)?(?:\s+(?:mem(?:ory)?|startup-config))?$|copy\s+run\S*\s+start\S*|execute\s+cfg\s+save\b)/i;
 const cmdMark=e=>{if(e.kind!=="change")return ["cmd","view"];const c=(e.command||"").trim().replace(/^do\s+/i,"");
+  if(e.save==="reply")return ["chg save","✓ answer"];        // the answer to the save prompt (Huawei [Y/N])
+  if(e.save==="echo")return ["chg save","✓ applied"];        // a line the save or commit writes itself
+  if(e.save==="save")return CMD_COMMIT.test(c)?["chg save","✓ commit"]:["chg save","✓ save"];
   if(/^configuration finished\b/i.test(c))return ["chg save","✓ done"];   // Cisco: left configuration mode
   return CMD_COMMIT.test(c)?["chg save","✓ commit"]:CMD_SAVE.test(c)?["chg save","✓ save"]:CMD_REMOVE.test(c)?["chg del","− remove"]:["chg add","+ add"]};
 function cmdLog(s){

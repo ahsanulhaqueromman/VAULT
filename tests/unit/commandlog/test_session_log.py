@@ -46,6 +46,11 @@ class MemoryStore:
     def login_lines(self, devices, usernames, since, until):
         return self.lines
 
+    save_known = None
+
+    def save_reporters(self, since):
+        return self.save_known
+
     alarms = ()
 
     def open_alarms(self, limit):
@@ -74,8 +79,10 @@ class MemoryStore:
 
 
 class MemoryRadius:
-    def __init__(self, nas=(("10.0.0.1", "huawei"), ("10.0.0.2", "cisco")), logins=(), stops=(), down=False):
+    def __init__(self, nas=(("10.0.0.1", "huawei"), ("10.0.0.2", "cisco")), logins=(), stops=(), down=False,
+                 open_rows=()):
         self.nas, self.logins, self.stops, self.down = list(nas), list(logins), list(stops), down
+        self.open_rows = list(open_rows)
 
     def _check(self):
         if self.down:
@@ -92,6 +99,10 @@ class MemoryRadius:
     def accounting_stops(self, since, nas_ips, username, until, usernames):
         self._check()
         return self.stops
+
+    def accounting_open(self, since, nas_ips, username, usernames):
+        self._check()
+        return self.open_rows
 
     def namer(self, hostnames):
         return lambda ip: hostnames.get(ip, "")
@@ -148,6 +159,28 @@ class UseCaseTests(unittest.TestCase):
         self.assertEqual(len(out["sessions"]), 1)
         s = out["sessions"][0]
         self.assertEqual((s["start"], s["end"], s["commands"], s["source_ip"]), (login_t, stop_t, 1, "192.0.2.7"))
+
+    def test_an_idle_user_stays_active_while_accounting_holds_the_session_open(self):
+        login_t = NOW - timedelta(minutes=40)
+        earlier = NOW - timedelta(hours=3)
+        logins = [("alice", "10.0.0.1", login_t, "192.0.2.7"), ("alice", "10.0.0.1", earlier, "192.0.2.7")]
+        stops = [("alice", "10.0.0.1", earlier, earlier + timedelta(minutes=10), "192.0.2.7")]
+        store = MemoryStore([ev(35, "command", command="display version")])
+        idle = make(store, MemoryRadius(logins=logins, stops=stops)).sessions(hours=24)["sessions"]
+        self.assertEqual(idle[0]["status"], "no-logout")              # idle 35 minutes, accounting not read
+        held = MemoryRadius(logins=logins, stops=stops,
+                            open_rows=[("alice", "10.0.0.1", login_t, NOW - timedelta(minutes=2), "192.0.2.7")])
+        self.assertEqual(make(store, held).sessions(hours=24)["sessions"][0]["status"], "active")
+        # a device that never sends a Stop: its open rows are not trusted (they never close)
+        no_stops = MemoryRadius(logins=logins, open_rows=held.open_rows)
+        self.assertEqual(make(store, no_stops).sessions(hours=24)["sessions"][0]["status"], "no-logout")
+
+    def test_saved_badge_only_for_devices_that_report_their_saves(self):
+        store = MemoryStore([ev(20, "change", command="hostname R1")])
+        store.events[0]["vendor"] = "cisco"
+        self.assertFalse(make(store).sessions(hours=24)["sessions"][0]["saved"])
+        store.save_known = set()                                       # this Cisco never sent a write memory
+        self.assertIsNone(make(store).sessions(hours=24)["sessions"][0]["saved"])
 
     def test_radius_down_still_gives_sessions_from_syslog(self):
         out = make(MemoryStore([ev(20, "login"), ev(10, "command", command="display version", id_=2)]),

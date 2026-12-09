@@ -5,7 +5,7 @@ from django.db import Error as DatabaseError
 from django.db.models import Count, Max, Q
 
 from domain.commandlog import rules
-from domain.commandlog.syslog_parsers import newest_saves
+from domain.commandlog.syslog_parsers import change_state, saves_config
 from domain.shared.errors import Unavailable
 from infrastructure.commandlog.models import BreakGlassLogin, CommandEvent, HardwareAlarm, ReceiverState, SyslogSource
 from infrastructure.commandlog import services
@@ -65,13 +65,22 @@ class DjangoSessionLogStore:
         return {ip: (ts, user) for ip, ts, user in
                 CommandEvent.objects.filter(id__in=newest).values_list("device_ip", "received_at", "username")}
 
-    def last_saves(self, since):
-        """{device ip: time up to which its configuration is saved} from `since`: save / write memory / commit, or
-        any change on a vendor that saves on its own (domain.commandlog.syslog_parsers.newest_saves). Every change
-        is read, in the order received, so a change after the save is told apart from the save's own echo lines."""
-        return newest_saves(CommandEvent.objects.filter(kind="change", received_at__gte=since)
+    def change_state(self, since):
+        """(real, saved, autosave) of every device's change events from `since`
+        (domain.commandlog.syslog_parsers.change_state). Every change is read in the order received, so a save,
+        the lines it writes itself and the answer to its prompt are told apart from a real change."""
+        return change_state(CommandEvent.objects.filter(kind="change", received_at__gte=since)
                             .order_by("id").values_list("device_ip", "received_at", "vendor", "command", "result")
                             .iterator())
+
+    def save_reporters(self, since):
+        """Addresses of the devices that reported a configuration save (save / write memory / commit) since
+        `since`: only for these does the Session Log say whether a session's changes were saved. A Cisco without
+        the Device Setup EEM applet never reports its saves."""
+        rows = (CommandEvent.objects.filter(kind="change", received_at__gte=since,
+                                            command__iregex=r"^(do +)?(save|wr|write|copy|commit)")
+                .values_list("device_ip", "vendor", "command", "result").distinct()[:20000])
+        return {ip for ip, vendor, command, result in rows if saves_config(vendor, command, result)}
 
     def syslog_devices(self):
         return set(SyslogSource.objects.values_list("ip", flat=True))
@@ -169,6 +178,9 @@ class DjangoRadiusLogins:
 
     def accounting_stops(self, since, nas_ips, username, until, usernames):
         return self._read(radius.accounting_stops, since, nas_ips, username, until=until, usernames=usernames)
+
+    def accounting_open(self, since, nas_ips, username, usernames):
+        return self._read(radius.accounting_open, since, nas_ips, username, usernames=usernames)
 
     def radius_devices(self, since):
         return set(self._read(radius.radius_devices, since))

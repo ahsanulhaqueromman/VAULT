@@ -69,25 +69,35 @@ The scheduler (every 30 s) pings only the devices that are due and starts one "r
 for those that answer. New devices' first backups no longer wait behind this queue.
 
 ### 5. Backup on configuration change (System Settings switch)
-`change_backup_tick` (infrastructure/scheduling/services.py, every 60 s) reads the newest `change` per device from
-the Session Log and starts one "config-change" job for the devices that are due. The rule is
-`change_backups_due` in domain/scheduling/rules.py; a device is due when:
-- the switch is on and the change came after it was turned on, within the last 24 hours;
-- the change is newer than the device's last saved or unchanged backup;
-- the change has been saved on the device, and the device has been quiet for 2 minutes since
-  (`CHANGE_SAVED_QUIET_S`), so a session of many commands gives one backup. What counts as a save
-  (`saves_config` / `newest_saves` in domain/commandlog/syslog_parsers.py):
-  - Huawei / H3C: `save` (on VRP 8, `commit` only applies the change; `save` stores it);
-  - Cisco / BDCOM: `write`, `write memory`, `write all`, `copy running-config startup-config`; IOS sends these only
-    through the Device Setup EEM applet. A "configuration finished" line right after a `do write` keeps it saved;
-  - Juniper: `commit` (not `commit check`, not `commit confirmed`, which Junos rolls back unless a later commit
-    confirms it); the change-log lines written while the commit runs keep it saved;
-  - MikroTik, FortiGate: every change is saved on its own.
-  A change that is never saved is not backed up: it lives only in the running configuration;
-- it was not tried in the last 30 minutes (`CHANGE_RETRY_S`), so a failing device never loops.
-It waits while another job runs, takes at most 50 devices per job, and only devices in Device Inventory. Turning
-the switch on or off is recorded in the audit trail. The device must send its configuration changes in syslog
-(Device Setup, "Command logging"); a device that does not is still covered by the schedule.
+`change_backup_tick` (infrastructure/scheduling/services.py, every 60 s) reads every device's `change` events from
+the Session Log and starts one "config-change" job for the devices that are due. **Every change is backed up within
+20 minutes.** The rule is `change_backups_due` in domain/scheduling/rules.py:
+
+| Situation | Backed up | Constant |
+|---|---|---|
+| A save (save / write memory / commit) came after the last change | 2 minutes after the save | `CHANGE_SAVED_QUIET_S` |
+| Nothing saved, a device that saves on its own, or one that does not report its saves | 10 minutes after the last change | `CHANGE_QUIET_S` |
+| Changes still going on | 20 minutes after the first change not backed up yet | `CHANGE_DEADLINE_S` |
+| The last change backup of the device failed | tried again 30 minutes later | `CHANGE_RETRY_S` |
+
+Only real changes count: changes made after the switch was turned on, within the last 24 hours, and newer than
+the device's last saved or unchanged backup. A save, the lines it writes itself and the answer to its prompt are
+not changes (`classify_change` / `change_state` in domain/commandlog/syslog_parsers.py), so a `write memory` on its
+own starts no backup. What counts as a save:
+- Huawei / H3C: `save` (on VRP 8, `commit` only applies the change; `save` stores it). When the answer to
+  "[Y/N]" comes as a record of its own, `Y` keeps the save and `N` cancels it;
+- Cisco / BDCOM: `write`, `write memory`, `write all`, `copy running-config startup-config` (also as IOS expands it,
+  `copy system:/running-config nvram:startup-config`); IOS sends these only through the Device Setup EEM applet.
+  A "configuration finished" line right after a `do write` keeps it saved;
+- Juniper: `commit` (not `commit check`, not `commit confirmed`, which Junos rolls back unless a later commit
+  confirms it); the change-log lines written while the commit runs keep it saved;
+- MikroTik, FortiGate: every change is saved on its own, so they wait the 10 quiet minutes.
+
+The Session Log shows "Saved" / "Not saved" on a session with changes, by the same rule, only for devices that
+reported a save in the last 30 days (a Cisco without the EEM applet never does). It waits while another job runs,
+takes at most 50 devices per job, and only devices in Device Inventory. Turning the switch on or off is recorded
+in the audit trail. The device must send its configuration changes in syslog (Device Setup, "Command logging");
+a device that does not is still covered by the schedule.
 
 ### 6. Visible to the operator
 Backup Jobs shows **Waiting to retry** (device, why, since when, attempts, next check), failure messages say
