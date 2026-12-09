@@ -52,9 +52,10 @@ class DjangoSessionLogStore:
             rows = rows.filter(device_ip=device)
         events = [{"id": r["id"], "ts": r["received_at"], "username": r["username"], "device_ip": r["device_ip"],
                    "kind": r["kind"], "command": r["command"], "result": r["result"],
-                   "source_ip": rules.user_source(r["source_ip"])}
+                   "source_ip": rules.user_source(r["source_ip"]), "vendor": r["vendor"]}
                   for r in rows.order_by("-received_at", "-id").values(
-                      "id", "received_at", "username", "device_ip", "kind", "command", "source_ip", "result")[:limit]]
+                      "id", "received_at", "username", "device_ip", "kind", "command", "source_ip", "result",
+                      "vendor")[:limit]]
         events.reverse()
         return events
 

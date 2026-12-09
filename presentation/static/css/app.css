@@ -1324,6 +1324,9 @@ button.cmd-user:focus-visible{outline:2px solid var(--blue);outline-offset:2px;b
 .cmd-card .rep-badge.chg{background:var(--warn-bg);color:var(--warn)}
 .cmd-card .rep-badge.fail{background:var(--bad-bg);color:var(--bad-ink)}
 .cmd-card .rep-badge.is-live{background:var(--ok-bg);color:var(--ok)}
+.cmd-card .rep-badge.saved{background:var(--info-bg);color:var(--info)}
+.cmd-card .rep-badge.unsaved{background:var(--warn-bg);color:var(--warn)}
+.cmd-card .cmd-none{color:var(--muted);font-size:12px}
 .rep-bar .chg{background:var(--warn)}.rep-bar .cmdv{background:var(--info)}
 .cmd-c{color:var(--warn)}.cmd-v{color:var(--info)}
 .cmd-tl{border-left-color:color-mix(in srgb,var(--info) 35%,var(--line))}
@@ -1351,6 +1354,7 @@ button.cmd-user:focus-visible{outline:2px solid var(--blue);outline-offset:2px;b
 .cmd-log .l.risk{color:#ffb4ba;background:rgba(239,68,68,.22);box-shadow:inset 3px 0 0 #f87171;font-weight:700}
 .cmd-log .l.risk i{color:#f87171;font-weight:800}
 .cmd-log .l.none{color:#7f8ea8;font-style:italic}
+.cmd-log .l.unsaved{color:#ffc56b;font-weight:700}
 .cmd-log em{color:#ff9aa2;font-style:normal}
 .cmd-head-r{display:flex;align-items:center;gap:12px;text-transform:none;letter-spacing:0;font-weight:600}
 .cmd-sum{font-size:12.5px;color:var(--mute)}.cmd-sum b{font-weight:700}

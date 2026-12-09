@@ -75,6 +75,38 @@ class SplitBySourceTests(unittest.TestCase):
         streams = split_by_source(items)
         self.assertEqual(sorted(len(s) for s in streams), [1, 2])
 
+    def test_a_login_without_an_address_is_one_session_with_the_next_action(self):
+        # RADIUS login with no Calling-Station-Id (any vendor); the address comes from the commands that follow.
+        # An earlier address that never logged out must not take the new login.
+        items = [radius_login(0, ""), ev(10, "change", "sysname x", source="203.0.113.80"),
+                 radius_login(900, ""), ev(905, "command", "display cur", source="192.168.99.132"),
+                 ev(910, "change", "vlan 10", source="192.168.99.132"), radius_stop(1000, 900)]
+        sessions, totals = assemble(items, at(-60), at(1010))
+        self.assertEqual(totals["sessions"], 2)
+        by_src = {s["source_ip"]: s for s in sessions}
+        self.assertEqual(set(by_src), {"203.0.113.80", "192.168.99.132"})
+        new = by_src["192.168.99.132"]
+        self.assertEqual((new["start"], new["changes"], new["commands"], new["status"]), (at(900), 1, 1, "closed"))
+        self.assertEqual(by_src["203.0.113.80"]["start"], at(0))
+
+
+class SavedStateTests(unittest.TestCase):
+    def saved(self, *events):
+        sessions, _ = assemble([ev(0, "login", source="10.0.0.1"), *events], at(-60), at(600))
+        return sessions[0]["saved"]
+
+    def test_saved_after_the_last_change_on_every_vendor(self):
+        self.assertIsNone(self.saved(ev(5, "command", "display version", vendor="huawei")))
+        self.assertFalse(self.saved(ev(5, "change", "vlan 10", vendor="huawei")))
+        self.assertTrue(self.saved(ev(5, "change", "vlan 10", vendor="huawei"), ev(9, "change", "save", vendor="huawei")))
+        self.assertFalse(self.saved(ev(5, "change", "save", vendor="huawei"), ev(9, "change", "vlan 20", vendor="huawei")))
+        self.assertTrue(self.saved(ev(5, "change", "hostname R1", vendor="cisco"),
+                                   ev(9, "change", "write memory", vendor="cisco")))
+        self.assertTrue(self.saved(ev(5, "change", "set system host-name mx1", vendor="juniper"),
+                                   ev(9, "change", "commit", vendor="juniper")))
+        self.assertTrue(self.saved(ev(5, "change", "/ip address add address=10.1.1.1/24", vendor="mikrotik")))
+        self.assertTrue(self.saved(ev(5, "change", "Edit system.interface port1", vendor="fortinet")))
+
 
 class AssembleTests(unittest.TestCase):
     def test_status_totals_search_and_risky_commands(self):

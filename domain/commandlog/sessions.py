@@ -10,6 +10,7 @@ import re
 from datetime import timedelta
 
 from domain.commandlog.radius_events import login_of
+from domain.commandlog.syslog_parsers import newest_saves
 
 SESSION_GAP = timedelta(minutes=30)      # this long without activity (and no logout) = the next action is a new session
 SAME_MOMENT = timedelta(seconds=15)      # two login (or logout) messages this close are the same login (or logout)
@@ -116,18 +117,44 @@ def split_by_source(items):
     """items of ONE user on ONE device, oldest first -> one list per address the user came from, so several
     people sharing one account (same user name, different addresses, at the same time) get a session each
     instead of one merged session. Events that carry no address (RADIUS rows, Cisco command lines) follow the
-    login they sit next to, else whichever address was heard from last. One address or none: left as it is."""
+    login they sit next to, else whichever address was heard from last. One address or none: left as it is.
+
+    A login without an address (a RADIUS row whose device sends no Calling-Station-Id, on any vendor) belongs to
+    the address that logged in at the same moment, else to the address of the next action after it: the user
+    who just logged in is the one who acts next. Never to an address that went quiet long ago and never logged
+    out - that made one login show as two sessions (an empty one, and one starting at the first command).
+    A RADIUS Stop follows the login it ends."""
     real = [e for e in items if e["kind"] != "login-failed"]
     if len({e["source_ip"] for e in real if e["source_ip"]}) < 2:
         return [items]
     logins = [(e["ts"], e["source_ip"]) for e in real if e["kind"] == "login" and e["source_ip"]]
+    # for each event, the next event after it that carries an address: (time, address)
+    following, after = [None] * len(items), None
+    for i in range(len(items) - 1, -1, -1):
+        following[i] = after
+        e = items[i]
+        if e["source_ip"] and e["kind"] not in ("login-failed", "logout"):
+            after = (e["ts"], e["source_ip"])
     streams, active, last = {}, {}, ""      # active: address -> time of its latest event, while it is logged in
-    for e in items:
+    login_src = []                          # (login time, address it was given)
+    for i, e in enumerate(items):
         src = e["source_ip"]
-        if not src:
-            near = [(abs((e["ts"] - t).total_seconds()), s) for t, s in logins] if e["kind"] == "login" else []
+        if not src and e["kind"] == "login":
+            near = [(abs((e["ts"] - t).total_seconds()), s) for t, s in logins]
             near = [n for n in near if n[0] <= 120]
-            src = min(near)[1] if near else (max(active, key=active.get) if active else last)
+            nxt = following[i]
+            if near:
+                src = min(near)[1]
+            elif nxt and nxt[0] - e["ts"] <= SESSION_GAP:
+                src = nxt[1]
+        if not src and e["kind"] == "logout" and e.get("started") is not None:
+            which = login_of(e["started"], [t for t, _ in login_src])
+            src = login_src[which][1] if which is not None else ""
+        if not src:
+            fresh = {s: t for s, t in active.items() if e["ts"] - t <= SESSION_GAP}
+            src = max(fresh, key=fresh.get) if fresh else last
+        if e["kind"] == "login":
+            login_src.append((e["ts"], src))
         if src and e["kind"] != "login-failed":
             last = src
             if e["kind"] == "logout":
@@ -136,6 +163,18 @@ def split_by_source(items):
                 active[src] = e["ts"]
         streams.setdefault(src, []).append(e)
     return list(streams.values())
+
+
+def saved_state(session):
+    """Were this session's configuration changes saved on the device? None when it changed nothing; else True
+    when a save (save / write memory / commit, or a vendor that saves every change) came after its last change,
+    by the same rule as Backup on configuration change (syslog_parsers.newest_saves)."""
+    changes = [e for e in session["events"] if e["kind"] == "change"]
+    if not changes:
+        return None
+    ip = session["device_ip"]
+    saved_to = newest_saves((ip, e["ts"], e.get("vendor", ""), e["command"], e["result"]) for e in changes).get(ip)
+    return saved_to is not None and saved_to >= changes[-1]["ts"]
 
 
 def assemble(events, since, now, q="", name_of=lambda ip: "", limit=500, with_events=False):
@@ -164,6 +203,7 @@ def assemble(events, since, now, q="", name_of=lambda ip: "", limit=500, with_ev
         for e in s["events"]:
             e["risky"] = bool(RISKY.search(e["command"] or ""))
         s["risky"] = sum(e["risky"] for e in s["events"])
+        s["saved"] = saved_state(s)
         s["key"] = f'{s["username"]}|{s["device_ip"]}|{(s["start"] or last).isoformat()}'
         out.append(s)
     # sessions still open ("Active") first, then newest login first (a session whose login was not seen
