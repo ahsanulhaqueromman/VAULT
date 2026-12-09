@@ -114,6 +114,15 @@ function rvRow(r,can){
   if(!can)return row;
   return row.replace(/<\/li>$/,`<span class="rv-acts"><button class="link" type="button" data-rv-diff data-d="${esc(r.name)}" data-a="${esc(r.previous)}" data-b="${esc(r.file)}">Diff</button><button class="hw-x rv-ok" type="button" data-rv-ok="${r.id}" title="Mark reviewed" aria-label="Mark the change on ${esc(r.name||r.ip)} reviewed">✓</button></span></li>`);
 }
+/* backup on configuration change: when this changed device is backed up, and why then (domain/scheduling/rules.py) */
+const CHANGE_WHY={saved:"2 minutes after the save",quiet:"10 minutes after the last change",
+  deadline:"20 minutes after the first change",retry:"the last try failed; tried again 30 minutes later"};
+function changeBackupTag(b){
+  if(!b)return "";
+  const when=b.in_s>0?`Backup in ${ago(b.in_s)}`:"Backing up now";
+  const tip=b.in_s>0?`Automatic backup at ${fmtBdDateTime(b.at)}: ${CHANGE_WHY[b.why]||""}`:"Due now: starts within a minute, or after the backup job that is running";
+  return `<span class="tagx warn chg-bk" title="${esc(tip)}">${when}</span>`;
+}
 function attentionHTML(a,bg){
   if(!a)return noData("No data");
   const parts=[],hw=a.hardware,rv=a.review;
@@ -123,7 +132,7 @@ function attentionHTML(a,bg){
   if(a.offline.length)parts.push(`<h4><span>Offline now</span><b class="r">${fmtNum(a.offline_count)}</b></h4><ul class="dl">${a.offline.map(d=>devRow(d,"bad",`<span class="tagx bad">${d.down_s?"Down "+ago(d.down_s):"Offline"}</span>`)).join("")}</ul>${more(a.offline_count,a.offline.length,"/devices","offline")}`);
   if(a.failed.length)parts.push(`<h4><span>Last backup failed</span><b class="r">${fmtNum(a.failed_count)}</b></h4><ul class="dl">${a.failed.map(d=>devRow(d,"warn",d.ts?esc(fmtBdDateTime(d.ts)):"",d.message)).join("")}</ul>${more(a.failed_count,a.failed.length,"/devices","failed")}`);
   const u=a.unsaved;
-  if(u&&u.count)parts.push(`<h4><span>Changed since the last backup</span><b class="r w">${fmtNum(u.count)}</b></h4><ul class="dl">${u.rows.map(r=>devRow({id:r.id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.ts)),"by "+r.user)).join("")}</ul><p class="dl-note">Changed since the last good backup.</p>`);
+  if(u&&u.count)parts.push(`<h4><span>Changed since the last backup</span><b class="r w">${fmtNum(u.count)}</b></h4><ul class="dl">${u.rows.map(r=>devRow({id:r.id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.ts))+changeBackupTag(r.backup),"by "+r.user)).join("")}</ul><p class="dl-note">${u.rows.some(r=>r.backup)?"Changed since the last good backup. Backup on configuration change takes a new one at the time shown.":"Changed since the last good backup."}</p>`);
   if(a.retry_count)parts.push(`<p class="dl-note">${fmtNum(a.retry_count)} device${a.retry_count===1?"":"s"} will be retried automatically. <a class="link" href="/jobs">Backup Jobs</a></p>`);
   if(!parts.length)return `<div class="allgood"><i aria-hidden="true"></i><b>All clear</b><span>${a.offline_count==null?"Every last backup succeeded. Online status appears once the ping monitor has run.":"Every device answers ping and every last backup succeeded."}</span></div>`;
   return parts.join("");

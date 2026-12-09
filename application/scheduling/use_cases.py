@@ -4,6 +4,8 @@ The rules are in domain/scheduling/rules.py; the stored values come through the 
 running job through JobMonitor, so the unit tests run this against in-memory fakes. Presentation gets an
 instance from config/container.py.
 """
+import json
+
 from domain.scheduling import rules
 
 
@@ -20,6 +22,14 @@ class SchedulingUseCases:
         if values["workers"] is None:
             values["workers"] = str(self.default_workers)
         return values
+
+    def change_backup_tried(self):
+        """{device ip: Unix time of its last change backup} (kept by the backup-on-change tick); {} when unreadable."""
+        try:
+            value = json.loads(self.store.many([rules.CHANGE_TRIED_KEY]).get(rules.CHANGE_TRIED_KEY) or "{}")
+            return {ip: float(ts) for ip, ts in value.items()} if isinstance(value, dict) else {}
+        except (TypeError, ValueError, AttributeError):
+            return {}
 
     def settings_page(self):
         """The Settings form values plus last_run (time.time(), 0 = never), next_run ('YYYY-MM-DD HH:MM' or '')

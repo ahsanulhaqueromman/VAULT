@@ -233,6 +233,28 @@ class UseCaseTests(unittest.TestCase):
                          [("10.0.0.2", "bob", 2), ("10.0.0.1", "alice", 1)])
         self.assertEqual(data["rtt"]["answered"], 0)                   # the fake sweep has no times
 
+    def test_changed_devices_show_when_backup_on_change_backs_them_up(self):
+        class On(Scheduling):
+            def current(self):
+                return {**super().current(), "change_backup": "1", "change_backup_since": "0"}
+
+            def change_backup_tried(self):
+                return {}
+
+        class Log(SessionLog):
+            def last_changes(self):
+                return {"10.0.0.2": (NOW - timedelta(minutes=4), "bob")}
+
+            def change_state(self, since):
+                return {"10.0.0.2": [NOW - timedelta(minutes=4)]}, {}, set()
+
+        uc = DashboardUseCases(Devices(), Backups(), Health(), Pings(None), Radius(), Cache(), On(), Log(),
+                               clock=lambda: NOW, ping_seconds=60)
+        row = uc.unsaved_changes()["rows"][0]
+        self.assertEqual((row["backup"]["in_s"], row["backup"]["why"]), (360, "quiet"))   # 10 min after the change
+        self.assertEqual(row["backup"]["at"], NOW + timedelta(minutes=6))
+        self.assertIsNone(make().unsaved_changes()["rows"][0]["backup"])                 # the switch is off
+
     def test_dashboard_hides_internals_from_others(self):
         data = make().dashboard(show_internals=False)
         self.assertEqual((data["access"], data["ssh"], data["health"]["syslog"], data["unsaved"]),

@@ -165,6 +165,19 @@ class ChangeBackupTests(unittest.TestCase):
         self.assertEqual(self.due(changes, tried={"a": self.T - rules.CHANGE_RETRY_S}), ["a"])
         self.assertEqual(rules.prune_tried({"a": self.T - 600, "b": self.T - 99999}, self.T), {"a": self.T - 600})
 
+    def test_the_plan_says_when_and_why(self):
+        plan = lambda times, **kw: rules.change_backup_plan(times, kw.get("good"), kw.get("tried"), kw.get("save"),
+                                                            self.T, 0.0)
+        p = plan([self.T - 300])                                                  # changed 5 min ago, not saved
+        self.assertEqual((p["due"], p["why"]), (self.T + 300, "quiet"))
+        p = plan([self.T - 300], save=self.T - 60)                               # saved a minute ago
+        self.assertEqual((p["due"], p["why"]), (self.T + 60, "saved"))
+        p = plan([self.T - 1140 + 60 * i for i in range(19)])                    # still typing for 19 minutes
+        self.assertEqual((p["due"], p["why"]), (self.T + 60, "deadline"))
+        p = plan([self.T - 3600], tried=self.T - 600)                            # its last try failed
+        self.assertEqual((p["due"], p["why"]), (self.T + 1200, "retry"))
+        self.assertIsNone(plan([self.T - 900], good=self.T - 600))              # already in a good backup
+
     def test_the_switch_is_stored_and_kept_when_missing(self):
         clean = lambda **d: rules.clean_settings({"workers": 5, **d}, values(change_backup="1"), max_workers=50)
         self.assertEqual((clean(change_backup="0")["change_backup"], clean()["change_backup"]), ("0", "1"))

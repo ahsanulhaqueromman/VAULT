@@ -101,6 +101,11 @@ class SessionLogUseCases:
         """{device ip: (time, username)} of each device's newest configuration change in the last `hours`."""
         return self.store.last_changes(self.clock() - timedelta(hours=hours))
 
+    def change_state(self, since):
+        """(real {ip: [change times]}, saved {ip: time a save covers}, autosave {ip}) of the changes from `since`
+        (an aware datetime): what backup-on-change reads to know when it backs up a device."""
+        return self.store.change_state(since)
+
     # ---------- the receiver and the senders ----------
     def _allowed(self):
         """(exact, networks) of NAS Clients, or None when it cannot be read."""

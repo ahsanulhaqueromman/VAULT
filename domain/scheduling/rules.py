@@ -29,6 +29,7 @@ CHANGE_QUIET_S = 600            # 10 minutes without a change: done, though noth
 CHANGE_DEADLINE_S = 1200        # 20 minutes after the first change not backed up yet: backed up even mid-work
 CHANGE_RETRY_S = 1800           # a device whose change backup did not succeed is tried again after this long
 CHANGE_LOOKBACK_S = 24 * 3600   # changes older than this are left to the scheduled backup
+CHANGE_TRIED_KEY = "change_backup_tried"   # setting: {ip: time of its last change backup}, keeps a failing device from looping
 CHANGE_MAX_DEVICES = 50         # devices in one change-backup job; the rest go in the next one
 RETRY_BACKOFF = {"transient": (600, 1800, 7200),     # 10 min, 30 min, 2 h, then give up
                  "auth": (900,)}                       # once after 15 min: never a loop that could lock the account
@@ -117,26 +118,33 @@ def change_backups_due(changes, newest_good, tried, now_ts, since_ts, saved=None
       - CHANGE_QUIET_S after its last change (finished without saving, or a device that saves on its own);
       - CHANGE_DEADLINE_S after its first change not backed up yet - so no change waits longer than that.
     A device whose last change backup did not succeed waits CHANGE_RETRY_S before it is tried again."""
-    start = max(since_ts, now_ts - CHANGE_LOOKBACK_S)
     saved = saved or {}
     due = []
     for ip, times in changes.items():
-        times = sorted(times) if isinstance(times, (list, tuple)) else [times]
-        good = newest_good.get(ip)
-        pending = [t for t in times if start <= t <= now_ts and (good is None or t > good)]
-        if not pending:
-            continue
-        first, last = pending[0], pending[-1]
-        save = saved.get(ip)
-        ready = (now_ts - last >= CHANGE_QUIET_S
-                 or now_ts - first >= CHANGE_DEADLINE_S
-                 or (save is not None and save >= last and now_ts - save >= CHANGE_SAVED_QUIET_S))
-        last_try = tried.get(ip)
-        failed_lately = (last_try is not None and (good is None or good < last_try)
-                         and now_ts - last_try < CHANGE_RETRY_S)
-        if ready and not failed_lately:
-            due.append((first, ip))
+        plan = change_backup_plan(times, newest_good.get(ip), tried.get(ip), saved.get(ip), now_ts, since_ts)
+        if plan and plan["due"] <= now_ts:
+            due.append((plan["first"], ip))
     return [ip for _, ip in sorted(due)]
+
+
+def change_backup_plan(times, good, last_try, save, now_ts, since_ts):
+    """When backup-on-change backs up one device (the rules of change_backups_due), or None when no change of it
+    waits for a backup. times: its real change times (a list) or the newest one; good: its newest good backup;
+    last_try: its last change backup; save: time up to which a save covers it. All Unix seconds.
+    Returns {"first", "due", "why"}: why is "saved", "quiet", "deadline" or "retry" (the reason for `due`)."""
+    start = max(since_ts, now_ts - CHANGE_LOOKBACK_S)
+    times = sorted(times) if isinstance(times, (list, tuple)) else [times]
+    pending = [t for t in times if start <= t <= now_ts and (good is None or t > good)]
+    if not pending:
+        return None
+    first, last = pending[0], pending[-1]
+    options = [(last + CHANGE_QUIET_S, "quiet"), (first + CHANGE_DEADLINE_S, "deadline")]
+    if save is not None and save >= last:
+        options.append((save + CHANGE_SAVED_QUIET_S, "saved"))
+    due, why = min(options)
+    if last_try is not None and (good is None or good < last_try) and last_try + CHANGE_RETRY_S > max(due, now_ts):
+        due, why = last_try + CHANGE_RETRY_S, "retry"      # its last change backup did not succeed
+    return {"first": first, "due": due, "why": why}
 
 
 def prune_tried(tried, now_ts):

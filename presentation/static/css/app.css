@@ -1472,6 +1472,7 @@ button.cmd-user:focus-visible{outline:2px solid var(--blue);outline-offset:2px;b
 @media (max-width:1024px){.grid2.even{grid-template-columns:minmax(0,1fr)}}
 .tagx{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}
 .tagx.bad{background:var(--bad-bg);color:var(--bad-ink)}
+.dl .when .chg-bk{display:block;width:max-content;margin:3px 0 0 auto;font-size:11.5px;padding:1px 8px;background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn)}
 .dl-more{display:inline-block;margin:0 0 10px 10px;font-size:12.5px;color:var(--blue);text-decoration:none}
 .dl-more:hover{text-decoration:underline}
 .dl-note{margin:6px 0 0;padding:10px 12px;border-radius:10px;background:var(--info-bg);font-size:13px;color:var(--ink)}

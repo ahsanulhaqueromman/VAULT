@@ -123,7 +123,7 @@ def scheduler_tick():
 
 
 # ---------- backup on configuration change (System Settings switch "change_backup") ----------
-CHANGE_TRIED_KEY = "change_backup_tried"     # {ip: time of its last change backup} - keeps a failing device from looping
+CHANGE_TRIED_KEY = rules.CHANGE_TRIED_KEY
 
 
 def change_backup_tick():
