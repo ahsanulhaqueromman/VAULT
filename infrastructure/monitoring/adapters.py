@@ -50,8 +50,8 @@ class DjangoBackupStats:
     def changes_to_review(self, limit):
         return self.q.changes_to_review(limit)
 
-    def newest_good(self):
-        return self.q.newest_good_backups()
+    def newest_good(self, ips=None):
+        return self.q.newest_good_backups(ips)
 
 
 class ServerHealth:
