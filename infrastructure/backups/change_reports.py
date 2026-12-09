@@ -92,8 +92,9 @@ def change_report(months=None, start=None, end=None):
             if key:
                 devices_by_key.setdefault(storage.safe_name(key).lower(), d)
 
-    rows = []
+    rows, present = [], set()
     for folder, stamp in storage.device_folders():
+        present.add(folder.name)
         part = _device_part(folder, stamp, start, end)
         if part is None:
             continue
@@ -101,6 +102,9 @@ def change_report(months=None, start=None, end=None):
         # Fresh dicts every call: the cached part is shared, and the view blanks previews for Viewers.
         rows.append({**part, "device_id": device.id if device else None, "ip": device.ip if device else "",
                      "type": device.device_type if device else "", "timeline": [dict(c) for c in part["timeline"]]})
+    with _PARTS_LOCK:                                   # devices whose folder is gone: forget their cached part
+        for name in [n for n in _PARTS if n not in present]:
+            del _PARTS[name]
     rows.sort(key=lambda r: (-r["changes"], r["last_change"] == "", r["device"].lower()))
     changed = [r for r in rows if r["changes"]]
     return {
@@ -153,10 +157,16 @@ def _build_part(folder, files, times, dated, before, inside):
     for i in inside:
         f, t = files[i], times[i]
         entry = {"file": rel(f), "time": t.strftime("%Y-%m-%d %H:%M:%S"), "prev": rel(prev) if prev else ""}
-        if prev is None:
-            entry.update(first=True, added=_line_count(str(f), f.stat().st_mtime_ns), removed=0, preview=[])
-        else:
-            added, removed, preview = _compare_files(str(prev), prev.stat().st_mtime_ns, str(f), f.stat().st_mtime_ns)
+        try:
+            if prev is None:
+                entry.update(first=True, added=_line_count(str(f), f.stat().st_mtime_ns), removed=0, preview=[])
+            else:
+                added, removed, preview = _compare_files(str(prev), prev.stat().st_mtime_ns,
+                                                         str(f), f.stat().st_mtime_ns)
+        except FileNotFoundError:
+            # deleted while the report ran (retention, or by hand): leave this version out, keep the report
+            continue
+        if prev is not None:
             if not added and not removed:
                 # Saved only because a clock / "last change" line differed (older builds, e.g. IOS XR):
                 # not a real change, so it is left out and the next version compares with the same base.
@@ -171,7 +181,7 @@ def _build_part(folder, files, times, dated, before, inside):
         "first_backup_in_period": any(c["first"] for c in changes),
         "added": sum(c["added"] for c in real),
         "removed": sum(c["removed"] for c in real),
-        "last_change": changes[-1]["time"] if changes else "",
+        "last_change": real[-1]["time"] if real else "",       # a first backup is not a change
         "baseline": rel(files[before[-1]]) if before else "",
         "latest": rel(files[dated[-1]]),        # newest version inside the range
         "timeline": list(reversed(changes))[:MAX_CHANGES],          # newest first
