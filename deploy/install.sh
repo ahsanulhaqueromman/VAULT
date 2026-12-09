@@ -467,6 +467,14 @@ if command -v nginx >/dev/null 2>&1; then
       if nginx -t >/dev/null 2>&1; then systemctl reload nginx; ok "nginx: HTTP/2 on"
       else cp -p "$BACKUP_ROOT/nginx-h2-$(basename "$SITE")-$STAMP" "$SITE"; warn "nginx refused HTTP/2; left as it was"; fi
     fi
+    # API rate limit of older installs: 2 requests a second refused a page refresh ("Too many requests")
+    OLDRATE="$(grep -RlE "zone=vault_api(:10m rate=120r/m| burst=40 )" /etc/nginx 2>/dev/null || true)"
+    if [ -n "$OLDRATE" ]; then
+      for f in $OLDRATE; do cp -p "$f" "$BACKUP_ROOT/nginx-rate-$(basename "$f")-$STAMP"; done
+      sed -i -E "s/zone=vault_api:10m rate=120r\/m/zone=vault_api:10m rate=600r\/m/; s/zone=vault_api burst=40 /zone=vault_api burst=120 /" $OLDRATE
+      if nginx -t >/dev/null 2>&1; then systemctl reload nginx; ok "nginx: API limit 10 requests a second (burst 120)"
+      else for f in $OLDRATE; do cp -p "$BACKUP_ROOT/nginx-rate-$(basename "$f")-$STAMP" "$f"; done; warn "nginx refused the new API limit; left as it was"; fi
+    fi
     if grep -qE "listen[[:space:]]+[^;]*443" "$SITE"; then
       for k in DBMS_SECURE_COOKIES DBMS_FORCE_HTTPS; do [ "$(env_get $k)" = 1 ] || { env_set $k 1; ok "$k=1 (site uses HTTPS)"; }; done
     fi
