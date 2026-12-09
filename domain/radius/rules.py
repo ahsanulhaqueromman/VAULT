@@ -207,3 +207,28 @@ def nas_batch(addresses_text, names_text, vendor_, secret="", description=""):
     if len(description) > 200:
         raise ValidationError("Description can be at most 200 characters", field="description")
     return list(zip(addresses, names))
+
+
+# ---------- station ids as FreeRADIUS stores them ----------
+_SQL_ESCAPE = re.compile(r"=([0-9A-Fa-f]{2})")
+STATION_MAX = 64
+
+
+def readable_station(value):
+    """Called- / Calling-Station-Id as text a person can read, or "" when it is not text.
+
+    rlm_sql stores every byte outside its safe set as "=XX" (hex). Some devices (Huawei, for one) send these
+    attributes as raw binary - 0xFF filler, a packed address - which then shows as "=FF=FF=FF..." across the
+    whole page. The escapes are undone; a value that is still not printable text is dropped."""
+    text = str(value or "").strip()
+    if "=" in text:
+        try:
+            raw = _SQL_ESCAPE.sub(lambda m: chr(int(m.group(1), 16)), text)
+        except ValueError:
+            return ""
+        if any(not (32 <= ord(c) < 127) for c in raw):
+            return ""
+        text = raw.strip()
+    if any(not c.isprintable() for c in text):
+        return ""
+    return text[:STATION_MAX]

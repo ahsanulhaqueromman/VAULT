@@ -303,7 +303,7 @@ def recent_logins(q="", limit=20000, since=None, until=None, result=""):
     as_utc = lambda t: (t - shift).replace(tzinfo=dt_tz.utc) if t is not None and t.tzinfo is None else t
     # name: NAS Clients / Device Inventory first, then the name the device itself sent (NAS-Identifier)
     out = [{"username": u, "reply": r or "", "authdate": as_utc(t), "nas_ip": ip or "", "nas_id": nid or "",
-            "station": st or "", "from_ip": fr or "", "device": name_of(ip) or (nid or "")}
+            "station": rules.readable_station(st), "from_ip": rules.readable_station(fr), "device": name_of(ip) or (nid or "")}
            for u, r, t, ip, nid, st, fr in rows]
     return out, has_ip
 
