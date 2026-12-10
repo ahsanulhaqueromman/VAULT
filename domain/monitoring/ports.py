@@ -20,7 +20,7 @@ class BackupStats(Protocol):
 
     def changes_to_review(self, limit: int) -> tuple: ...         # ([{id, ip, name, file, previous, added, ...}], total)
 
-    def newest_good(self) -> dict: ...                            # {ip: time of its newest saved / unchanged backup}
+    def newest_good(self, ips=None) -> dict: ...                  # {ip: time of its newest saved / unchanged backup}
 
 
 class ServerHealth(Protocol):

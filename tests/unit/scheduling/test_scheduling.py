@@ -55,6 +55,15 @@ class FormTests(unittest.TestCase):
 
 
 class WhenTests(unittest.TestCase):
+    def test_a_day_the_month_lacks_runs_on_its_last_day(self):
+        v = values(sched_on="1", sched_mode="semimonthly", sched_days="31", sched_at="02:00")
+        tz = timezone(timedelta(hours=6))
+        self.assertTrue(rules.is_due(v, datetime(2026, 2, 28, 2, 5, tzinfo=tz)))
+        self.assertTrue(rules.is_due(v, datetime(2026, 4, 30, 2, 5, tzinfo=tz)))
+        self.assertFalse(rules.is_due(v, datetime(2026, 4, 29, 2, 5, tzinfo=tz)))
+        self.assertEqual(rules.next_run(v, datetime(2026, 2, 10, 9, 0, tzinfo=tz)), "2026-02-28 02:00")
+        self.assertEqual(rules.days_in_month([30, 31], 2026, 2), [28])
+
     def test_semimonthly_due_after_the_time_once(self):
         v = values(sched_on="1", sched_mode="semimonthly", sched_days="1,15", sched_at="02:00")
         self.assertFalse(rules.is_due(v, NOW))
@@ -66,6 +75,15 @@ class WhenTests(unittest.TestCase):
         v = values(sched_on="1", sched_mode="semimonthly", sched_days="14", sched_at="02:00", sched_catchup="1")
         self.assertTrue(rules.is_due(v, NOW))
         self.assertFalse(rules.is_due({**v, "sched_catchup": "0"}, NOW))
+
+    def test_catch_up_early_today_does_not_skip_todays_regular_run(self):
+        v = values(sched_on="1", sched_mode="daily", sched_at="23:00", sched_catchup="1")
+        catchup_at = NOW.replace(hour=1, minute=0)
+        self.assertTrue(rules.is_due(v, catchup_at))
+        after_catchup = {**v, "sched_last": str(catchup_at.timestamp())}
+        self.assertFalse(rules.is_due(after_catchup, NOW.replace(hour=2, minute=0)))
+        self.assertEqual(rules.next_run(after_catchup, NOW.replace(hour=2, minute=0)), "2026-11-15 23:00")
+        self.assertTrue(rules.is_due(after_catchup, NOW.replace(hour=23, minute=0)))
 
     def test_interval(self):
         v = values(sched_on="1", sched_mode="interval", sched_every="60", sched_last=str(NOW.timestamp() - 1800))
@@ -122,11 +140,32 @@ class ChangeBackupTests(unittest.TestCase):
     def due(self, changes, good=None, tried=None, since=0.0):
         return rules.change_backups_due(changes, good or {}, tried or {}, self.T, since)
 
-    def test_waits_until_the_device_is_quiet(self):
-        self.assertEqual(self.due({"a": self.T - 60}), [])                       # changed a minute ago
+    def test_two_minutes_after_a_save(self):
+        due = lambda changes, saved: rules.change_backups_due(changes, {}, {}, self.T, 0.0, saved)
+        changed = self.T - 300
+        self.assertEqual(due({"a": [changed]}, {}), [])                          # 5 min, not saved: still waiting
+        self.assertEqual(due({"a": [changed]}, {"a": changed - 60}), [])         # saved before the change
+        self.assertEqual(due({"a": [changed]}, {"a": self.T - 60}), [])          # saved a minute ago
+        self.assertEqual(due({"a": [changed]}, {"a": self.T - rules.CHANGE_SAVED_QUIET_S}), ["a"])
+
+    def test_ten_minutes_after_the_last_change_without_a_save(self):
         self.assertEqual(self.due({"a": self.T - 540}), [])                      # 9 minutes: still waiting
-        self.assertEqual(rules.CHANGE_QUIET_S, 600)                              # 10 minutes
+        self.assertEqual(rules.CHANGE_QUIET_S, 600)
         self.assertEqual(self.due({"a": self.T - rules.CHANGE_QUIET_S}), ["a"])
+
+    def test_never_later_than_twenty_minutes_after_the_first_change(self):
+        self.assertEqual(rules.CHANGE_DEADLINE_S, 1200)
+        busy = [self.T - 1140 + 60 * i for i in range(19)]                      # a change every minute since 19 min
+        self.assertEqual(self.due({"a": busy}), [])
+        busy = [self.T - 1200 + 60 * i for i in range(20)]                      # 20 minutes, still typing
+        self.assertEqual(self.due({"a": busy}), ["a"])
+        # changes already in the last good backup do not count towards the 20 minutes
+        self.assertEqual(self.due({"a": busy}, good={"a": self.T - 900}), [])
+
+    def test_a_good_backup_does_not_hold_back_the_next_change(self):
+        # backed up 25 minutes ago, changed again 10 minutes ago: due now, without the 30-minute wait of a failed try
+        self.assertEqual(self.due({"a": [self.T - 600]}, good={"a": self.T - 1500}, tried={"a": self.T - 1560}),
+                         ["a"])
 
     def test_only_when_the_change_is_newer_than_the_last_good_backup(self):
         changes = {"a": self.T - 900, "b": self.T - 900}
@@ -143,6 +182,19 @@ class ChangeBackupTests(unittest.TestCase):
         self.assertEqual(self.due(changes, tried={"a": self.T - 600}), [])
         self.assertEqual(self.due(changes, tried={"a": self.T - rules.CHANGE_RETRY_S}), ["a"])
         self.assertEqual(rules.prune_tried({"a": self.T - 600, "b": self.T - 99999}, self.T), {"a": self.T - 600})
+
+    def test_the_plan_says_when_and_why(self):
+        plan = lambda times, **kw: rules.change_backup_plan(times, kw.get("good"), kw.get("tried"), kw.get("save"),
+                                                            self.T, 0.0)
+        p = plan([self.T - 300])                                                  # changed 5 min ago, not saved
+        self.assertEqual((p["due"], p["why"]), (self.T + 300, "quiet"))
+        p = plan([self.T - 300], save=self.T - 60)                               # saved a minute ago
+        self.assertEqual((p["due"], p["why"]), (self.T + 60, "saved"))
+        p = plan([self.T - 1140 + 60 * i for i in range(19)])                    # still typing for 19 minutes
+        self.assertEqual((p["due"], p["why"]), (self.T + 60, "deadline"))
+        p = plan([self.T - 3600], tried=self.T - 600)                            # its last try failed
+        self.assertEqual((p["due"], p["why"]), (self.T + 1200, "retry"))
+        self.assertIsNone(plan([self.T - 900], good=self.T - 600))              # already in a good backup
 
     def test_the_switch_is_stored_and_kept_when_missing(self):
         clean = lambda **d: rules.clean_settings({"workers": 5, **d}, values(change_backup="1"), max_workers=50)

@@ -35,12 +35,26 @@ if command -v nginx >/dev/null 2>&1; then
     SITE="$(readlink -f "$SITE")"
     PORT="$(grep -oE "proxy_pass[[:space:]]+https?://(127\.0\.0\.1|localhost):[0-9]+" "$SITE" | head -n1 | grep -oE '[0-9]+$')"
     LIMIT=/etc/nginx/conf.d/vault-ratelimit.conf
-    for f in "$SITE" "$LIMIT"; do [ -f "$f" ] && cp -p "$f" "$f.vault-bak-$STAMP"; done
+    # the copies go outside /etc/nginx: nginx reads every file in sites-enabled/, and a copy of the site there
+    # declares its rate-limit zones a second time ("limit_req_zone ... is already bound"), so nginx -t fails
+    BK=/var/backups/vault/nginx-harden-$STAMP; mkdir -p "$BK"
+    bk() { echo "$BK/$(echo "$1" | tr / _)"; }
+    for f in "$SITE" "$LIMIT"; do [ -f "$f" ] && cp -p "$f" "$(bk "$f")"; done
     nginx_restore() {
       for f in "$SITE" "$LIMIT"; do
-        if [ -f "$f.vault-bak-$STAMP" ]; then mv -f "$f.vault-bak-$STAMP" "$f"; else rm -f "$f"; fi
+        if [ -f "$(bk "$f")" ]; then cp -p "$(bk "$f")" "$f"; else rm -f "$f"; fi
       done
     }
+    # copies an older harden.sh left in sites-enabled/ (nginx reads them too): move them out. Only its own:
+    # "<site>.vault-bak-*" and "<site>.new" next to a site; any other *.new there is someone else's file
+    for f in /etc/nginx/sites-enabled/*.vault-bak-* "/etc/nginx/sites-enabled/$(basename "$SITE").new"; do
+      [ -f "$f" ] && mv -f "$f" "$BK/" && ok "moved $(basename "$f") out of sites-enabled"
+    done
+    for e in /etc/nginx/sites-enabled/*; do
+      case "$e" in *.new|*.vault-bak-*) continue ;; esac
+      f="$e.new"
+      [ -f "$f" ] && mv -f "$f" "$BK/" && ok "moved $(basename "$f") out of sites-enabled"
+    done
     cat > "$LIMIT" <<'EOF'
 # Written by deploy/maintenance/harden.sh: VAULT /login and /setup, 10 requests a minute per address (burst 5).
 limit_req_zone $binary_remote_addr zone=vault_login:10m rate=10r/m;
@@ -68,11 +82,10 @@ EOF
           print "    }"
           print ""
           done=1 }
-        {print}' "$SITE" > "$SITE.new" && cat "$SITE.new" > "$SITE"; rm -f "$SITE.new"
+        {print}' "$SITE" > "$BK/site.new" && cat "$BK/site.new" > "$SITE"; rm -f "$BK/site.new"
     fi
     if nginx -t >/dev/null 2>&1; then
       systemctl reload nginx
-      rm -f "$SITE.vault-bak-$STAMP" "$LIMIT.vault-bak-$STAMP"
       grep -q "zone=vault_login" "$SITE" && ok "sign-in pages limited to 10 requests a minute per address" \
         || warn "no 'location / {' in $SITE: login rate limit not added"
     else

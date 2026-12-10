@@ -123,13 +123,14 @@ def scheduler_tick():
 
 
 # ---------- backup on configuration change (System Settings switch "change_backup") ----------
-CHANGE_TRIED_KEY = "change_backup_tried"     # {ip: time of its last change backup} - keeps a failing device from looping
+CHANGE_TRIED_KEY = rules.CHANGE_TRIED_KEY
 
 
 def change_backup_tick():
     """Once a minute: when the switch is on, back up the devices whose configuration changed (Session Log) after
-    their last good backup, once the engineer has been quiet for rules.CHANGE_QUIET_S. Read-only, like every
-    backup; waits while another backup job runs."""
+    their last good backup: 2 minutes after a save, 10 minutes after the last change, and never later than
+    20 minutes after the first one (rules.change_backups_due). Read-only, like every backup; waits while another
+    backup job runs."""
     from infrastructure.backups.backup_jobs import job_running, start_job
     from infrastructure.backups.selectors import newest_good_backups
     from infrastructure.commandlog.store import DjangoSessionLogStore
@@ -144,13 +145,18 @@ def change_backup_tick():
     except ValueError:
         since = 0
     start = max(since, now - rules.CHANGE_LOOKBACK_S)
-    changes = {ip: ts.timestamp() for ip, (ts, _user) in
-               DjangoSessionLogStore().last_changes(datetime.fromtimestamp(start, dt_timezone.utc)).items()}
+    store, start_at = DjangoSessionLogStore(), datetime.fromtimestamp(start, dt_timezone.utc)
+    if not store.last_changes(start_at):
+        return
+    # real changes only: a save, the lines it writes itself and the answer to its prompt are not changes
+    real, saved_at, _autosave = store.change_state(start_at)
+    changes = {ip: [ts.timestamp() for ts in times] for ip, times in real.items()}
     if not changes:
         return
+    saved = {ip: ts.timestamp() for ip, ts in saved_at.items()}
     good = {ip: ts.timestamp() for ip, ts in newest_good_backups(changes.keys()).items()}
     tried = rules.prune_tried({ip: float(t) for ip, t in get_json_dict(CHANGE_TRIED_KEY).items()}, now)
-    due = rules.change_backups_due(changes, good, tried, now, since)
+    due = rules.change_backups_due(changes, good, tried, now, since, saved)
     by_ip = {d.ip: d for d in devices.devices_with_ips(due)}      # only devices in Device Inventory
     targets = [by_ip[ip] for ip in due if ip in by_ip][:rules.CHANGE_MAX_DEVICES]
     if not targets or not start_job(targets, "config-change"):

@@ -1,13 +1,20 @@
+<a id="top"></a>
+
 <div align="center">
+
+<img src="presentation/static/img/bdren-logo.png" alt="BdREN" width="96">
 
 # BdREN VAULT
 
-**Network configuration backup and RADIUS / AAA access control, in one web portal.**
+### Network configuration backup and RADIUS / AAA access control, in one web portal
+
+*Backup Today… Ensure Tomorrow…*
 
 [![Tests](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/browser-smoke.yml/badge.svg?branch=main)](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/browser-smoke.yml)
 [![Security](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/security.yml)
 [![Clean Architecture](https://img.shields.io/badge/architecture-clean%20%C2%B7%20checked%20in%20CI-0f766e?style=flat-square)](docs/architecture/ARCHITECTURE.md)
 [![Security review](https://img.shields.io/badge/security%20review-0%20critical%20%C2%B7%200%20high-0f766e?style=flat-square)](docs/security/AUDIT_REPORT.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-16a34a?style=flat-square)](LICENSE)
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#requirements)
 [![Django](https://img.shields.io/badge/Django-5.2%20LTS-092E20?style=flat-square&logo=django&logoColor=white)](#technology-stack)
@@ -16,55 +23,89 @@
 [![nginx](https://img.shields.io/badge/nginx-HTTPS-009639?style=flat-square&logo=nginx&logoColor=white)](#ports-and-services)
 [![Netmiko](https://img.shields.io/badge/Netmiko-read--only%20SSH-334155?style=flat-square)](#configuration-backup)
 [![Ubuntu / Debian](https://img.shields.io/badge/Ubuntu%20%2F%20Debian-22.04%2B%20%2F%2012%2B-E95420?style=flat-square&logo=ubuntu&logoColor=white)](#requirements)
-[![License: MIT](https://img.shields.io/badge/license-MIT-16a34a?style=flat-square)](LICENSE)
-[![Contributions welcome](https://img.shields.io/badge/contributions-welcome-1d4ed8?style=flat-square&logo=opensourceinitiative&logoColor=white)](CONTRIBUTING.md)
 
-[Overview](#overview) ·
-[Features](#features) ·
-[Architecture](#architecture) ·
-[Security](#security) ·
-[Installation](#installation) ·
-[Operations](#operations) ·
-[Documentation](#documentation) ·
-[License](#license)
+**[Overview](#overview)** &nbsp;·&nbsp;
+**[Screenshots](#screenshots)** &nbsp;·&nbsp;
+**[Features](#features)** &nbsp;·&nbsp;
+**[Architecture](#architecture)** &nbsp;·&nbsp;
+**[Security](#security)** &nbsp;·&nbsp;
+**[Installation](#installation)** &nbsp;·&nbsp;
+**[Operations](#operations)** &nbsp;·&nbsp;
+**[Docs](#documentation)**
+
+<br>
+
+<a href="docs/screenshots/dashboard.png"><img src="docs/screenshots/dashboard.png" alt="VAULT Dashboard" width="900"></a>
 
 </div>
 
-<details open>
+<br>
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+#### 💾 Configuration backup
+Scheduled and on-demand SSH backups of switches, routers, firewalls and OLTs. Every version kept, every change shown line by line.
+
+</td>
+<td width="33%" valign="top">
+
+#### 🔐 RADIUS / AAA
+Who may log in to which device, at which level. FreeRADIUS answers every login, even while the portal restarts.
+
+</td>
+<td width="33%" valign="top">
+
+#### 📜 Session Log
+Every device login as a session: who, from where, every command and configuration change, until logout.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+#### 🚨 Alarms and alerts
+Hardware alarms, changes to review, logins that bypassed RADIUS, failed backups: in the bell, by Telegram or email.
+
+</td>
+<td valign="top">
+
+#### 🔎 Config search
+Find any text across the saved configuration of every device, with secrets masked for non-administrators.
+
+</td>
+<td valign="top">
+
+#### 🛡️ Read-only by design
+VAULT only reads device configuration. It never sends a command that changes a device.
+
+</td>
+</tr>
+</table>
+
+### Quick start
+
+```bash
+git clone https://github.com/ahsanulhaqueromman/VAULT.git BdREN-VAULT
+cd BdREN-VAULT
+sudo bash deploy/install.sh        # then open https://<server-address>/
+```
+
+Full steps in [Installation](#installation) · tested with **20,000+ devices** and **30,000+ RADIUS users / NAS clients**.
+
+<details>
 <summary><b>Contents</b></summary>
 
-**Product**
+<br>
 
-1. [Overview](#overview)
-2. [Features](#features)
-3. [Pages in the portal](#pages-in-the-portal)
-4. [Roles](#roles)
-
-**Design**
-
-5. [Architecture](#architecture)
-6. [Technology stack](#technology-stack)
-7. [Security](#security)
-
-**Deployment**
-
-8. [Requirements](#requirements)
-9. [Ports and services](#ports-and-services)
-10. [Installation](#installation)
-11. [Configuration](#configuration)
-12. [Updating](#updating)
-
-**Operations**
-
-13. [Operations](#operations)
-14. [Data and retention](#data-and-retention)
-
-**Reference**
-
-15. [Project structure](#project-structure)
-16. [Documentation](#documentation)
-17. [License](#license)
-18. [Author](#author)
+| Product | Design | Deployment | Operations | Reference |
+|---|---|---|---|---|
+| [Overview](#overview) | [Architecture](#architecture) | [Requirements](#requirements) | [Operations](#operations) | [Project structure](#project-structure) |
+| [Screenshots](#screenshots) | [Technology stack](#technology-stack) | [Ports and services](#ports-and-services) | [Data and retention](#data-and-retention) | [Documentation](#documentation) |
+| [Features](#features) | [Security](#security) | [Installation](#installation) | | [License](#license) |
+| [Pages in the portal](#pages-in-the-portal) | | [Configuration](#configuration) | | [Author](#author) |
+| [Roles](#roles) | | [Updating](#updating) | | |
 
 </details>
 
@@ -82,9 +123,30 @@ BdREN VAULT gives a network team one place for two jobs that normally need separ
 The web application **manages** the data; **FreeRADIUS** answers device logins on its own, so logins keep
 working while the web application restarts or is updated.
 
+> [!NOTE]
 > VAULT only **reads** device configuration. It never sends a command that changes a device.
 
 Tested with **20,000+ devices** and **30,000+ RADIUS users / NAS clients** on generated data.
+
+---
+
+## Screenshots
+
+<table>
+<tr>
+<td width="50%"><b>Configuration Backups</b> · comparing two versions<br><br><a href="docs/screenshots/configuration-backups.png"><img src="docs/screenshots/configuration-backups.png" alt="Configuration Backups, comparing two versions"></a></td>
+<td width="50%"><b>Session Log</b> · each login with its commands<br><br><a href="docs/screenshots/session-log.png"><img src="docs/screenshots/session-log.png" alt="Session Log"></a></td>
+</tr>
+<tr>
+<td><b>RADIUS Users</b> · access levels and devices<br><br><a href="docs/screenshots/radius-users.png"><img src="docs/screenshots/radius-users.png" alt="RADIUS Users"></a></td>
+<td><b>Dashboard</b> · the network at a glance<br><br><a href="docs/screenshots/dashboard.png"><img src="docs/screenshots/dashboard.png" alt="Dashboard"></a></td>
+</tr>
+</table>
+
+<sub>Taken on a test installation with made-up devices, users and documentation-range addresses (RFC 5737).
+Re-take them with <a href="docs/screenshots/capture.py">docs/screenshots/capture.py</a>.</sub>
+
+<p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
 
 ---
 
@@ -109,16 +171,26 @@ Tested with **20,000+ devices** and **30,000+ RADIUS users / NAS clients** on ge
 - Up to 200 parallel SSH sessions (`DBMS_MAX_WORKERS`, default 50)
 - **Retention:** one setting keeps every log (Activity Logs, saved configurations, Session Log, accepted
   logins) for Forever, 12, 24 or 48 months. The newest configuration of every device is always kept.
-  Rejected (failed) logins are kept for 24 hours only; Forever deletes no other log.
+  Rejected (failed) logins are kept for 24 hours only; Forever deletes no other log, except that Activity Logs
+  keep about 45 backup runs per device (each device's last good backup always stays).
 
 ### Configuration secrets
 - Passwords, enable secrets, SNMP communities, RADIUS / TACACS+ / IKE keys and private keys are hidden from
   non-administrators in configuration views, comparisons, downloads, ZIPs, change reports and Config search;
   administrators still get the raw file
 
-**Supported platforms:** Cisco IOS / IOS-XE, NX-OS and ASA · Huawei VRP and SmartAX OLTs · Juniper Junos ·
-MikroTik RouterOS · Fortinet FortiOS · Arista EOS · HPE Comware · TP-Link Omada / JetStream · BDCOM ·
-V-SOL · any other device through generic SSH
+**Supported platforms**
+
+| Vendor | Platforms |
+|---|---|
+| Cisco | IOS / IOS-XE, NX-OS, ASA |
+| Huawei | VRP, SmartAX OLTs |
+| Juniper | Junos |
+| MikroTik | RouterOS |
+| Fortinet | FortiOS |
+| Arista · HPE · TP-Link | EOS · Comware · Omada / JetStream |
+| BDCOM · V-SOL | Switches and OLTs |
+| Anything else | Generic SSH |
 
 ### RADIUS / AAA
 - Device login accounts with three access levels: **super-admin**, **read-write**, **read-only**, mapped
@@ -150,6 +222,13 @@ V-SOL · any other device through generic SSH
   slowest devices of the last ping check), recent configuration changes, device logins of the last 24 hours (administrators), and
   system health (disk, database, backup storage, log retention, Session Log receiver)
 - Backup Jobs page with live progress, Activity Logs and one audit trail of every administrative action (panel and RADIUS)
+- Responsive interface for desktop, tablet and phone, with light and dark themes
+
+<details>
+<summary><b>Alarms, reviews and alerts</b> (hardware alarms, changes to review, login without RADIUS, notifications, summary report)</summary>
+
+<br>
+
 - **Hardware alarms** (System Settings switch, on by default): power supply, fan, temperature and CPU alarms that
   the devices write in their own syslog (Cisco, Huawei, Juniper ...) show in the notification bell and under
   **Needs attention**. Nothing is polled: the alarm closes when the device reports the part is fine again, or an
@@ -174,7 +253,10 @@ V-SOL · any other device through generic SSH
   backup fails
 - **Summary report:** a weekly or monthly PDF with backups, changes and RADIUS logins (still made when the
   RADIUS database is unreachable, with the login figures marked as unavailable)
-- Responsive interface for desktop, tablet and phone, with light and dark themes
+
+</details>
+
+<p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
 
 ---
 
@@ -207,6 +289,8 @@ RADIUS / AAA, User Management and System Settings are for administrators; see [R
 | **Viewer** | See devices, backups, reports, jobs and logs; cannot change anything or open saved configurations |
 | **Operator** | Viewer rights, plus add and edit devices and run backups (typing the device password; saved logins are for administrators) |
 | **Administrator** | Everything, including deleting, RADIUS / AAA, users and settings |
+
+<p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
 
 ---
 
@@ -255,6 +339,8 @@ Django, the database or the network, and presentation reaches the rest only thro
 
 More: [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) and [Project structure](#project-structure).
 
+<p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
+
 ---
 
 ## Technology stack
@@ -273,6 +359,8 @@ More: [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) and
 
 Python packages and their version limits are in [requirements.txt](requirements.txt).
 
+<p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
+
 ---
 
 ## Security
@@ -286,6 +374,11 @@ Python packages and their version limits are in [requirements.txt](requirements.
 | Stored secrets | Device passwords encrypted (key kept outside the database and Git); RADIUS passwords (8+ characters) SHA-512-crypt plus NT hash (MS-CHAPv2) |
 | Network | RADIUS and syslog ports open only for registered devices (NAS Clients); syslog over TCP cannot be forged |
 | Traceability | Portal audit trail, Authentication Audit, Session Log |
+
+<details>
+<summary><b>Security in detail</b> (portal, device credentials, RADIUS, Session Log, server)</summary>
+
+<br>
 
 **Portal**
 - HTTPS with HSTS, secure cookies, a strict Content Security Policy, no-sniff and clickjacking protection
@@ -345,23 +438,29 @@ Python packages and their version limits are in [requirements.txt](requirements.
 - Runs as an unprivileged `vault` user; automatic security updates are enabled
 - `.env` and `data/` are excluded from Git, so a clone never contains secrets
 
-**Known limitations** (plan around these)
-- The installer's HTTPS certificate is self-signed; use `deploy/maintenance/set-domain.sh` (a public domain) or your own
-  certificate authority, and keep the portal on a management network or VPN
-- RADIUS shared secrets must be readable by FreeRADIUS, so protect the `radius` database and its backups
-- A read-write level on a device can delete configuration; rely on the Session Log and the saved versions
-- Cisco view commands appear in the Session Log only on models whose software supports the event manager applet
-- Where several people share one account and the device log carries no address, commands are attributed to the
-  most recently active session
-- One server is one point of failure: keep a local administrator account on every device
-- Syslog is not encrypted (no TLS) and SSH host keys are trusted on the first backup: keep device management on a
-  management network, and take the first backup of a new device over a trusted path
-- People behind one shared address who have not signed in from that browser before wait 5 minutes while that
-  address is blocked
+</details>
+
+> [!IMPORTANT]
+> **Known limitations** (plan around these)
+>
+> - The installer's HTTPS certificate is self-signed; use `deploy/maintenance/set-domain.sh` (a public domain) or your own
+>   certificate authority, and keep the portal on a management network or VPN
+> - RADIUS shared secrets must be readable by FreeRADIUS, so protect the `radius` database and its backups
+> - A read-write level on a device can delete configuration; rely on the Session Log and the saved versions
+> - Cisco view commands appear in the Session Log only on models whose software supports the event manager applet
+> - Where several people share one account and the device log carries no address, commands are attributed to the
+>   most recently active session
+> - One server is one point of failure: keep a local administrator account on every device
+> - Syslog is not encrypted (no TLS) and SSH host keys are trusted on the first backup: keep device management on a
+>   management network, and take the first backup of a new device over a trusted path
+> - People behind one shared address who have not signed in from that browser before wait 5 minutes while that
+>   address is blocked
 
 The current security review, with every finding and its status: [docs/security/AUDIT_REPORT.md](docs/security/AUDIT_REPORT.md).
 
 To report a security problem, see [SECURITY.md](SECURITY.md).
+
+<p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
 
 ---
 
@@ -394,6 +493,8 @@ Everything else (Python packages, PostgreSQL, FreeRADIUS, nginx, fping, fail2ban
 | `freeradius` | device logins (RADIUS), independent of the web application |
 | `nginx` | HTTPS in front of the application |
 | `postgresql` | the `dbms` and `radius` databases (TCP 5432, localhost only) |
+
+<p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
 
 ---
 
@@ -471,8 +572,12 @@ issued and renewed automatically; the IP address keeps working.
   [docs/operations/DEPLOY.md](docs/operations/DEPLOY.md#backup-account-on-the-devices).
 - Add the devices under **Device Inventory** (one IP, several IPs separated by commas, or an imported IP list).
 - For RADIUS, add each device under **NAS Clients** and apply the commands from **Device Setup**.
-- **Keep one local administrator account on every device**, so you are never locked out if RADIUS is
-  unreachable.
+
+> [!WARNING]
+> **Keep one local administrator account on every device**, so you are never locked out if RADIUS is
+> unreachable.
+
+<p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
 
 ---
 
@@ -521,6 +626,8 @@ with **Ctrl+F5**.
 
 The history of changes is the Git log (`git log --oneline`).
 
+<p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
+
 ---
 
 ## Operations
@@ -547,6 +654,8 @@ This dumps both databases and copies `secret.key`, `session.key` and the SSH hos
 `/var/backups/vault-dr/`. **Copy that directory to another machine or off-site storage**, and schedule it
 nightly with cron. Without `secret.key`, saved device passwords cannot be recovered.
 
+<p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
+
 ---
 
 ## Data and retention
@@ -568,8 +677,12 @@ nightly with cron. Without `secret.key`, saved device passwords cannot be recove
 - accepted logins in Authentication Audit
 - the audit trail (who changed what in VAULT, and the RADIUS admin log)
 
-Rejected (failed) logins are kept for **24 hours** only. **Forever deletes none of the other logs.**
+Rejected (failed) logins are kept for **24 hours** only. **Forever deletes none of the other logs**, with one
+limit: Activity Logs keep at most about 45 backup runs per device (at least 20,000 lines), so the table cannot grow
+without end. Each device's last good backup line is always kept, as is its newest configuration file.
 Expired sign-in sessions are removed once a day as well.
+
+<p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
 
 ---
 
@@ -611,6 +724,11 @@ VAULT/  (cloned as BdREN-VAULT)
 └── data/  logs/  staticfiles/   Made at run time on the server (backups, keys, logs); not source code
 ```
 
+<details>
+<summary><b>Clean Architecture names, the four layers, and Backup now file by file</b></summary>
+
+<br>
+
 The usual Clean Architecture names, and where they are in VAULT:
 
 | Clean Architecture | VAULT |
@@ -650,8 +768,12 @@ The usual Clean Architecture names, and where they are in VAULT:
 Later, when a non-administrator opens the saved file, `domain/backups/secret_masking.py` hides passwords, keys and
 SNMP communities.
 
+</details>
+
 More in [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md). Server scripts: [deploy/README.md](deploy/README.md).
 A file-by-file guide is in [docs/architecture/FILE_GUIDE.md](docs/architecture/FILE_GUIDE.md).
+
+<p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
 
 ---
 
@@ -670,6 +792,8 @@ A file-by-file guide is in [docs/architecture/FILE_GUIDE.md](docs/architecture/F
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Running locally, adding a page, API or vendor, release checklist |
 | [SECURITY.md](SECURITY.md) | Security model and how to report a problem |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | How we work together in issues and pull requests |
+
+<p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
 
 ---
 
@@ -690,29 +814,34 @@ Not covered by the MIT License:
 - the **Inter** font in `presentation/static/fonts/`, under the SIL Open Font License 1.1
   ([Inter-LICENSE.txt](presentation/static/fonts/Inter-LICENSE.txt))
 
+<p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
+
 ---
 
 ## Author
 
 <table>
 <tr>
+<td align="center" width="96"><img src="presentation/static/img/bdren-logo.png" alt="BdREN" width="64"></td>
 <td>
 
 **Md. Ahsanul Haque**<br>
 Sub-Assistant Engineer (Core)<br>
 Bangladesh Research and Education Network (BdREN)
 
+<sub>Designed and developed BdREN VAULT: network configuration backup, RADIUS / AAA access control and
+Session Log.</sub>
+
 </td>
 </tr>
 </table>
-
-Designed and developed BdREN VAULT: network configuration backup, RADIUS / AAA access control and
-Session Log.
 
 ---
 
 <div align="center">
 
 **BdREN** · Network Infrastructure Management · *Backup Today… Ensure Tomorrow…*
+
+<sub><a href="#top">↑ Back to top</a></sub>
 
 </div>

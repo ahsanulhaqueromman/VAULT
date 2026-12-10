@@ -30,6 +30,7 @@ from domain.backups.config_guard import shrink_problem
 from domain.backups.folder_ownership import NAME_MAX, folder_for
 
 logger = logging.getLogger("dbms")
+GOOD_STATUSES = (Status.SUCCESS, Status.UNCHANGED)      # a completed backup (= selectors.GOOD)
 
 # Lines that change on every run although the configuration did not. They are ignored when deciding
 # whether a configuration changed (so no duplicate backup is saved) and in the change report.
@@ -72,6 +73,8 @@ def backup_folder_name(device, wanted):
     with _CLAIMS_LOCK:
         owner = (BackupLog.objects.filter(name=wanted, status__in=(Status.SUCCESS, Status.UNCHANGED))
                  .order_by("-id").values_list("ip", flat=True).first()) or _CLAIMS.get(wanted)
+        if not owner:
+            owner = devices.owner_ip_by_name(wanted, exclude_ip=device.ip)
         in_inventory = bool(owner) and owner != device.ip and bool(devices.devices_with_ips([owner]))
         name = folder_for(wanted, device.ip, owner, in_inventory)
         _CLAIMS.setdefault(name, device.ip)
@@ -346,10 +349,15 @@ def delete_all_backups():
 
 # ---------- log housekeeping (called by the scheduler and the background retention task) ----------
 def trim_log_table(keep=20000):
-    """Keep the log table from growing forever: only the newest `keep` rows stay."""
+    """Keep the log table from growing forever: only the newest `keep` rows stay, plus each device's newest
+    saved / unchanged line. That line is the device's last good backup (Dashboard: backup age, changed since
+    the last backup; backup on change): a device that has failed for weeks must not turn into "never backed up"."""
+    from django.db.models import Exists, OuterRef
     newest = BackupLog.objects.order_by("-id").values_list("id", flat=True).first()
     if newest:
-        BackupLog.objects.filter(id__lt=newest - keep).delete()
+        newer_good = BackupLog.objects.filter(ip=OuterRef("ip"), status__in=GOOD_STATUSES, id__gt=OuterRef("id"))
+        (BackupLog.objects.filter(id__lt=newest - keep)
+         .exclude(Q(status__in=GOOD_STATUSES) & ~Exists(newer_good)).delete())
 
 
 def prune_old_logs(now=None):
@@ -360,7 +368,11 @@ def prune_old_logs(now=None):
     cutoff = retention_cutoff(now)
     if cutoff is None:
         return 0
-    removed, _ = BackupLog.objects.filter(ts__lt=cutoff).delete()
+    from django.db.models import Exists, OuterRef
+    # each device's newest good line stays, like its newest configuration file (prune_old_backup_files)
+    newer_good = BackupLog.objects.filter(ip=OuterRef("ip"), status__in=GOOD_STATUSES, id__gt=OuterRef("id"))
+    removed, _ = (BackupLog.objects.filter(ts__lt=cutoff)
+                  .exclude(Q(status__in=GOOD_STATUSES) & ~Exists(newer_good)).delete())
     removed += ConfigChange.objects.filter(reviewed_at__lt=cutoff).delete()[0]    # reviewed ones; open ones stay
     if removed:
         logger.info("Removed %s backup log entries older than %s months", removed, retention_months())
@@ -376,7 +388,9 @@ def prune_old_backup_files(now=None):
     cutoff = retention_cutoff(now)
     if cutoff is None:
         return 0
-    removed, freed = storage.prune_older_than(cutoff.timestamp())
+    folders = []
+    removed, freed = storage.prune_older_than(cutoff.timestamp(), removed_from=folders)
+    drop_changes_without_files(folders)
     if removed:
         logger.info("Removed %s configuration files older than %s months (%.1f MiB); the newest file of "
                     "every device was kept", removed, retention_months(), freed / 1024 ** 2)
@@ -402,3 +416,16 @@ def backup_files_changed(folder):
     """Tell the version index that snapshots under `folder` were added or removed outside the app's own
     save/delete functions (manage.py backup_retention)."""
     storage._changed(folder)
+    drop_changes_without_files([folder])
+
+
+def drop_changes_without_files(folders):
+    """Remove the "changes to review" of these device folders whose new or previous version file is gone
+    (deleted by retention or outside the app): their Diff could no longer open. Returns how many."""
+    from pathlib import Path
+    gone = []
+    for folder in folders:
+        folder = Path(folder)
+        gone += storage.missing_files(folder, ConfigChange.objects.filter(name=folder.name)
+                                      .values_list("id", "file", "previous"))
+    return ConfigChange.objects.filter(pk__in=gone).delete()[0] if gone else 0

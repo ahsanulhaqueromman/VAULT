@@ -7,14 +7,14 @@ let users=[];
 /* ---- users tab (admin only): add, edit, disable, delete users ---- */
 async function loadUsers(){
   users=await api("/api/users");
-  $("#userList").innerHTML=`<div class="tbl"><table><thead><tr><th>User</th><th>Role</th><th>Status</th><th>Last sign-in</th><th>Created</th><th class="acts">Action</th></tr></thead><tbody>`+
+  $("#userList").innerHTML=`<div class="tbl"><table><thead><tr><th>User</th><th class="ctr">Role</th><th class="ctr">Status</th><th class="ctr">Last sign-in</th><th class="ctr">Created</th><th class="acts">Action</th></tr></thead><tbody>`+
   users.map(u=>`<tr><td><span class="dn">${esc(u.username)}</span>${u.id===ME.id?' <span class="none">(you)</span>':""}${u.first?' <span class="u-main" title="The first account: it cannot be deleted, demoted or disabled">Main</span>':""}</td>
-   <td><span class="pill ${u.role}">${ROLE_LABEL[u.role]}</span></td>
-   <td>${!u.active?'<span class="pill DOWN" title="This account is disabled and cannot sign in">Disabled</span>'
+   <td class="ctr"><span class="pill ${u.role}">${ROLE_LABEL[u.role]}</span></td>
+   <td class="ctr">${!u.active?'<span class="pill DOWN" title="This account is disabled and cannot sign in">Disabled</span>'
         :u.online?'<span class="pill UP" title="Signed in right now">Active</span>'
         :'<span class="pill" title="Not signed in at the moment">Inactive</span>'}</td>
-   <td class="when" title="${esc(u.last_login_ip||"")}">${fmtWhen(u.last_login)}${u.last_login_ip?`<span class="sub">IP: ${esc(u.last_login_ip)}</span>`:""}</td><td class="when">${esc((u.created||"").slice(0,10))}</td>
-   <td class="acts">${actMenu(esc(u.username),`<button class="link" type="button" data-user-history="${esc(u.username)}">Sign-in history</button><button class="link" type="button" data-user-edit="${u.id}">Edit</button>${u.id===ME.id||u.first?"":`<button class="link d" type="button" data-user-del="${u.id}">Delete</button>`}`)}</td></tr>`).join("")+`</tbody></table></div>`;
+   <td class="when ctr" title="${esc(u.last_login_ip||"")}">${fmtWhen(u.last_login)}${u.last_login_ip?`<span class="sub">IP: ${esc(u.last_login_ip)}</span>`:""}</td><td class="when ctr">${esc((u.created||"").slice(0,10))}</td>
+   <td class="acts">${actMenu(u.username,`<button class="link" type="button" data-user-history="${esc(u.username)}">Sign-in history</button><button class="link" type="button" data-user-edit="${u.id}">Edit</button>${u.id===ME.id||u.first?"":`<button class="link d" type="button" data-user-del="${u.id}">Delete</button>`}`)}</td></tr>`).join("")+`</tbody></table></div>`;
   const sel=$("#signinAccount"),keep=sel.value;
   sel.innerHTML=`<option value="">All accounts</option>`+users.map(u=>`<option value="${esc(u.username)}">${esc(u.username)}</option>`).join("");
   sel.value=users.some(u=>u.username===keep)?keep:"";
@@ -48,10 +48,10 @@ function renderSignins(){
   $("#signinCount").textContent=`${d.rows.length}${d.rows.length>=1000?"+":""} event${d.rows.length===1?"":"s"}`;
   if(!d.rows.length){$("#signinList").innerHTML='<div class="empty"><b>No matching sign-ins</b>Change the account, result or search.</div>';return}
   const {rows,bar}=paginate("signins",d.rows);
-  morph($("#signinList"),`<div class="tbl"><table><thead><tr><th>Time</th><th>Account</th><th>Result</th><th>IP address</th><th>Browser</th></tr></thead><tbody>`+
+  morph($("#signinList"),`<div class="tbl"><table><thead><tr><th>Time</th><th>Account</th><th class="ctr">Result</th><th class="ctr">IP address</th><th>Browser</th></tr></thead><tbody>`+
     rows.map(r=>`<tr data-key="${esc([r.ts,r.account,r.result,r.ip].join("|"))}"><td class="when">${fmtWhen(r.ts)}</td><td><strong>${esc(r.account||"-")}</strong></td>
-      <td><span class="pill ${r.result==="Signed in"?"UP":r.result==="Failed"?"DOWN":""}">${esc(r.result)}</span>${r.reason?`<span class="sub">${esc(r.reason)}</span>`:""}</td>
-      <td class="m">${esc(r.ip||"-")}</td><td>${esc(r.browser||"-")}</td></tr>`).join("")+`</tbody></table></div>`+bar);
+      <td class="ctr"><span class="pill ${r.result==="Signed in"?"UP":r.result==="Failed"?"DOWN":""}">${esc(r.result)}</span>${r.reason?`<span class="sub">${esc(r.reason)}</span>`:""}</td>
+      <td class="m ctr">${esc(r.ip||"-")}</td><td>${esc(r.browser||"-")}</td></tr>`).join("")+`</tbody></table></div>`+bar);
 }
 $o("#signinRefresh").onclick=loadSignins;
 $o("#signinAccount").onchange=$o("#signinResult").onchange=()=>{PAGES.signins=1;loadSignins()};

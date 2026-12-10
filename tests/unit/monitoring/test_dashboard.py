@@ -52,7 +52,7 @@ class Backups:
     def retry_count(self):
         return 1
 
-    def newest_good(self):
+    def newest_good(self, ips=None):
         return {"10.0.0.1": NOW - timedelta(hours=30)}               # sw2 was never backed up
 
     def recent_changes(self, limit):
@@ -129,6 +129,9 @@ class SessionLog:
 
     def last_changes(self):
         return {"10.0.0.1": (NOW - timedelta(hours=2), "alice"), "10.0.0.2": (NOW - timedelta(hours=1), "bob")}
+
+    def change_state(self, since, ips=None):
+        return {ip: [ts] for ip, (ts, _user) in self.last_changes().items()}, {}, set()
 
     def hardware_alarms(self, limit):
         return {"count": 2, "rows": [{"id": 7, "device_ip": "10.0.0.2", "name": "sw2", "kind": "power", "part": "1",
@@ -232,6 +235,86 @@ class UseCaseTests(unittest.TestCase):
         self.assertEqual([(r["ip"], r["user"], r["id"]) for r in data["unsaved"]["rows"]],
                          [("10.0.0.2", "bob", 2), ("10.0.0.1", "alice", 1)])
         self.assertEqual(data["rtt"]["answered"], 0)                   # the fake sweep has no times
+
+    def test_changed_devices_show_when_backup_on_change_backs_them_up(self):
+        class On(Scheduling):
+            def current(self):
+                return {**super().current(), "change_backup": "1", "change_backup_since": "0"}
+
+            def change_backup_tried(self):
+                return {}
+
+        class Log(SessionLog):
+            seen_ips = []
+
+            def last_changes(self):
+                return {"10.0.0.2": (NOW - timedelta(minutes=4), "bob")}
+
+            def change_state(self, since, ips=None):
+                self.seen_ips.append(ips)
+                return {"10.0.0.2": [NOW - timedelta(minutes=4)]}, {}, set()
+
+        log = Log()
+        uc = DashboardUseCases(Devices(), Backups(), Health(), Pings(None), Radius(), Cache(), On(), log,
+                               clock=lambda: NOW, ping_seconds=60)
+        row = uc.unsaved_changes()["rows"][0]
+        self.assertEqual(log.seen_ips, [{"10.0.0.2"}, {"10.0.0.2"}])
+        self.assertEqual((row["backup"]["in_s"], row["backup"]["why"]), (360, "quiet"))   # 10 min after the change
+        self.assertEqual(row["backup"]["at"], NOW + timedelta(minutes=6))
+        self.assertIsNone(make().unsaved_changes()["rows"][0]["backup"])                 # the switch is off
+
+    def test_a_device_being_backed_up_is_not_shown_as_a_failed_try(self):
+        started = (NOW - timedelta(seconds=20)).timestamp()
+
+        class On(Scheduling):
+            def current(self):
+                return {**super().current(), "change_backup": "1", "change_backup_since": "0",
+                        "change_backup_last": str(started)}
+
+            def change_backup_tried(self):
+                return {"10.0.0.2": started}
+
+        class Log(SessionLog):
+            def last_changes(self):
+                return {"10.0.0.2": (NOW - timedelta(minutes=12), "bob")}
+
+            def change_state(self, since, ips=None):
+                return {"10.0.0.2": [NOW - timedelta(minutes=12)]}, {}, set()
+
+        class Running(Backups):
+            def job_is_running(self):
+                return True
+
+        def plan(backups):
+            uc = DashboardUseCases(Devices(), backups, Health(), Pings(None), Radius(), Cache(), On(), Log(),
+                                   clock=lambda: NOW, ping_seconds=60)
+            return uc.unsaved_changes()["rows"][0]["backup"]
+
+        self.assertEqual((plan(Running())["in_s"], plan(Running())["why"]), (0, "running"))
+        self.assertEqual(plan(Backups())["why"], "retry")          # the job ended and the device has no new backup
+
+        class Done(Backups):
+            def newest_good(self, ips=None):
+                return {"10.0.0.2": NOW - timedelta(seconds=5)}
+
+        self.assertEqual(DashboardUseCases(Devices(), Done(), Health(), Pings(None), Radius(), Cache(), On(), Log(),
+                                           clock=lambda: NOW, ping_seconds=60).unsaved_changes()["count"], 0)
+
+    def test_a_save_after_the_backup_is_not_a_change_to_back_up(self):
+        class Log(SessionLog):
+            def last_changes(self):     # the newest change event is a write memory after the backup
+                return {"10.0.0.1": (NOW - timedelta(hours=1), "alice")}
+
+            def change_state(self, since, ips=None):
+                return {"10.0.0.1": [NOW - timedelta(days=6)]}, {"10.0.0.1": NOW - timedelta(hours=1)}, set()
+
+        class Backed(Backups):
+            def newest_good(self, ips=None):
+                return {"10.0.0.1": NOW - timedelta(days=2)}
+
+        uc = DashboardUseCases(Devices(), Backed(), Health(), Pings(None), Radius(), Cache(), Scheduling(), Log(),
+                               clock=lambda: NOW, ping_seconds=60)
+        self.assertEqual(uc.unsaved_changes()["count"], 0)
 
     def test_dashboard_hides_internals_from_others(self):
         data = make().dashboard(show_internals=False)

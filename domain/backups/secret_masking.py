@@ -73,8 +73,6 @@ def _hide(match):
 def mask_line(line):
     """One line with its secrets hidden. A line on its own cannot tell it is inside a private key:
     use mask_lines() for several lines."""
-    if MASK in line:
-        return line
     for pattern in _PATTERNS:
         line = pattern.sub(_hide, line)
     return line

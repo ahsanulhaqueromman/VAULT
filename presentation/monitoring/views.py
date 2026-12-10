@@ -45,7 +45,9 @@ def dashboard(request):
     if data["break_glass"]:
         data["break_glass"]["rows"] = [{**r, "at": fmt_dt(r["at"])} for r in data["break_glass"]["rows"]]
     if data["unsaved"]:
-        data["unsaved"]["rows"] = [{**r, "ts": fmt_dt(r["ts"])} for r in data["unsaved"]["rows"]]
+        data["unsaved"]["rows"] = [{**r, "ts": fmt_dt(r["ts"]),
+                                    "backup": {**r["backup"], "at": fmt_dt(r["backup"]["at"])} if r.get("backup") else None}
+                                   for r in data["unsaved"]["rows"]]
     return JsonResponse(data)
 
 

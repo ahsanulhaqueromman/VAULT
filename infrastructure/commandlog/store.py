@@ -5,6 +5,7 @@ from django.db import Error as DatabaseError
 from django.db.models import Count, Max, Q
 
 from domain.commandlog import rules
+from domain.commandlog.syslog_parsers import change_state, saves_config
 from domain.shared.errors import Unavailable
 from infrastructure.commandlog.models import BreakGlassLogin, CommandEvent, HardwareAlarm, ReceiverState, SyslogSource
 from infrastructure.commandlog import services
@@ -51,9 +52,10 @@ class DjangoSessionLogStore:
             rows = rows.filter(device_ip=device)
         events = [{"id": r["id"], "ts": r["received_at"], "username": r["username"], "device_ip": r["device_ip"],
                    "kind": r["kind"], "command": r["command"], "result": r["result"],
-                   "source_ip": rules.user_source(r["source_ip"])}
+                   "source_ip": rules.user_source(r["source_ip"]), "vendor": r["vendor"]}
                   for r in rows.order_by("-received_at", "-id").values(
-                      "id", "received_at", "username", "device_ip", "kind", "command", "source_ip", "result")[:limit]]
+                      "id", "received_at", "username", "device_ip", "kind", "command", "source_ip", "result",
+                      "vendor")[:limit]]
         events.reverse()
         return events
 
@@ -62,6 +64,32 @@ class DjangoSessionLogStore:
                   .values("device_ip").annotate(last=Max("id")).values("last"))
         return {ip: (ts, user) for ip, ts, user in
                 CommandEvent.objects.filter(id__in=newest).values_list("device_ip", "received_at", "username")}
+
+    def change_state(self, since, ips=None):
+        """(real, saved, autosave) of the change events from `since` of the devices `ips` (None = every device)
+        (domain.commandlog.syslog_parsers.change_state). Every change is read in the order received, so a save,
+        the lines it writes itself and the answer to its prompt are told apart from a real change."""
+        rows = CommandEvent.objects.filter(kind="change", received_at__gte=since)
+        if ips is not None:
+            rows = rows.filter(device_ip__in=list(ips))
+        return change_state(rows
+                            .order_by("id").values_list("device_ip", "received_at", "vendor", "command", "result")
+                            .iterator())
+
+    def save_reporters(self, since):
+        """Addresses of the devices that reported a configuration save (save / write memory / commit) since
+        `since`: only for these does the Session Log say whether a session's changes were saved. A Cisco without
+        the Device Setup EEM applet never reports its saves."""
+        # Every device is looked at, in address order: a cut at N rows (unordered) used to leave out whole devices
+        # on a large network. A device already known to save is skipped; the distinct rows are few per device.
+        rows = (CommandEvent.objects.filter(kind="change", received_at__gte=since,
+                                            command__iregex=r"^(do +)?(save|wr|write|copy|commit)")
+                .values_list("device_ip", "vendor", "command", "result").distinct().order_by("device_ip"))
+        found = set()
+        for ip, vendor, command, result in rows.iterator(chunk_size=2000):
+            if ip not in found and saves_config(vendor, command, result):
+                found.add(ip)
+        return found
 
     def syslog_devices(self):
         return set(SyslogSource.objects.values_list("ip", flat=True))
@@ -136,7 +164,7 @@ class DjangoSessionLogStore:
                             received_at__gte=since, received_at__lte=until)
                     .exclude(source_ip="").values_list("username", "device_ip", "received_at", "source_ip", "kind")
                     [:20000])
-            return [(u, ip, t, src, kind == "login") for u, ip, t, src, kind in rows]
+            return [(u, ip, t, src, kind) for u, ip, t, src, kind in rows]
         except DatabaseError as exc:
             raise Unavailable("The Session Log could not be read.") from exc
 
@@ -159,6 +187,9 @@ class DjangoRadiusLogins:
 
     def accounting_stops(self, since, nas_ips, username, until, usernames):
         return self._read(radius.accounting_stops, since, nas_ips, username, until=until, usernames=usernames)
+
+    def accounting_open(self, since, nas_ips, username, usernames):
+        return self._read(radius.accounting_open, since, nas_ips, username, usernames=usernames)
 
     def radius_devices(self, since):
         return set(self._read(radius.radius_devices, since))

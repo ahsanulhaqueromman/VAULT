@@ -33,6 +33,98 @@ def is_change(command):
     return bool(text) and not READ_ONLY.match(text) and not MODE_ONLY.match(text)
 
 
+# ---- has the configuration been saved? ------------------------------------------------------------------------
+# A change lives only in the running configuration until it is saved; a reload loses it. The Session Log shows
+# whether a session's changes were saved, and Backup on configuration change backs a device up sooner once they are.
+#   Huawei / H3C        save, save force, save vrpcfg.zip   (VRP 8: commit only applies the change; save stores it);
+#                       the answer to "Are you sure to continue?[Y/N]" may come as a record of its own: Y keeps the
+#                       save, N cancels it
+#   Cisco / BDCOM       write, wr, write memory, write all (BDCOM), copy running-config startup-config (also as IOS
+#                       expands it: copy system:/running-config nvram:startup-config); never "write erase".
+#                       IOS logs these only through the Device Setup EEM applet
+#   Juniper             commit, commit and-quit, commit synchronize; never "commit check", and never
+#                       "commit confirmed": Junos rolls it back on its own unless a later commit confirms it
+#   MikroTik, FortiGate save every change on their own (FortiGate's default cfg-save automatic)
+AUTOSAVE_VENDORS = ("mikrotik", "fortinet")
+_SAVE = {
+    "huawei": re.compile(r"^save\b", re.I),
+    "cisco": re.compile(r"^(?:do\s+)?(?:wr(?:i(?:te?)?)?(?:\s+(?:mem(?:o(?:ry?)?)?|all))?|"
+                        r"copy\s+(?:system:/?)?run\S*\s+(?:nvram:/?)?start\S*)\s*$", re.I),
+    "juniper": re.compile(r"^commit\b(?!\s+(?:check|confirmed)\b)", re.I),
+}
+# Change events a device writes as a result of the save itself, not a new change: Cisco "configuration finished"
+# (CONFIG_I, sent on leaving configuration mode after "do write"), Junos change-log lines (UI_CFG_AUDIT_*, written
+# while the commit runs: "set: [interfaces ...] ..."). Right after a save they leave the device saved.
+_SAVE_ECHO = {
+    "cisco": re.compile(r"^configuration finished\b", re.I),
+    "juniper": re.compile(r"^(?:set|delete|insert|rename|activate|deactivate|replace|annotate|protect|unprotect)"
+                          r":\s*\[", re.I),
+}
+# Huawei records the answer to its own confirmation prompts ("[Y/N]:") as a command of its own: never a change
+_HW_REPLY = re.compile(r"^(?:y|yes|n|no)$", re.I)
+
+
+def saves_config(vendor, command, result=""):
+    """True when this change event saved the configuration (or the vendor saves every change on its own).
+    A save the device reports as failed is not one."""
+    vendor = (vendor or "").lower()
+    if vendor in AUTOSAVE_VENDORS:
+        return True
+    if (result or "").strip().lower().startswith("fail"):
+        return False
+    pattern = _SAVE.get(vendor)
+    return bool(pattern and pattern.match((command or "").strip()))
+
+
+def classify_change(state, ts, vendor, command, result=""):
+    """What one change event of a device is, read in the order received: "save" (save / write memory / commit),
+    "echo" (a line the save writes itself), "reply" (the answer to a Huawei confirmation prompt) or "change"
+    (a real change). state is the device's own dict, kept between calls: state["saved"] is the time up to which
+    an explicit save covers the configuration (absent: no save seen yet). A vendor that saves every change on its
+    own gives "change" and sets state["autosave"]."""
+    vendor = (vendor or "").lower()
+    text = (command or "").strip()
+    if vendor in AUTOSAVE_VENDORS:
+        state["autosave"] = True
+        return "change"
+    right_after = state.get("now", False)
+    if saves_config(vendor, text, result):
+        state.update(before=state.get("saved"), saved=ts, now=True)
+        return "save"
+    if vendor == "huawei" and _HW_REPLY.match(text):
+        if right_after:
+            state["saved"] = ts if text[:1].lower() == "y" else state.get("before")    # N cancels the save
+            state["now"] = False
+        return "reply"
+    echo = _SAVE_ECHO.get(vendor)
+    if right_after and echo and echo.match(text):
+        state["saved"] = ts
+        return "echo"
+    state["now"] = False
+    return "change"
+
+
+def change_state(changes):
+    """Change events (ip, time, vendor, command, result), in the order received -> (real, saved, autosave):
+    real {ip: [times of its real changes]} (saves, their echo lines and prompt answers left out); saved {ip: time
+    up to which an explicit save covers it}; autosave: the addresses whose vendor saves every change on its own."""
+    real, states = {}, {}
+    for ip, ts, vendor, command, result in changes:
+        if classify_change(states.setdefault(ip, {}), ts, vendor, command, result) == "change":
+            real.setdefault(ip, []).append(ts)
+    saved = {ip: st["saved"] for ip, st in states.items() if st.get("saved") is not None}
+    return real, saved, {ip for ip, st in states.items() if st.get("autosave")}
+
+
+def newest_saves(changes):
+    """{device ip: time up to which its configuration is saved}: by an explicit save (change_state), or - on a
+    vendor that saves every change on its own - by its newest change."""
+    real, saved, autosave = change_state(changes)
+    for ip in autosave:
+        saved[ip] = real[ip][-1]
+    return saved
+
+
 # ---- the device's host name, from the syslog header ----------------------------------------------------------
 # <189>Nov 24 2026 11:19:00 Training-Room-AS-04 %%01SHELL/5/CMDRECORD...     (Huawei)
 # <189>Nov 24 11:19:00 core-rtr mgd[1234]: UI_CMDLINE_READ_LINE...            (Juniper, RFC 3164)
@@ -86,7 +178,28 @@ def _event(vendor, kind, username, command="", source_ip="", result=""):
 # SHELL/5/CMDRECORD(s)[3]:Recorded command information. (Task=VT0, Ip=10.0.0.5, VpnName=, User=shamim,
 #   AuthenticationMethod="RADIUS", Command="display interface brief", Result=Success)
 # SSH/5/SSH_USER_LOGIN(l): The SSH user succeeded in logging in. (UserName=shamim, IPAddress=10.0.0.5, ...)
+#   Huawei also writes the start and end of a session as a CMDRECORD whose Command is not a command at all:
+#   Command="log on" / "log on success" when a login was accepted, "log on fail" (or "log on" with
+#   Result=Fail) when it was refused (wrong password, or RADIUS sent Access-Reject because the user may not log in
+#   to this device), and Command="log off" when the user left (quit, or the window was closed). These are logins
+#   and logouts, never changes.
 _HW_TAG = re.compile(r"(?:%%\d*|\b)([A-Z][A-Z0-9_]+)/\d/([A-Z][A-Z0-9_]+)")
+_HW_LOGIN_RECORD = re.compile(r"^log\s*(on|in|off|out)(?:\s+(fail|succe)\w*)?$", re.I)
+
+
+def login_record(command, result=""):
+    """"login" / "login-failed" / "logout" when a Huawei command record is really the start or end of a session
+    ("log on", "log on success", "log on fail", "log off"), else None. Without an outcome word in the command,
+    the record's Result tells a refused login from an accepted one."""
+    m = _HW_LOGIN_RECORD.match((command or "").strip())
+    if not m:
+        return None
+    if m.group(1).lower() in ("off", "out"):
+        return "logout"
+    outcome = (m.group(2) or result or "").strip().lower()
+    return "login-failed" if outcome.startswith("fail") else "login"
+
+
 _HW_KV = re.compile(r'([A-Za-z][A-Za-z0-9_]*)=("(?:[^"\\]|\\.)*"|[^,)]*)')
 
 
@@ -107,6 +220,10 @@ def huawei(text):
     if name == "CMDRECORD":
         command = f.get("command", "")
         result = f.get("result", "")
+        login = login_record(command, result)
+        if login:
+            how = "" if login == "logout" else (f.get("authenticationmethod") or "").lower()
+            return _event("huawei", login, user, how, ip, result)
         return _event("huawei", "change" if is_change(command) else "command", user, command, ip, result)
     if "LOGIN" in name or "LOGOUT" in name or module in ("SSH", "TELNET") and "USER" in name:
         if "FAIL" in name:
@@ -137,6 +254,13 @@ _CISCO_MODE = re.compile(r"^(?:end|exit|quit)$", re.I)
 # End of a session, sent by IOS as soon as it closes (quit / exit, or the window or connection just dropped):
 # %SSH-5-SSH2_CLOSE: SSH2 Session from 10.0.0.5 (tty = 0) for user 'shamim' using crypto cipher 'aes128-ctr' ... closed
 # %SYS-6-LOGOUT: User shamim has exited tty session 2(10.0.0.5)      (level 6: needs "logging trap informational")
+# A refused SSH login (wrong password, or RADIUS Access-Reject). IOS writes LOGIN_FAILED only with
+# "login on-failure log"; this one comes with "ip ssh logging events", which also sends SSH2_CLOSE for the
+# refused connection - so the failure must be known, or that close would look like a logout:
+# %SSH-5-SSH2_USERAUTH: User 'x' authentication for SSH2 Session from 10.0.0.5 (tty = 0) using crypto cipher
+#   'aes128-ctr', hmac 'hmac-sha1' Failed
+_CISCO_SSH_AUTH_FAIL = re.compile(r"%SSH-\d-SSH2_USERAUTH:\s*User\s+'([^']*)'\s+authentication for SSH2 Session"
+                                  r"\s+from\s+(\S+).*\bfail", re.I)
 _CISCO_SSH_CLOSE = re.compile(r"%SSH-\d-SSH2_CLOSE:\s*SSH2 Session from\s+(\S+).*?for user\s+'([^']*)'", re.I)
 _CISCO_EXIT = re.compile(r"%SYS-\d-LOGOUT:\s*User\s+(\S+)\s+has exited tty session\s+\d+(?:\(([^)]*)\))?", re.I)
 _CISCO_CONFIG = re.compile(r"%SYS-\d-CONFIG_I:\s*Configured from (\S+) by (\S+)(?:\s+on\s+\S+)?(?:\s*\(([^)]*)\))?",
@@ -147,6 +271,9 @@ def cisco(text):
     m = _CISCO_EEM.search(text)
     if m:
         user, command = m.group(1), m.group(2).strip()
+        if not user.startswith("$") and saves_config("cisco", command):
+            # write memory / copy run start: an exec command, so the archive never logs it; only the applet does
+            return _event("cisco", "change", user, command)
         if user.startswith("$") or is_change(command) or _CISCO_MODE.match(command):
             # $_cli_username not known on this IOS; changes are logged by the archive (CFGLOG) message already;
             # end / exit / quit are already in the log from the archive (see _CISCO_MODE)
@@ -160,6 +287,9 @@ def cisco(text):
     if m:
         kind = {"LOGIN_SUCCESS": "login", "LOGIN_FAILED": "login-failed", "LOGOUT": "logout"}[m.group(1).upper()]
         return _event("cisco", kind, m.group(2), "", m.group(3) or "")
+    m = _CISCO_SSH_AUTH_FAIL.search(text)
+    if m:
+        return _event("cisco", "login-failed", m.group(1), "ssh", m.group(2))
     m = _CISCO_SSH_CLOSE.search(text)
     if m and m.group(2):
         return _event("cisco", "logout", m.group(2), "", m.group(1))
@@ -178,10 +308,17 @@ def cisco(text):
 # UI_CFG_AUDIT_SET: User 'shamim' set: [interfaces ge-0/0/0 description] <unconfigured> -> "uplink"
 # UI_LOGIN_EVENT: User 'shamim' login, class 'j-super-user' [1234], ssh-connection '10.0.0.5 51234 10.0.0.1 22'
 # UI_LOGOUT_EVENT: User 'shamim' logout
+# SSHD_LOGIN_FAILED: Login failed for user 'x' from host '10.0.0.5'      (SSH: wrong password / RADIUS reject)
+# LOGIN_FAILED: Login failed for user x from host 10.0.0.5               (telnet / console)
 _JUN = re.compile(r"\b(UI_[A-Z_]+):\s*User '([^']*)'(.*)$")
+_JUN_FAIL = re.compile(r"\b(?:SSHD_)?LOGIN_FAILED:\s*Login failed for user\s+'?([^'\s]+)'?"
+                       r"(?:\s+from host\s+'?([0-9A-Fa-f:.]+))?", re.I)
 
 
 def juniper(text):
+    m = _JUN_FAIL.search(text)
+    if m:
+        return _event("juniper", "login-failed", m.group(1), "", m.group(2) or "")
     m = _JUN.search(text)
     if not m:
         return None
@@ -270,6 +407,62 @@ def fortinet(text):
     return None
 
 
+# ---- Arista EOS ------------------------------------------------------------------------------------------------
+# Logins (EOS writes them with "aaa authentication policy on-success log" / "on-failure log"):
+# Aaa: %AAA-5-LOGIN: Login from 10.0.0.5 on vty3 for user 'shamim' succeeded
+# Aaa: %AAA-4-LOGIN_FAILED: Login from 10.0.0.5 on vty3 for user 'x' failed: bad password
+# Aaa: %AAA-5-LOGOUT: Logout from 10.0.0.5 on vty3 for user 'shamim'
+# Accounting to syslog ("aaa accounting exec default start-stop logging" and
+# "aaa accounting commands all default start-stop logging"): user, line, address, start / stop, attributes
+# Aaa: %ACCOUNTING-6-EXEC: shamim vty3 10.0.0.5 start task_id=4 start_time=1765272600.0 timezone=UTC service=shell
+# Aaa: %ACCOUNTING-6-CMD: shamim vty3 10.0.0.5 stop task_id=7 start_time=1765272610.0 timezone=UTC service=shell
+#   priv-lvl=15 cmd=show version
+# A command is read from its "stop" record only (start-stop sends both), so it is counted once.
+# ConfigAgent: %SYS-5-CONFIG_E: Enter configuration mode from console by shamim on vty3 (10.0.0.5)
+# ConfigAgent: %SYS-5-CONFIG_I: Configured from console by shamim on vty3 (10.0.0.5)
+_ARISTA_AAA = re.compile(r"%AAA-\d-(LOGIN|LOGIN_FAILED|LOGOUT|LOGIN_FAIL)\b:?(.*)$", re.I)
+_ARISTA_AAA_USER = re.compile(r"\buser\s+'([^']*)'|\buser\s+([^\s',:]+)", re.I)
+_ARISTA_AAA_FROM = re.compile(r"\bfrom\s+([0-9A-Fa-f:.]+)\b")
+_ARISTA_ACCT = re.compile(r"%ACCOUNTING-\d-(EXEC|CMD):\s*(\S+)\s+\S+\s+(\S+)\s+(?:(start|stop)\b)?(.*)$", re.I)
+_ARISTA_CONFIG_E = re.compile(r"%SYS-\d-CONFIG_E:\s*Enter configuration mode from (\S+) by (\S+)"
+                              r"(?:\s+on\s+\S+)?(?:\s*\(([^)]*)\))?", re.I)
+
+
+def arista(text):
+    m = _ARISTA_AAA.search(text)
+    if m:
+        tag, rest = m.group(1).upper(), m.group(2)
+        u, ip = _ARISTA_AAA_USER.search(rest), _ARISTA_AAA_FROM.search(rest)
+        if not u:
+            return None
+        kind = {"LOGIN": "login", "LOGOUT": "logout"}.get(tag, "login-failed")
+        if kind == "login" and re.search(r"\bfail", rest, re.I):
+            kind = "login-failed"
+        return _event("arista", kind, u.group(1) or u.group(2), "", ip.group(1) if ip else "")
+    m = _ARISTA_ACCT.search(text)
+    if m:
+        tag, user, address, phase, attrs = m.groups()
+        phase = (phase or "").lower()
+        if tag.upper() == "EXEC":
+            if not phase:
+                return None
+            return _event("arista", "login" if phase == "start" else "logout", user, "", address)
+        if phase == "start":                       # the stop record of the same command follows
+            return None
+        c = re.search(r"\bcmd=(.*)$", attrs)
+        command = re.sub(r"\s*<cr>\s*$", "", c.group(1)) if c else ""
+        if not command:
+            return None
+        return _event("arista", "change" if is_change(command) else "command", user, command, address)
+    m = _ARISTA_CONFIG_E.search(text)
+    if m:
+        return _event("arista", "command", m.group(2), f"configure (from {m.group(1)})", m.group(3) or "")
+    m = _CISCO_CONFIG.search(text)
+    if m:
+        return _event("arista", "change", m.group(2), f"configuration finished (from {m.group(1)})", m.group(3) or "")
+    return None
+
+
 # ---- HPE Comware / H3C -----------------------------------------------------------------------------------------
 # <189>Dec  9 15:30:26 2026 core-sw %%10SHELL/6/SHELL_CMD: -Line=vty0-IPAddr=10.0.0.5-User=shamim; Command is
 #   display interface brief
@@ -327,11 +520,11 @@ def comware(text):
 
 
 PARSERS = {"huawei": huawei, "cisco": cisco, "juniper": juniper, "fortinet": fortinet, "mikrotik": mikrotik,
-           "comware": comware}
+           "arista": arista, "comware": comware}
 # NAS Clients vendor -> the parser tried first for messages from that device
 HINTS = {"huawei": "huawei", "huawei-3": "huawei", "cisco": "cisco", "bdcom": "cisco", "juniper": "juniper",
          "fortinet": "fortinet", "mikrotik": "mikrotik",
-         "comware": "comware"}
+         "arista": "arista", "comware": "comware"}
 _PRI = re.compile(r"^\s*<\d{1,3}>\s*(?:1\s)?")
 
 

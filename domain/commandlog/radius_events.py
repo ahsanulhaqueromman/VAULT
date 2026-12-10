@@ -10,6 +10,8 @@ import ipaddress
 from datetime import timedelta
 
 SAME_LOGIN = timedelta(minutes=2)   # the accounting Start follows the Access-Accept within this long
+OPEN_FRESH = timedelta(hours=12)    # an accounting session still open, heard from this recently: the user is on
+INTERIM_GRACE = timedelta(minutes=10)   # a device that sends Interim-Updates: missing three of them ends the session
 
 
 def user_address(calling_station_id):
@@ -67,3 +69,18 @@ def login_of(started, login_times):
     gaps = [(abs((t - started).total_seconds()), i) for i, t in enumerate(login_times)]
     gaps = [g for g in gaps if g[0] <= SAME_LOGIN.total_seconds()]
     return min(gaps)[1] if gaps else None
+
+
+def still_open(seen, interval, now):
+    """Whether an accounting session with no Stop still counts as Active. `seen`: its last word (Interim-Update,
+    else the Start); `interval`: the Acct-Interim-Interval in seconds the device reported, or None / 0.
+    A device that sends Interim-Updates and has missed three of them (at least INTERIM_GRACE) lost its Stop:
+    the session is over, not 12 hours later. Without interim updates only OPEN_FRESH can tell."""
+    if seen is None:
+        return False
+    try:
+        interval = int(interval or 0)
+    except (TypeError, ValueError):
+        interval = 0
+    limit = max(timedelta(seconds=3 * interval), INTERIM_GRACE) if interval > 0 else OPEN_FRESH
+    return now - seen <= limit

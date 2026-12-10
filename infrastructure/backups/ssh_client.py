@@ -193,7 +193,7 @@ def read_paged(conn, cmd, timeout=120, idle=None):
             tail = ""
             continue
         last = ANSI.sub("", tail).replace("\r", "").split("\n")[-1].strip()
-        if last.startswith(prompt) and last.endswith(("#", ">")):
+        if prompt and last.startswith(prompt) and last.endswith(("#", ">")):
             buf = "".join(chunks)
             lines = ANSI.sub("", MORE_CLEAN.sub("", buf)).replace("\r\n", "\n").replace("\r", "").split("\n")
             return "\n".join(lines[1:-1]).strip("\n")                  # drop echoed command and final prompt

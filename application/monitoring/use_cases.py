@@ -7,7 +7,7 @@ through ServerHealth / PingMonitor / RadiusAccess. Times leave as datetimes; pre
 Presentation gets an instance from config/container.py.
 """
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from domain.devices.vendors import VENDORS
 from domain.backups import change_alert
@@ -16,6 +16,7 @@ from domain.scheduling import rules as schedule
 from domain.shared.errors import ValidationError
 
 logger = logging.getLogger("dbms")
+CHANGED_DAYS = 7     # "Changed since the last backup": the Session Log changes of this many days (= last_changes)
 
 
 def _vendor_group(device_type):
@@ -127,14 +128,57 @@ class DashboardUseCases:
     def unsaved_changes(self):
         """Devices changed (Session Log, last 7 days) after their last good backup; None when it cannot be read."""
         try:
-            rows = rules.changed_after_backup(self.session_log.last_changes(), self._newest_good())
+            changes = self.session_log.last_changes()
+            # not the 2-minute cache: a device just backed up must leave the list at once
+            good = self.backups.newest_good(list(changes)) if changes else {}
+            rows = rules.changed_after_backup(changes, good)
+            if rows:
+                # real changes only, as backup on change counts them: a save, the lines it writes itself and the
+                # answer to its prompt after the last backup leave nothing to back up
+                real, _saved, _autosave = self.session_log.change_state(
+                    self.clock() - timedelta(days=CHANGED_DAYS), {r["ip"] for r in rows})
+                rows = sorted(({**r, "ts": real[r["ip"]][-1]} for r in rows
+                               if real.get(r["ip"]) and (good.get(r["ip"]) is None or real[r["ip"]][-1] > good[r["ip"]])),
+                              key=lambda r: r["ts"], reverse=True)
         except Exception:
             logger.info("Dashboard: Session Log changes unavailable", exc_info=True)
             return None
         ids = {d.ip: d for d in self.devices.devices_with_ips({r["ip"] for r in rows[:rules.SHOW]})}
+        plans = self._change_backup_plans({r["ip"] for r in rows[:rules.SHOW] if r["ip"] in ids}, good)
         return {"count": len(rows),
                 "rows": [{**r, "id": ids[r["ip"]].id if r["ip"] in ids else None,
-                          "name": ids[r["ip"]].name if r["ip"] in ids else ""} for r in rows[:rules.SHOW]]}
+                          "name": ids[r["ip"]].name if r["ip"] in ids else "", "backup": plans.get(r["ip"])}
+                         for r in rows[:rules.SHOW]]}
+
+    def _change_backup_plans(self, ips, good):
+        """{ip: {"at", "in_s", "why"}}: when backup-on-change backs up each changed device (only while the switch is
+        on, and only devices in Device Inventory); {} when off or unreadable. in_s 0 = due now (next minute's tick,
+        or after the backup job that is running); why "running": in the change backup job running now."""
+        values = self.scheduling.current()
+        if not ips or values.get("change_backup") != "1":
+            return {}
+        try:
+            now = self.clock()
+            since = float(values.get("change_backup_since") or 0)
+            start = max(since, now.timestamp() - schedule.CHANGE_LOOKBACK_S)
+            real, saved, _autosave = self.session_log.change_state(datetime.fromtimestamp(start, now.tzinfo), ips=ips)
+            tried = self.scheduling.change_backup_tried()
+            last_job = float(values.get("change_backup_last") or 0)
+            running = bool(last_job) and self.backups.job_is_running()
+            out = {}
+            for ip in ips:
+                plan = schedule.change_backup_plan(
+                    [t.timestamp() for t in real.get(ip, [])], good[ip].timestamp() if good.get(ip) else None,
+                    tried.get(ip), saved[ip].timestamp() if saved.get(ip) else None, now.timestamp(), since)
+                if plan and plan["why"] == "retry" and running and tried.get(ip) == last_job:
+                    out[ip] = {"at": now, "in_s": 0, "why": "running"}     # being backed up, not failed
+                elif plan:
+                    out[ip] = {"at": datetime.fromtimestamp(plan["due"], now.tzinfo),
+                               "in_s": max(0, int(plan["due"] - now.timestamp())), "why": plan["why"]}
+            return out
+        except Exception:
+            logger.info("Dashboard: backup-on-change times unavailable", exc_info=True)
+            return {}
 
     def device_access(self):
         """Device logins through RADIUS in the last 24 hours and logins outside a user's allowed devices; None when

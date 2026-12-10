@@ -229,8 +229,14 @@ const csrfToken=()=>(document.cookie.match(/(?:^|; )csrftoken=([^;]+)/)||[])[1]|
 const headers=(json)=>({"X-CSRFToken":csrfToken(),...(json?{"Content-Type":"application/json"}:{})});
 async function api(u,o){
   let r;
-  try{r=await fetch(u,{...(o||{}),headers:headers(o&&o.body)})}
-  catch(e){const m="Cannot reach the server. Check your network connection and that the service is running.";rememberApiError(m,0);throw Object.assign(new Error(m),{status:0})}
+  /* 429 (nginx: too many requests from this address): a read is asked again after a short wait, twice at most,
+     so a quick refresh or several screens open at once do not end in an error */
+  for(let tries=0;;tries++){
+    try{r=await fetch(u,{...(o||{}),headers:headers(o&&o.body)})}
+    catch(e){const m="Cannot reach the server. Check your network connection and that the service is running.";rememberApiError(m,0);throw Object.assign(new Error(m),{status:0})}
+    if(r.status!==429||tries>=2||(o&&o.method&&o.method!=="GET"))break;
+    await new Promise(ok=>setTimeout(ok,(Number(r.headers.get("Retry-After"))||1+tries)*1000+Math.random()*500));
+  }
   if(r.status===401){location.href="/login?next="+encodeURIComponent(location.pathname);return new Promise(()=>{})}   /* session ended: come back here after signing in */
   if(!r.ok){
     let m="",field="";try{const j=await r.json();m=j.error;field=typeof j.field==="string"?j.field:""}catch(e){}

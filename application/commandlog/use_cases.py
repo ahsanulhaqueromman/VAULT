@@ -15,6 +15,7 @@ from domain.commandlog.syslog_parsers import KINDS
 from domain.shared.errors import Unavailable
 
 logger = logging.getLogger("dbms")
+SAVE_REPORT_WINDOW = timedelta(days=30)   # a device that reported a save this recently reports its saves
 
 
 class SessionLogUseCases:
@@ -65,16 +66,34 @@ class SessionLogUseCases:
         for username, ip, t, source in logins:
             events.append({"id": 0, "ts": t, "username": username, "device_ip": ip, "kind": "login",
                            "command": "", "source_ip": source, "result": "", "radius": True})
+        stopping, online = set(), []
         try:   # logouts from RADIUS accounting (Stop), for devices whose syslog logout message does not arrive
             stops = self.radius.accounting_stops(read_from, devices, user, until, {u for u, *_ in logins})
             for username, ip, t, started in radius_events.place_stops(stops, logins, devices):
+                stopping.add(ip)
                 events.append({"id": 0, "ts": t, "username": username, "device_ip": ip, "kind": "logout",
                                "command": "", "source_ip": "", "result": "", "radius": True, "started": started})
         except Unavailable:
             logger.debug("Session Log: no RADIUS accounting (radacct) to read logouts from")
+        if until is None and stopping:
+            try:   # sessions accounting still holds open: Active while the user is idle (devices that send Stops)
+                rows = self.radius.accounting_open(now - radius_events.OPEN_FRESH, devices, user,
+                                                   {u for u, *_ in logins})
+                # a device that sends Interim-Updates and went quiet lost its Stop: not Active for 12 hours
+                rows = [r[:5] for r in rows
+                        if radius_events.still_open(r[3], r[5] if len(r) > 5 else None, now)]
+                online = [(u, ip, started) for u, ip, _seen, started in radius_events.place_stops(rows, logins, devices)
+                          if ip in stopping]
+            except Unavailable:
+                logger.debug("Session Log: open RADIUS accounting sessions could not be read")
         events.sort(key=lambda e: (e["ts"], e["id"]))
+        save_known = None
+        try:   # "Saved" / "Not saved" only for devices that report their saves (Cisco: the Device Setup EEM applet)
+            save_known = self.store.save_reporters(now - SAVE_REPORT_WINDOW)
+        except Unavailable:
+            logger.debug("Session Log: the devices that report their saves could not be read")
         out, totals = sessions_rules.assemble(events, since, now, q=q, name_of=self.namer(), limit=limit,
-                                              with_events=with_events)
+                                              with_events=with_events, online=online, save_known=save_known)
         return {"hours": hours, "sessions": out, "totals": totals, "truncated": truncated}
 
     def active_sessions(self):
@@ -84,6 +103,12 @@ class SessionLogUseCases:
     def last_changes(self, hours=24 * 7):
         """{device ip: (time, username)} of each device's newest configuration change in the last `hours`."""
         return self.store.last_changes(self.clock() - timedelta(hours=hours))
+
+    def change_state(self, since, ips=None):
+        """(real {ip: [change times]}, saved {ip: time a save covers}, autosave {ip}) of the changes from `since`
+        (an aware datetime), of the devices `ips` (None = every device): what backup-on-change reads to know when
+        it backs up a device."""
+        return self.store.change_state(since, ips)
 
     # ---------- the receiver and the senders ----------
     def _allowed(self):
@@ -209,10 +234,10 @@ class SessionLogUseCases:
             logger.warning("Authentication Audit: Session Log could not be read for the From column")
             return
         found = {}
-        for user, ip, t, src, is_login in lines:
+        for user, ip, t, src, kind in lines:
             src = rules.user_source(src)
             if src:
-                found.setdefault((user, ip), []).append((t, src, is_login))
+                found.setdefault((user, ip), []).append((t, src, kind))
         for r in need:
             src = rules.login_source(r, found.get((r["username"], r["nas_ip"]), ()))
             if src:

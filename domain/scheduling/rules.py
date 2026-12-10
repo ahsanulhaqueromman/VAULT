@@ -22,10 +22,14 @@ DEFAULTS = {"workers": None, "sched_on": "0", "sched_mode": "semimonthly", "sche
 MODES = ("interval", "daily", "days", "semimonthly")   # every N minutes / every day at HH:MM / every N days / days 1,15
 LOG_RETENTION_CHOICES = ("0", "12", "24", "48")         # months; "0" = keep logs forever
 # retry back-off per failure kind (docs/architecture/BACKUP_RELIABILITY.md)
-# backup on configuration change (Session Log)
-CHANGE_QUIET_S = 600            # 10 minutes: wait until the device was quiet this long: one backup after a burst of commands
+# backup on configuration change (Session Log): every change is backed up within CHANGE_DEADLINE_S
+CHANGE_SAVED_QUIET_S = 120      # 2 minutes after a save (save / write memory / commit): the engineer is done
+CHANGE_QUIET_S = 600            # 10 minutes without a change: done, though nothing was saved (or the device saves
+                                # on its own, or does not report its saves)
+CHANGE_DEADLINE_S = 1200        # 20 minutes after the first change not backed up yet: backed up even mid-work
 CHANGE_RETRY_S = 1800           # a device whose change backup did not succeed is tried again after this long
 CHANGE_LOOKBACK_S = 24 * 3600   # changes older than this are left to the scheduled backup
+CHANGE_TRIED_KEY = "change_backup_tried"   # setting: {ip: time of its last change backup}, keeps a failing device from looping
 CHANGE_MAX_DEVICES = 50         # devices in one change-backup job; the rest go in the next one
 RETRY_BACKOFF = {"transient": (600, 1800, 7200),     # 10 min, 30 min, 2 h, then give up
                  "auth": (900,)}                       # once after 15 min: never a loop that could lock the account
@@ -101,19 +105,46 @@ def change_backup_starts(new, current_on, now_ts):
 
 
 # ---------- backup on configuration change ----------
-def change_backups_due(changes, newest_good, tried, now_ts, since_ts):
-    """Device addresses to back up because their configuration changed, oldest change first.
+def change_backups_due(changes, newest_good, tried, now_ts, since_ts, saved=None):
+    """Device addresses to back up because their configuration changed, oldest first change first.
 
-    changes: {ip: time of its newest change (Session Log)}; newest_good: {ip: time of its newest saved or unchanged
-    backup}; tried: {ip: time of its last change backup}; times are Unix seconds. A device is due when its newest
-    change came after the switch was turned on (since_ts) and within CHANGE_LOOKBACK_S, after its last good backup,
-    at least CHANGE_QUIET_S ago (the engineer has finished), and it was not tried in the last CHANGE_RETRY_S."""
-    start = max(since_ts, now_ts - CHANGE_LOOKBACK_S)
-    due = [(ts, ip) for ip, ts in changes.items()
-           if start <= ts <= now_ts - CHANGE_QUIET_S
-           and (newest_good.get(ip) is None or ts > newest_good[ip])
-           and now_ts - tried.get(ip, 0) >= CHANGE_RETRY_S]
+    changes: {ip: times of its real changes (a list), or the time of its newest one}; newest_good: {ip: time of its
+    newest saved or unchanged backup}; tried: {ip: time of its last change backup}; saved: {ip: time up to which a
+    save (save / write memory / commit) covers it}; times are Unix seconds.
+
+    Only changes after the switch was turned on (since_ts), within CHANGE_LOOKBACK_S and after the last good backup
+    count. A device with such changes is due at the earliest of:
+      - CHANGE_SAVED_QUIET_S after a save that came after its last change (the engineer has finished);
+      - CHANGE_QUIET_S after its last change (finished without saving, or a device that saves on its own);
+      - CHANGE_DEADLINE_S after its first change not backed up yet - so no change waits longer than that.
+    A device whose last change backup did not succeed waits CHANGE_RETRY_S before it is tried again."""
+    saved = saved or {}
+    due = []
+    for ip, times in changes.items():
+        plan = change_backup_plan(times, newest_good.get(ip), tried.get(ip), saved.get(ip), now_ts, since_ts)
+        if plan and plan["due"] <= now_ts:
+            due.append((plan["first"], ip))
     return [ip for _, ip in sorted(due)]
+
+
+def change_backup_plan(times, good, last_try, save, now_ts, since_ts):
+    """When backup-on-change backs up one device (the rules of change_backups_due), or None when no change of it
+    waits for a backup. times: its real change times (a list) or the newest one; good: its newest good backup;
+    last_try: its last change backup; save: time up to which a save covers it. All Unix seconds.
+    Returns {"first", "due", "why"}: why is "saved", "quiet", "deadline" or "retry" (the reason for `due`)."""
+    start = max(since_ts, now_ts - CHANGE_LOOKBACK_S)
+    times = sorted(times) if isinstance(times, (list, tuple)) else [times]
+    pending = [t for t in times if start <= t <= now_ts and (good is None or t > good)]
+    if not pending:
+        return None
+    first, last = pending[0], pending[-1]
+    options = [(last + CHANGE_QUIET_S, "quiet"), (first + CHANGE_DEADLINE_S, "deadline")]
+    if save is not None and save >= last:
+        options.append((save + CHANGE_SAVED_QUIET_S, "saved"))
+    due, why = min(options)
+    if last_try is not None and (good is None or good < last_try) and last_try + CHANGE_RETRY_S > max(due, now_ts):
+        due, why = last_try + CHANGE_RETRY_S, "retry"      # its last change backup did not succeed
+    return {"first": first, "due": due, "why": why}
 
 
 def prune_tried(tried, now_ts):
@@ -131,6 +162,13 @@ def schedule_days(values):
         return [1, 15]
 
 
+def days_in_month(days, year, month):
+    """The configured days as they fall in this month: a day the month does not have (29-31) becomes its last
+    day, so "the 31st" is a month-end backup every month instead of being skipped in shorter months."""
+    last = calendar.monthrange(year, month)[1]
+    return sorted({min(day, last) for day in days})
+
+
 def last_run(values):
     """time.time() of the last automatic backup, 0 when it never ran."""
     try:
@@ -145,7 +183,6 @@ def next_run(values, now):
     if values["sched_on"] != "1":
         return ""
     last = last_run(values)
-    last_day = datetime.fromtimestamp(last, now.tzinfo).date() if last > 0 else None
     if values["sched_mode"] == "semimonthly":
         at = datetime.strptime(values["sched_at"], "%H:%M").time()
         days = schedule_days(values)
@@ -153,23 +190,21 @@ def next_run(values, now):
         for offset in range(0, 14):
             month_index = now.month - 1 + offset
             year, month = now.year + month_index // 12, month_index % 12 + 1
-            for day in days:
-                if day > calendar.monthrange(year, month)[1]:
-                    continue
+            for day in days_in_month(days, year, month):
                 candidate = datetime(year, month, day, at.hour, at.minute, tzinfo=now.tzinfo)
-                if candidate >= now and candidate.date() != last_day:
+                if candidate >= now and (last <= 0 or last < candidate.timestamp()):
                     candidates.append(candidate)
         if not candidates:
             month_index = now.month + 1
             year, month = now.year + (month_index - 1) // 12, (month_index - 1) % 12 + 1
             candidates = [datetime(year, month, day, at.hour, at.minute, tzinfo=now.tzinfo)
-                          for day in days if day <= calendar.monthrange(year, month)[1]]
+                          for day in days_in_month(days, year, month)]
         return min(candidates).strftime("%Y-%m-%d %H:%M")
     if values["sched_mode"] == "daily":
         at = datetime.strptime(values["sched_at"], "%H:%M").time()
         candidate = datetime.combine(now.date(), at, tzinfo=now.tzinfo)
         if candidate <= now:
-            candidate = now if last_day != now.date() else candidate + timedelta(days=1)
+            candidate = now if (last <= 0 or last < candidate.timestamp()) else candidate + timedelta(days=1)
         return candidate.strftime("%Y-%m-%d %H:%M")
     seconds = int(values["sched_every"]) * (86400 if values["sched_mode"] == "days" else 60)
     due = max(now.timestamp(), last + seconds)
@@ -182,17 +217,18 @@ def is_due(values, now):
         return False
     last = last_run(values)
     mode = values["sched_mode"]
-    last_day = datetime.fromtimestamp(last, now.tzinfo).date() if last > 0 else None
     if mode in ("semimonthly", "daily"):
-        scheduled_days = schedule_days(values) if mode == "semimonthly" else list(range(1, 32))
-        if now.day in scheduled_days and now.strftime("%H:%M") >= values["sched_at"] and last_day != now.date():
-            return True
+        configured = schedule_days(values) if mode == "semimonthly" else list(range(1, 32))
+        at = datetime.strptime(values["sched_at"], "%H:%M").time()
+        if now.day in days_in_month(configured, now.year, now.month):
+            occurrence_today = datetime.combine(now.date(), at, tzinfo=now.tzinfo)
+            if now >= occurrence_today and (last <= 0 or last < occurrence_today.timestamp()):
+                return True
         # Catch-up: the service was down at the scheduled time -> run the missed backup within 24 hours,
         # but never repeat an occurrence already recorded as run.
         if values.get("sched_catchup", "1") == "1":
             previous = now.date() - timedelta(days=1)
-            if previous.day in scheduled_days:
-                at = datetime.strptime(values["sched_at"], "%H:%M").time()
+            if previous.day in days_in_month(configured, previous.year, previous.month):
                 occurrence = datetime.combine(previous, at, tzinfo=now.tzinfo)
                 return (now >= occurrence and now - occurrence <= timedelta(hours=24)
                         and (last <= 0 or last < occurrence.timestamp()))
