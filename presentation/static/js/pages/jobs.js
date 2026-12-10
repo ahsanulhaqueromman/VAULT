@@ -11,6 +11,7 @@ async function loadJobs(){
   clearTimeout(jobsTimer);
   try{jobsData=await api("/api/jobs/history");renderJobs()}
   catch(e){$("#jobsKpis").innerHTML="";$("#jobsList").innerHTML=errorState("Could not load the backup jobs",e)}
+  clearTimeout(jobsTimer);     /* overlapping loads must not leave two 4 s chains */
   if(jobsData&&jobsData.jobs.some(j=>!j.finished))jobsTimer=setTimeout(()=>{if(!document.hidden)loadJobs()},4000);
 }
 if(PAGE==="jobs")document.addEventListener("visibilitychange",()=>{if(!document.hidden)loadJobs()});
