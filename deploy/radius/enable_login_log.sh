@@ -129,7 +129,7 @@ if ! "$RADIUSD" -C >"$CHECK_LOG" 2>&1; then
   if "$RADIUSD" -C >/dev/null 2>&1; then WHO="the changed post-auth query"; else WHO="something else in the configuration (it fails without this change too)"; fi
   printf '\033[1;31mERROR:\033[0m %s\n' "FreeRADIUS rejected the configuration; the cause is $WHO. The original file was restored. FreeRADIUS says:" >&2
   check_errors
-  echo "       The rejected version is kept as $FAILED; full output: $CHECK_LOG" >&2
+  echo "       The rejected version is kept as $FAILED (for full output run: sudo freeradius -XC)" >&2
   echo "       This is the post-auth block that was tried (send this and the lines above to the VAULT maintainer):" >&2
   show_postauth "$FAILED"
   exit 1
