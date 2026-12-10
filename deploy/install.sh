@@ -307,7 +307,9 @@ if [ "$WANT_RADIUS" = 1 ]; then
     || warn "could not configure the FreeRADIUS sql module; run: sudo bash $APP_DIR/deploy/radius/setup_sql.sh"
 
   # "where this user may log in" policy (RADIUS / AAA -> AAA Users)
-  if [ ! -f "$RAD_DIR/policy.d/dbms_device_limit" ]; then
+  # written on every install, so an update of the policy reaches a server that already has it (the FreeRADIUS
+  # folder is backed up above and restored if the configuration check below fails)
+  if ! cmp -s "$APP_DIR/deploy/radius/dbms_device_limit" "$RAD_DIR/policy.d/dbms_device_limit"; then
     install -m 640 -o root -g freerad "$APP_DIR/deploy/radius/dbms_device_limit" "$RAD_DIR/policy.d/dbms_device_limit"
   fi
   SITE_DEF="$RAD_DIR/sites-enabled/default"
