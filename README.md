@@ -782,6 +782,7 @@ A file-by-file guide is in [docs/architecture/FILE_GUIDE.md](docs/architecture/F
 | Document | Contents |
 |---|---|
 | [docs/operations/VAULT-Setup-and-Install-Guide.pdf](docs/operations/VAULT-Setup-and-Install-Guide.pdf) | Step-by-step setup and installation guide |
+| [docs/bn/QUICKSTART.md](docs/bn/QUICKSTART.md) | Quick-start guide in Bangla (বাংলা): install, first sign-in, first device and backup |
 | [docs/operations/DEPLOY.md](docs/operations/DEPLOY.md) | Install, update, domain, checks, disaster-recovery backup |
 | [docs/operations/TROUBLESHOOTING.md](docs/operations/TROUBLESHOOTING.md) | Commands to find and fix common problems |
 | [docs/operations/GIT-INSTALL.md](docs/operations/GIT-INSTALL.md) | Install and update from Git, moving data from an old server |
