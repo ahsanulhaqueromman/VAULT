@@ -463,12 +463,68 @@ def arista(text):
     return None
 
 
+# ---- HPE Comware / H3C -----------------------------------------------------------------------------------------
+# <189>Dec  9 15:30:26 2026 core-sw %%10SHELL/6/SHELL_CMD: -Line=vty0-IPAddr=10.0.0.5-User=shamim; Command is
+#   display interface brief
+# %%10SHELL/5/SHELL_LOGIN: shamim logged in from 10.0.0.5.       (older software: "VTY logged in from ...")
+# %%10SHELL/5/SHELL_LOGOUT: shamim logged out from 10.0.0.5.
+# %%10SHELL/5/SHELL_LOGINFAIL: shamim failed to log in from 10.0.0.5.
+# %%10LOGIN/5/LOGIN_FAILED: shamim failed to log in from 10.0.0.5.
+# %%10SSHS/6/SSHS_AUTH_FAIL: SSH user x (IP: 10.0.0.5) didn't pass public key authentication for wrong ...
+# %%10SSHS/6/SSHS_LOG: Authentication failed for user x from 10.0.0.5 port 50112 because of invalid username
+#   or wrong password.
+# Every failure is a refused login (login-failed); SSHS_CONNECT / SSHS_DISCONNECT are left out, so the closing of a
+# refused connection is never read as a logout.
+_CW_TAG = re.compile(r"(?:%%\d*|\b)(SHELL|LOGIN|SSHS)/\d/([A-Z][A-Z0-9_]+):\s*(.*)$")
+# "-Line=vty0-IPAddr=10.0.0.5-User=noc-admin;": User comes last, so a "-" in a user name is kept
+_CW_IP = re.compile(r"-IPAddr=([^-;\s]*)")
+_CW_USER = re.compile(r"-User=([^;]*);")
+_CW_LINE = re.compile(r"^(?:VTY|TTY|AUX|CON|CONSOLE)\d*$", re.I)     # older software names the line, not the user
+_CW_WHO = re.compile(r"(?:^|;\s*)(\S+) (logged in|logged out|failed to log in) from ([0-9A-Fa-f:.]+?)\.?(?:\s|$)")
+_CW_SSH_FAIL = re.compile(r"(?:SSH user (\S+) \(IP: ([0-9A-Fa-f:.]+)\)|Authentication failed for user (\S+) "
+                          r"from ([0-9A-Fa-f:.]+))", re.I)
+
+
+def comware(text):
+    m = _CW_TAG.search(text)
+    if not m:
+        return None
+    module, name, body = m.groups()
+    ip_m, user_m = _CW_IP.search(body), _CW_USER.search(body)
+    f = {"ipaddr": ip_m.group(1) if ip_m else "", "user": user_m.group(1).strip() if user_m else ""}
+    if set(f["user"]) <= {"*"}:                   # User=** : signed in without a user name, so nobody to show
+        f["user"] = ""
+    if name == "SHELL_CMD":
+        c = re.search(r";\s*Command is\s+(.*)$", body)
+        command = c.group(1).strip() if c else ""
+        if not command:
+            return None
+        return _event("comware", "change" if is_change(command) else "command", f.get("user", ""), command,
+                      f.get("ipaddr", ""))
+    if module == "SSHS":
+        if "FAIL" not in name and not re.search(r"\bAuthentication failed\b|didn't pass", body, re.I):
+            return None
+        w = _CW_SSH_FAIL.search(body)
+        if not w:
+            return None
+        return _event("comware", "login-failed", w.group(1) or w.group(3), "ssh", w.group(2) or w.group(4))
+    if name in ("SHELL_LOGIN", "SHELL_LOGOUT", "SHELL_LOGINFAIL", "LOGIN_FAILED", "LOGIN_FAIL"):
+        w = _CW_WHO.search(body)
+        user = f.get("user") or (w.group(1) if w else "")
+        if not user or _CW_LINE.match(user) or set(user) <= {"*"}:
+            return None
+        ip = f.get("ipaddr") or (w.group(3) if w else "")
+        kind = ("login-failed" if "FAIL" in name else "logout" if name == "SHELL_LOGOUT" else "login")
+        return _event("comware", kind, user, "", ip)
+    return None
+
+
 PARSERS = {"huawei": huawei, "cisco": cisco, "juniper": juniper, "fortinet": fortinet, "mikrotik": mikrotik,
-           "arista": arista}
+           "arista": arista, "comware": comware}
 # NAS Clients vendor -> the parser tried first for messages from that device
 HINTS = {"huawei": "huawei", "huawei-3": "huawei", "cisco": "cisco", "bdcom": "cisco", "juniper": "juniper",
          "fortinet": "fortinet", "mikrotik": "mikrotik",
-         "arista": "arista"}
+         "arista": "arista", "comware": "comware"}
 _PRI = re.compile(r"^\s*<\d{1,3}>\s*(?:1\s)?")
 
 
