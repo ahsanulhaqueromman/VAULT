@@ -249,7 +249,8 @@ def set_user_active(username, active):
 
 
 def delete_user(username):
-    with transaction.atomic(using=DB):
+    from infrastructure.shared.db_locks import advisory_xact_lock
+    with advisory_xact_lock(0x52414453, using=DB):
         RadCheck.objects.filter(username=username).delete()
         RadUserGroup.objects.filter(username=username).delete()
         UserDevice.objects.filter(username=username).delete()

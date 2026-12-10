@@ -83,7 +83,8 @@ def resolve_allowed_host(host):
         return None                      # a broken allow-list must not silently allow everything
     if networks and not all(any(a.version == n.version and a in n for n in networks) for a in unwrapped):
         return None
-    return str(unwrapped[0])
+    first = addresses[0]
+    return str(first.ipv4_mapped if first.version == 6 and first.ipv4_mapped else first)
 
 
 def may_ping(host):
