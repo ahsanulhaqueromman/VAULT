@@ -32,7 +32,7 @@ function paintChips(){
   FILTERS.forEach(([k])=>{const el=box.querySelector(`[data-c="${k}"]`),n=devMeta.counts[k];const v=n==null?"":fmtNum(n);if(el&&el.textContent!==v)el.textContent=v});
 }
 /* a sortable heading holds a real button, so the keyboard (Tab, Enter, Space) can sort too */
-const th=(k,l)=>`<th class="sortable" data-sort="${k}" aria-sort="${devSort.k===k?(devSort.dir>0?"ascending":"descending"):"none"}"><button type="button" class="th-sort">${l}</button></th>`;
+const th=(k,l,c="")=>`<th class="sortable${c?" "+c:""}" data-sort="${k}" aria-sort="${devSort.k===k?(devSort.dir>0?"ascending":"descending"):"none"}"><button type="button" class="th-sort">${l}</button></th>`;
 const devQuery=(extra={})=>new URLSearchParams({page:PAGES.devices,size:SIZES.devices,q:($("#q")?.value||"").trim(),filter:devFilter,sort:devSort.k,dir:devSort.dir,...extra});
 /* fetch the page the controls ask for; false when a newer request (typing, paging) already answered */
 let devSeq=0;
@@ -53,13 +53,13 @@ function renderDevices(){
 function drawDevices(){
   closeMenu();paintChips();
   const list=devRows,total=devMeta.total,any=devMeta.counts.all,bar=pagerBar("devices",devMeta);
-  morph($("#devList"),total?`<div class="mcheck"><label class="ck"><input type="checkbox" id="allM"> Select all on this page</label></div><div class="tbl cards"><table class="dt"><thead><tr><th class="c"><input type="checkbox" id="all" aria-label="Select all"></th>${th("name","Device")}${th("ping","Ping")}<th>User</th><th class="added-by">Added by</th>${th("status","Backup status")}${th("when","Last backup")}<th class="ac">Action</th></tr></thead><tbody>`+
+  morph($("#devList"),total?`<div class="mcheck"><label class="ck"><input type="checkbox" id="allM"> Select all on this page</label></div><div class="tbl cards"><table class="dt"><thead><tr><th class="c"><input type="checkbox" id="all" aria-label="Select all"></th>${th("name","Device")}${th("ping","Ping","ctr")}<th class="ctr">User</th><th class="added-by ctr">Added by</th>${th("status","Backup status","ctr")}${th("when","Last backup","ctr")}<th class="ac">Action</th></tr></thead><tbody>`+
   list.map(d=>`<tr data-key="${d.id}" class="${d.last_status==="FAILED"?"bad":""}"><td class="c"><input type="checkbox" class="sel" value="${d.id}"${selected.has(d.id)?" checked":""} aria-label="Select ${esc(d.ip)}"></td>
    <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div><a class="dv-a" href="/devices/${Number(d.id)}">${d.name?`<span class="dn">${esc(d.name)}</span>`:'<span class="none">Awaiting first backup</span>'}</a><span class="sub">${addrLine(d)}</span></div></div></td>
-   <td class="ping pg" data-id="${d.id}" data-morph-skip></td>
-   <td class="usr" data-l="User">${esc(d.username||"-")}</td>
-   <td class="added-by" data-l="Added by" title="${esc(d.created_at||"")}">${esc(d.created_by||"Unknown")}</td>
-   <td class="st">${pill(d.last_status)}</td><td class="when" data-l="Last backup" title="${esc(d.last_run||"")}">${fmtWhen(d.last_run)}</td>
+   <td class="ping pg ctr" data-id="${d.id}" data-morph-skip></td>
+   <td class="usr ctr" data-l="User">${esc(d.username||"-")}</td>
+   <td class="added-by ctr" data-l="Added by" title="${esc(d.created_at||"")}">${esc(d.created_by||"Unknown")}</td>
+   <td class="st ctr">${pill(d.last_status)}</td><td class="when ctr" data-l="Last backup" title="${esc(d.last_run||"")}">${fmtWhen(d.last_run)}</td>
    <td class="acts"><button type="button" class="menu-btn op" data-id="${d.id}" aria-haspopup="menu" aria-label="Actions for ${esc(d.ip)}">Action <i aria-hidden="true">&#9662;</i></button></td></tr>`).join("")+`</tbody></table></div>`+bar
   :`<div class="empty"><b>${any?"No matching devices":"No devices yet"}</b>${any?"Try a different search or filter.":"Add a device: one IP adds one device, several IPs separated by commas add them all."}${any?"":emptyAct("Add device","#addBtn")}</div>`);
   updSel();

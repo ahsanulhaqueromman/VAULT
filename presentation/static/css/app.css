@@ -442,6 +442,10 @@ td.m{font-family:var(--mono);font-size:12.5px}
 td .sub{display:block;margin-top:2px;color:var(--mute);font-size:12px}
 .when{font-size:13px}
 .acts,th.ac{text-align:center}   /* Action column: heading centred over its button on every table */
+/* Short values (status and result pills, roles, counts, addresses, times) sit centred under their heading on every
+   table; the first column (who / what) and long text (details, reasons) stay left */
+th.ctr,td.ctr{text-align:center}
+td.ctr .pill{justify-content:center}
 th.c,td.c{width:44px;padding-right:0}
 input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:var(--primary);cursor:pointer}
 .dt th,.dt td{padding-left:12px;padding-right:12px}
@@ -873,6 +877,7 @@ main>section:not([hidden]){animation:fadeUp .2s var(--ease) both}
   .dt tr.bad{box-shadow:inset 3px 0 0 var(--bad),var(--shadow)}
   .dt tr.bad td:first-child{box-shadow:none}
   .dt td{display:block;min-width:0;padding:0;border:0;white-space:normal}
+  .dt td.ctr{text-align:left}
   .dt td.c{grid-area:c;width:auto}
   .dt td.dv{grid-area:dv}
   .dt td.acts{grid-area:acts;justify-self:end}

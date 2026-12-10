@@ -27,8 +27,8 @@ function renderAudit(){
   const host=$("#auditList");if(!host)return;
   if(!auditRows.length){host.innerHTML=`<div class="empty">No audit events recorded yet.</div>`;return}
   const {rows,bar}=paginate("audit",auditRows);
-  host.innerHTML=`<div class="tbl"><table><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Device / target</th><th>Details</th><th>Source IP</th></tr></thead><tbody>`+
-    rows.map(r=>`<tr><td class="when">${esc(r.ts||"-")}</td><td><strong>${esc(r.username||"System")}</strong></td><td>${r.area==="RADIUS"?'<span class="pill area-tag area-radius">RADIUS</span>':'<span class="pill area-tag area-panel">VAULT</span>'}${esc((r.action||"-").replace(/^radius\./,""))}</td><td>${esc(r.target||"-")}</td><td class="log-message">${esc(r.detail||"-")}</td><td class="m">${esc(r.remote_addr||"-")}</td></tr>`).join("")+
+  host.innerHTML=`<div class="tbl"><table><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Device / target</th><th>Details</th><th class="ctr">Source IP</th></tr></thead><tbody>`+
+    rows.map(r=>`<tr><td class="when">${esc(r.ts||"-")}</td><td><strong>${esc(r.username||"System")}</strong></td><td>${r.area==="RADIUS"?'<span class="pill area-tag area-radius">RADIUS</span>':'<span class="pill area-tag area-panel">VAULT</span>'}${esc((r.action||"-").replace(/^radius\./,""))}</td><td>${esc(r.target||"-")}</td><td class="log-message">${esc(r.detail||"-")}</td><td class="m ctr">${esc(r.remote_addr||"-")}</td></tr>`).join("")+
     `</tbody></table></div>`+bar;
 }
 $("#auditRefresh")?.addEventListener("click",loadAudit);
@@ -48,8 +48,8 @@ function renderLogs(){
   const total=logSum?logSum.total:filtered.length;
   $("#logResultCount").textContent=total>filtered.length?`Newest ${filtered.length.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} matching events (narrow the filters to see older ones)`:`${total.toLocaleString("en-US")} matching events`;
   const {rows:l,bar}=paginate("logs",filtered);
-  $("#logList").innerHTML=filtered.length?`<div class="tbl log-table"><table><thead><tr><th>Timestamp</th><th>Device</th><th>Management IP</th><th>Result</th><th>Event details</th></tr></thead><tbody>`+
-  l.map(r=>`<tr class="lg-${esc(r.status||"NONE")}"><td class="m lg-ts">${esc(r.ts?fmtBdDateTime(r.ts,true):"-")}</td><td class="lg-dev"><strong>${esc(r.name||"Unnamed device")}</strong></td><td class="m lg-ip">${esc(r.ip||"-")}</td><td class="lg-res">${pill(r.status)}</td><td class="log-message">${esc(r.message||LOG_DEFAULT[r.status]||"No details were recorded for this event.")}</td></tr>`).join("")+`</tbody></table></div>`+bar:`<div class="empty"><b>${logParams().get("q")||logParams().get("status")!=="ALL"||logParams().get("period")!=="ALL"?"No matching events":"No activity recorded yet"}</b>${logParams().get("q")||logParams().get("status")!=="ALL"||logParams().get("period")!=="ALL"?"Try changing the search or filters.":"Backup and device activity will appear here when events are recorded."}</div>`;
+  $("#logList").innerHTML=filtered.length?`<div class="tbl log-table"><table><thead><tr><th>Timestamp</th><th>Device</th><th class="ctr">Management IP</th><th class="ctr">Result</th><th>Event details</th></tr></thead><tbody>`+
+  l.map(r=>`<tr class="lg-${esc(r.status||"NONE")}"><td class="m lg-ts">${esc(r.ts?fmtBdDateTime(r.ts,true):"-")}</td><td class="lg-dev"><strong>${esc(r.name||"Unnamed device")}</strong></td><td class="m lg-ip ctr">${esc(r.ip||"-")}</td><td class="lg-res ctr">${pill(r.status)}</td><td class="log-message">${esc(r.message||LOG_DEFAULT[r.status]||"No details were recorded for this event.")}</td></tr>`).join("")+`</tbody></table></div>`+bar:`<div class="empty"><b>${logParams().get("q")||logParams().get("status")!=="ALL"||logParams().get("period")!=="ALL"?"No matching events":"No activity recorded yet"}</b>${logParams().get("q")||logParams().get("status")!=="ALL"||logParams().get("period")!=="ALL"?"Try changing the search or filters.":"Backup and device activity will appear here when events are recorded."}</div>`;
 }
 let logDebounce=0;
 ["logSearch","logStatus","logPeriod"].forEach(id=>document.getElementById(id)?.addEventListener(id==="logSearch"?"input":"change",()=>{PAGES.logs=1;clearTimeout(logDebounce);logDebounce=setTimeout(fetchLogs,id==="logSearch"?350:0)}));
