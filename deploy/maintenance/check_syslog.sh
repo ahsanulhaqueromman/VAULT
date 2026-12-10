@@ -23,7 +23,7 @@ IP="${1:-}"; SECS="${2:-30}"
 python3 -c 'import ipaddress,sys; ipaddress.ip_address(sys.argv[1])' "$IP" 2>/dev/null || die "$IP is not an IP address"
 [[ "$SECS" =~ ^[0-9]+$ ]] && [ "$SECS" -ge 5 ] && [ "$SECS" -le 300 ] || die "seconds must be 5 to 300"
 [ -f "$ENV_FILE" ] || die "$ENV_FILE not found"
-envv() { { grep -E "^$1=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^[\"'](.*)[\"']$/\1/"; }
+envv() { { grep -E "^$1=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2- | tr -d '\r' | sed -E -e 's/[[:space:]]+#.*$//' -e 's/^[[:space:]]+|[[:space:]]+$//g' -e "s/^[\"'](.*)[\"']$/\1/"; }
 PORT="$(envv SYSLOG_PORT)"; PORT="${PORT:-514}"
 SVC_USER="${SVC_USER:-$(stat -c %G "$ENV_FILE")}"   # group: .env is root:<service user> 640
 
@@ -57,7 +57,7 @@ fi
 
 # 3. NAS Clients: the receiver keeps messages only from those addresses
 allowed="$(cd "$APP_DIR" && sudo -u "$SVC_USER" env VAULT_CHECK_IP="$IP" "$APP_DIR/.venv/bin/python" manage.py shell -c \
-  "import os; from infrastructure.commandlog.selectors import _is_allowed; print('yes' if _is_allowed(os.environ['VAULT_CHECK_IP']) else 'no')" \
+  "import os; from domain.commandlog.rules import is_allowed; from infrastructure.commandlog.selectors import allowed_sources; exact, nets = allowed_sources(); print('yes' if is_allowed(os.environ['VAULT_CHECK_IP'], exact, nets) else 'no')" \
   2>/dev/null | tail -n1)"
 case "$allowed" in
   yes) ok "$IP is on NAS Clients: the receiver keeps its messages" ;;

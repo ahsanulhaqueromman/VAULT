@@ -2,9 +2,11 @@
 
 The only place that turns Device rows into domain entities and back. Use cases never see a model.
 """
+from django.db import IntegrityError
 from django.utils import timezone
 
 from domain.devices.entities import Device, SavedLogin
+from domain.shared.errors import Conflict
 from infrastructure.devices.models import Device as DeviceRow
 
 FIELDS = ("name", "ip", "device_type", "port", "username", "password", "secret", "command", "last_status",
@@ -45,11 +47,14 @@ class DjangoDeviceRepository:
 
     def save(self, device):
         values = {f: getattr(device, f) for f in FIELDS}
-        if device.id is None:
-            row = DeviceRow.objects.create(created_by_id=device.created_by_id, **values)
-            device.id, device.created_at = row.pk, row.created_at
-        else:
-            DeviceRow.objects.filter(pk=device.id).update(**values)
+        try:
+            if device.id is None:
+                row = DeviceRow.objects.create(created_by_id=device.created_by_id, **values)
+                device.id, device.created_at = row.pk, row.created_at
+            else:
+                DeviceRow.objects.filter(pk=device.id).update(**values)
+        except IntegrityError:
+            raise Conflict("A device with this IP address already exists", field="ip")
         return device
 
     def delete(self, device_id):

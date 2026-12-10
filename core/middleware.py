@@ -9,7 +9,7 @@ import time
 from django.conf import settings
 from django.contrib.auth import logout
 from django.http import JsonResponse
-from django.shortcuts import redirect
+from django.shortcuts import redirect, resolve_url
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; "
@@ -43,7 +43,7 @@ class ActiveUserMiddleware:
                 logout(request)
                 if request.path.startswith("/api/"):
                     return JsonResponse({"error": "Session expired. Please sign in again."}, status=401)
-                return redirect(f"{settings.LOGIN_URL}?reason=idle")
+                return redirect(f"{resolve_url(settings.LOGIN_URL)}?reason=idle")
         return self.get_response(request)
 
 

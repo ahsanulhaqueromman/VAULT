@@ -30,12 +30,16 @@ function renderNotifications(items){
     <span class="notif-tx"><b>${esc(it.title)}</b>${it.detail?`<small>${esc(it.detail)}</small>`:""}</span>${NOTIF_CHEV}</button>`).join("");
 }
 
-let notifBusy=false;
-async function loadNotifications(){
-  if(notifBusy)return;notifBusy=true;
+let notifBusy=false,notifAgain=false;
+async function loadNotifications(force){
+  if(notifBusy){if(force)notifAgain=true;return}
+  notifBusy=true;
   try{const d=await api("/api/notifications");renderNotifications(d.items||[]);if(typeof alarmUpdate==="function")alarmUpdate(d.ringing)}
   catch(e){/* the bell must never nag: a failed poll is ignored */}
-  finally{notifBusy=false}
+  finally{
+    notifBusy=false;
+    if(notifAgain){notifAgain=false;loadNotifications()}
+  }
 }
 
 /* a notification opens the page that shows the problem in full */

@@ -63,7 +63,7 @@ limit_req_log_level warn;
 EOF
     # the VAULT site template (deploy/nginx/nginx-dbms.conf) declares the zone itself: declaring it twice
     # makes nginx reject everything ("zone vault_login is already declared")
-    if grep -RqsE "^[[:space:]]*limit_req_zone[^;]*zone=vault_login:" /etc/nginx --exclude="vault-ratelimit.conf*"; then
+    if grep -RqsE "^[[:space:]]*limit_req_zone[^;]*zone=vault_login:" /etc/nginx/nginx.conf /etc/nginx/conf.d /etc/nginx/sites-enabled --exclude="vault-ratelimit.conf*" 2>/dev/null; then
       sed -i '/^limit_req_zone/d' "$LIMIT"
     fi
     # rate-limited login pages, placed before the first "location / {"
@@ -112,11 +112,18 @@ if apt_install fail2ban; then
     echo "enabled  = true"
     echo "backend  = $SSH_BACKEND"
     echo "maxretry = 5"
-    if command -v nginx >/dev/null 2>&1 && [ -f /etc/fail2ban/filter.d/nginx-limit-req.conf ]; then
+    if command -v nginx >/dev/null 2>&1; then
+      FILTER=/etc/fail2ban/filter.d/vault-login-limit.conf
+      cat > "$FILTER" <<'FEOF'
+[Definition]
+failregex = ^.*limiting requests, excess:.* by zone "vault_login", client: <HOST>.*$
+ignoreregex =
+FEOF
       echo
-      echo "# an address that keeps hitting the /login rate limit"
-      echo "[nginx-limit-req]"
+      echo "# an address that keeps hitting the /login or /setup rate limit (never triggers on vault_api)"
+      echo "[vault-login-limit]"
       echo "enabled  = true"
+      echo "filter   = vault-login-limit"
       echo "port     = http,https"
       echo "logpath  = /var/log/nginx/error.log"
       echo "maxretry = 10"

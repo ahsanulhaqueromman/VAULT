@@ -42,6 +42,8 @@ class DeviceDirectory(Protocol):
 
     def devices_with_ids(self, ids: Iterable[int]) -> list: ...   # [Device]; empty ids = every device
 
+    def devices_with_pks(self, ids: Iterable[int]) -> list: ...   # [Device]; empty ids = []
+
     def devices_with_ips(self, ips: Iterable[str]) -> list: ...   # [Device]
 
     def get_device(self, pk: int) -> Device: ...                  # NotFound when missing

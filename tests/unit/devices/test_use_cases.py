@@ -147,6 +147,14 @@ class DeviceUseCaseTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             self.uc.apply_login([other.id], "only-user", "", None, OPERATOR)
         self.assertEqual(self.uc.apply_login([other.id], "n", "pw", None, OPERATOR), (1, "n"))
+        # explicit new password takes precedence over an old credential_id
+        self.assertEqual(self.uc.apply_login([other.id], "u", "newpw", src.id, ADMIN), (1, "u"))
+        self.assertEqual(self.repo.get(other.id).password, "enc:newpw")
+        for bad_port in (0, False, True):
+            with self.assertRaises(ValidationError):
+                self.uc.add(payload(ip="10.0.9.9", port=bad_port), None, ADMIN)
+        with self.assertRaises(ValidationError):
+            self.uc.add(payload(ip="10.0.9.8", password=12345), None, ADMIN)
 
     # ---- reads / backup results ----
     def test_list_by_ip_is_numeric(self):

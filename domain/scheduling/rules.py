@@ -40,18 +40,24 @@ def clean_settings(data, current, max_workers):
     """Validate the Settings form -> text values ready to store. `current` holds the stored values (used when a
     field is missing). Raises ValidationError with a message for the person."""
     out = {}
+    raw_workers = data.get("workers", current.get("workers"))
+    if isinstance(raw_workers, bool):
+        raise ValidationError("Parallel sessions must be a number", field="workers")
     try:
-        workers = int(data.get("workers", current.get("workers")))
+        workers = int(raw_workers)
     except (TypeError, ValueError):
         raise ValidationError("Parallel sessions must be a number", field="workers")
     if not 1 <= workers <= max_workers:
         raise ValidationError(f"Parallel sessions must be between 1 and {max_workers} "
                               "(start with 10 on an 8 GB RAM PC)", field="workers")
     out["workers"] = str(workers)
-    out["sched_on"] = "1" if str(data.get("sched_on", "0")) in ("1", "true", "True") else "0"
+    out["sched_on"] = "1" if str(data.get("sched_on", "0")) in ("1", "true", "True", "on") else "0"
     out["sched_mode"] = data.get("sched_mode") if data.get("sched_mode") in MODES else "interval"
+    raw_every = data.get("sched_every", DEFAULTS["sched_every"])
+    if isinstance(raw_every, bool):
+        raise ValidationError("Schedule interval must be a whole number", field="sched_every")
     try:
-        every = int(data.get("sched_every", DEFAULTS["sched_every"]))
+        every = int(raw_every)
     except (TypeError, ValueError):
         raise ValidationError("Schedule interval must be a whole number", field="sched_every")
     if out["sched_mode"] == "days":

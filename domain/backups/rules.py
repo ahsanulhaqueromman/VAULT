@@ -45,9 +45,9 @@ def month_range(from_month, to_month, tz):
     try:
         start = datetime.strptime(from_month or "", "%Y-%m").replace(tzinfo=tz)
         last = datetime.strptime(to_month or "", "%Y-%m").replace(tzinfo=tz)
-    except ValueError:
+        nxt = last.replace(year=last.year + 1, month=1) if last.month == 12 else last.replace(month=last.month + 1)
+    except (TypeError, ValueError):
         raise ValidationError("Choose both a start month and an end month")
-    nxt = last.replace(year=last.year + 1, month=1) if last.month == 12 else last.replace(month=last.month + 1)
     end = nxt - timedelta(seconds=1)
     if end < start:
         raise ValidationError("Choose a valid month range: the start month must not be after the end month")
@@ -80,10 +80,11 @@ def protect_previews(report, can_read, masked):
         report["preview_hidden"] = True
     for row in report["devices"]:
         for change in row["timeline"]:
+            premasked = change.pop("masked_preview", None)
             if not can_read:
                 change["preview"] = []
             elif masked:
-                change["preview"] = secret_masking.mask_lines(change["preview"])
+                change["preview"] = list(premasked) if premasked is not None else secret_masking.mask_lines(change["preview"])
     return report
 
 

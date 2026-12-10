@@ -16,7 +16,7 @@ ok(){ printf "${c_g} OK${c_0} %s\n" "$*"; }
 
 [ "$(id -u)" -eq 0 ] || { echo "Run with sudo:  sudo bash $0"; exit 1; }
 
-envv(){ [ -f "$APP_DIR/.env" ] || return 0; { grep -E "^$1=" "$APP_DIR/.env" || true; } | tail -n1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^[\"'](.*)[\"']\$/\1/"; }
+envv(){ [ -f "$APP_DIR/.env" ] || return 0; { grep -E "^$1=" "$APP_DIR/.env" || true; } | tail -n1 | cut -d= -f2- | tr -d '\r' | sed -E -e 's/[[:space:]]+#.*$//' -e 's/^[[:space:]]+|[[:space:]]+$//g' -e "s/^[\"'](.*)[\"']\$/\1/"; }
 DBN="$(envv DBMS_DB_NAME)";   DBN="${DBN:-dbms}";   DBU="$(envv DBMS_DB_USER)";   DBU="${DBU:-dbms}"
 RDB="$(envv RADIUS_DB_NAME)"; RDB="${RDB:-radius}"; RUSER="$(envv RADIUS_DB_USER)"; RUSER="${RUSER:-radius}"
 
@@ -30,7 +30,7 @@ if [ "$YES" != 1 ]; then
 fi
 
 for s in vault vault-syslog dbms; do systemctl stop "$s" 2>/dev/null; systemctl disable "$s" 2>/dev/null; done
-rm -f /etc/systemd/system/vault.service /etc/systemd/system/vault-syslog.service; systemctl daemon-reload 2>/dev/null; ok "service removed"
+rm -f /etc/systemd/system/vault.service /etc/systemd/system/vault-syslog.service /etc/systemd/system/dbms.service; systemctl daemon-reload 2>/dev/null; ok "service removed"
 
 runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -v d1="$DBN" -v d2="$RDB" -v u1="$DBU" -v u2="$RUSER" <<'SQL' 2>/dev/null \
   && ok "databases '$DBN' and '$RDB' dropped" || echo "  ! could not drop databases (try: sudo -u postgres psql)"
@@ -48,11 +48,31 @@ systemctl reload nginx 2>/dev/null || true; ok "nginx site removed"
 rm -f "$RAD_DIR/mods-enabled/sql"
 rm -f "$RAD_DIR/policy.d/dbms_device_limit" "$RAD_DIR/policy.d/dbms_huawei_levels"
 rm -f "$RAD_DIR/sites-enabled/dbms_dynamic_clients" "$RAD_DIR/sites-available/dbms_dynamic_clients"
+if [ -e "$RAD_DIR/sites-enabled/default" ]; then
+  RAD_DEFAULT="$(readlink -f "$RAD_DIR/sites-enabled/default")"
+  sed -i -E '/^[[:space:]]*(dbms_device_limit|dbms_huawei_levels)[[:space:]]*$/d' "$RAD_DEFAULT"
+fi
+if [ -f "$RAD_DIR/clients.conf" ]; then
+  sed -i '/^[[:space:]]*client[[:space:]]\+dbms_dynamic[[:space:]]*{/,/^[[:space:]]*}/d' "$RAD_DIR/clients.conf"
+fi
 rm -f /etc/sudoers.d/vault-radius /etc/sudoers.d/vault-firewall /etc/sudoers.d/dbms-radius /etc/sudoers.d/dbms-firewall /usr/local/sbin/vault-radius-firewall /usr/local/sbin/dbms-radius-firewall
+rm -f /etc/fail2ban/jail.d/vault.local /etc/fail2ban/filter.d/vault-login-limit.conf
+systemctl reload fail2ban 2>/dev/null || true
 rm -rf /etc/vault /etc/dbms
-systemctl restart freeradius 2>/dev/null || true; ok "VAULT's FreeRADIUS config removed"
+if command -v freeradius >/dev/null 2>&1 && freeradius -C >/dev/null 2>&1; then
+  systemctl restart freeradius 2>/dev/null || true
+  ok "VAULT's FreeRADIUS config removed"
+else
+  echo "  ! FreeRADIUS config check failed after cleanup; inspect $RAD_DIR before restarting freeradius" >&2
+fi
 
-rm -rf "$APP_DIR" /opt/dbms; userdel "$SVC_USER" 2>/dev/null || true; [ "$SVC_USER" != dbms ] && userdel dbms 2>/dev/null || true; ok "application files and service user removed"
+APP_REAL="$(realpath -m "$APP_DIR")"
+if [ -n "$APP_REAL" ] && [ "$APP_REAL" != "/" ] && [ "$APP_REAL" != "/opt" ]; then
+  rm -rf "$APP_REAL"
+else
+  echo "  ! refusing to delete unsafe APP_DIR='$APP_DIR'" >&2
+fi
+rm -rf /opt/dbms; userdel "$SVC_USER" 2>/dev/null || true; [ "$SVC_USER" != dbms ] && userdel dbms 2>/dev/null || true; ok "application files and service user removed"
 
 printf "\n${c_g}Done.${c_0} VAULT is removed. For a clean install again:\n"
 printf "  unzip -o ~/BdREN-VAULT.zip -d /tmp && sudo bash /tmp/vault/deploy/install.sh\n"

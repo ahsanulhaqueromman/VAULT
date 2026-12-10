@@ -45,7 +45,10 @@ def _order_key(path, stem=None):
     match = _STAMP.search(stem if stem is not None else path.stem)
     if match:
         try:
-            return (datetime(*map(int, match.groups())).timestamp(), str(path))
+            dt = datetime(*map(int, match.groups()))
+            if settings.configured:
+                dt = timezone.make_aware(dt, timezone.get_current_timezone())
+            return (dt.timestamp(), str(path))
         except (ValueError, OverflowError, OSError):
             pass
     return (path.stat().st_mtime, str(path))
@@ -345,6 +348,7 @@ def _invalidate():
 
 
 _ROWS = {}            # device folder name -> (folder mtime_ns, summary row): rebuilt only for changed folders
+_ROWS_LOCK = threading.Lock()
 
 
 def _scan_summaries():
@@ -352,7 +356,8 @@ def _scan_summaries():
     out, seen = [], set()
     for folder, stamp in device_folders():
         seen.add(folder.name)
-        hit = _ROWS.get(folder.name)
+        with _ROWS_LOCK:
+            hit = _ROWS.get(folder.name)
         if hit and hit[0] == stamp:
             row = hit[1]
         else:
@@ -362,11 +367,13 @@ def _scan_summaries():
                 cut = len(str(folder)) + 1
                 row = {"name": folder.name, "count": len(files), "latest": file_info(files[-1], folder),
                        "previous": str(files[-2])[cut:].replace("\\", "/") if len(files) > 1 else ""}
-            _ROWS[folder.name] = (stamp, row)
+            with _ROWS_LOCK:
+                _ROWS[folder.name] = (stamp, row)
         if row:
             out.append(dict(row, latest=dict(row["latest"])))
-    for gone in set(_ROWS) - seen:
-        _ROWS.pop(gone, None)
+    with _ROWS_LOCK:
+        for gone in set(_ROWS) - seen:
+            _ROWS.pop(gone, None)
     return sorted(out, key=lambda d: d["latest"]["time"], reverse=True)
 
 
@@ -537,26 +544,33 @@ def zip_of(folders, every_version=False, transform=None):
     deleted when the download response closes it, so one download cannot use up the server's memory."""
     buf, count = tempfile.SpooledTemporaryFile(max_size=ZIP_SPOOL_BYTES, prefix="vault-zip-"), 0
     used_names = set()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for folder in folders:
-            files = versions(folder)
-            for f in (files if every_version else files[-1:]):
-                if every_version:
-                    arc = f"{safe_name(folder.name)}/{f.relative_to(folder).as_posix()}"
-                else:
-                    arc = _archive_snapshot_name(folder, f)
-                    # two devices whose folder names clean to the same text must not replace each other
-                    if arc in used_names:
-                        stem, suffix = arc[:-4], arc[-4:]
-                        index = 2
-                        while f"{stem}_{index}{suffix}" in used_names:
-                            index += 1
-                        arc = f"{stem}_{index}{suffix}"
-                    used_names.add(arc)
-                if transform:
-                    z.writestr(arc, transform(read_text(f)))
-                else:
-                    z.write(f, arc)
-                count += 1
+    try:
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for folder in folders:
+                files = versions(folder)
+                for f in (files if every_version else files[-1:]):
+                    try:
+                        if every_version:
+                            arc = f"{safe_name(folder.name)}/{f.relative_to(folder).as_posix()}"
+                        else:
+                            arc = _archive_snapshot_name(folder, f)
+                            # two devices whose folder names clean to the same text must not replace each other
+                            if arc in used_names:
+                                stem, suffix = arc[:-4], arc[-4:]
+                                index = 2
+                                while f"{stem}_{index}{suffix}" in used_names:
+                                    index += 1
+                                arc = f"{stem}_{index}{suffix}"
+                            used_names.add(arc)
+                        if transform:
+                            z.writestr(arc, transform(read_text(f)))
+                        else:
+                            z.write(f, arc)
+                        count += 1
+                    except OSError:
+                        continue                  # file removed concurrently by retention or another user
+    except BaseException:
+        buf.close()
+        raise
     buf.seek(0)
     return buf, count

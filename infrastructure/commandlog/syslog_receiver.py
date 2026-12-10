@@ -98,6 +98,9 @@ class Receiver:
             self.exact, self.networks = selectors.allowed_sources()
             self.net_cache = {}
             self.alarms_on = services.hardware_alarms_on()
+            for conn, state in list(self.conns.items()):
+                if self.vendor_of(state["ip"]) is None:
+                    self.drop(conn)
         except DatabaseError:
             logger.warning("Syslog receiver: could not read the device list; keeping the previous one")
         finally:
@@ -176,6 +179,14 @@ class Receiver:
             self.recent = {k: v for k, v in self.recent.items() if now - v[0] <= SAME_MOMENT}
         if seen and now - seen[0] <= SAME_MOMENT:
             first = seen[1]
+            if first.get("_flushed"):
+                # Already persisted: keep message 2 only if it supplies source_ip or command that was missing
+                adds_info = (bool(event["source_ip"]) and not first["source_ip"]) or (
+                    bool(event["command"]) and not first["command"])
+                if not adds_info:
+                    return True
+                self.recent[key] = (now, event)
+                return False
             first["source_ip"] = first["source_ip"] or event["source_ip"]
             first["command"] = first["command"] or event["command"]
             return True
@@ -210,6 +221,10 @@ class Receiver:
         except OSError:
             chunk = b""
         if not chunk:
+            tail = state["buf"].strip(b"\r\n")
+            if tail and not tail[:1].isdigit():
+                self.tcp_devices.add(state["ip"])
+                self.handle(tail, state["ip"], tcp=True)
             self.drop(conn)
             return
         state["seen"] = time.monotonic()
@@ -250,6 +265,9 @@ class Receiver:
                 data, addr = self.sock.recvfrom(MAX_DATAGRAM)
             except (BlockingIOError, InterruptedError):
                 return
+            except OSError:
+                logger.warning("Syslog receiver: UDP receive error", exc_info=True)
+                return
             self.handle(data, addr[0])
 
     # ---- writing -----------------------------------------------------------------------------------------------
@@ -258,6 +276,8 @@ class Receiver:
             return True
         try:
             services.record(self.events, self.stats)
+            for event in self.events:
+                event["_flushed"] = True
             self.events, self.stats = [], {}
             if self.alarms:
                 services.record_alarms(self.alarms)

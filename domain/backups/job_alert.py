@@ -63,7 +63,7 @@ def job_alert(job_id, reason, results, offline_before, still_waiting, max_days, 
     lines = [title, f"Job {job_id} finished {when}: {good} saved or unchanged, {failed} failed.", ""]
     shown = 0
     for heading, items in sections:
-        if not items:
+        if not items or shown >= MAX_LINES:
             continue
         lines.append(heading)
         for item in items:

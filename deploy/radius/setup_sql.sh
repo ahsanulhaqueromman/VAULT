@@ -23,8 +23,8 @@ die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 [ -f "$ENV_FILE" ] || die "$ENV_FILE not found"
 [ -d "$R" ] || die "FreeRADIUS folder $R not found (is FreeRADIUS installed?)"
 
-# read a value from .env the same way the app does (strip CR, strip surrounding quotes)
-envv() { { grep -E "^$1=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2- | tr -d '\r' | sed -E "s/^[\"'](.*)[\"']\$/\1/"; }
+# read a value from .env the same way the app does (strip CR, inline comments, surrounding quotes)
+envv() { { grep -E "^$1=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2- | tr -d '\r' | sed -E -e 's/[[:space:]]+#.*$//' -e 's/^[[:space:]]+|[[:space:]]+$//g' -e "s/^[\"'](.*)[\"']\$/\1/"; }
 RDB="$(envv RADIUS_DB_NAME)";   RDB="${RDB:-radius}"
 RUSER="$(envv RADIUS_DB_USER)"; RUSER="${RUSER:-radius}"
 RPASS="$(envv RADIUS_DB_PASSWORD)"
@@ -33,7 +33,7 @@ RPORT="$(envv RADIUS_DB_PORT)"; RPORT="${RPORT:-5432}"
 RSSL="$(envv RADIUS_DB_SSLMODE)"; RSSL="${RSSL:-prefer}"
 [ -n "$RPASS" ] && [ "$RPASS" != "change-me" ] || die "RADIUS_DB_PASSWORD is not set in $ENV_FILE"
 # the password goes into a libpq connection string inside a FreeRADIUS quoted string
-case "$RPASS" in *\"*|*\\*|*\'*|*" "*) die "RADIUS_DB_PASSWORD has a quote, backslash or space that the FreeRADIUS config cannot hold; change it";; esac
+case "$RPASS" in *\"*|*\\*|*\'*|*\$*|*%*|*[[:space:]]*) die "RADIUS_DB_PASSWORD has a quote, backslash, \$, %, or whitespace that the FreeRADIUS config cannot safely hold; change it";; esac
 [[ "$RDB$RUSER$RHOST$RPORT" =~ ^[A-Za-z0-9_.:@-]+$ ]] || die "RADIUS_DB_NAME/USER/HOST/PORT in $ENV_FILE have unexpected characters"
 case "$RSSL" in disable|allow|prefer|require|verify-ca|verify-full) ;; *) die "RADIUS_DB_SSLMODE must be disable, allow, prefer, require, verify-ca or verify-full";; esac
 [ -f "$R/mods-config/sql/main/postgresql/queries.conf" ] || die "FreeRADIUS PostgreSQL support is missing (apt install freeradius-postgresql)"
@@ -52,7 +52,10 @@ fi
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
 [ -f "$R/mods-available/sql" ] && cp -p "$R/mods-available/sql" "$R/mods-available/sql.bak-$STAMP"
-cat > "$R/mods-available/sql" <<CONF
+TMP_SQL="$(mktemp)"
+trap 'rm -f "$TMP_SQL"' EXIT
+chmod 600 "$TMP_SQL"
+cat > "$TMP_SQL" <<CONF
 # Written by VAULT deploy/radius/setup_sql.sh ($STAMP)
 sql {
 	dialect = "postgresql"
@@ -90,8 +93,12 @@ $CLASS_BLOCK
 	\$INCLUDE \${modconfdir}/\${.:name}/main/\${dialect}/queries.conf
 }
 CONF
-chown root:freerad "$R/mods-available/sql" 2>/dev/null || true
-chmod 640 "$R/mods-available/sql"
+if getent group freerad >/dev/null 2>&1; then
+  install -m 640 -o root -g freerad "$TMP_SQL" "$R/mods-available/sql"
+else
+  install -m 640 -o root "$TMP_SQL" "$R/mods-available/sql"
+fi
+rm -f "$TMP_SQL"
 ln -sf ../mods-available/sql "$R/mods-enabled/sql"
 ok "sql module written for PostgreSQL database '$RDB' as '$RUSER' on $RHOST:$RPORT (sslmode=$RSSL)"
 

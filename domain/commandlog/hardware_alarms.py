@@ -41,26 +41,30 @@ _USER_ACTION = re.compile(r"CMDRECORD|CFGLOG|VAULT-CLI-LOG|UI_CMDLINE|UI_CFG_AUD
 # What the message is about, tried in this order (a fan message that mentions the temperature is a fan alarm).
 _CPU = re.compile(r"CPU.{0,40}?(?:THRESHOLD|UTILI[SZ]ATION|USAGE|LOAD|OVERLOAD)|"
                   r"(?:THRESHOLD|UTILI[SZ]ATION|USAGE|OVERLOAD).{0,20}?CPU", re.I)
-_POWER = re.compile(r"POWER[ _-]?SUPPL|POWER[ _-]?MODULE|\bPSU|PEM|\bPWR|C6KPWR|hwPower|POWER(?:FAIL|REMOVE|INVALID|"
-                    r"ABSENT|OFF|LOST)|\bPS\s?\d|_PS_|PSFAIL|PSOK|POWER_(?:FAIL|LOST|SUPPLY|INPUT)", re.I)
+_POWER = re.compile(r"POWER[ _-]?SUPPL|POWER[ _-]?MODULE|\bPSU|\bPEM\b|PEM(?:FAIL|OK)\b|\bPWR|C6KPWR|hwPower|"
+                    r"POWER(?:FAIL|REMOVE|INVALID|ABSENT|OFF|LOST)|\bPS\s?\d|_PS_|PSFAIL|PSOK|"
+                    r"POWER_(?:FAIL|LOST|SUPPLY|INPUT)", re.I)
 _NOT_POWER = re.compile(r"ILPOWER|\bPOE\b|POE_|inline power|POWER_GRANTED|POWER_DENY|POWERED[_ ]DEVICE|"
-                        r"power[ -]?(?:on|off) (?:of )?(?:port|interface)", re.I)
-_FAN = re.compile(r"(?:\b|_)FAN(?:S|TRAY|[ _-]TRAY|_?\d)?(?:\b|_)|hwFan", re.I)
+                        r"power[ -]?(?:on|off) (?:of )?(?:port|interface)|"
+                        r"\b(?:certificate|cert|pki|ssl|tls|x\.?509)\b", re.I)
+_FAN = re.compile(r"(?:\b|_)FAN(?:S|TRAY|[ _-]TRAY|_?\d+)?(?:\b|_)|hwFan", re.I)
 _TEMPERATURE = re.compile(r"TEMPERATURE|(?:\b|_)TEMP(?:\b|_)|THERMAL|OVERHEAT|hwTemp|hwEntityTemp", re.I)
 
 # Whether it says a fault or a recovery, strongest words first: "not ok" / "not present" are faults even though
 # they hold "ok"; "hwPowerFail_clear" is a recovery even though it holds "Fail"; "failed ... temperature normal"
 # is a fault, because "fail" outweighs a plain "normal" / "ok".
 _NOT_FINE = re.compile(r"\bnot\s+(?:ok|present|operational|working|functioning|detected|powered|providing|"
-                       r"available|installed|responding)", re.I)
-_CLEAR_STRONG = re.compile(r"_clear\b|\bclear(?:ed)?\b|resum|restor|recover|PSOK|PEMOK|inserted|"
+                       r"available|installed|responding)|"
+                       r"\bfail(?:ed|ure)?\s+to\s+(?:recover|restor\w*|resum\w*|clear|start|set)\b", re.I)
+_CLEAR_STRONG = re.compile(r"_clear\b|\bclear(?:ed)?\b|resum|restor|recover|PSOK|PEMOK|"
                            r"functioning properly|FALLING|back to normal|resolved|returned to", re.I)
 _RAISE_STRONG = re.compile(r"_active\b|fail|fault|remov|absent|missing|critical|exceed|rising|abnormal|"
                            r"shut ?down|\blost\b|\boffline\b|overheat|overload", re.I)
-_CLEAR_WEAK = re.compile(r"\bnormal\b|\bok\b|\bgood\b", re.I)
+_CLEAR_WEAK = re.compile(r"\bnormal\b|\bok\b|\bgood\b|\binserted\b", re.I)
 _RAISE_WEAK = re.compile(r"\bbad\b|\bhigh\b|\bover\b|alarm|\boff\b|invalid|insufficient|\bdown\b|threshold", re.I)
-# "Fan 1 changed from OK to Failed": only what it changed TO counts
-_CHANGED_TO = re.compile(r"\b(?:changed|went|moved|transition\w*|set)\b.*?\bto\s+(.+)$", re.I)
+# "Fan 1 status changed from OK to Failed": only what the status changed TO counts
+_CHANGED_TO = re.compile(r"\b(?:(?:status|state)\s+)?(?:changed|went|moved|transition\w*)\s+"
+                         r"(?:from\s+\S+\s+)?to\s+(.+)$", re.I)
 
 # The part a message names: Huawei's EntPhysicalName / EntityName field first, else "power supply 1", "PEM 0",
 # "slot P0", "fan tray 2", "PS1" ...
@@ -116,18 +120,20 @@ def parse(message):
     if isinstance(message, bytes):
         message = message.decode("utf-8", "replace")
     text = _clean(_PRI.sub("", message or ""))
-    if not text or _USER_ACTION.search(text):
+    if not text:
         return None
-    kind = _kind(text)
+    # keep the message from its name on (%FAC-N-NAME / MODULE/n/name / CHASSISD_), without the date and host before it
+    start = re.search(r"%[A-Z0-9_]+-|\b[A-Z][A-Z0-9_]+/\d/[A-Za-z]|\bCHASSISD_", text)
+    body = text[start.start():] if start else text
+    if not body or _USER_ACTION.search(body):
+        return None
+    kind = _kind(body)
     if kind is None:
         return None
-    state = _state(text)
+    state = _state(body)
     if state is None:                      # e.g. "Fan speed set to 4200 RPM": information, not an alarm
         return None
-    # keep the message from its name on (%FAC-N-NAME / MODULE/n/name), without the date and host before it
-    start = re.search(r"%[A-Z0-9_]+-|\b[A-Z][A-Z0-9_]+/\d/[A-Za-z]|\bCHASSISD_", text)
-    return {"kind": kind, "part": _part(text, kind), "state": state,
-            "text": text[start.start() if start else 0:][:MAX_TEXT]}
+    return {"kind": kind, "part": _part(body, kind), "state": state, "text": body[:MAX_TEXT]}
 
 
 def label(kind, part):

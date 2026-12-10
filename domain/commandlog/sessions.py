@@ -213,10 +213,10 @@ def assemble(events, since, now, q="", name_of=lambda ip: "", limit=500, with_ev
     save_known: the devices that report their configuration saves (see saved_state); None = every device."""
     held = {}
     for username, ip, started in online:
-        held.setdefault((username, ip), []).append(started)
+        held.setdefault((username.casefold(), ip), []).append(started)
     groups = {}
     for e in events:
-        groups.setdefault((e["username"], e["device_ip"]), []).append(e)
+        groups.setdefault((e["username"].casefold(), e["device_ip"]), []).append(e)
     found = [s for items in groups.values() for part in split_by_source(items) for s in build(part)]
     q = (q or "").strip().lower()[:100]
     out = []
@@ -231,9 +231,9 @@ def assemble(events, since, now, q="", name_of=lambda ip: "", limit=500, with_ev
         if s["closed"]:
             s["status"] = "closed"
         else:
-            open_now = now - last <= OPEN_FOR or _held_open(s, held.get((s["username"], s["device_ip"]), ()))
+            open_now = now - last <= OPEN_FOR or _held_open(s, held.get((s["username"].casefold(), s["device_ip"]), ()))
             s["status"] = "active" if open_now and not s.get("superseded") else "no-logout"
-        s["duration"] = int((last - s["start"]).total_seconds()) if s["start"] and last else None
+        s["duration"] = max(0, int((last - s["start"]).total_seconds())) if s["start"] and last else None
         for e in s["events"]:
             e["risky"] = bool(RISKY.search(e["command"] or ""))
         s["risky"] = sum(e["risky"] for e in s["events"])
@@ -244,7 +244,7 @@ def assemble(events, since, now, q="", name_of=lambda ip: "", limit=500, with_ev
     # counts from its first action)
     out.sort(key=lambda s: (s["status"] == "active", s["start"] or s["last"]), reverse=True)
     totals = {"sessions": len(out),
-              "users": len({s["username"] for s in out}), "devices": len({s["device_ip"] for s in out}),
+              "users": len({s["username"].casefold() for s in out}), "devices": len({s["device_ip"] for s in out}),
               "changes": sum(s["changes"] for s in out), "commands": sum(s["commands"] for s in out),
               "active": sum(1 for s in out if s["status"] == "active"),
               "risky": sum(s["risky"] for s in out)}

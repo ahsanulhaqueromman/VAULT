@@ -41,7 +41,10 @@ const cmdFetch=(kind,key)=>{
     .then(d=>{cmdDetail[cmdId(kind,key)]=d}).catch(e=>{cmdDetail[cmdId(kind,key)]={error:e}});
 };
 
+let cmdSeq=0,cmdBusy=false;
 async function loadCommands(opt={}){
+  const seq=++cmdSeq;
+  cmdBusy=true;
   /* a #user= / #device= / #session= link opens its card once; the 10-second refresh keeps it open but does not
      scroll back to it */
   const jump=location.hash!==cmdJumped?cmdFromHash():null;
@@ -53,6 +56,7 @@ async function loadCommands(opt={}){
       api("/api/radius/commands?"+new URLSearchParams(hours)),
       api("/api/radius/commands/sessions?"+new URLSearchParams({...hours,...(sq?{q:sq}:{})})),
       ...want.map(c=>cmdFetch(c.kind,c.key))]);
+    if(seq!==cmdSeq)return;
     cmdData=act;cmdSess=sess;
     const keep=new Set(want.map(c=>cmdId(c.kind,c.key)));
     for(const k of Object.keys(cmdDetail))if(!keep.has(k))delete cmdDetail[k];
@@ -64,9 +68,12 @@ async function loadCommands(opt={}){
       requestAnimationFrame(()=>{document.body.style.minHeight=""});
     }
   }catch(e){
+    if(seq!==cmdSeq)return;
     $("#cmdSessList").innerHTML=errorState("Could not load the session log",e);
     ["#cmdKpis","#cmdSources","#cmdStatus"].forEach(s=>{const el=$(s);if(el)el.innerHTML=""});
     $("#cmdSCount").textContent="";
+  }finally{
+    if(seq===cmdSeq)cmdBusy=false;
   }
 }
 function renderCmdView(){
@@ -483,7 +490,7 @@ let cmdScrolledAt=0;
 if(PAGE==="radius-commands"){
   addEventListener("scroll",()=>{cmdScrolledAt=Date.now()},{passive:true});
   setInterval(()=>{
-    if(document.hidden||!cmdData||Date.now()-cmdScrolledAt<2000)return;
+    if(document.hidden||cmdBusy||!cmdData||Date.now()-cmdScrolledAt<2000)return;
     loadCommands({keepScroll:true});
   },10000);
 }

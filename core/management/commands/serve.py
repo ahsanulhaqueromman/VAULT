@@ -1,11 +1,12 @@
 """Production-style server: `python manage.py serve` (waitress + background scheduler)."""
 import os
+import signal
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.core.wsgi import get_wsgi_application
 
-from config.background import start_background
+from config.background import start_background, stop_background
 
 
 class Command(BaseCommand):
@@ -23,6 +24,16 @@ class Command(BaseCommand):
         from waitress import serve
         if not opts["no_background"]:
             start_background()
+
+            def _on_signal(signum, _frame):
+                stop_background()
+                raise SystemExit(0)
+
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                try:
+                    signal.signal(sig, _on_signal)
+                except (AttributeError, ValueError):
+                    pass
         self.stdout.write(f"VAULT listening on http://{opts['host']}:{opts['port']} (waitress)")
         extra = {}
         if settings.BEHIND_PROXY:

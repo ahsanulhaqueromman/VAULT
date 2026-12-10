@@ -27,7 +27,9 @@ def fmt_dt_ampm(value):
 def csv_safe(value):
     """A cell for a CSV file: text that a spreadsheet would run as a formula (=, +, -, @) is neutralised."""
     text = "" if value is None else str(value)
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") or text.lstrip()[:1] in ("=", "+", "-", "@"):
+        return "'" + text
+    return text
 
 
 def parse_json(request):

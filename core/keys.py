@@ -37,14 +37,16 @@ def load_or_create_key(path, make):
                 os.link(tmp_name, path)
             except FileExistsError:
                 pass
-            except OSError:                        # file system without hard links: atomic create instead
+            except OSError:                        # file system without hard links: atomic 0600 create instead
                 try:
-                    with open(path, "xb") as stream:
+                    out_fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                except FileExistsError:
+                    pass
+                else:
+                    with os.fdopen(out_fd, "wb") as stream:
                         stream.write(key_bytes)
                         stream.flush()
                         os.fsync(stream.fileno())
-                except FileExistsError:
-                    pass
             os.unlink(tmp_name)
         except Exception:
             if os.path.exists(tmp_name):
@@ -64,4 +66,12 @@ def load_or_create_key(path, make):
                 os.chmod(path, 0o600)
             except OSError:
                 pass
-    return _strip_controls_and_validate(path.read_bytes(), path)
+    raw = path.read_bytes()
+    if not raw:
+        import time
+        for _ in range(10):
+            time.sleep(0.05)
+            raw = path.read_bytes()
+            if raw:
+                break
+    return _strip_controls_and_validate(raw, path)

@@ -19,7 +19,7 @@ from infrastructure.devices import queries as devices
 
 from infrastructure.backups import repositories as storage
 from infrastructure.backups.services import normalize
-from domain.backups import rules
+from domain.backups import rules, secret_masking
 
 PERIODS = rules.REPORT_MONTHS                   # months -> days
 PREVIEW_LINES = 8                               # changed lines shown per change in the report
@@ -48,31 +48,43 @@ def _when_of(path):
 
 
 def _compare(old_text, new_text):
-    """(lines added, lines removed, short preview of the changed lines)."""
+    """(lines added, lines removed, raw preview lines, context-masked preview lines)."""
     old_lines, new_lines = normalize(old_text).splitlines(), normalize(new_text).splitlines()
     added = removed = 0
-    preview = []
-    for line in difflib.unified_diff(old_lines, new_lines, lineterm="", n=0):
-        if line.startswith(("+++", "---", "@@")):
+    raw_hits = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old_lines, new_lines).get_opcodes():
+        if tag == "equal":
             continue
-        if line.startswith("+"):
-            added += 1
-        elif line.startswith("-"):
-            removed += 1
-        else:
-            continue
-        if len(preview) < PREVIEW_LINES and line[1:].strip():
-            preview.append(line[0] + " " + line[1:].strip()[:160])
-    return added, removed, preview
+        if tag in ("delete", "replace"):
+            removed += i2 - i1
+            for i in range(i1, i2):
+                if len(raw_hits) < PREVIEW_LINES and old_lines[i].strip():
+                    raw_hits.append(("-", i))
+        if tag in ("insert", "replace"):
+            added += j2 - j1
+            for j in range(j1, j2):
+                if len(raw_hits) < PREVIEW_LINES and new_lines[j].strip():
+                    raw_hits.append(("+", j))
+    if not raw_hits:
+        return added, removed, [], []
+    old_masked = secret_masking.mask_lines(old_lines)
+    new_masked = secret_masking.mask_lines(new_lines)
+    preview, masked_preview = [], []
+    for sign, idx in raw_hits:
+        src = old_lines if sign == "-" else new_lines
+        msrc = old_masked if sign == "-" else new_masked
+        preview.append(sign + " " + src[idx].strip()[:160])
+        masked_preview.append(sign + " " + msrc[idx].strip()[:160])
+    return added, removed, preview, masked_preview
 
 
 # Saved backups never change once written, so a comparison is cached by (file, modification time).
 # With 500-1000 devices the first report reads the files once; later reports reuse the results.
 @lru_cache(maxsize=100000)
 def _compare_files(old_path, old_mtime, new_path, new_mtime):
-    added, removed, preview = _compare(Path(old_path).read_text(encoding="utf-8", errors="replace"),
-                                       Path(new_path).read_text(encoding="utf-8", errors="replace"))
-    return added, removed, tuple(preview)
+    added, removed, preview, masked = _compare(Path(old_path).read_text(encoding="utf-8", errors="replace"),
+                                               Path(new_path).read_text(encoding="utf-8", errors="replace"))
+    return added, removed, tuple(preview), tuple(masked)
 
 
 @lru_cache(maxsize=100000)
@@ -159,10 +171,11 @@ def _build_part(folder, files, times, dated, before, inside):
         entry = {"file": rel(f), "time": t.strftime("%Y-%m-%d %H:%M:%S"), "prev": rel(prev) if prev else ""}
         try:
             if prev is None:
-                entry.update(first=True, added=_line_count(str(f), f.stat().st_mtime_ns), removed=0, preview=[])
+                entry.update(first=True, added=_line_count(str(f), f.stat().st_mtime_ns), removed=0,
+                             preview=[], masked_preview=[])
             else:
-                added, removed, preview = _compare_files(str(prev), prev.stat().st_mtime_ns,
-                                                         str(f), f.stat().st_mtime_ns)
+                added, removed, preview, masked = _compare_files(str(prev), prev.stat().st_mtime_ns,
+                                                                 str(f), f.stat().st_mtime_ns)
         except FileNotFoundError:
             # deleted while the report ran (retention, or by hand): leave this version out, keep the report
             continue
@@ -171,7 +184,8 @@ def _build_part(folder, files, times, dated, before, inside):
                 # Saved only because a clock / "last change" line differed (older builds, e.g. IOS XR):
                 # not a real change, so it is left out and the next version compares with the same base.
                 continue
-            entry.update(first=False, added=added, removed=removed, preview=list(preview))
+            entry.update(first=False, added=added, removed=removed, preview=list(preview),
+                         masked_preview=list(masked))
         changes.append(entry)
         prev = f
     real = [c for c in changes if not c["first"]]

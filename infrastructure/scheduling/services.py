@@ -97,12 +97,12 @@ def scheduler_tick():
     queued_ids = get_json_list("queued_backup_device_ids")
     # Give pending failures their full retry window before releasing new-device jobs.
     if queued_ids and (not pending_ids or time.time() >= retry_after):
+        from infrastructure.backups.backup_jobs import drop_queued_ids
         queued_devices = devices.devices_with_pks(queued_ids)
         if queued_devices and start_job(queued_devices, reason="device-added-queue"):
-            put_settings({"queued_backup_device_ids": "[]"})
             return
         if not queued_devices:
-            put_settings({"queued_backup_device_ids": "[]"})
+            drop_queued_ids(queued_ids)
 
     # One-time initial rollout: after the operator explicitly enables it with the
     # configure_auto_backup management command, back up the current inventory once.

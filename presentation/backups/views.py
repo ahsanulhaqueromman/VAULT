@@ -106,6 +106,7 @@ def notifications(request):
     """Top-bar notifications centre: a short list of problems that need attention, grouped by kind with a
     count each. Backup / device problems for everyone; RADIUS problems for administrators."""
     data = backups_uc.notifications(show_radius=request.user.has_role("admin"))
+    data["ringing"]["rows"] = [{**r, "first_at": fmt_dt(r["first_at"])} for r in data["ringing"]["rows"]]
     data["ringing"]["can_silence"] = request.user.has_role("operator")
     return JsonResponse(data)
 

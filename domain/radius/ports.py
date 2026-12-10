@@ -10,6 +10,8 @@ class RadiusDirectory(Protocol):
 
     def user_exists(self, username: str) -> bool: ...
 
+    def access_of(self, username: str) -> dict: ...
+
     def selectable_devices(self) -> list: ...                    # [{name, ip, single, role}]
 
     def distinct_roles(self) -> list: ...                        # device-group suggestions

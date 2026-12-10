@@ -120,13 +120,13 @@ function repCard(r,isOpen){
   const total=r.added+r.removed||1,addPct=Math.round(r.added/total*100);
   const status=r.changes?`<span class="rep-badge chg">${r.changes} change${r.changes===1?"":"s"}</span>`:
     (r.first_backup_in_period?'<span class="rep-badge new">First backup in period</span>':'<span class="rep-badge same">No change</span>');
-  const compare=r.changes&&r.baseline?`<button type="button" class="b" data-rep-diff data-d="${esc(r.device)}" data-a="${esc(r.baseline)}" data-b="${esc(r.latest)}">Compare start → now</button>`:"";
+  const compare=r.changes&&r.baseline?`<button type="button" class="b op" data-rep-diff data-d="${esc(r.device)}" data-a="${esc(r.baseline)}" data-b="${esc(r.latest)}">Compare start → now</button>`:"";
   const tl=r.timeline.map(c=>`<li class="${c.first?"first":""}">
       <div class="rep-when"><b>${esc(fmtBdDateTime(c.time).split(", ")[0])}</b><span>${esc(bdClock(c.time))}</span></div>
       <div class="rep-what">${c.first?`<p class="rep-note">First saved configuration in this period (${fmtNum(c.added)} lines). There is no earlier version to compare with.</p>`:
         `<p class="rep-delta"><span class="plus">+${fmtNum(c.added)} added</span><span class="minus">−${fmtNum(c.removed)} removed</span></p>`+
         (c.preview.length?`<pre class="rep-prev">${c.preview.map(l=>`<span class="l ${l[0]==="+"?"a":"r"}">${esc(l)}</span>`).join("")}</pre>`:`<p class="rep-note">${repData.preview_hidden?"The changed lines are shown to Operators and Administrators only.":"Only formatting or volatile lines changed."}</p>`)}</div>
-      <div class="rep-act">${c.first?`<button type="button" class="link" data-rep-view data-d="${esc(r.device)}" data-f="${esc(c.file)}">View</button>`:
+      <div class="rep-act op">${c.first?`<button type="button" class="link" data-rep-view data-d="${esc(r.device)}" data-f="${esc(c.file)}">View</button>`:
         `<button type="button" class="link" data-rep-diff data-d="${esc(r.device)}" data-a="${esc(c.prev)}" data-b="${esc(c.file)}">Full diff</button>`}</div></li>`).join("");
   return `<details class="rep-card${r.changes?" has-chg":""}" data-key="${esc(r.device)}" data-dev="${esc(r.device)}"${isOpen?" open":""}>
     <summary>

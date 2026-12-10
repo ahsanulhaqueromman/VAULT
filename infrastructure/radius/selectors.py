@@ -27,7 +27,7 @@ REJECTED_KEEP = timedelta(hours=24)   # rejected logins are shown, and kept, for
 # FreeRADIUS's standard radpostauth table stores only username, reply and time - NOT the device the login
 # came from. deploy/radius/enable_login_log.sh adds two columns (nasipaddress, nasidentifier) and makes
 # FreeRADIUS fill them. Until it has run, logins are still listed, only without the device.
-_LOGIN_COLS = {"at": 0.0, "cols": set(), "offset": 0}
+_LOGIN_COLS = {"at": None, "cols": set(), "offset": 0, "acct": set()}
 
 
 is_single_ip = rules.is_single_ip
@@ -104,6 +104,7 @@ def disabled_but_accepted(hours=24):
     """Deactivated users FreeRADIUS still ACCEPTED after they were deactivated (last `hours`). Any row means the
     radcheck Auth-Type is not applied (an authorize { } that skips sql, or a module run after it that sets
     Auth-Type again): the deactivation does not work and the server must be checked."""
+    from datetime import datetime, timedelta, timezone as dt_tz
     from django.db import connections
     from django.db.models import Max
     names = disabled_users()
@@ -112,14 +113,15 @@ def disabled_but_accepted(hours=24):
     try:
         _login_columns()                              # also reads the database clock offset
         off = (AuditLog.objects.filter(action="user.disable", target__in=names)
-               .values("target").annotate(at=Max("created_at")))
+               .order_by().values("target").annotate(at=Max("created_at")))
         off = {r["target"]: _db_clock(r["at"]) for r in off if r["at"]}
         if not off:
             return []
+        cutoff = _db_clock(datetime.now(dt_tz.utc) - timedelta(hours=int(hours)))
         sql = ("SELECT username, MAX(authdate), COUNT(*) FROM radpostauth WHERE reply = 'Access-Accept' "
-               "AND username = ANY(%s) AND authdate >= NOW() - make_interval(hours => %s) GROUP BY username")
+               "AND username = ANY(%s) AND authdate >= %s GROUP BY username")
         with connections[DB].cursor() as cur:
-            cur.execute(sql, [sorted(off), int(hours)])
+            cur.execute(sql, [sorted(off), cutoff])
             rows = cur.fetchall()
     except Exception:
         logger.warning("Could not check logins of deactivated RADIUS users", exc_info=True)
@@ -160,7 +162,7 @@ def _login_columns():
     from django.db import connections
     lock = globals().setdefault("_LOGIN_COLS_LOCK", threading.Lock())
     with lock:
-        if time.monotonic() - _LOGIN_COLS["at"] > 300:          # re-checked every 5 minutes (after running the script)
+        if _LOGIN_COLS["at"] is None or time.monotonic() - _LOGIN_COLS["at"] > 300:          # re-checked every 5 minutes (after running the script)
             conn = connections[DB]
             with conn.cursor() as cur:
                 cols = {c.name.lower() for c in conn.introspection.get_table_description(cur, "radpostauth")}
@@ -315,7 +317,7 @@ def accepted_logins(since, nas_ips, username="", limit=20000, until=None):
     [] when radpostauth does not record the device (enable_login_log.sh not run) or no address is given."""
     from datetime import timedelta, timezone as dt_tz
     from django.db import connections
-    ips = sorted({ip for ip in nas_ips if ip})[:500]
+    ips = sorted({ip for ip in nas_ips if ip})
     cols = _login_columns()
     if not ips or "nasipaddress" not in cols:
         return []
@@ -325,9 +327,9 @@ def accepted_logins(since, nas_ips, username="", limit=20000, until=None):
     sql = ("SELECT username, nasipaddress, authdate, " + calling + " FROM radpostauth "
            "WHERE authdate >= %s AND reply = 'Access-Accept' "
            + ("AND authdate < %s " if until is not None else "")
-           + "AND nasipaddress IN (" + ",".join(["%s"] * len(ips)) + ")" + (" AND username = %s" if username else "")
+           + "AND nasipaddress = ANY(%s)" + (" AND username = %s" if username else "")
            + " ORDER BY authdate DESC LIMIT %s")
-    params = ([cutoff] + ([_db_clock(until)] if until is not None else []) + [*ips]
+    params = ([cutoff] + ([_db_clock(until)] if until is not None else []) + [ips]
               + ([username] if username else []) + [max(1, int(limit))])
     with connections[DB].cursor() as cur:
         cur.execute(sql, params)
@@ -390,15 +392,17 @@ def accounting_stops(since, nas_ips, username="", limit=20000, until=None, usern
     ignores it)."""
     from datetime import timedelta
     from django.db import connections
-    ips = sorted({ip for ip in nas_ips if ip and is_single_ip(ip)})[:500]     # radacct.nasipaddress is inet
+    ips = sorted({ip for ip in nas_ips if ip and is_single_ip(ip)})     # radacct.nasipaddress is inet
     if not ips:
         return []
-    names = sorted({u for u in usernames if u and (not username or u == username)})[:500]
+    names = sorted({u for u in usernames if u and (not username or u == username)})
     _login_columns()                                # finds the database clock offset (_LOGIN_COLS["offset"])
     shift = timedelta(seconds=_LOGIN_COLS.get("offset", 0))
-    where = "nasipaddress IN (" + ",".join(["%s::inet"] * len(ips)) + ")"
+    where = "nasipaddress = ANY(%s::inet[])"
+    where_params = [ips]
     if names:
-        where = "(" + where + " OR username IN (" + ",".join(["%s"] * len(names)) + "))"
+        where = "(" + where + " OR username = ANY(%s))"
+        where_params.append(names)
     # a session that lasted some time: per-command accounting (Juniper interactive-commands, Cisco
     # "aaa accounting commands") writes Stop records of length 0, which are not logouts
     sql = ("SELECT username, host(nasipaddress), acctstarttime, acctstoptime, callingstationid FROM radacct "
@@ -406,7 +410,7 @@ def accounting_stops(since, nas_ips, username="", limit=20000, until=None, usern
            + ("AND acctstoptime < %s " if until is not None else "")
            + "AND " + where + (" AND username = %s" if username else "")
            + " ORDER BY acctstoptime DESC LIMIT %s")
-    params = ([_db_clock(since)] + ([_db_clock(until)] if until is not None else []) + [*ips, *names]
+    params = ([_db_clock(since)] + ([_db_clock(until)] if until is not None else []) + where_params
               + ([username] if username else []) + [max(1, int(limit))])
     with connections[DB].cursor() as cur:
         cur.execute(sql, params)
@@ -428,21 +432,23 @@ def accounting_open(since, nas_ips, username="", limit=5000, usernames=()):
     Per-command accounting (a Start / Stop of length 0) never stays open, so it is not here."""
     from datetime import timedelta
     from django.db import connections
-    ips = sorted({ip for ip in nas_ips if ip and is_single_ip(ip)})[:500]
+    ips = sorted({ip for ip in nas_ips if ip and is_single_ip(ip)})
     if not ips:
         return []
-    names = sorted({u for u in usernames if u and (not username or u == username)})[:500]
+    names = sorted({u for u in usernames if u and (not username or u == username)})
     _login_columns()
     shift = timedelta(seconds=_LOGIN_COLS.get("offset", 0))
-    where = "nasipaddress IN (" + ",".join(["%s::inet"] * len(ips)) + ")"
+    where = "nasipaddress = ANY(%s::inet[])"
+    where_params = [ips]
     if names:
-        where = "(" + where + " OR username IN (" + ",".join(["%s"] * len(names)) + "))"
+        where = "(" + where + " OR username = ANY(%s))"
+        where_params.append(names)
     sql = ("SELECT username, host(nasipaddress), acctstarttime, COALESCE(acctupdatetime, acctstarttime), "
            "callingstationid, " + ("acctinterval" if "acctinterval" in _LOGIN_COLS.get("acct", ()) else "NULL")
            + " FROM radacct WHERE acctstoptime IS NULL "
            "AND COALESCE(acctupdatetime, acctstarttime) >= %s AND " + where
            + (" AND username = %s" if username else "") + " ORDER BY acctstarttime DESC LIMIT %s")
-    params = [_db_clock(since), *ips, *names] + ([username] if username else []) + [max(1, int(limit))]
+    params = [_db_clock(since), *where_params] + ([username] if username else []) + [max(1, int(limit))]
     with connections[DB].cursor() as cur:
         cur.execute(sql, params)
         rows = cur.fetchall()
@@ -477,11 +483,14 @@ def login_summary(hours=24, since=None, until=None):
     device_count = ("COUNT(DISTINCT CASE WHEN nasipaddress <> '' THEN nasipaddress END)" if has_ip else "0")
     with connections[DB].cursor() as cur:
         cur.execute("SELECT COUNT(*), SUM(CASE WHEN reply = 'Access-Accept' THEN 1 ELSE 0 END), "
-                    "COUNT(DISTINCT username), " + device_count + " FROM radpostauth WHERE " + where, params)
-        total, accepted, users, devices_n = cur.fetchone()
+                    "COUNT(DISTINCT username), "
+                    "COUNT(DISTINCT CASE WHEN reply = 'Access-Accept' THEN username END), "
+                    + device_count + " FROM radpostauth WHERE " + where, params)
+        total, accepted, users, accepted_users, devices_n = cur.fetchone()
     total, accepted = int(total or 0), int(accepted or 0)
     return {"hours": hours, "total": total, "accepted": accepted, "rejected": total - accepted,
-            "users": int(users or 0), "devices": int(devices_n or 0), "device_logging": has_ip}
+            "users": int(users or 0), "accepted_users": int(accepted_users or 0),
+            "devices": int(devices_n or 0), "device_logging": has_ip}
 
 
 def limit_violations(hours=24):
@@ -489,13 +498,15 @@ def limit_violations(hours=24):
     Any row means the per-device limit is not enforced (dbms_device_limit policy missing from
     authorize { }) or a switch sends its requests from an address that is not the one in NAS Clients.
     Needs the device columns of radpostauth (deploy/radius/enable_login_log.sh); [] without them."""
+    from datetime import datetime, timedelta, timezone as dt_tz
     from django.db import connections
     try:
         if "nasipaddress" not in _login_columns():
             return []
+        cutoff = _db_clock(datetime.now(dt_tz.utc) - timedelta(hours=int(hours)))
         sql = ("SELECT p.username, p.nasipaddress, MAX(p.authdate), COUNT(*) FROM radpostauth p "
                "WHERE p.reply = 'Access-Accept' AND p.nasipaddress <> '' "
-               "AND p.authdate >= NOW() - make_interval(hours => %s) "
+               "AND p.authdate >= %s "
                "AND EXISTS (SELECT 1 FROM dbms_user_nas a WHERE a.username = p.username) "
                "AND NOT EXISTS (SELECT 1 FROM dbms_user_nas d WHERE d.username = p.username AND d.nasname = p.nasipaddress) "
                "GROUP BY p.username, p.nasipaddress "
@@ -504,7 +515,7 @@ def limit_violations(hours=24):
                "AND r.nasipaddress = p.nasipaddress AND r.reply = 'Access-Reject'), 0) "
                "ORDER BY MAX(p.authdate) DESC LIMIT 20")
         with connections[DB].cursor() as cur:
-            cur.execute(sql, [int(hours)])
+            cur.execute(sql, [cutoff])
             rows = cur.fetchall()
     except Exception:
         logger.warning("Could not check per-device login limits", exc_info=True)
@@ -527,7 +538,7 @@ def _last_user_change(usernames):
     if not usernames:
         return {}
     rows = (AuditLog.objects.filter(action__in=("user.create", "user.update"), target__in=usernames)
-            .values("target").annotate(at=Max("created_at")))
+            .order_by().values("target").annotate(at=Max("created_at")))
     return {r["target"]: _db_clock(r["at"]) for r in rows if r["at"]}
 
 

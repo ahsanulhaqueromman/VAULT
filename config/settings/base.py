@@ -36,8 +36,13 @@ def _load_dotenv(path):
         value = value.strip()
         if not key:
             continue
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-            value = value[1:-1]
+        if value and value[0] in ("'", '"'):
+            quote = value[0]
+            end_q = value.find(quote, 1)
+            if end_q != -1 and not value[end_q + 1:].split("#", 1)[0].strip():
+                value = value[1:end_q]
+            else:
+                value = value.split(" #", 1)[0].rstrip()
         else:
             value = value.split(" #", 1)[0].rstrip()
         if not os.environ.get(key):
@@ -47,8 +52,11 @@ def _load_dotenv(path):
 _load_dotenv(BASE_DIR / ".env")
 
 def env_int(name, default):
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return int(default)
     try:
-        return int(os.environ.get(name, default))
+        return int(raw.strip())
     except ValueError:
         sys.exit(f"Environment variable {name} must be a whole number")
 
@@ -63,7 +71,7 @@ def env_list(name, default=""):
 
 
 # ---------- data folders (database, backups, keys) ----------
-DATA_DIR = Path(os.environ.get("DBMS_DATA", BASE_DIR / "data"))
+DATA_DIR = Path((os.environ.get("DBMS_DATA") or "").strip() or (BASE_DIR / "data"))
 BACKUP_DIR = DATA_DIR / "backups"
 BACKUP_DIR.mkdir(parents=True, exist_ok=True)
 

@@ -43,7 +43,7 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.WARNING(f"MISSING CHECKSUM: {path.relative_to(root)}"))
                 continue
             try:
-                expected = sidecar.read_text(encoding="ascii").split()[0].lower()
+                expected = sidecar.read_text(encoding="utf-8", errors="replace").split()[0].lower()
                 actual = _sha256_file(path)
             except (OSError, ValueError, IndexError) as exc:
                 mismatch += 1

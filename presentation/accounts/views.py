@@ -201,8 +201,11 @@ def users(request):
     if not isinstance(raw_user, str):
         raise ApiError(400, "Username must be text")
     username, role = raw_user.strip(), data.get("role", "viewer")
-    container.accounts().create_user(username, data.get("password", ""), role)
-    record_audit(request, "user.create", username, f"role={role}")
+    active = data.get("active", True)
+    if not isinstance(active, bool):
+        raise ApiError(400, "Account active state must be true or false")
+    container.accounts().create_user(username, data.get("password", ""), role, is_active=active)
+    record_audit(request, "user.create", username, f"role={role}; active={active}")
     return JsonResponse({"ok": True})
 
 
@@ -237,10 +240,13 @@ def _ip_diagnosis(request, loopback):
     "header_missing"   the setting is on, but nginx does not send X-Forwarded-For
     "not_applied"      nginx sends the header, but the app was not started with `manage.py serve`
                        (or not restarted), so the header is not used"""
-    if not loopback(client_ip(request) or "x"):
+    remote = request.META.get("REMOTE_ADDR", "") or ""
+    if not loopback(remote):
         return ""
     if not settings.BEHIND_PROXY:
-        return "setting_off"
+        return "setting_off" if request.META.get("HTTP_X_FORWARDED_FOR") or loopback(client_ip(request) or "x") else ""
+    if not loopback(client_ip(request) or "x"):
+        return ""
     return "not_applied" if request.META.get("HTTP_X_FORWARDED_FOR") else "header_missing"
 
 

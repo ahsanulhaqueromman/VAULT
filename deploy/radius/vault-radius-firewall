@@ -50,7 +50,8 @@ if [ -r "$CLIENTS_CONF" ]; then
 fi
 # Normalise with Python's ipaddress module: "OK <address or network>" or "BAD". Loopback and
 # "everyone" entries (0.0.0.0/0, the dynamic-clients catch-all) are left out: they need no rule.
-parsed="$(printf '%s\n%s\n' "$rows" "$conf" | python3 -I -c '
+# Only non-IP entries in the database `nas` table count toward BAD (clients.conf may contain localhost / *).
+parsed_db="$(printf '%s\n' "$rows" | python3 -I -c '
 import ipaddress, sys
 for line in sys.stdin:
     s = line.strip().strip("\"\x27")
@@ -65,8 +66,22 @@ for line in sys.stdin:
         continue
     print("OK", n.network_address if n.num_addresses == 1 else n.with_prefixlen)
 ')"
-mapfile -t WANT < <(printf '%s\n' "$parsed" | awk '$1=="OK"{print $2}' | sort -u)
-BAD=$(printf '%s\n' "$parsed" | grep -c '^BAD' || true)
+parsed_conf="$(printf '%s\n' "$conf" | python3 -I -c '
+import ipaddress, sys
+for line in sys.stdin:
+    s = line.strip().strip("\"\x27")
+    if not s:
+        continue
+    try:
+        n = ipaddress.ip_network(s, strict=False)
+    except ValueError:
+        continue
+    if n.prefixlen == 0 or n.is_loopback:
+        continue
+    print("OK", n.network_address if n.num_addresses == 1 else n.with_prefixlen)
+')"
+mapfile -t WANT < <(printf '%s\n%s\n' "$parsed_db" "$parsed_conf" | awk '$1=="OK"{print $2}' | sort -u)
+BAD=$(printf '%s\n' "$parsed_db" | grep -c '^BAD' || true)
 
 # ---- rules this script made before -----------------------------------------------------------------------
 added_rules="$(ufw show added 2>/dev/null || true)"
@@ -99,6 +114,17 @@ echo "RADIUS firewall: ${#WANT[@]} device address(es) allowed on UDP $PORTS (add
 # ---- syslog (Session Log): the same addresses on UDP and TCP 514, only while the receiver is installed -------
 # TCP is the safe way (its sender address cannot be forged); UDP stays for devices that can only send UDP.
 if [[ "$SYSLOG_PORT" =~ ^[0-9]+$ ]] && [ -f /etc/systemd/system/vault-syslog.service ]; then
+  # Remove any stale vault-syslog rules left over from a previous SYSLOG_PORT
+  while IFS= read -r stale_rule; do
+    [ -n "$stale_rule" ] || continue
+    rule_port="$(printf '%s\n' "$stale_rule" | sed -nE 's/.* port ([0-9]+).*/\1/p')"
+    if [ -n "$rule_port" ] && [ "$rule_port" != "$SYSLOG_PORT" ]; then
+      rule_body="${stale_rule#ufw }"
+      rule_body="${rule_body% comment *}"
+      # shellcheck disable=SC2086
+      ufw --force delete $rule_body >/dev/null 2>&1 || true
+    fi
+  done < <(printf '%s\n' "$added_rules" | grep -F "comment '$SYSLOG_TAG'" || true)
   for proto in udp tcp; do
     mapfile -t HAVE_LOG < <(printf '%s\n' "$added_rules" | grep -F "comment '$SYSLOG_TAG'" \
       | grep -E "port $SYSLOG_PORT proto $proto( |$)|proto $proto from .* port $SYSLOG_PORT( |$)" \

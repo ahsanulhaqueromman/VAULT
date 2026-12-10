@@ -75,6 +75,16 @@ class NotAnAlarmTests(unittest.TestCase):
         self.assertEqual(p("Fan 1 status changed from OK to Failed"), ("fan", "1", "raise"))
         self.assertEqual(p("Fan 1 status changed from Failed to OK"), ("fan", "1", "clear"))
         self.assertEqual(p("Power supply 2 is not OK"), ("power", "2", "raise"))
+        self.assertEqual(p("Power supply 1 failed: power budget set to 370W"), ("power", "1", "raise"))
+        self.assertEqual(p("Power supply 1 failure: failed to set voltage to normal"), ("power", "1", "raise"))
+        self.assertEqual(p("Power supply 1 failed to recover"), ("power", "1", "raise"))
+        self.assertEqual(p("PSU 1 inserted, power input lost"), ("power", "1", "raise"))
+
+    def test_hostname_and_certificates_are_not_misread(self):
+        self.assertIsNone(hw.parse("<189>Nov 24 11:19:00 CORE-TEMP-01 %LINK-3-UPDOWN: Interface Gi0/1, changed state to down"))
+        self.assertIsNone(hw.parse("<187>Nov 24 11:19:00 R1 %PKI-3-CERT: Failed to load PEM certificate"))
+        self.assertEqual(p("<185>Nov 24 11:19:00 SW-PSU1 %C6KPWR-SP-4-PSFAIL: power supply 2 output failed."),
+                         ("power", "2", "raise"))
 
 
 class RingingTests(unittest.TestCase):

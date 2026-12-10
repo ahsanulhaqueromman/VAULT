@@ -242,12 +242,13 @@ def zip_selected(names, every_version, masked=False):
     buf, count = storage.zip_of(storage.folders_of(names), every_version,
                                 transform=secret_masking.mask if masked else None)
     if not count:
+        buf.close()
         raise ApiError(404, "No backup files found for the selected devices")
     return buf, count
 
 
 def zip_all_latest(masked=False):
-    return storage.zip_of([f for f in storage.root().iterdir() if f.is_dir()],
+    return storage.zip_of([f for f, _ in storage.device_folders()],
                           transform=secret_masking.mask if masked else None)
 
 
@@ -255,8 +256,8 @@ def zip_all_latest(masked=False):
 def backup_counts_between(start, end):
     """{"SUCCESS": n, "UNCHANGED": n, "FAILED": n} for backups logged between start and end (used by
     the summary PDF); a status with no rows in the period is simply missing from the dict."""
-    rows = (BackupLog.objects.filter(ts__gte=start, ts__lt=end)
-            .values_list("status").annotate(n=Count("id")).values_list("status", "n"))
+    rows = (BackupLog.objects.filter(ts__gte=start, ts__lt=end).order_by()
+            .values("status").annotate(n=Count("id")).values_list("status", "n"))
     return dict(rows)
 
 
@@ -376,14 +377,10 @@ def newest_good_backups(ips=None):
 
 
 def last_failure_messages(ips):
-    """{ip: message of that device's newest FAILED backup} in a single batched query."""
+    """{ip: message of that device's newest FAILED backup} in two indexed queries (uses (ip, id) index)."""
     ip_list = [ip for ip in dict.fromkeys(ips) if ip]
     if not ip_list:
         return {}
-    out = {}
-    for ip, msg in (BackupLog.objects.filter(ip__in=ip_list, status="FAILED")
-                    .order_by("ip", "-ts")
-                    .values_list("ip", "message")):
-        if ip not in out and msg:
-            out[ip] = msg
-    return out
+    newest_ids = (BackupLog.objects.filter(ip__in=ip_list, status="FAILED").exclude(message="")
+                  .order_by().values("ip").annotate(last=Max("id")).values("last"))
+    return dict(BackupLog.objects.filter(id__in=newest_ids).values_list("ip", "message"))

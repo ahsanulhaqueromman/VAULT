@@ -37,9 +37,16 @@ command -v gcc >/dev/null 2>&1 || { echo "Need a C compiler. Run: sudo apt insta
   || { echo "Need the Python headers. Run: sudo apt install -y python3-dev"; exit 1; }
 "$PY" -c "import Cython" 2>/dev/null || { echo "Need Cython. Run: $PY -m pip install cython"; exit 1; }
 
+SRC="$(realpath -m "$SRC")"
+OUT="$(realpath -m "$OUT")"
 echo "Source : $SRC"
 echo "Output : $OUT"
-[ "$OUT" != "$SRC" ] || { echo "Choose an output directory different from the source."; exit 1; }
+case "$OUT" in
+  ""|"/"|"$SRC") echo "Choose an output directory different from the source."; exit 1 ;;
+esac
+case "$SRC" in
+  "$OUT"/*) echo "Output directory must not be a parent of the source."; exit 1 ;;
+esac
 
 rm -rf "$OUT"; mkdir -p "$OUT"
 rsync -a --exclude='.venv/' --exclude='data/' --exclude='logs/' --exclude='staticfiles/' \
@@ -72,6 +79,7 @@ echo "Removing the .py sources that were compiled (keeping __init__.py, migratio
 find presentation domain application infrastructure core config -name '*.py' ! -name '__init__.py' ! -path '*/migrations/*' -delete
 find presentation domain application infrastructure core config -name '*.c' -delete
 find . -type d -name '__pycache__' -prune -exec rm -rf {} + 2>/dev/null || true
+rm -rf "$OUT/build"
 
 echo
 echo "Done. Source-hidden build is in: $OUT"

@@ -8,6 +8,7 @@ address is pinned for the SSH connection.
 """
 import ipaddress
 import logging
+import re
 import socket
 
 logger = logging.getLogger(__name__)
@@ -36,16 +37,29 @@ def _resolve(host):
             return []
 
 
-def _unwrap_ip(addr):
-    """Unwrap IPv6 transition/embedded addresses (ipv4-mapped, 6to4, teredo) to inspect the underlying IPv4."""
+_THIS_NET = ipaddress.ip_network("0.0.0.0/8")
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_NUMERIC_HOST = re.compile(r"^(?:0[xX][0-9a-fA-F]+|[0-9]+)(?:\.(?:0[xX][0-9a-fA-F]+|[0-9]+)){0,3}$")
+
+
+def _unwrap_ips(addr):
+    """Unwrap IPv6 transition/embedded addresses (ipv4-mapped, 6to4, teredo, NAT64) to inspect underlying IPv4."""
     if addr.version == 6:
         if getattr(addr, "ipv4_mapped", None):
-            return addr.ipv4_mapped
+            return [addr.ipv4_mapped]
         if getattr(addr, "sixtofour", None):
-            return addr.sixtofour
+            return [addr.sixtofour]
         if getattr(addr, "teredo", None):
-            return addr.teredo[1]
-    return addr
+            return [addr.teredo[0], addr.teredo[1]]
+        if addr in _NAT64:
+            return [ipaddress.IPv4Address(int(addr) & 0xFFFFFFFF)]
+    return [addr]
+
+
+def _forbidden(addr):
+    return (addr.is_loopback or addr.is_link_local or addr.is_multicast
+            or addr.is_unspecified or addr.is_reserved
+            or (addr.version == 4 and addr in _THIS_NET))
 
 
 def _networks():
@@ -59,26 +73,24 @@ def resolve_allowed_host(host):
     addresses = _resolve(host)
     if not addresses:
         return None
-    addresses = [_unwrap_ip(a) for a in addresses]
-    forbidden = lambda a: (a.is_loopback or a.is_link_local or a.is_multicast
-                           or a.is_unspecified or a.is_reserved)
-    if any(forbidden(address) for address in addresses):
+    unwrapped = [u for a in addresses for u in _unwrap_ips(a)]
+    if any(_forbidden(address) for address in unwrapped):
         return None
     try:
         networks = _networks()
     except ValueError:
         logger.error("Invalid CIDR entry in ALLOWED_DEVICE_NETWORKS; refusing all hosts")
         return None                      # a broken allow-list must not silently allow everything
-    if networks and not all(any(a.version == n.version and a in n for n in networks) for a in addresses):
+    if networks and not all(any(a.version == n.version and a in n for n in networks) for a in unwrapped):
         return None
-    return str(addresses[0])
+    return str(unwrapped[0])
 
 
 def may_ping(host):
     """May the ping monitor send ICMP to `host`? The same rule as SSH (resolve_allowed_host), kept cheap for a
-    sweep of 20,000 devices: without an allow-list only literal special-use addresses are refused and host names
-    are not looked up (as before); with DBMS_ALLOWED_NETWORKS set, the address (looked up for a host name) must
-    lie inside it."""
+    sweep of 20,000 devices: without an allow-list only literal special-use addresses (plus localhost and
+    shorthand/octal/hex numeric IP forms) are refused and host names are not looked up; with
+    DBMS_ALLOWED_NETWORKS set, the address (looked up for a host name) must lie inside it."""
     try:
         networks = _networks()
     except ValueError:
@@ -87,9 +99,13 @@ def may_ping(host):
         return resolve_allowed_host(host) is not None
     if not _valid_host_input(host):
         return False
+    low = host.strip().rstrip(".").lower()
+    if low == "localhost" or low.endswith(".localhost"):
+        return False
     try:
-        address = _unwrap_ip(ipaddress.ip_address(host))
+        unwrapped = _unwrap_ips(ipaddress.ip_address(host))
     except ValueError:
+        if _NUMERIC_HOST.match(host.strip()):
+            return False                 # reject shorthand / octal / hex / integer IPv4 (127.1, 2130706433, ...)
         return True                      # a host name: ping resolves it, as it always did
-    return not (address.is_loopback or address.is_link_local or address.is_multicast
-                or address.is_unspecified or address.is_reserved)
+    return not any(_forbidden(a) for a in unwrapped)

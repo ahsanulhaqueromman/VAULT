@@ -35,20 +35,34 @@ if(!document.body.dataset.denied)initPage();
 loadMe().catch(()=>{});
 resumeJob();
 
-/* Automatic sign-out after real inactivity (background refreshes do not count as activity). */
+/* Automatic sign-out after real inactivity (background refreshes do not count as activity).
+   Activity timestamps are shared across tabs via localStorage so working in one tab does not get signed out
+   by another idle tab, and waking a sleeping laptop checks elapsed wall-clock time instead of resetting. */
 (()=>{
+  const KEY="vault-last-activity";
   const timeout=Math.max(5*60*1000,Number(document.body.dataset.idleTimeoutMs)||15*60*1000);
-  let timer=null,loggingOut=false;
+  let timer=null,loggingOut=false,lastWritten=0,lastSeen=Date.now();
+  const readLast=()=>{try{const v=Number(localStorage.getItem(KEY));return Number.isFinite(v)&&v>0?v:lastSeen}catch(e){return lastSeen}};
+  const writeLast=now=>{lastSeen=now;if(now-lastWritten<5000)return;lastWritten=now;try{localStorage.setItem(KEY,String(now))}catch(e){}};
   const activityEvents=["pointerdown","keydown","touchstart","scroll","click"];
   const logoutForIdle=async()=>{
-    if(loggingOut)return;loggingOut=true;
+    if(loggingOut)return;loggingOut=true;clearTimeout(timer);
     try{await fetch("/logout?reason=idle",{method:"POST",headers:{"X-CSRFToken":csrfToken(),"X-Requested-With":"XMLHttpRequest"},credentials:"same-origin",keepalive:true})}catch(e){}
     location.replace("/login?reason=idle");
   };
-  const reset=()=>{if(loggingOut)return;clearTimeout(timer);timer=setTimeout(logoutForIdle,timeout)};
-  activityEvents.forEach(ev=>addEventListener(ev,reset,{passive:true}));
-  document.addEventListener("visibilitychange",()=>{if(!document.hidden)reset()});
-  reset();
+  const schedule=()=>{
+    if(loggingOut)return;
+    clearTimeout(timer);
+    const remaining=timeout-(Date.now()-readLast());
+    if(remaining<=0){logoutForIdle();return}
+    timer=setTimeout(schedule,remaining);
+  };
+  const touch=()=>{if(loggingOut)return;writeLast(Date.now());schedule()};
+  activityEvents.forEach(ev=>addEventListener(ev,touch,{passive:true}));
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)schedule()});
+  addEventListener("storage",e=>{if(e.key===KEY&&!loggingOut)schedule()});
+  writeLast(Date.now());
+  schedule();
 })();
 
 /* Heartbeat: tells the server once a minute that this browser is still open, so User Management can show who

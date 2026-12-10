@@ -4,17 +4,19 @@
    Bindings to this page's elements use $o() (helpers.js), so they are harmless on the other pages. */
 
 let users=[];
+const currentUserId=()=>Number(document.body.dataset.userId)||ME.id;
 /* ---- users tab (admin only): add, edit, disable, delete users ---- */
 async function loadUsers(){
   users=await api("/api/users");
+  const myId=currentUserId();
   $("#userList").innerHTML=`<div class="tbl"><table><thead><tr><th>User</th><th class="ctr">Role</th><th class="ctr">Status</th><th class="ctr">Last sign-in</th><th class="ctr">Created</th><th class="acts">Action</th></tr></thead><tbody>`+
-  users.map(u=>`<tr><td><span class="dn">${esc(u.username)}</span>${u.id===ME.id?' <span class="none">(you)</span>':""}${u.first?' <span class="u-main" title="The first account: it cannot be deleted, demoted or disabled">Main</span>':""}</td>
+  users.map(u=>`<tr><td><span class="dn">${esc(u.username)}</span>${u.id===myId?' <span class="none">(you)</span>':""}${u.first?' <span class="u-main" title="The first account: it cannot be deleted, demoted or disabled">Main</span>':""}</td>
    <td class="ctr"><span class="pill ${u.role}">${ROLE_LABEL[u.role]}</span></td>
    <td class="ctr">${!u.active?'<span class="pill DOWN" title="This account is disabled and cannot sign in">Disabled</span>'
         :u.online?'<span class="pill UP" title="Signed in right now">Active</span>'
         :'<span class="pill" title="Not signed in at the moment">Inactive</span>'}</td>
    <td class="when ctr" title="${esc(u.last_login_ip||"")}">${fmtWhen(u.last_login)}${u.last_login_ip?`<span class="sub">IP: ${esc(u.last_login_ip)}</span>`:""}</td><td class="when ctr">${esc((u.created||"").slice(0,10))}</td>
-   <td class="acts">${actMenu(u.username,`<button class="link" type="button" data-user-history="${esc(u.username)}">Sign-in history</button><button class="link" type="button" data-user-edit="${u.id}">Edit</button>${u.id===ME.id||u.first?"":`<button class="link d" type="button" data-user-del="${u.id}">Delete</button>`}`)}</td></tr>`).join("")+`</tbody></table></div>`;
+   <td class="acts">${actMenu(u.username,`<button class="link" type="button" data-user-history="${esc(u.username)}">Sign-in history</button><button class="link" type="button" data-user-edit="${u.id}">Edit</button>${u.id===myId||u.first?"":`<button class="link d" type="button" data-user-del="${u.id}">Delete</button>`}`)}</td></tr>`).join("")+`</tbody></table></div>`;
   const sel=$("#signinAccount"),keep=sel.value;
   sel.innerHTML=`<option value="">All accounts</option>`+users.map(u=>`<option value="${esc(u.username)}">${esc(u.username)}</option>`).join("");
   sel.value=users.some(u=>u.username===keep)?keep:"";
@@ -69,7 +71,7 @@ function openUser(u){
   f.role.value=u?u.role:"viewer";f.active.checked=u?!!u.active:true;
   f.password.required=!u;f.password.type="password";f.password.placeholder=u?"Leave empty to keep the current password":"At least 12 characters";
   udlg.querySelector(".eye").textContent="Show";
-  const self=!!u&&(u.id===ME.id||u.first);f.role.disabled=self;f.active.disabled=self;   /* you, and the first account, cannot be demoted or disabled */
+  const self=!!u&&(u.id===currentUserId()||u.first);f.role.disabled=self;f.active.disabled=self;   /* you, and the first account, cannot be demoted or disabled */
   udlg.showModal();
 }
 $o("#addUser").onclick=()=>openUser();
@@ -88,6 +90,6 @@ ufrm.onsubmit=async e=>{
   const b={username:f.username.value.trim(),role:f.role.value,password:f.password.value,active:f.active.checked};
   try{
     await api(uEdit?"/api/users/"+uEdit:"/api/users",J(uEdit?"PUT":"POST",b));
-    sfx.play(uEdit?"ok":"add");udlg.close();toast(uEdit?"The account changes were saved.":"The new account can sign in now.",{title:uEdit?"User updated":"User added"});loadUsers();
+    sfx.play(uEdit?"ok":"add");udlg.close();toast(uEdit?"The account changes were saved.":(b.active?"The new account can sign in now.":"The new account was created as disabled."),{title:uEdit?"User updated":"User added"});loadUsers();
   }catch(err){formError(ufrm,err)}
 };

@@ -39,9 +39,9 @@ def record(events, stats, now=None):
     for ip, s in stats.items():   # a NAS entry added without a name gets the device's own name
         key = (ip, s.get("hostname") or "")
         if key[1] and key not in _named:
-            _named.add(key)
             try:
                 radius.name_nas_from_syslog(*key)
+                _named.add(key)
             except Exception:
                 logger.exception("Could not name NAS Clients entry %s from its syslog", ip)
 

@@ -56,6 +56,8 @@ command -v pg_dump >/dev/null || die "pg_dump is not installed (apt install post
 
 env_get() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- | sed -E -e 's/[[:space:]]+#.*$//' -e 's/^[[:space:]]+|[[:space:]]+$//g' -e 's/^["'\'']//' -e 's/["'\'']$//' || true; }
 DATA_DIR="$(env_get DBMS_DATA)"; DATA_DIR="${DATA_DIR:-$APP_DIR/data}"
+case "$DATA_DIR" in /*) ;; *) DATA_DIR="$APP_DIR/$DATA_DIR" ;; esac
+DATA_DIR="$(realpath -m "$DATA_DIR")"
 GPG_TO="${DBMS_DR_GPG_RECIPIENT:-$(env_get DBMS_DR_GPG_RECIPIENT)}"
 if [ -n "$GPG_TO" ]; then
   command -v gpg >/dev/null || die "DBMS_DR_GPG_RECIPIENT is set but gpg is not installed (apt install gnupg)"
@@ -99,14 +101,12 @@ else
 fi
 
 say "2. Encryption keys and SSH host keys"
+[ -e "$DATA_DIR/secret.key" ] || die "secret.key was not found under $DATA_DIR - check DBMS_DATA / APP_DIR"
 KEEP_LIST=()
-for f in "$DATA_DIR/secret.key" "$DATA_DIR/session.key"; do
+for f in "$DATA_DIR/secret.key" "$DATA_DIR/secret.key.old" "$DATA_DIR/session.key" "$DATA_DIR/known_hosts"; do
   [ -e "$f" ] && KEEP_LIST+=("$f")
 done
 [ -d "$DATA_DIR/hostkeys" ] && KEEP_LIST+=("$DATA_DIR/hostkeys")
-if [ "${#KEEP_LIST[@]}" -eq 0 ]; then
-  die "Neither secret.key nor session.key was found under $DATA_DIR - check DBMS_DATA / APP_DIR"
-fi
 KEYS_TAR="$DEST/keys-$STAMP.tar.gz"
 (umask 077; tar -czf "$KEYS_TAR" -C / "${KEEP_LIST[@]#/}")
 KEYS_TAR="$(protect "$KEYS_TAR")"

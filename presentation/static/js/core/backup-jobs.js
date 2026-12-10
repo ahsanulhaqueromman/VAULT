@@ -27,7 +27,7 @@ async function trackJob(job){
       await new Promise(r=>setTimeout(r,1000));
     }
   }catch(err){toast(err.message,{type:"error"})}
-  jobTracking=null;manualJob=false;jb.hidden=true;$("#jobChip").hidden=true;setTimeout(()=>{if(!jobTracking)bar.style.display="none"},800);if(PAGE==="devices")loadDevices();
+  jobTracking=null;manualJob=false;jb.hidden=true;$("#jobChip").hidden=true;setTimeout(()=>{if(!jobTracking)bar.style.display="none"},800);if(PAGE==="devices")loadDevices();else if(PAGE==="jobs")loadJobs();
 }
 /* follow a backup that is already running on the server (after a page refresh, or one started by someone else) */
 async function resumeJob(){
