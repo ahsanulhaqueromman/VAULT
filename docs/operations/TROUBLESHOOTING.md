@@ -136,6 +136,131 @@ sudo systemctl start freeradius
 
 > Every device must keep one **local** administrator account, so you can still log in when RADIUS is down.
 
+### What VAULT changes in FreeRADIUS
+
+`deploy/install.sh` sets FreeRADIUS up with the scripts in `/opt/vault/deploy/radius/`. Each one can be run
+again on its own: it checks the configuration (`freeradius -C`) and puts the old file back if FreeRADIUS
+refuses it. Before it changes anything, `install.sh` saves the whole folder as
+`/var/backups/vault/freeradius-config-<date>.tar.gz`.
+
+| What | File | Set by | Open it |
+|---|---|---|---|
+| Database connection (users, levels, NAS Clients from PostgreSQL) | `mods-available/sql`, linked from `mods-enabled/sql` | `setup_sql.sh` | `sudo nano /etc/freeradius/3.0/mods-available/sql` |
+| Device, device name and user's address stored with every login (Authentication Audit); the typed password is never stored | `mods-config/sql/main/postgresql/queries.conf` (post-auth query only) | `enable_login_log.sh` | `sudo nano /etc/freeradius/3.0/mods-config/sql/main/postgresql/queries.conf` |
+| "Where this user can log in" (RADIUS Users) | `policy.d/dbms_device_limit`, called in `authorize { }` right after `sql` | `install.sh` | `sudo nano /etc/freeradius/3.0/policy.d/dbms_device_limit` |
+| Huawei switches with levels 0–3 only (NAS type "Huawei (levels 0-3 only)") | `policy.d/dbms_huawei_levels`, first line of `post-auth { }` | `install.sh` | `sudo nano /etc/freeradius/3.0/policy.d/dbms_huawei_levels` |
+| Where the two policies are called | `sites-enabled/default` | `install.sh` | `sudo nano /etc/freeradius/3.0/sites-enabled/default` |
+| New NAS Clients work at once, without a restart | `sites-available/dbms_dynamic_clients` (linked in `sites-enabled/`) and the `client dbms_dynamic { }` block in `clients.conf` | `enable_dynamic_clients.sh` | `sudo nano /etc/freeradius/3.0/clients.conf` |
+| BlastRADIUS protection (`require_message_authenticator = auto`, `limit_proxy_state = auto`) | `security { }` in `radiusd.conf` | `enable_blastradius.sh` | `sudo nano /etc/freeradius/3.0/radiusd.conf` |
+| UDP 1812/1813 open only for NAS Clients | `/usr/local/sbin/vault-radius-firewall`, `/etc/sudoers.d/vault-firewall` (outside FreeRADIUS) | `enable_firewall_sync.sh` | `sudo ufw status numbered` |
+| The app may restart FreeRADIUS after a NAS change | `/etc/sudoers.d/vault-radius` | `install.sh` | `sudo cat /etc/sudoers.d/vault-radius` |
+
+See every VAULT line at once, and whether each part is in place:
+
+```bash
+cd /etc/freeradius/3.0
+sudo grep -n "dbms_device_limit\|dbms_huawei_levels" sites-enabled/default
+sudo grep -n -A4 "client dbms_dynamic" clients.conf
+ls -l mods-enabled/sql sites-enabled/dbms_dynamic_clients policy.d/dbms_*
+sudo grep -nE "require_message_authenticator|limit_proxy_state" radiusd.conf
+sudo grep -n "nasipaddress" mods-config/sql/main/postgresql/queries.conf | head -3
+sudo bash /opt/vault/deploy/radius/check_levels.sh                # read-only check of the whole chain
+sudo bash /opt/vault/deploy/radius/check_capacity.sh              # read-only: thread and SQL pool sizes
+```
+
+Set a part up again (safe to run more than once):
+
+```bash
+sudo bash /opt/vault/deploy/radius/setup_sql.sh                   # database connection, from .env
+sudo bash /opt/vault/deploy/radius/enable_login_log.sh            # device + address with every login
+sudo bash /opt/vault/deploy/radius/enable_dynamic_clients.sh      # NAS Clients without a restart
+sudo bash /opt/vault/deploy/radius/enable_blastradius.sh          # BlastRADIUS protection
+sudo bash /opt/vault/deploy/radius/enable_firewall_sync.sh        # RADIUS firewall per NAS Client
+sudo bash deploy/install.sh                                        # everything, from the source folder
+```
+
+After a change made by hand in any of these files, always check first, then restart:
+
+```bash
+sudo freeradius -XC                    # must end with "Configuration appears to be OK"
+sudo systemctl restart freeradius
+```
+
+Backups the scripts leave next to the file they changed: `mods-available/sql.bak-<date>`,
+`queries.conf.dbms-backup-<date>`, `radiusd.conf.vault-<date>`. To go back to the whole folder as it was before
+an install (stops RADIUS logins for a moment):
+
+```bash
+ls -lt /var/backups/vault/freeradius-config-*.tar.gz
+sudo tar -czf /root/freeradius-now.tar.gz -C /etc freeradius          # keep what is there now
+sudo rm -rf /etc/freeradius && sudo tar -xzf /var/backups/vault/freeradius-config-<date>.tar.gz -C /etc
+sudo freeradius -XC && sudo systemctl restart freeradius
+```
+
+### FreeRADIUS cannot reach its database (the sql module)
+
+FreeRADIUS reads users, NAS Clients and levels from PostgreSQL through its `sql` module. When that module points
+at the wrong database, or has the wrong password, every device login fails and `freeradius -XC` reports an
+`rlm_sql` error. VAULT writes the module from the `RADIUS_DB_*` settings in `/opt/vault/.env`.
+
+**Open and read the module:**
+
+```bash
+sudo nano /etc/freeradius/3.0/mods-available/sql          # Ctrl+O, Enter = save; Ctrl+X = exit
+ls -l /etc/freeradius/3.0/mods-enabled/sql                # must be a link to ../mods-available/sql
+sudo grep -nE "^\s*(driver|dialect|read_clients|client_table|group_attribute)\b" /etc/freeradius/3.0/mods-available/sql
+grep -E "^RADIUS_DB_(NAME|USER|HOST|PORT|SSLMODE)=" /opt/vault/.env   # what the module should match
+```
+
+> The `radius_db` line holds the database password in clear text. Do not paste it into chats or tickets.
+
+What the module must contain (the values come from `.env`):
+
+| Line | Must be |
+|---|---|
+| `driver` / `dialect` | `rlm_sql_postgresql` / `postgresql` |
+| `radius_db` | `host=… port=… dbname=… user=… password=… sslmode=…`, the same as `RADIUS_DB_HOST`, `RADIUS_DB_PORT`, `RADIUS_DB_NAME`, `RADIUS_DB_USER`, `RADIUS_DB_PASSWORD`, `RADIUS_DB_SSLMODE` |
+| `read_clients` / `client_table` | `yes` / `"nas"`: devices are read from **NAS Clients** |
+| `group_attribute` | `"SQL-Group"` |
+| `class { … }` | present, with empty values, on FreeRADIUS 3.2 (Ubuntu 24.04, Debian 13) |
+
+**Fix it: write the module again from `.env`** (keeps the old file as `sql.bak-<date>`, checks it, restarts
+FreeRADIUS):
+
+```bash
+sudo bash /opt/vault/deploy/radius/setup_sql.sh
+```
+
+If the password or database changed, correct `RADIUS_DB_*` in `/opt/vault/.env` first, then run it. A change
+made only in `nano` is overwritten the next time `setup_sql.sh` or `deploy/install.sh` runs, so keep `.env` and
+the module the same.
+
+**After any change made by hand, check before restarting:**
+
+```bash
+sudo freeradius -XC                                       # must end with "Configuration appears to be OK"
+sudo systemctl restart freeradius
+sudo systemctl status freeradius --no-pager
+```
+
+**Undo a hand edit** (use the newest backup that `ls` lists):
+
+```bash
+ls -lt /etc/freeradius/3.0/mods-available/sql.bak-*
+sudo cp -p /etc/freeradius/3.0/mods-available/sql.bak-<date> /etc/freeradius/3.0/mods-available/sql
+sudo freeradius -XC && sudo systemctl restart freeradius
+```
+
+| `freeradius -XC` says | Fix |
+|---|---|
+| `password authentication failed for user "radius"` | The password in `radius_db` differs from the PostgreSQL role's. Set the right one in `RADIUS_DB_PASSWORD`, then run `setup_sql.sh` |
+| `Couldn't connect` / `connection refused` | Wrong `host` / `port` in `radius_db`, or PostgreSQL is down (`sudo systemctl status postgresql`) |
+| `database "radius" does not exist` | Wrong `dbname`; `sudo -u postgres psql -l` lists the databases |
+| `Unknown attribute` near `group_attribute` | Set `group_attribute = "SQL-Group"` (or run `setup_sql.sh`) |
+| `class.column_name` / `class.packet_xlat` not found | FreeRADIUS 3.2 needs the empty `class { }` block; run `setup_sql.sh` |
+| `rlm_sql_postgresql` not found | `sudo apt install freeradius-postgresql`, then run `setup_sql.sh` |
+| Starts, but every request is `Ignoring request from unknown client` | `read_clients = yes` and `client_table = "nas"` are missing, or the device is not in **NAS Clients** |
+
 ### Are requests arriving, and does the server answer?
 
 Leave this running, then log in on the device once (Ctrl+C to stop):
@@ -448,5 +573,6 @@ Press **Ctrl+F5** in the browser once after every update.
 | `/etc/systemd/system/vault-syslog.service` | Syslog receiver for Session Log (UDP 514) |
 | `/etc/nginx/sites-available/dbms` | nginx site |
 | `/etc/freeradius/3.0/` | FreeRADIUS configuration |
+| `/etc/freeradius/3.0/mods-available/sql` | FreeRADIUS database connection, written from `.env` by `deploy/radius/setup_sql.sh` (see [section 5](#freeradius-cannot-reach-its-database-the-sql-module)) |
 | `/var/backups/vault/` | Previous versions saved by updates |
 | `/var/backups/vault-dr/` | Disaster-recovery copies from `deploy/maintenance/backup_vault.sh` |
