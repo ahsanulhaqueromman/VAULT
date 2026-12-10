@@ -5,6 +5,8 @@ Enforces production-grade defaults on top of base.py while keeping server-specif
 from .base import ALLOWED_HOSTS, MIDDLEWARE
 
 DEBUG = False
+WHITENOISE_AUTOREFRESH = False
+WHITENOISE_MAX_AGE = 365 * 24 * 60 * 60
 
 # Mitigate BREACH compression side-channel attacks on HTTPS responses containing CSRF tokens or secrets.
 MIDDLEWARE = [m for m in MIDDLEWARE if m != "django.middleware.gzip.GZipMiddleware"]

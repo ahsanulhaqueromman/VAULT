@@ -157,13 +157,15 @@ def _write_effective(username, access, by_role):
 def _set_access(username, devices, types):
     """Limit the user to these device types and/or addresses; both empty allows every device again.
     A type also covers devices of that type added later (resync_devices)."""
-    UserGrant.objects.filter(username=username).delete()
-    access = {"devices": list(dict.fromkeys(devices)),
-              "types": list(dict.fromkeys(selectors.canonical_role(t) for t in types))}
-    UserGrant.objects.bulk_create(
-        [UserGrant(username=username, kind=UserGrant.TYPE, value=t) for t in access["types"]]
-        + [UserGrant(username=username, kind=UserGrant.DEVICE, value=ip) for ip in access["devices"]])
-    _write_effective(username, access, selectors.nas_by_role())
+    from infrastructure.shared.db_locks import advisory_xact_lock
+    with advisory_xact_lock(0x52414453, using=DB):
+        UserGrant.objects.filter(username=username).delete()
+        access = {"devices": list(dict.fromkeys(devices)),
+                  "types": list(dict.fromkeys(selectors.canonical_role(t) for t in types))}
+        UserGrant.objects.bulk_create(
+            [UserGrant(username=username, kind=UserGrant.TYPE, value=t) for t in access["types"]]
+            + [UserGrant(username=username, kind=UserGrant.DEVICE, value=ip) for ip in access["devices"]])
+        _write_effective(username, access, selectors.nas_by_role())
 
 
 def resync_devices(nasnames):
@@ -172,39 +174,45 @@ def resync_devices(nasnames):
     Recalculating every user who was given access by type would rewrite all their rows. With 30,000 NAS that
     is ~10,000 rows per such user, so one device change took minutes and rewrote millions of rows. Here only
     the rows for the changed addresses are added or removed; the result is the same."""
+    from infrastructure.shared.db_locks import advisory_xact_lock
     nasnames = [n for n in dict.fromkeys(nasnames) if n]
-    names = selectors.usernames_with_type_grants()
-    if not nasnames or not names:
+    if not nasnames:
         return
-    grants = selectors.user_grants()
-    roles = {n: r.lower() for n, r in NasRole.objects.filter(nasname__in=nasnames).values_list("nasname", "role")}
-    present = set(Nas.objects.filter(nasname__in=nasnames).values_list("nasname", flat=True))
-    should = set()
-    for name in names:
-        g = grants.get(name, {"types": [], "devices": []})
-        types = {t.lower() for t in g["types"]}
-        for ip in nasnames:
-            # a device picked one by one stays; a device counts for a type while it exists as a single address
-            by_type = ip in present and is_single_ip(ip) and roles.get(ip, "other") in types
-            if ip in g["devices"] or by_type:
-                should.add((name, ip))
-    have = set(UserDevice.objects.filter(username__in=names, nasname__in=nasnames).values_list("username", "nasname"))
-    gone, new = have - should, should - have
-    by_ip = {}
-    for name, ip in gone:
-        by_ip.setdefault(ip, []).append(name)
-    for ip, users in by_ip.items():                  # one DELETE per changed address
-        UserDevice.objects.filter(nasname=ip, username__in=users).delete()
-    UserDevice.objects.bulk_create([UserDevice(username=n, nasname=ip) for n, ip in new], batch_size=2000)
-    # a user limited by type with no device of that type left keeps the "none" marker (no row = every device)
-    touched = {n for n, _ in gone | new}
-    if touched:
-        real = set(UserDevice.objects.filter(username__in=touched).exclude(nasname=NO_DEVICE)
-                   .values_list("username", flat=True).distinct())
-        UserDevice.objects.filter(username__in=real, nasname=NO_DEVICE).delete()
-        missing = touched - real - set(UserDevice.objects.filter(username__in=touched, nasname=NO_DEVICE)
-                                        .values_list("username", flat=True))
-        UserDevice.objects.bulk_create([UserDevice(username=n, nasname=NO_DEVICE) for n in missing])
+    with advisory_xact_lock(0x52414453, using=DB):     # serialize grant/device syncs across concurrent edits
+        names = selectors.usernames_with_type_grants()
+        if not names:
+            return
+        grants = selectors.user_grants()
+        roles = {n: r.lower() for n, r in NasRole.objects.filter(nasname__in=nasnames).values_list("nasname", "role")}
+        present = set(Nas.objects.filter(nasname__in=nasnames).values_list("nasname", flat=True))
+        should = set()
+        for name in names:
+            g = grants.get(name, {"types": [], "devices": []})
+            types = {t.lower() for t in g["types"]}
+            for ip in nasnames:
+                # a device picked one by one stays; a device counts for a type while it exists as a single address
+                by_type = ip in present and is_single_ip(ip) and roles.get(ip, "other") in types
+                if ip in g["devices"] or by_type:
+                    should.add((name, ip))
+        have = set(UserDevice.objects.filter(username__in=names, nasname__in=nasnames).values_list("username", "nasname"))
+        gone, new = have - should, should - have
+        by_ip = {}
+        for name, ip in gone:
+            by_ip.setdefault(ip, []).append(name)
+        for ip, users in by_ip.items():                  # one DELETE per changed address
+            UserDevice.objects.filter(nasname=ip, username__in=users).delete()
+        UserDevice.objects.bulk_create([UserDevice(username=n, nasname=ip) for n, ip in new],
+                                       batch_size=2000, ignore_conflicts=True)
+        # a user limited by type with no device of that type left keeps the "none" marker (no row = every device)
+        touched = {n for n, _ in gone | new}
+        if touched:
+            real = set(UserDevice.objects.filter(username__in=touched).exclude(nasname=NO_DEVICE)
+                       .values_list("username", flat=True).distinct())
+            UserDevice.objects.filter(username__in=real, nasname=NO_DEVICE).delete()
+            missing = touched - real - set(UserDevice.objects.filter(username__in=touched, nasname=NO_DEVICE)
+                                            .values_list("username", flat=True))
+            UserDevice.objects.bulk_create([UserDevice(username=n, nasname=NO_DEVICE) for n in missing],
+                                           ignore_conflicts=True)
 
 
 
@@ -310,26 +318,44 @@ def reload_radius():
 def sync_firewall():
     """Keep UDP 1812/1813 open in ufw for exactly the devices on NAS Clients (RADIUS_FIREWALL_CMD, set by
     deploy/radius/enable_firewall_sync.sh; empty = off). The root script reads the addresses from the database
-    itself and takes no arguments. It runs in the background so saving a device never waits for ufw.
+    itself and takes no arguments. It runs in the background so saving a device never waits for ufw, and
+    coalesces burst NAS changes into at most one trailing re-run.
     Returns True when a sync was started."""
     cmd = (getattr(settings, "RADIUS_FIREWALL_CMD", "") or "").strip()
     if not cmd:
         return False
 
+    global _FIREWALL_RUNNING, _FIREWALL_DIRTY
+    with _FIREWALL_LOCK:
+        if _FIREWALL_RUNNING:
+            _FIREWALL_DIRTY = True
+            return True
+        _FIREWALL_RUNNING = True
+        _FIREWALL_DIRTY = False
+
     def run():
-        with _FIREWALL_LOCK:
+        global _FIREWALL_RUNNING, _FIREWALL_DIRTY
+        while True:
             try:
                 r = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=180)
                 if r.returncode:
                     logger.warning("RADIUS firewall sync failed (%s): %s", r.returncode, (r.stderr or r.stdout)[-300:])
             except Exception as exc:
                 logger.warning("RADIUS firewall sync could not run: %s", exc)
+            with _FIREWALL_LOCK:
+                if _FIREWALL_DIRTY:
+                    _FIREWALL_DIRTY = False
+                    continue
+                _FIREWALL_RUNNING = False
+                return
 
     threading.Thread(target=run, name="radius-firewall-sync", daemon=True).start()
     return True
 
 
 _FIREWALL_LOCK = threading.Lock()
+_FIREWALL_RUNNING = False
+_FIREWALL_DIRTY = False
 
 
 
@@ -379,6 +405,7 @@ def add_nas_devices(addresses_text, names_text, vendor, secret="", description="
     role = _checked_role(role)
 
     added, skipped, seen = [], [], set()
+    batch_secret = secret or generate_secret()
     with transaction.atomic(using=DB):
         for addr, name in entries:
             if addr in seen:
@@ -388,8 +415,7 @@ def add_nas_devices(addresses_text, names_text, vendor, secret="", description="
             if selectors.nas_exists(addr):
                 skipped.append({"nasname": addr, "name": name, "reason": "already in NAS (left unchanged)"})
                 continue
-            device_secret = secret or generate_secret()
-            device = create_nas(addr, name, vendor, device_secret, description)
+            device = create_nas(addr, name, vendor, batch_secret, description)
             added.append({"id": device.pk, "name": name, "nasname": addr})
         if added:
             set_nas_roles([d["nasname"] for d in added], role)
@@ -400,5 +426,5 @@ def add_nas_devices(addresses_text, names_text, vendor, secret="", description="
     reloaded = reload_radius() if needs_restart else True
     if added:
         sync_firewall()                 # open RADIUS in the firewall for the new addresses
-    return {"added": added, "skipped": skipped, "secret": secret if added else "",
+    return {"added": added, "skipped": skipped, "secret": batch_secret if added else "",
             "reloaded": reloaded, "restarted": needs_restart}

@@ -84,7 +84,11 @@ const alarmUpdate=(()=>{
     box.querySelectorAll("button").forEach(b=>b.disabled=true);
     try{await api(url,J("POST",{}))}
     catch(e){if(e.status!==404)toast("Could not silence the alarm: "+(e.message||"try again"),{type:"error"})}
-    finally{busy=false;if(typeof loadNotifications==="function")loadNotifications()}
+    finally{
+      busy=false;
+      render();
+      if(typeof loadNotifications==="function")loadNotifications(true);
+    }
   }
 
   box.addEventListener("click",e=>{

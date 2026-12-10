@@ -77,14 +77,17 @@ def close_stale_jobs(force=False):
     stale = [job for job in BackupJob.objects.filter(finished=False)
              if force or now - job.created > STALE_AFTER or now - _last_seen(job) > HEARTBEAT_STALE]
     for job in stale:
-        logger.warning("Closing backup job %s: no sign of life (%s of %s devices done)", job.pk, job.done, job.total)
         results = job.results if isinstance(job.results, list) else []
+        claimed = BackupJob.objects.filter(pk=job.pk, finished=False).update(
+            finished=True, finished_at=now, summary=summarize(results))
+        if not claimed:
+            continue
+        logger.warning("Closing backup job %s: no sign of life (%s of %s devices done)", job.pk, job.done, job.total)
         intended = [int(value) for value in (job.device_ids or []) if str(value).isdigit()]
         try:      # devices it never reached, offline ones and temporary failures are retried later
             update_retry_queue(results, intended=intended)
         except Exception:
             logger.exception("Could not queue the devices of dead job %s for retry", job.pk)
-        BackupJob.objects.filter(pk=job.pk, finished=False).update(finished=True, finished_at=now, summary=summarize(results))
 
 
 def job_running():
@@ -134,6 +137,16 @@ def _start_guard():
         yield
 
 
+def drop_queued_ids(ids):
+    """Remove `ids` from the new-device backup queue under the start guard so concurrent additions are kept."""
+    remove = {int(i) for i in ids}
+    if not remove:
+        return
+    with _start_guard():
+        remaining = [i for i in get_id_list(_QUEUE_KEY) if i not in remove]
+        put_settings({_QUEUE_KEY: json.dumps(remaining)})
+
+
 def start_job(devices, reason="", started_by=""):
     """Start one backup job; returns its id, or None when another job is still running."""
     devices = list(devices)
@@ -152,6 +165,10 @@ def start_job(devices, reason="", started_by=""):
         job = BackupJob.objects.create(id=uuid.uuid4().hex[:8], total=len(devices),
                                        device_ids=[int(d.id) for d in devices], reason=str(reason)[:40],
                                        started_by=str(started_by or "")[:150])
+        if reason == "device-added-queue":
+            started = {int(d.id) for d in devices}
+            remaining = [i for i in get_id_list(_QUEUE_KEY) if i not in started]
+            put_settings({_QUEUE_KEY: json.dumps(remaining)})
         _beat(job.pk)
         # Backup Jobs page: keep the last 200 jobs. Only the newest 20 keep every device result; older ones
         # keep their summary (counts, time, failed devices), which is all the page shows.
@@ -162,7 +179,7 @@ def start_job(devices, reason="", started_by=""):
     return job.pk
 
 
-def _backup_task(device, reason, preflight=None, abort=None):
+def _backup_task(device, reason, preflight=None, abort=None, close_connections=True):
     if abort is not None and abort.is_set():          # queued but never started before Stop backup
         return {"device_id": device.id, "ip": device.ip, "hostname": getattr(device, "name", "") or device.ip,
                 "status": "CANCELLED", "message": STOPPED_MESSAGE}
@@ -188,7 +205,8 @@ def _backup_task(device, reason, preflight=None, abort=None):
                 "hostname": getattr(device, "name", "") or device.ip,
                 "status": "FAILED", "message": f"Backup task error: {type(exc).__name__}"}
     finally:
-        connections.close_all()           # worker threads close their own database connections
+        if close_connections:
+            connections.close_all()           # worker threads close their own database connections
 
 
 def _update_job(job_id, **fields):
@@ -338,10 +356,13 @@ def _run_pass(job_id, batch, reason, workers, ping_workers, force, record, stall
                     if value["approved_ip"] and value["ping"].get("up"):
                         pending[ssh_pool.submit(_backup_task, device, reason, value, abort)] = ("ssh", device)
                     else:
-                        # Offline / invalid target: record it here, no SSH worker is used.
-                        record(_backup_task(device, reason, value, abort), device)
+                        # Offline / invalid target: record it here without tearing down coordinator DB connections.
+                        record(_backup_task(device, reason, value, abort, close_connections=False), device)
                 else:
                     record(value, device)
+                if time.monotonic() - last_beat >= HEARTBEAT_EVERY:
+                    last_beat = time.monotonic()
+                    _beat(job_id)
             if now - last_stop_check >= TICK:      # at most one small query every TICK seconds
                 last_stop_check = now
                 if _cancel_requested(job_id):

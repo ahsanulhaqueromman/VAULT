@@ -35,6 +35,8 @@ def from_request(request, default=24):
             first, last = last, first
         if (last - first).days >= MAX_DAYS:
             raise ApiError(400, "Choose a period of at most three years.")
+        if last >= date.max:
+            raise ApiError(400, "Choose a valid start and end date.")
         tz = timezone.get_current_timezone()
         since = timezone.make_aware(datetime.combine(first, time.min), tz)
         until = timezone.make_aware(datetime.combine(last + timedelta(days=1), time.min), tz)

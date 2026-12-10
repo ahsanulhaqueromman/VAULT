@@ -17,8 +17,6 @@ from core.pages import BY_KEY, DEVICE_PAGE, HOME, menu_for, page_urls, url_of
 def _render_page(request, page, status=200, **extra):
     """base.html + the page's template, with the menu, breadcrumb and data the shared scripts need."""
     allowed = request.user.is_active and request.user.has_role(page.role)
-    if not allowed:
-        return render(request, "errors/forbidden.html", {"page": page, "denied": True}, status=403)
     context = {
         "page": page,
         "menu": menu_for(request.user),
@@ -28,9 +26,11 @@ def _render_page(request, page, status=200, **extra):
         "role_label": ROLE_LABELS.get(request.user.role, request.user.role),
         "session_idle_ms": settings.SESSION_MINUTES * 60 * 1000,
         "max_workers": settings.MAX_WORKERS,     # Settings page: parallel SSH sessions limit
-        "denied": False,
+        "denied": not allowed,
         **extra,
     }
+    if not allowed:
+        return render(request, "errors/forbidden.html", context, status=403)
     return render(request, page.template, context, status=status)
 
 

@@ -13,8 +13,9 @@ async function loadJobs(){
   catch(e){$("#jobsKpis").innerHTML="";$("#jobsList").innerHTML=errorState("Could not load the backup jobs",e)}
   if(jobsData&&jobsData.jobs.some(j=>!j.finished))jobsTimer=setTimeout(()=>{if(!document.hidden)loadJobs()},4000);
 }
+if(PAGE==="jobs")document.addEventListener("visibilitychange",()=>{if(!document.hidden)loadJobs()});
 $o("#jobsRefresh").onclick=loadJobs;
-$o("#jobsRunAll").onclick=()=>runBackup([]);     /* the same job flow as Run backup on Device Inventory */
+$o("#jobsRunAll").onclick=async()=>{await runBackup([]);loadJobs()};     /* the same job flow as Run backup on Device Inventory */
 
 function jobState(j){
   const c=j.counts||{};

@@ -50,14 +50,22 @@ def validate(data):
         raise ValidationError(f"Name can be at most {NAME_MAX} characters", field="name")
     if len(command) > COMMAND_MAX:
         raise ValidationError(f"Custom command can be at most {COMMAND_MAX} characters", field="command")
+    raw_port = data.get("port")
+    if isinstance(raw_port, bool):
+        raise ValidationError("SSH port must be a number", field="port")
     try:
-        port = int(data.get("port") or 22)
+        port = 22 if raw_port in (None, "") else int(raw_port)
     except (TypeError, ValueError):
         raise ValidationError("SSH port must be a number", field="port")
     if not 1 <= port <= 65535:
         raise ValidationError("SSH port must be between 1 and 65535", field="port")
+    raw_password, raw_secret = data.get("password"), data.get("secret")
+    if raw_password is not None and not isinstance(raw_password, str):
+        raise ValidationError("Password must be text", field="password")
+    if raw_secret is not None and not isinstance(raw_secret, str):
+        raise ValidationError("Enable secret must be text", field="secret")
     return DeviceInput(name=name, ip=ip, device_type=device_type, username=username, command=command,
-                       port=port, password=data.get("password") or None, secret=data.get("secret") or None)
+                       port=port, password=raw_password or None, secret=raw_secret or None)
 
 
 def require_basics(data):

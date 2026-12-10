@@ -7,7 +7,7 @@
 const bkAttr=(a,d,f)=>`data-a="${a}" data-d="${esc(d)}" data-f="${esc(f)}"`;
 function bkRow(d,f,prev,latest){
   return `<div class="row"><span class="n">${esc(f.name||f.file)}${latest?' <span class="tag">Latest</span>':""}</span><span class="t">${esc(fmtBdDateTime(f.time))} &middot; ${(f.size/1024).toFixed(1)} KB</span>
-    <span><button class="link" ${bkAttr("view",d,f.file)}>View</button>
+    <span class="op"><button class="link" ${bkAttr("view",d,f.file)}>View</button>
     <a class="link" href="/api/backups/${encodeURIComponent(d)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a>
     ${prev?`<button class="link" ${bkAttr("diff",d,f.file)} data-p="${esc(prev)}">Compare with previous</button>`:""}
     <button class="link d adm" ${bkAttr("del",d,f.file)}>Delete</button></span></div>`;
@@ -76,9 +76,10 @@ function renderBackups(){
   const focusBar=bkFocus?`<div class="row" style="background:var(--soft);border:1px solid var(--line);border-radius:8px;margin-bottom:12px;padding:10px 16px;gap:10px;align-items:center"><span>Showing backups of only <b>${esc(bkFocus)}</b></span><span class="sp"></span><button type="button" class="b" data-a="unfocus">Show all devices</button></div>`:"";
   $("#bkList").innerHTML=focusBar+(filtered.length?g.map(d=>{
     const older=Math.max(0,(d.count||0)-1);      /* a folder with no saved file has no older versions (never "-1") */
-    return `<div class="group"><h3><input type="checkbox" class="bksel" value="${esc(d.name)}"${selBk.has(d.name)?" checked":""} aria-label="Select ${esc(d.name)}"><button class="link tree-open" ${bkAttr("tree",d.name,"")}>📁 ${esc(d.name)}</button><span>${d.count} saved version${d.count===1?"":"s"} &middot; last backup ${esc(fmtBdDateTime(d.latest.time))}</span>${d.count?`<button class="link d adm" style="margin-left:auto" ${bkAttr("delall",d.name,"")}>Delete all versions</button>`:""}</h3>`
+    const canOp=!document.body.classList.contains("r-viewer");
+    return `<div class="group"><h3><input type="checkbox" class="bksel op" value="${esc(d.name)}"${selBk.has(d.name)?" checked":""} aria-label="Select ${esc(d.name)}">${canOp?`<button class="link tree-open" ${bkAttr("tree",d.name,"")}>📁 ${esc(d.name)}</button>`:`<span>📁 ${esc(d.name)}</span>`}<span>${d.count} saved version${d.count===1?"":"s"} &middot; last backup ${esc(fmtBdDateTime(d.latest.time))}</span>${d.count?`<button class="link d adm" style="margin-left:auto" ${bkAttr("delall",d.name,"")}>Delete all versions</button>`:""}</h3>`
       +(d.count?bkRow(d.name,d.latest,d.previous,true):`<div class="row"><span class="t">No configuration backup saved yet.</span></div>`)+`<div class="older"></div><div class="device-tree" data-tree="${esc(d.name)}" hidden></div>`
-      +(older?`<div class="row"><button class="link" ${bkAttr("more",d.name,"")} data-n="${older}">Show older versions (${older})</button></div>`:"")+`</div>`;
+      +(older?`<div class="row op"><button class="link" ${bkAttr("more",d.name,"")} data-n="${older}">Show older versions (${older})</button></div>`:"")+`</div>`;
   }).join("")+bar
   :(bkData.length?`<div class="empty"><b>No matching backups</b>Try another device name or backup date.</div>`:`<div class="empty"><b>No devices yet</b>Add a device first, then its dated backup folders will appear here.<div class="empty-act"><a class="b p" href="/devices">Go to Device Inventory</a></div></div>`));
   updBk();

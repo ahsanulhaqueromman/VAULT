@@ -83,8 +83,11 @@ def bulk_delete(request):
 def import_devices(request):
     """Paste one IP per line (optionally 'ip name') and apply shared settings."""
     data, actor = parse_json(request), actor_of(request)
+    raw_lines = data.get("lines", "")
+    if not isinstance(raw_lines, str):
+        raise ApiError(400, "lines must be text")
     data = {k: v for k, v in data.items() if k != "ip"}           # the addresses come from "lines"
-    result = container.devices().import_lines(data, data.get("lines", ""), data.get("credential_id"), actor)
+    result = container.devices().import_lines(data, raw_lines, data.get("credential_id"), actor)
     created, skipped = result.created, len(result.skipped)
     job, state = container.devices().start_initial_backup(created, actor)
     for device in created:
@@ -143,8 +146,13 @@ def apply_credentials(request):
     if not isinstance(raw_ids, list):
         raise ApiError(400, "ids must be a list of device IDs")
     ids = [i for i in raw_ids if isinstance(i, int) and not isinstance(i, bool)]
-    updated, username = container.devices().apply_login(ids, (data.get("username") or "").strip(),
-                                                        data.get("password") or "", data.get("credential_id"),
+    raw_user, raw_pass = data.get("username"), data.get("password")
+    if raw_user is not None and not isinstance(raw_user, str):
+        raise ApiError(400, "Username must be text")
+    if raw_pass is not None and not isinstance(raw_pass, str):
+        raise ApiError(400, "Password must be text")
+    updated, username = container.devices().apply_login(ids, (raw_user or "").strip(),
+                                                        raw_pass or "", data.get("credential_id"),
                                                         actor_of(request))
     record_audit(request, "credentials.apply", f"{updated} device(s)", f"username={username}")
     return JsonResponse({"updated": updated})

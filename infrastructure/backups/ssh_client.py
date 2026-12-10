@@ -193,7 +193,7 @@ def read_paged(conn, cmd, timeout=120, idle=None):
             tail = ""
             continue
         last = ANSI.sub("", tail).replace("\r", "").split("\n")[-1].strip()
-        if prompt and last.startswith(prompt) and last.endswith(("#", ">")):
+        if prompt and last.startswith(prompt) and last.endswith(("#", ">", "$")):
             buf = "".join(chunks)
             lines = ANSI.sub("", MORE_CLEAN.sub("", buf)).replace("\r\n", "\n").replace("\r", "").split("\n")
             return "\n".join(lines[1:-1]).strip("\n")                  # drop echoed command and final prompt
@@ -328,7 +328,15 @@ def _cross_process_file_lock(lock_path, timeout=60):
                     time.sleep(0.1)
         else:
             import fcntl
-            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            deadline = time.monotonic() + timeout
+            while True:
+                try:
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(f"Timed out waiting for SSH host-key lock: {lock_path.name}")
+                    time.sleep(0.1)
         try:
             yield
         finally:

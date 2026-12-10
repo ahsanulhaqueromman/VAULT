@@ -62,8 +62,9 @@ ask_db_password() { # the password the user chooses for the database, or a stron
   done; }
 # same rules as the app's .env loader (config/settings.py): quotes removed, " #..." is a comment
 env_get() { [ -f "$APP_DIR/.env" ] && grep -E "^$1=" "$APP_DIR/.env" | tail -n1 | cut -d= -f2- | sed -E -e 's/[[:space:]]+#.*$//' -e 's/^[[:space:]]+|[[:space:]]+$//g' -e 's/^["'\'']//' -e 's/["'\'']$//' || true; }
-env_set() { # env_set KEY VALUE  (replace the line, or append it)
-  if grep -qE "^$1=" "$APP_DIR/.env"; then sed -i "s|^$1=.*|$1=$2|" "$APP_DIR/.env"
+env_set() { # env_set KEY VALUE  (replace the line, or append it; escapes sed replacement metacharacters)
+  local esc; esc="$(printf '%s' "$2" | sed -e 's/[\\&|]/\\&/g')"
+  if grep -qE "^$1=" "$APP_DIR/.env"; then sed -i "s|^$1=.*|$1=$esc|" "$APP_DIR/.env"
   else printf '%s=%s\n' "$1" "$2" >> "$APP_DIR/.env"; fi; }
 as_app() { sudo -u "$SVC_USER" -H "$@"; }
 py() { as_app "$APP_DIR/.venv/bin/python" "$APP_DIR/manage.py" "$@"; }
@@ -357,7 +358,8 @@ if [ -n "$(env_get RADIUS_DB_PASSWORD)" ] && [ "$(env_get RADIUS_DB_PASSWORD)" !
     elif ENV_FILE="$APP_DIR/.env" bash "$APP_DIR/deploy/radius/enable_dynamic_clients.sh" >/dev/null 2>&1; then ok "new switches work at once (no FreeRADIUS restart)"
     else warn "could not enable instant switch adding; run: sudo bash $APP_DIR/deploy/radius/enable_dynamic_clients.sh"; fi
     # BlastRADIUS (CVE-2024-3596): Message-Authenticator required once a device sends it ("auto")
-    RAD_DIR="$RAD_DIR" bash "$APP_DIR/deploy/radius/enable_blastradius.sh" >"$WORK/dbms-blast" 2>&1; rc=$?
+    rc=0
+    RAD_DIR="$RAD_DIR" bash "$APP_DIR/deploy/radius/enable_blastradius.sh" >"$WORK/dbms-blast" 2>&1 || rc=$?
     case "$rc" in
       0) ok "BlastRADIUS protection on (Message-Authenticator)";;
       2) warn "BlastRADIUS protection needs a newer FreeRADIUS:"; sed 's/^/      /' "$WORK/dbms-blast" >&2;;
@@ -418,7 +420,7 @@ if [ "$WANT_HTTPS" = 1 ]; then
   # a rate-limit zone declared twice makes nginx reject everything: harden.sh may already declare
   # vault_login in conf.d, so leave out every zone that already exists
   for zone in vault_login vault_api; do
-    if grep -RqsE "^[[:space:]]*limit_req_zone[^;]*zone=$zone:" /etc/nginx --exclude=dbms; then
+    if grep -RqsE "^[[:space:]]*limit_req_zone[^;]*zone=$zone:" /etc/nginx/nginx.conf /etc/nginx/conf.d /etc/nginx/sites-enabled --exclude=dbms 2>/dev/null; then
       sed -i "/^limit_req_zone[^;]*zone=$zone:/d" /etc/nginx/sites-available/dbms
     fi
   done

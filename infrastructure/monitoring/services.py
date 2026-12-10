@@ -67,7 +67,7 @@ def _fping_chunk(exe, targets, timeout_ms, attempts):
                               timeout=len(targets) * 0.05 + attempts * timeout_ms / 1000 + 30)
     except (OSError, subprocess.SubprocessError):
         return None
-    if done.returncode > 2:            # 0 all alive, 1 some unreachable, 2 a name did not resolve
+    if done.returncode not in (0, 1, 2):   # 0 all alive, 1 some unreachable, 2 a name did not resolve
         return None
     out = {}
     for line in (done.stdout or "").splitlines():

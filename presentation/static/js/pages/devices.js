@@ -193,7 +193,7 @@ async function fillLogin(f,c){
 async function revealSavedPassword(f){
   const p=f.frm.elements.password,ci=f.frm.elements.credential_id;
   if(p.value||!ci.value)return;                     /* typed password, or no saved login: just show / hide */
-  if(!ME||ME.role!=="admin"){
+  if(!document.body.classList.contains("r-admin")){
     toast("Saved device passwords stay hidden. Only an administrator can reveal them; the saved password is still used when you save.",{type:"info",title:"Password hidden"});
     return;
   }
@@ -207,6 +207,7 @@ async function revealSavedPassword(f){
 }
 
 async function loadCreds(){
+  if(!document.body.classList.contains("r-admin")){creds=[];return}
   try{creds=await api("/api/credentials")}catch(e){creds=[]}
 }
 
@@ -219,6 +220,11 @@ async function loadCreds(){
     if(selected&&selected.username!==frm.elements.username.value.trim()){
       f.selectedCred=null;f.credRequest=(f.credRequest||0)+1;frm.elements.credential_id.value="";
       frm.elements.password.value="";frm.elements.password.placeholder="Enter password or select a saved username";
+    }
+  });
+  frm.elements.password.addEventListener("input",()=>{
+    if(frm.elements.password.value){
+      f.selectedCred=null;f.credRequest=(f.credRequest||0)+1;frm.elements.credential_id.value="";
     }
   });
   frm.onsubmit=e=>{e.preventDefault();submitDevice(f)};
@@ -293,7 +299,7 @@ async function submitDevice(f){
       const all=f.frm.querySelector("[data-group] input").checked&&f.groupIds.length;
       if(all&&(!b.username||(!b.password&&!b.credential_id))){const el=b.username?f.frm.elements.password:f.frm.elements.username;setFieldError(el,"To apply the login to the other devices, choose a saved username or type a username and password.");return el.focus()}
       await api("/api/devices/"+f.editId,J("PUT",b));
-      if(all){await api("/api/credentials/apply",J("POST",{ids:f.groupIds,username:b.username,password:b.password,credential_id:b.credential_id}));toast(`The device and ${f.groupIds.length} other device${f.groupIds.length===1?"":"s"} with the same login were updated.`,{title:"Devices updated"})}
+      if(all){await api("/api/credentials/apply",J("POST",{ids:f.groupIds,username:b.username,password:b.password,credential_id:b.password?"":b.credential_id}));toast(`The device and ${f.groupIds.length} other device${f.groupIds.length===1?"":"s"} with the same login were updated.`,{title:"Devices updated"})}
       else toast("The device details were saved.",{title:"Device updated"})
     }
     else if(splitIps(b.ip).length>1){

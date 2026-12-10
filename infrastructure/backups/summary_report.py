@@ -31,12 +31,16 @@ def build_summary(period):
     except DatabaseError:
         # RADIUS is a separate database: when it is down the backup part of the report is still worth having.
         logger.exception("RADIUS database not reachable while building the summary report")
-        logins, login_rows = {"total": None, "accepted": None, "rejected": None}, []
+        logins, login_rows = {"total": None, "accepted": None, "rejected": None, "accepted_users": None}, []
     accepted_users = sorted({r["username"] for r in login_rows if r["reply"] == "Access-Accept" and r["username"]})
+    accepted_users_count = logins.get("accepted_users")
+    if accepted_users_count is None:
+        accepted_users_count = len(accepted_users)
     top_changed = sorted((r for r in changes["devices"] if r["changes"]), key=lambda r: -r["changes"])[:10]
     return {
         "period": period, "days": days, "start": start, "end": end,
         "devices_total": devices.device_count(),
+        "devices_with_backup": changes["summary"]["devices"],
         "devices_changed": changes["summary"]["changed"],
         "devices_unchanged": changes["summary"]["unchanged"],
         "config_changes": changes["summary"]["changes"],
@@ -48,6 +52,7 @@ def build_summary(period):
         "backups_failed": backup_counts.get("FAILED", 0),
         "logins_total": logins["total"], "logins_accepted": logins["accepted"],
         "logins_rejected": logins["rejected"], "login_users": accepted_users,
+        "login_users_count": max(accepted_users_count, len(accepted_users)),
     }
 
 
@@ -163,7 +168,7 @@ def build_pdf(period, show_users=True):
 
     story = [banner,
              *section("Devices", [
-                 ("Devices with a backup", f"{s['devices_total']:,}", _BLUE_D, _NEUTRAL_BG),
+                 ("Devices with a backup", f"{s['devices_with_backup']:,}", _BLUE_D, _NEUTRAL_BG),
                  ("Changed in this period", f"{s['devices_changed']:,}", _OK, _OK_BG),
                  ("Unchanged", f"{s['devices_unchanged']:,}", _MUTE, _NEUTRAL_BG)]),
              *section("Configuration changes", [
@@ -177,7 +182,7 @@ def build_pdf(period, show_users=True):
              *(section("RADIUS logins", [
                  ("Accepted", f"{s['logins_accepted']:,}", _OK, _OK_BG),
                  ("Rejected (last 24 h)", f"{s['logins_rejected']:,}", _BAD, _BAD_BG if s["logins_rejected"] else _NEUTRAL_BG),
-                 ("Different users", f"{len(s['login_users']):,}", _BLUE_D, _NEUTRAL_BG)])
+                 ("Different users", f"{s['login_users_count']:,}", _BLUE_D, _NEUTRAL_BG)])
                if s["logins_total"] is not None else
                section("RADIUS logins (database not reachable)", [
                    ("Accepted", "-", _MUTE, _NEUTRAL_BG),

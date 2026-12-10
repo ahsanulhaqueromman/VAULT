@@ -48,6 +48,13 @@ class NewestSavesTests(unittest.TestCase):
         # but not when it closes a session that was never saved
         self.assertEqual(newest_saves([("r", 1, "cisco", "hostname R1", ""),
                                        ("r", 3, "cisco", "configuration finished (from vty0)", "")]), {})
+        # a later configuration finished long after write memory is a real unsaved change, not an echo
+        from domain.commandlog.syslog_parsers import change_state, is_change
+        real, saved, _ = change_state([("r", 1, "cisco", "write memory", ""),
+                                       ("r", 3600, "cisco", "configuration finished (from vty0)", "")])
+        self.assertEqual(real, {"r": [3600]})
+        self.assertEqual(saved, {"r": 1})
+        self.assertFalse(is_change("?"))
 
     def test_juniper_change_log_written_during_the_commit(self):
         rows = [("j", 1, "juniper", "set system host-name mx1", ""), ("j", 2, "juniper", "commit", ""),

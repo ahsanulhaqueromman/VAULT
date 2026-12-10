@@ -45,8 +45,14 @@ class RadiusUseCases:
         self._existing(username)
         level, password = rules.level(data), rules.password(data, required=False)
         access = "devices" in data or "types" in data
-        devices = rules.devices(data, self._pickable()) if access else None
-        groups = rules.device_groups(data) if access else None
+        if access:
+            current = self.directory.access_of(username) if hasattr(self.directory, "access_of") else {}
+            devices = (rules.devices(data, self._pickable()) if "devices" in data
+                       else list(current.get("devices") or ()))
+            groups = (rules.device_groups(data) if "types" in data
+                      else list(current.get("types") or ()))
+        else:
+            devices = groups = None
         self.admin.update_user(username, level, password or None, devices, groups)
         detail = level + (f"; {rules.scope(devices, groups)}" if access else "") + (" +password" if password else "")
         self.admin.audit(actor, "user.update", username, detail, ip)

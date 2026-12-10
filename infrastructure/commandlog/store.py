@@ -3,9 +3,10 @@ ReceiverState tables, RadiusLogins on the FreeRADIUS database. Rows leave as dic
 cannot be read raises domain.shared.errors.Unavailable."""
 from django.db import Error as DatabaseError
 from django.db.models import Count, Max, Q
+from django.db.models.functions import Lower
 
 from domain.commandlog import rules
-from domain.commandlog.syslog_parsers import change_state, saves_config
+from domain.commandlog.syslog_parsers import change_state, real_change_users, saves_config
 from domain.shared.errors import Unavailable
 from infrastructure.commandlog.models import BreakGlassLogin, CommandEvent, HardwareAlarm, ReceiverState, SyslogSource
 from infrastructure.commandlog import services
@@ -75,6 +76,17 @@ class DjangoSessionLogStore:
         return change_state(rows
                             .order_by("id").values_list("device_ip", "received_at", "vendor", "command", "result")
                             .iterator())
+
+    def real_change_users(self, since, ips=None):
+        """{ip: username} of each device's newest real configuration change (excluding saves/echoes/replies)."""
+        rows = CommandEvent.objects.filter(kind="change", received_at__gte=since)
+        if ips is not None:
+            rows = rows.filter(device_ip__in=list(ips))
+        return real_change_users(
+            rows.order_by("id")
+            .values_list("device_ip", "received_at", "vendor", "command", "result", "username")
+            .iterator()
+        )
 
     def save_reporters(self, since):
         """Addresses of the devices that reported a configuration save (save / write memory / commit) since
@@ -159,8 +171,10 @@ class DjangoSessionLogStore:
 
     def login_lines(self, devices_, usernames, since, until):
         try:
+            folded = {u.casefold() for u in usernames if u}
             rows = (CommandEvent.objects
-                    .filter(device_ip__in=set(devices_), username__in=set(usernames),
+                    .annotate(_u_low=Lower("username"))
+                    .filter(device_ip__in=set(devices_), _u_low__in=folded,
                             received_at__gte=since, received_at__lte=until)
                     .exclude(source_ip="").values_list("username", "device_ip", "received_at", "source_ip", "kind")
                     [:20000])

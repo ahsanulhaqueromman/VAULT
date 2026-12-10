@@ -39,7 +39,7 @@ def place_stops(stops, logins, devices):
     it is another device's, not one the Session Log shows."""
     by_user = {}
     for user, device, t, source in logins:
-        by_user.setdefault(user, []).append((t, device, source or ""))
+        by_user.setdefault(user.casefold(), []).append((t, device, source or ""))
     window = SAME_LOGIN.total_seconds()
     out = []
     for user, nas_ip, start, stop, calling in stops:
@@ -50,7 +50,7 @@ def place_stops(stops, logins, devices):
             continue
         source = user_address(calling)
         best = None
-        for t, device, login_source in by_user.get(user, ()):
+        for t, device, login_source in by_user.get(user.casefold(), ()):
             if source and login_source and source != login_source:
                 continue
             gap = abs((t - start).total_seconds())

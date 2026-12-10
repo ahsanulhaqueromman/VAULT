@@ -24,6 +24,7 @@ async function loadDashboard(manual){
   setBusy(btn,false);
   dashTimer=setTimeout(()=>{if(!document.hidden)loadDashboard()},30000);
 }
+if(PAGE==="dashboard")document.addEventListener("visibilitychange",()=>{if(!document.hidden)loadDashboard()});
 $o("#dashRefresh").onclick=()=>loadDashboard(true);
 // Dashboard KPI shortcuts: make key totals useful navigation targets.
 $o("#kpis").addEventListener("click",e=>{const card=e.target.closest("[data-go]");if(card)showTab(card.dataset.go)});

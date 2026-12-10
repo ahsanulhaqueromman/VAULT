@@ -3,9 +3,10 @@ from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
+from infrastructure.backups.repositories import _order_key
 from infrastructure.backups.services import backup_files_changed
 
 
@@ -19,8 +20,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         days = options['days']
         if days < 1:
-            self.stderr.write(self.style.ERROR('--days must be at least 1'))
-            return
+            raise CommandError('--days must be at least 1')
         root = Path(settings.BACKUP_DIR).resolve()
         if not root.is_dir():
             self.stdout.write('Backup directory does not exist; nothing to do.')
@@ -31,7 +31,7 @@ class Command(BaseCommand):
             try:
                 snapshots = sorted(
                     (p for p in device_dir.rglob('*.txt') if p.is_file() and not p.is_symlink()),
-                    key=lambda p: p.name,
+                    key=_order_key,
                 )
             except OSError as exc:
                 self.stderr.write(f'Could not scan {device_dir}: {exc}')

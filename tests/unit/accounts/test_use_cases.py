@@ -27,11 +27,11 @@ class Repo:
     def first_user_id(self):
         return min(self.users) if self.users else None
 
-    def create(self, username, password, role):
+    def create(self, username, password, role, is_active=True):
         if self.find(username):
             raise Conflict("That username already exists")
         i = len(self.users) + 1
-        self.users[i], self.passwords[i] = UserAccount(i, username, role), password
+        self.users[i], self.passwords[i] = UserAccount(i, username, role, is_active=is_active), password
         return self.get(i)
 
     def lock(self, i):
@@ -173,6 +173,8 @@ class AccountTests(unittest.TestCase):
             self.uc.create_user("oper", "short", "viewer")
         with self.assertRaises(Conflict):
             self.uc.create_user("ADMIN", PW, "viewer")
+        disabled = self.uc.create_user("inactive_op", PW, "operator", is_active=False)
+        self.assertFalse(disabled.is_active)
 
     def test_last_admin_and_first_account_are_protected(self):
         second = self.uc.create_user("admin2", PW, "admin")

@@ -69,6 +69,15 @@ class HuaweiParserTests(unittest.TestCase):
         self.assertEqual(sessions, [])
         self.assertEqual(totals["active"], 0)
 
+    def test_ssh_lock_and_timeout_are_not_successful_logins(self):
+        locked = parse("SSH/4/SSH_USER_LOCK(l): The SSH user was locked. (UserName=admin, IPAddress=10.0.0.5)", "huawei")
+        self.assertEqual(locked["kind"], "login-failed")
+        timeout = parse("SSH/5/SSH_USER_TIMEOUT(l): User timed out. (UserName=admin, IPAddress=10.0.0.5)", "huawei")
+        self.assertEqual(timeout["kind"], "logout")
+        # mixed-vendor fallback when vendor hint does not match
+        fallback = parse("SSH/4/SSH_USER_LOCK(l): The SSH user was locked. (UserName=admin, IPAddress=10.0.0.5)", "cisco")
+        self.assertEqual(fallback["kind"], "login-failed")
+
 
 if __name__ == "__main__":
     unittest.main()

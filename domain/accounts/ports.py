@@ -13,7 +13,7 @@ class UserRepository(Protocol):
 
     def first_user_id(self) -> Optional[int]: ...                    # the install account (lowest id)
 
-    def create(self, username: str, password: str, role: str) -> UserAccount: ...   # Conflict when taken
+    def create(self, username: str, password: str, role: str, is_active: bool = True) -> UserAccount: ...   # Conflict when taken
 
     def lock(self, user_id: int) -> UserAccount: ...                 # row lock inside UnitOfWork.atomic()
 
@@ -33,9 +33,9 @@ class PasswordChecker(Protocol):
 class LoginThrottle(Protocol):
     def attempt(self, ip: str, username: str): ...                   # context manager: one check at a time
 
-    def is_locked(self, ip: str, username: str) -> bool: ...
+    def is_locked(self, ip: str, username: str, known_browser: bool = False) -> bool: ...
 
-    def register_failure(self, ip: str, username: str) -> None: ...
+    def register_failure(self, ip: str, username: str, known_browser: bool = False) -> None: ...
 
     def clear(self, ip: str, username: str) -> None: ...
 

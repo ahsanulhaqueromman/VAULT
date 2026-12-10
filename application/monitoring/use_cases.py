@@ -9,7 +9,7 @@ Presentation gets an instance from config/container.py.
 import logging
 from datetime import datetime, timedelta
 
-from domain.devices.vendors import VENDORS
+from domain.devices.vendors import get_vendor
 from domain.backups import change_alert
 from domain.monitoring import rules
 from domain.scheduling import rules as schedule
@@ -20,7 +20,7 @@ CHANGED_DAYS = 7     # "Changed since the last backup": the Session Log changes 
 
 
 def _vendor_group(device_type):
-    return VENDORS[device_type].group if device_type in VENDORS else "Other"
+    return get_vendor(device_type).group
 
 
 class DashboardUseCases:
@@ -135,9 +135,13 @@ class DashboardUseCases:
             if rows:
                 # real changes only, as backup on change counts them: a save, the lines it writes itself and the
                 # answer to its prompt after the last backup leave nothing to back up
-                real, _saved, _autosave = self.session_log.change_state(
-                    self.clock() - timedelta(days=CHANGED_DAYS), {r["ip"] for r in rows})
-                rows = sorted(({**r, "ts": real[r["ip"]][-1]} for r in rows
+                since = self.clock() - timedelta(days=CHANGED_DAYS)
+                ips = {r["ip"] for r in rows}
+                real, _saved, _autosave = self.session_log.change_state(since, ips)
+                real_users = (self.session_log.real_change_users(since, ips)
+                              if hasattr(self.session_log, "real_change_users") else {})
+                rows = sorted(({**r, "ts": real[r["ip"]][-1], "user": real_users.get(r["ip"], r["user"])}
+                               for r in rows
                                if real.get(r["ip"]) and (good.get(r["ip"]) is None or real[r["ip"]][-1] > good[r["ip"]])),
                               key=lambda r: r["ts"], reverse=True)
         except Exception:
@@ -201,7 +205,7 @@ class DashboardUseCases:
                 ids = {d.ip: d.id for d in self.devices.devices_with_ips({s["device_ip"] for s in live})}
                 rows = [{"key": s["key"], "user": s["username"], "device": s["device"], "ip": s["device_ip"],
                          "id": ids.get(s["device_ip"]), "from": s["source_ip"], "since": s["start"] or s["last"],
-                         "for_s": int((now - (s["start"] or s["last"])).total_seconds()), "last": s["last"],
+                         "for_s": max(0, int((now - (s["start"] or s["last"])).total_seconds())), "last": s["last"],
                          "commands": s["commands"], "changes": s["changes"]} for s in live]
                 return {"count": len(rows), "users": len({r["user"] for r in rows}),
                         "devices": len({r["ip"] for r in rows}), "rows": rows[:rules.SHOW]}

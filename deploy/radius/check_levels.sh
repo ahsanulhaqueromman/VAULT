@@ -54,8 +54,11 @@ else
   warn "nothing is listening on UDP 1812" "start FreeRADIUS (see above)"
 fi
 if [ -n "$RADIUSD" ]; then
-  if "$RADIUSD" -C >/tmp/dbms-radius-check.log 2>&1; then ok "configuration is valid"
-  else bad "FreeRADIUS configuration check failed (details: /tmp/dbms-radius-check.log)" "sudo freeradius -XC | tail -15"; fi
+  CHECK_LOG="$(mktemp)"
+  chmod 600 "$CHECK_LOG"
+  trap 'rm -f "$CHECK_LOG"' EXIT
+  if "$RADIUSD" -C >"$CHECK_LOG" 2>&1; then ok "configuration is valid"
+  else bad "FreeRADIUS configuration check failed" "sudo freeradius -XC | tail -15"; fi
 fi
 
 # ---- 2. DBMS policies ----------------------------------------------------------------------------

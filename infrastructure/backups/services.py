@@ -63,6 +63,14 @@ class ConfigShrunk(Exception):
 _CLAIMS, _CLAIMS_LOCK = {}, threading.Lock()     # folder -> address, for devices of one job racing in parallel
 
 
+def _release_claim(name, ip):
+    if not name:
+        return
+    with _CLAIMS_LOCK:
+        if _CLAIMS.get(name) == ip:
+            _CLAIMS.pop(name, None)
+
+
 def backup_folder_name(device, wanted):
     """The folder this device's backups go into (domain.backups.folder_ownership): the hostname it reports,
     unless that folder already belongs to another device address."""
@@ -241,37 +249,40 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
             return _stopped_result(device, label)
 
         name = backup_folder_name(device, fetched.hostname or device.name or fetched.prompt or device.ip.replace(".", "_"))
-        now = timezone.localtime()
-        last = storage.latest_file(storage.device_folder(name))
-        previous = normalize(storage.read_text(last)) if last else None
-        current = normalize(fetched.text)
-        if previous is not None and previous == current:
-            last_dt = datetime.fromtimestamp(last.stat().st_mtime, tz=timezone.get_current_timezone())
-            changed = last_dt.strftime("%Y-%m-%d %H:%M:%S")
-            message = (f"No configuration change since {changed}; the saved version {last.name} is kept "
-                       f"as the latest{suffix}")
-            commit_result(device, name, Status.UNCHANGED, message, abort=abort)
-            try:                             # day metadata for the Backups tree; the database is already correct
-                meta = storage.record_unchanged(name, now, last, changed)
-            except Exception:
-                logger.exception("Could not write run.json for %s", name)
-                meta = {"last_change_date": changed}
-            return _result(device, name, Status.UNCHANGED, last_change_date=meta.get("last_change_date") or changed)
+        try:
+            now = timezone.localtime()
+            last = storage.latest_file(storage.device_folder(name))
+            previous = normalize(storage.read_text(last)) if last else None
+            current = normalize(fetched.text)
+            if previous is not None and previous == current:
+                last_dt = datetime.fromtimestamp(last.stat().st_mtime, tz=timezone.get_current_timezone())
+                changed = last_dt.strftime("%Y-%m-%d %H:%M:%S")
+                message = (f"No configuration change since {changed}; the saved version {last.name} is kept "
+                           f"as the latest{suffix}")
+                commit_result(device, name, Status.UNCHANGED, message, abort=abort)
+                try:                             # day metadata for the Backups tree; the database is already correct
+                    meta = storage.record_unchanged(name, now, last, changed)
+                except Exception:
+                    logger.exception("Could not write run.json for %s", name)
+                    meta = {"last_change_date": changed}
+                return _result(device, name, Status.UNCHANGED, last_change_date=meta.get("last_change_date") or changed)
 
-        if previous is not None and not getattr(abort, "accept_smaller", False):
-            if problem := shrink_problem(previous, current, settings.SHRINK_GUARD_PERCENT):
-                raise ConfigShrunk(f"{problem} If the configuration really was reduced, back up only this device "
-                                   f"(select it alone, then Back up now) to accept it. {NOTHING_SAVED}")
-        staged = storage.stage_backup(name, fetched.text, now)
-        commit_result(device, name, Status.SUCCESS,
-                      f"Configuration changed; new version saved as {staged.rel}{suffix}", staged=staged, abort=abort)
-        try:                                 # checksum + run.json + pruning; the backup itself is already safe
-            storage.finalize_backup(staged)
-        except Exception:
-            logger.exception("Saved %s but could not write its checksum / day metadata", staged.rel)
-        if last:                             # a change, not the first backup: someone should look at the diff
-            record_change(device, name, last, staged, fetched.text)
-        return _result(device, name, Status.SUCCESS, file=staged.rel)
+            if previous is not None and not getattr(abort, "accept_smaller", False):
+                if problem := shrink_problem(previous, current, settings.SHRINK_GUARD_PERCENT):
+                    raise ConfigShrunk(f"{problem} If the configuration really was reduced, back up only this device "
+                                       f"(select it alone, then Back up now) to accept it. {NOTHING_SAVED}")
+            staged = storage.stage_backup(name, fetched.text, now)
+            commit_result(device, name, Status.SUCCESS,
+                          f"Configuration changed; new version saved as {staged.rel}{suffix}", staged=staged, abort=abort)
+            try:                                 # checksum + run.json + pruning; the backup itself is already safe
+                storage.finalize_backup(staged)
+            except Exception:
+                logger.exception("Saved %s but could not write its checksum / day metadata", staged.rel)
+            if last and last.exists():           # a change, not the first backup (and not pruned when KEEP_VERSIONS=1)
+                record_change(device, name, last, staged, fetched.text)
+            return _result(device, name, Status.SUCCESS, file=staged.rel)
+        finally:
+            _release_claim(name, device.ip)
     except BackupStopped:
         return _stopped_result(device, label)
     except SaveFailed as exc:
@@ -342,7 +353,7 @@ def delete_selected_backups(names):
 
 def delete_all_backups():
     """Delete every backup of every device. Returns the number of files deleted."""
-    count = storage.delete_folders([f for f in storage.root().iterdir() if f.is_dir()])
+    count = storage.delete_folders([f for f, _ in storage.device_folders()])
     ConfigChange.objects.all().delete()
     return count
 

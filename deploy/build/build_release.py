@@ -16,20 +16,24 @@ ROOT = Path(__file__).resolve().parents[2]
 TOP_LEVEL_SKIP = {"data", "logs", "staticfiles", ".venv", "venv", ".git", ".idea", ".vscode", ".claude"}
 ANYWHERE_SKIP_DIRS = {"__pycache__"}
 SKIP_FILES = {".env", "tests.py"}
-SKIP_SUFFIXES = {".pyc"}
+SKIP_SUFFIXES = {".pyc", ".key", ".zip"}
 
 
 def wanted(rel):
     parts = rel.parts
-    if parts[0] in TOP_LEVEL_SKIP and len(parts) > 1:
+    if parts[0] in TOP_LEVEL_SKIP:
         return rel.as_posix() == "logs/README.md"
     if any(p in ANYWHERE_SKIP_DIRS for p in parts):
+        return False
+    if rel.name == ".env" or (rel.name.startswith(".env.") and rel.name != ".env.example"):
         return False
     return rel.name not in SKIP_FILES and rel.suffix not in SKIP_SUFFIXES
 
 
 def build(out):
-    files = sorted(p for p in ROOT.rglob("*") if p.is_file() and wanted(p.relative_to(ROOT)))
+    out_resolved = Path(out).resolve()
+    files = sorted(p for p in ROOT.rglob("*")
+                   if p.is_file() and p.resolve() != out_resolved and wanted(p.relative_to(ROOT)))
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for p in files:
             # Fixed Linux permissions inside the zip: owner may write, everyone else may only read
@@ -40,8 +44,9 @@ def build(out):
             info.external_attr = (0o100755 if p.suffix == ".sh" else 0o100644) << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             z.writestr(info, p.read_bytes())
-    names = set(zipfile.ZipFile(out).namelist())
-    loose = [i.filename for i in zipfile.ZipFile(out).infolist() if (i.external_attr >> 16) & 0o022]
+    with zipfile.ZipFile(out) as z:
+        names = set(z.namelist())
+        loose = [i.filename for i in z.infolist() if (i.external_attr >> 16) & 0o022]
     if loose:
         sys.exit(f"Release check FAILED. Writable by other accounts: {loose[:10]}")
     # every source file that matters must be inside

@@ -110,6 +110,10 @@ class SessionLogUseCases:
         it backs up a device."""
         return self.store.change_state(since, ips)
 
+    def real_change_users(self, since, ips=None):
+        """{device ip: username} of each device's newest real configuration change (ignoring saves/echoes/replies)."""
+        return self.store.real_change_users(since, ips)
+
     # ---------- the receiver and the senders ----------
     def _allowed(self):
         """(exact, networks) of NAS Clients, or None when it cannot be read."""
@@ -237,8 +241,8 @@ class SessionLogUseCases:
         for user, ip, t, src, kind in lines:
             src = rules.user_source(src)
             if src:
-                found.setdefault((user, ip), []).append((t, src, kind))
+                found.setdefault((user.casefold(), ip), []).append((t, src, kind))
         for r in need:
-            src = rules.login_source(r, found.get((r["username"], r["nas_ip"]), ()))
+            src = rules.login_source(r, found.get((r["username"].casefold(), r["nas_ip"]), ()))
             if src:
                 r["from_ip"], r["from_syslog"] = src, True

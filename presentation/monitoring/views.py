@@ -20,7 +20,8 @@ def _ssh(card):
 @api(GET="viewer")
 def ping_all(request):
     """Ping devices in parallel -> {device id: {up, ms}}. ?ids=1,2,3 pings only those (rows on screen)."""
-    wanted = {int(x) for x in (request.GET.get("ids") or "").split(",") if x.strip().isdigit()}
+    wanted = {int(s) for x in (request.GET.get("ids") or "").split(",")
+              if (s := x.strip()).isascii() and s.isdigit()}
     return JsonResponse(monitoring.ping(wanted))
 
 

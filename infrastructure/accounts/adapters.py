@@ -46,11 +46,12 @@ class DjangoUserRepository:
     def first_user_id(self):
         return User.objects.order_by("pk").values_list("pk", flat=True).first()
 
-    def create(self, username, password, role):
+    def create(self, username, password, role, is_active=True):
         if User.objects.filter(username__iexact=username).exists():
             raise Conflict("That username already exists", field="username")
         try:
-            return to_entity(User.objects.create_user(username=username, password=password, role=role))
+            return to_entity(User.objects.create_user(username=username, password=password, role=role,
+                                                      is_active=is_active))
         except IntegrityError:
             raise Conflict("That username already exists", field="username")
 

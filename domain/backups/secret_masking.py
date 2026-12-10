@@ -17,7 +17,8 @@ MASK = "<hidden>"
 _QUALIFIER = (r"(?:\d{1,5}|cipher|simple|ENC|sha\d*|md5|ascii|ascii-text|hex|hexadecimal|irreversible-cipher"
               r"|encrypted|unencrypted|local|remote)")
 _TYPE = r"(?:" + _QUALIFIER + r"\s+){0,2}"
-_VALUE = r"(?P<v>\"[^\"]*\"|[^\s;{}]+)"
+_QUOTED = r'"(?:[^"\\]|\\.)*"'
+_VALUE = r"(?P<v>" + _QUOTED + r"|[^\s;{}]+)"
 # element / key names that hold a secret in XML or JSON configuration output
 _SECRET_KEYS = (r"encrypted-password|secret|password|passwd|passphrase|pre-shared-key|shared-key|shared-secret"
                 r"|authentication-key|key-string|community|authentication-password|privacy-password|ascii-text"
@@ -36,31 +37,32 @@ _PATTERNS = [re.compile(p, re.IGNORECASE) for p in (
     # MikroTik: /snmp community add name=X addresses=... (the name IS the community)
     r"^(?=.*" + _MT_SNMP_ATTR + r").*?\bname=" + _VALUE,
     # tacacs-server key 7 X, radius-server key X, server-private a key X, key 7 X inside a server block
-    r"(?:^|\s)key\s+(?!chain\b|config-key\b|generate\b|zeroize\b|import\b|export\b|pubkey-chain\b|storage\b)"
+    r"(?:^(?:[+\-]\s*)?|\s)key\s+(?!chain\b|config-key\b|generate\b|zeroize\b|import\b|export\b|pubkey-chain\b|storage\b)"
     r"(?:[0-9]\s+)?" + _VALUE,
     r"\bcrypto\s+isakmp\s+key\s+(?:\d\s+)?" + _VALUE,
     r"\bmessage-digest-key\s+\d+\s+md5\s+(?:\d\s+)?" + _VALUE,
     # SNMP v1/v2c communities (only on SNMP lines: BGP "set community" is routing policy, not a secret)
     r"\bsnmp-server\s+community\s+" + _VALUE,
-    # Cisco trap / inform target: snmp-server host 10.1.1.1 [informs|traps] [vrf V] [version 1|2c] COMMUNITY
-    r"\bsnmp-server\s+host\s+\S+(?:\s+(?:informs|traps))?(?:\s+vrf\s+\S+)?(?:\s+version\s+(?:1|2c))?"
+    # Cisco trap / inform target: snmp-server host 10.1.1.1 [vrf V] [informs|traps] [version 1|2c] COMMUNITY
+    r"\bsnmp-server\s+host\s+\S+(?:\s+(?:vrf\s+\S+|informs|traps|version\s+(?:1|2c))){0,3}"
     r"\s+(?!version\b|informs\b|traps\b|vrf\b)" + _VALUE,
     r"\bsnmp-agent\s+community\s+(?:read|write)\s+(?:cipher\s+)?" + _VALUE,
     # Huawei trap target: snmp-agent target-host ... params securityname [cipher] COMMUNITY
     r"\bsecurityname\s+(?:cipher\s+)?" + _VALUE,
     r"\bsnmp\s+community\s+(?!add\b|set\b|remove\b|print\b|export\b|\[)" + _VALUE,
-    # Juniper hierarchical: snmp { community public { ... } }
-    r"^\s*community\s+" + _VALUE + r"\s*\{",
+    # Juniper hierarchical: snmp { community public { ... } } (also diff-prefixed "+ community public {")
+    r"^(?:[+\-]\s*)?\s*community\s+" + _VALUE + r"\s*\{",
     # SNMPv3 user auth / priv passwords
     r"\bauth\s+(?:md5|sha\S*)\s+" + _VALUE,
     r"\bpriv\s+(?:des\S*|3des|aes\S*)(?:\s+\d{3})?\s+" + _VALUE,
     # the same secrets in XML or JSON output (a file saved before "| display xml/json" was refused, or a
     # vendor that writes its configuration that way): <encrypted-password>X</...>, "secret": "X"
     r"<(?:" + _SECRET_KEYS + r")>(?P<v>[^<]+)<",
-    r"\"(?:" + _SECRET_KEYS + r")\"\s*:\s*(?P<v>\"[^\"]*\")",
+    r"\"(?:" + _SECRET_KEYS + r")\"\s*:\s*(?P<v>" + _QUOTED + r")",
 )]
 _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
 _PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+_PEM_INLINE = re.compile(r"(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----).+?(-----END [A-Z0-9 ]*PRIVATE KEY-----)")
 
 
 def _hide(match):
@@ -73,6 +75,7 @@ def _hide(match):
 def mask_line(line):
     """One line with its secrets hidden. A line on its own cannot tell it is inside a private key:
     use mask_lines() for several lines."""
+    line = _PEM_INLINE.sub(r"\1" + MASK + r"\2", line)
     for pattern in _PATTERNS:
         line = pattern.sub(_hide, line)
     return line

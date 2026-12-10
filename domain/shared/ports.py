@@ -11,4 +11,6 @@ class SecretBox(Protocol):
 
 
 class Clock(Protocol):
+    def __call__(self): ...
+
     def now(self): ...

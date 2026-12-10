@@ -101,7 +101,8 @@ def start_background():
     _run_forever("retention", run_retention, 24 * 3600, first_delay=120)
     _run_forever("command-history-retention", prune_old_events, 24 * 3600, first_delay=180)
     _run_forever("radius-login-retention", prune_old_logins, 3600, first_delay=240)
-    _run_forever("audit-retention", lambda: (prune_old_audit(), prune_old_admin_log()), 24 * 3600, first_delay=300)
+    _run_forever("audit-retention", prune_old_audit, 24 * 3600, first_delay=300)
+    _run_forever("radius-audit-retention", prune_old_admin_log, 24 * 3600, first_delay=330)
     _run_forever("clear-sessions", _clear_expired_sessions, 24 * 3600, first_delay=360)
     from config import container
     _run_forever("break-glass", lambda: container.session_log().check_break_glass(), 60, first_delay=100)

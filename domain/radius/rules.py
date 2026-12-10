@@ -47,7 +47,7 @@ MAX_NAS_BATCH = 200
 # (deploy/radius/vault-radius-firewall) and trusted by the syslog receiver, so a typo such as 10.0.0.1/1
 # would open both to half of the internet.
 NAS_MIN_PREFIX = {4: 8, 6: 32}
-_USERNAME = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
+_USERNAME = re.compile(r"^[A-Za-z0-9._@-]{1,64}\Z")
 
 
 # ---------- form values ----------

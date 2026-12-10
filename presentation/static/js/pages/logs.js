@@ -17,7 +17,7 @@ async function loadLogs(){await fetchLogs();await loadAudit()}
 let auditRows=[];
 async function loadAudit(){
   const panel=$("#auditPanel");
-  if(!panel||!ME||ME.role!=="admin")return;
+  if(!panel||!document.body.classList.contains("r-admin"))return;
   try{
     auditRows=await api("/api/audit?limit=1000");
     renderAudit();
@@ -57,5 +57,5 @@ document.getElementById("logRefresh")?.addEventListener("click",fetchLogs);
 document.getElementById("logExport")?.addEventListener("click",()=>{
   const rows=logFiltered(),cols=["ts","name","ip","status","message"];
   const csv=[cols.join(","),...rows.map(r=>cols.map(k=>csvCell(k==="ts"?fmtBdDateTime(r[k],true):r[k])).join(","))].join("\r\n");
-  const url=URL.createObjectURL(new Blob(["\ufeff",csv],{type:"text/csv;charset=utf-8;"})),a=document.createElement("a");a.href=url;a.download=`dbms-logs-${new Date().toISOString().slice(0,10)}.csv`;a.click();URL.revokeObjectURL(url);
+  const url=URL.createObjectURL(new Blob(["\ufeff",csv],{type:"text/csv;charset=utf-8;"})),a=document.createElement("a");a.href=url;a.download=`dbms-logs-${new Date().toISOString().slice(0,10)}.csv`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
 });

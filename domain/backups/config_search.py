@@ -31,7 +31,7 @@ def terms(query):
         piece = " ".join((quoted or word).split()).lower()
         if piece and piece not in out:
             out.append(piece)
-    if not out:
+    if not out or sum(len(p) for p in out) < MIN_LEN:
         raise ValidationError(f"Type at least {MIN_LEN} characters")
     return out
 

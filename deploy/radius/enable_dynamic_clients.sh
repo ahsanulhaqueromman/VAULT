@@ -42,8 +42,12 @@ CONF
 fi
 ok "new switches are looked up in NAS on their first request"
 
-if ! freeradius -C >/tmp/dbms-dynamic-check.log 2>&1; then
-  restore; die "FreeRADIUS rejected the configuration (see /tmp/dbms-dynamic-check.log). Nothing was changed."
+CHECK_LOG="$(mktemp)"
+chmod 600 "$CHECK_LOG"
+trap 'rm -f "$CHECK_LOG"' EXIT
+if ! freeradius -C >"$CHECK_LOG" 2>&1; then
+  tail -n 15 "$CHECK_LOG" >&2
+  restore; die "FreeRADIUS rejected the configuration. Nothing was changed."
 fi
 systemctl restart freeradius
 sleep 2

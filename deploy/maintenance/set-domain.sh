@@ -40,7 +40,9 @@ DOMAIN="$(echo "$DOMAIN" | tr '[:upper:]' '[:lower:]')"
 command -v nginx >/dev/null 2>&1 || die "nginx is not installed: run deploy/install.sh first"
 
 env_get() { grep -E "^$1=" "$APP_DIR/.env" | tail -n1 | cut -d= -f2- | sed -E -e 's/[[:space:]]+#.*$//' -e 's/^[[:space:]]+|[[:space:]]+$//g' -e 's/^["'\'']//' -e 's/["'\'']$//' || true; }
-env_set() { if grep -qE "^$1=" "$APP_DIR/.env"; then sed -i "s|^$1=.*|$1=$2|" "$APP_DIR/.env"; else printf '%s=%s\n' "$1" "$2" >> "$APP_DIR/.env"; fi; }
+env_set() {
+  local esc; esc="$(printf '%s' "$2" | sed -e 's/[\\&|]/\\&/g')"
+  if grep -qE "^$1=" "$APP_DIR/.env"; then sed -i "s|^$1=.*|$1=$esc|" "$APP_DIR/.env"; else printf '%s=%s\n' "$1" "$2" >> "$APP_DIR/.env"; fi; }
 add_to_list() { # add_to_list KEY VALUE  (comma-separated list without duplicates)
   local cur; cur="$(env_get "$1")"
   if printf '%s' ",$cur," | grep -qF ",$2,"; then return 0; fi
@@ -48,7 +50,7 @@ add_to_list() { # add_to_list KEY VALUE  (comma-separated list without duplicate
 
 # ---- which nginx site serves the app ---------------------------------------------------------------
 PORT="$(grep -oE -- '--port[ =]+[0-9]+' /etc/systemd/system/vault.service 2>/dev/null | grep -oE '[0-9]+' | head -n1 || true)"; PORT="${PORT:-8495}"
-SITE="$(grep -rlE "proxy_pass[[:space:]]+https?://(127\.0\.0\.1|localhost):$PORT" /etc/nginx/sites-enabled/ /etc/nginx/conf.d/ 2>/dev/null | head -n1 || true)"
+SITE="$(grep -RlE "proxy_pass[[:space:]]+https?://(127\.0\.0\.1|localhost):$PORT" /etc/nginx/sites-enabled/ /etc/nginx/conf.d/ 2>/dev/null | head -n1 || true)"
 [ -n "$SITE" ] || die "No nginx site forwards to the app on port $PORT. Run deploy/install.sh first."
 SITE="$(readlink -f "$SITE")"
 mkdir -p "$BACKUP"; chmod 700 "$BACKUP"

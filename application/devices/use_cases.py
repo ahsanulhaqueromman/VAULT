@@ -103,7 +103,9 @@ class DeviceUseCases:
         if not devices:
             return None, "not_needed"
         job = self.initial_backup.start([d.id for d in devices], actor.username)
-        return job, "started" if job and job != "queued" else "queued"
+        if not job:
+            return None, "not_needed"
+        return job, "queued" if job == "queued" else "started"
 
     # ---------- saved logins ----------
     def credential_groups(self):
@@ -133,12 +135,16 @@ class DeviceUseCases:
         """One username + password on several devices. Returns (updated count, username used)."""
         if not ids:
             raise ValidationError("Select at least one device")
-        if credential_id not in (None, ""):
+        if username is not None and not isinstance(username, str):
+            raise ValidationError("Username must be text", field="username")
+        if password is not None and not isinstance(password, str):
+            raise ValidationError("Password must be text", field="password")
+        if username and password:
+            encrypted = self.box.encrypt(password)
+        elif credential_id not in (None, ""):
             rules.check_saved_login(credential_id, actor)
             login = self._saved_login(credential_id)
             username, encrypted = login.username, login.password
-        elif username and password:
-            encrypted = self.box.encrypt(password)
         else:
             raise ValidationError("Select a saved username or enter a username and password")
         return self.repo.set_login(ids, username, encrypted), username

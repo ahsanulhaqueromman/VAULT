@@ -6,7 +6,7 @@
 const sfrm=$("#sfrm")||document.createElement("form");     /* placeholder form on the other screens */
 const schedDaysInput=sfrm.elements.sched_days;
 const schedDatePicker=$("#schedDatePicker");
-function selectedSchedDays(){return String(schedDaysInput.value||"1,15").split(",").map(v=>Number(v.trim())).filter(v=>Number.isInteger(v)&&v>=1&&v<=31)}
+function selectedSchedDays(){return String(schedDaysInput?.value??"").split(",").map(v=>Number(v.trim())).filter(v=>Number.isInteger(v)&&v>=1&&v<=31)}
 function updateSchedDays(){
   const selected=selectedSchedDays();
   schedDatePicker.querySelectorAll("button[data-day]").forEach(btn=>{const on=selected.includes(Number(btn.dataset.day));btn.classList.toggle("selected",on);btn.setAttribute("aria-pressed",on?"true":"false")});
@@ -40,7 +40,7 @@ if($("#sfrm")){buildSchedDatePicker();sfrm.elements.sched_mode.onchange=schedUi}
 /* ---- settings tab (admin only): performance and schedule ---- */
 async function loadSettings(){
   const s=await api("/api/settings"),f=sfrm.elements;
-  f.workers.value=s.workers;f.sched_on.checked=s.sched_on==="1";f.sched_mode.value=s.sched_mode;f.sched_every.value=s.sched_every;f.sched_at.value=format12hTime(s.sched_at);f.sched_days.value=s.sched_days||"1,15";f.sched_catchup.checked=s.sched_catchup!=="0";f.log_retention_months.value=s.log_retention_months||"0";savedKeep=f.log_retention_months.value;updateSchedDays();
+  f.workers.value=s.workers;f.sched_on.checked=s.sched_on==="1";f.sched_mode.value=s.sched_mode;f.sched_every.value=s.sched_every;savedSchedAt=s.sched_at||"02:00";f.sched_at.value=format12hTime(savedSchedAt);f.sched_days.value=s.sched_days||"1,15";f.sched_catchup.checked=s.sched_catchup!=="0";f.log_retention_months.value=s.log_retention_months||"0";savedKeep=f.log_retention_months.value;updateSchedDays();
   f.change_backup.checked=s.change_backup==="1";
   $("#chgState").textContent=s.change_backup==="1"?"On · watching the Session Log":"Off";
   $(".change-card").classList.toggle("is-on",s.change_backup==="1");
@@ -83,18 +83,23 @@ function paintCapacity(){
   box.className="planner "+(over?"warn":"ok");
   box.innerHTML=n?`<div class="pl-head"><b>Capacity planner</b><span>${capMeasured?`measured ${avg} s per device (recent jobs)`:"estimate: 25 s per device until the first job runs"}</span></div>
     <div class="pl-grid"><span><small>Devices</small><b>${n.toLocaleString("en-US")}</b></span><span><small>Parallel sessions</small><b>${w}</b></span>
-    <span><small>Full backup takes about</small><b>${est(dur(w))}</b></span><span><small>Suggested for under 30 min</small><b>${rec}${rec>=50&&dur(50)>target?" (maximum)":""}</b></span></div>
+    <span><small>Full backup takes about</small><b>${est(dur(w))}</b></span><span><small>Suggested for under 30 min</small><b>${rec}${rec>=cap&&dur(cap)>target?" (maximum)":""}</b></span></div>
     <p>${over?`With ${w} session${w===1?"":"s"}, backing up all ${n} devices takes about ${est(dur(w))}. Set <b>${rec}</b> to finish in about ${est(dur(rec))}.`:
       `With ${w} sessions a full run of ${n} devices finishes in about ${est(dur(w))}. More sessions finish sooner but open more SSH logins at the same time.`}</p>`
     :`<p>Add devices to see how long a full backup will take.</p>`;
 }
 if($("#sfrm"))sfrm.elements.workers.addEventListener("input",paintCapacity);
 
-let savedKeep="0";   /* the stored "Keep logs and backup files for" value */
+let savedKeep="0",savedSchedAt="02:00";   /* stored retention & run-time values */
 sfrm.onsubmit=async e=>{
   e.preventDefault();const f=sfrm.elements;
   try{
-    const b={workers:f.workers.value,sched_on:f.sched_on.checked?"1":"0",sched_mode:f.sched_mode.value,sched_every:f.sched_every.value,sched_at:parse12hTime(f.sched_at.value),sched_days:f.sched_days.value,sched_catchup:f.sched_catchup.checked?"1":"0",log_retention_months:f.log_retention_months.value,change_backup:f.change_backup.checked?"1":"0",hardware_alarms:f.hardware_alarms.checked?"1":"0",alarm_sound:f.alarm_sound.checked?"1":"0",break_glass:f.break_glass.checked?"1":"0",change_alert:f.change_alert.checked?"1":"0"};
+    const mode=f.sched_mode.value,needsAt=mode==="daily"||mode==="semimonthly";
+    if(mode==="semimonthly"&&!selectedSchedDays().length){
+      throw Object.assign(new Error("Choose at least one backup day of the month."),{field:"sched_days"});
+    }
+    const schedAt=needsAt?parse12hTime(f.sched_at.value):savedSchedAt;
+    const b={workers:f.workers.value,sched_on:f.sched_on.checked?"1":"0",sched_mode:mode,sched_every:f.sched_every.value,sched_at:schedAt,sched_days:f.sched_days.value,sched_catchup:f.sched_catchup.checked?"1":"0",log_retention_months:f.log_retention_months.value,change_backup:f.change_backup.checked?"1":"0",hardware_alarms:f.hardware_alarms.checked?"1":"0",alarm_sound:f.alarm_sound.checked?"1":"0",break_glass:f.break_glass.checked?"1":"0",change_alert:f.change_alert.checked?"1":"0"};
     const keep=b.log_retention_months,shorter=keep!=="0"&&(savedKeep==="0"||+keep<+savedKeep);
     if(shorter){      /* a shorter file retention deletes saved configurations: ask first */
       if(!await confirmAction({title:`Keep logs and backup files for ${keep} month${keep==="1"?"":"s"} only?`,message:`Logs and backup files older than ${keep} month${keep==="1"?"":"s"} will be deleted within 24 hours. The newest backup of each device is kept. This cannot be undone.`,confirm:"Save and delete old files",run:()=>api("/api/settings",J("PUT",b))}))return;

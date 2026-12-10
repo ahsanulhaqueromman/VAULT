@@ -16,10 +16,10 @@ MAX_COMMAND = 1000
 
 # Commands that only look or move between modes; everything else is counted as a change.
 READ_ONLY = re.compile(
-    r"^(?:dis(?:p(?:l(?:a(?:y)?)?)?)?|sh(?:o(?:w)?)?|ping|tracert|traceroute|trace|screen-length|terminal|"
+    r"^(?:\?(?:\s|$)|(?:dis(?:p(?:l(?:a(?:y)?)?)?)?|sh(?:o(?:w)?)?|ping|tracert|traceroute|trace|screen-length|terminal|"
     r"quit|q|return|exit|end|system-view|sys|configure|conf(?:ig(?:ure)?)?(?:\s+t(?:erminal)?)?|enable|en|"
-    r"undo\s+terminal|monitor|top|super|clock\s+show|dir|more|less|cd|pwd|help|\?|history|"
-    r"/?\s*(?:print|export|monitor)|request\s+system\s+(?:storage|information)|file\s+show)\b",
+    r"undo\s+terminal|monitor|top|super|clock\s+show|dir|more|less|cd|pwd|help|history|"
+    r"/?\s*(?:print|export|monitor)|request\s+system\s+(?:storage|information)|file\s+show)\b)",
     re.I)
 # Commands that only enter a mode when typed on their own (Huawei "diagnose" opens the diagnostic view);
 # with more words after them they can do something, so only the bare command is read-only.
@@ -76,6 +76,17 @@ def saves_config(vendor, command, result=""):
     return bool(pattern and pattern.match((command or "").strip()))
 
 
+def _within_seconds(ts, saved, limit=30):
+    if ts is None or saved is None:
+        return True
+    try:
+        diff = ts - saved
+        secs = diff.total_seconds() if hasattr(diff, "total_seconds") else float(diff)
+        return 0 <= secs <= limit
+    except TypeError:
+        return True
+
+
 def classify_change(state, ts, vendor, command, result=""):
     """What one change event of a device is, read in the order received: "save" (save / write memory / commit),
     "echo" (a line the save writes itself), "reply" (the answer to a Huawei confirmation prompt) or "change"
@@ -97,8 +108,10 @@ def classify_change(state, ts, vendor, command, result=""):
             state["now"] = False
         return "reply"
     echo = _SAVE_ECHO.get(vendor)
-    if right_after and echo and echo.match(text):
+    if right_after and echo and echo.match(text) and _within_seconds(ts, state.get("saved"), 30):
         state["saved"] = ts
+        if vendor == "cisco":
+            state["now"] = False
         return "echo"
     state["now"] = False
     return "change"
@@ -114,6 +127,16 @@ def change_state(changes):
             real.setdefault(ip, []).append(ts)
     saved = {ip: st["saved"] for ip, st in states.items() if st.get("saved") is not None}
     return real, saved, {ip for ip, st in states.items() if st.get("autosave")}
+
+
+def real_change_users(changes):
+    """Change events (ip, time, vendor, command, result, username), in the order received -> {ip: username} of the
+    newest real change per device (skipping saves, their echo lines and prompt answers)."""
+    last, states = {}, {}
+    for ip, ts, vendor, command, result, username in changes:
+        if classify_change(states.setdefault(ip, {}), ts, vendor, command, result) == "change":
+            last[ip] = username
+    return last
 
 
 def newest_saves(changes):
@@ -226,12 +249,14 @@ def huawei(text):
             return _event("huawei", login, user, how, ip, result)
         return _event("huawei", "change" if is_change(command) else "command", user, command, ip, result)
     if "LOGIN" in name or "LOGOUT" in name or module in ("SSH", "TELNET") and "USER" in name:
-        if "FAIL" in name:
+        if any(w in name for w in ("FAIL", "REJECT", "DENY", "LOCK", "LIMIT", "MAX")):
             kind = "login-failed"
-        elif "LOGOUT" in name or "OFFLINE" in name:
+        elif any(w in name for w in ("LOGOUT", "OFFLINE", "DISCONNECT", "CLOSE", "TIMEOUT")):
             kind = "logout"
-        else:
+        elif any(w in name for w in ("LOGIN", "ONLINE", "SUCCESS")):
             kind = "login"
+        else:
+            return None
         how = module.lower() if module in ("SSH", "TELNET", "FTPS", "SFTP", "HTTP") else ""
         return _event("huawei", kind, user, how, ip)
     return None
@@ -333,7 +358,7 @@ def juniper(text):
     if tag.startswith("UI_CFG_AUDIT"):
         return _event("juniper", "change", user, rest.lstrip(" ,:"))
     if tag == "UI_LOGIN_EVENT":
-        c = re.search(r"-connection '(\S+)", rest)
+        c = re.search(r"-connection '([^\s']+)", rest)
         return _event("juniper", "login", user, "", c.group(1) if c else "")
     if tag == "UI_LOGOUT_EVENT":
         return _event("juniper", "logout", user)
@@ -536,8 +561,8 @@ def parse(message, vendor=""):
     text = _PRI.sub("", message).strip()
     if not text:
         return None
-    first = PARSERS.get(HINTS.get(vendor, ""))
-    candidates = [first] if first is not None else list(PARSERS.values())
+    first = PARSERS.get(HINTS.get((vendor or "").lower(), ""))
+    candidates = ([first] + [p for p in PARSERS.values() if p is not first]) if first is not None else list(PARSERS.values())
     for parser in candidates:
         try:
             event = parser(text)

@@ -81,25 +81,29 @@ class AccountUseCases:
                 return None, ""
             return self.repo.create(username, password, ADMIN), ""
 
-    def create_user(self, username, password, role):
+    def create_user(self, username, password, role, is_active=True):
         """Add a web user after checking the name, password strength and role."""
         rules.require_role(role)
+        if not isinstance(is_active, bool):
+            raise ValidationError("Account active state must be true or false", field="active")
         if error := rules.username_problem(username):
             raise ValidationError(error, field="username")
         if error := self.password_problem(password, username):
             raise ValidationError(error, field="password")
-        return self.repo.create(username, password, role)
+        return self.repo.create(username, password, role, is_active=is_active) if not is_active else self.repo.create(
+            username, password, role)
 
     def change_own_password(self, actor, current, new):
         """Change the signed-in user's password (the view keeps this session; the others are dropped)."""
         if not isinstance(current, str) or not isinstance(new, str):
             raise ValidationError("Enter the current and the new password")
-        if self.throttle.password_change_locked(actor.id):
-            raise TooManyAttempts("Too many incorrect current password attempts. Try again later.")
-        if len(current) > rules.PASSWORD_MAX or not self.passwords.verify(actor.id, current):
-            self.throttle.register_password_change_failure(actor.id)
-            raise ValidationError("Current password is incorrect", field="current")
-        self.throttle.clear_password_change(actor.id)
+        with self.throttle.attempt("pw-change", str(actor.id)):
+            if self.throttle.password_change_locked(actor.id):
+                raise TooManyAttempts("Too many incorrect current password attempts. Try again later.")
+            if len(current) > rules.PASSWORD_MAX or not self.passwords.verify(actor.id, current):
+                self.throttle.register_password_change_failure(actor.id)
+                raise ValidationError("Current password is incorrect", field="current")
+            self.throttle.clear_password_change(actor.id)
         if current == new:
             raise ValidationError("New password must be different from your current password", field="new")
         error = self.password_problem(new, actor.username)
