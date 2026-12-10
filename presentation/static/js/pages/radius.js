@@ -72,8 +72,8 @@ function renderRadUsers(){
   radKpis("#radUserKpis",[["RADIUS users",radUsers.length,off?`${off} deactivated`:"All access levels"],...radLevels.map(l=>[lvLabel(l),radUsers.filter(u=>u.level===l).length,RAD_LEVEL_NOTE[l]||"Access level"])]);
   $("#radUserCount").textContent=`${list.length} of ${radUsers.length} users`;
   const {rows,bar}=paginate("radUsers",list);
-  $("#radUserList").innerHTML=list.length?`<div class="tbl"><table><thead><tr><th>Username</th><th>Access level</th><th>Can log in on</th><th>Status</th><th class="acts">Action</th></tr></thead><tbody>`+
-    rows.map(u=>{const off=u.active===false;return `<tr${off?' class="rad-off"':""}><td><span class="dn">${esc(u.username)}</span></td><td>${lvPill(u.level)}</td><td>${radScope(u)}</td><td>${radStatus(off)}</td>
+  $("#radUserList").innerHTML=list.length?`<div class="tbl"><table><thead><tr><th>Username</th><th class="ctr">Access level</th><th class="ctr">Can log in on</th><th class="ctr">Status</th><th class="acts">Action</th></tr></thead><tbody>`+
+    rows.map(u=>{const off=u.active===false;return `<tr${off?' class="rad-off"':""}><td><span class="dn">${esc(u.username)}</span></td><td class="ctr">${lvPill(u.level)}</td><td class="ctr">${radScope(u)}</td><td class="ctr">${radStatus(off)}</td>
      <td class="acts">${actMenu(u.username,`<button class="link" type="button" data-rad-edit="${esc(u.username)}">Edit</button><button class="link${off?"":" w"}" type="button" data-rad-active="${esc(u.username)}" data-on="${off?1:0}">${off?"Activate":"Deactivate"}</button><button class="link d" type="button" data-rad-del="${esc(u.username)}">Delete</button>`)}</td></tr>`}).join("")+`</tbody></table></div>`+bar
     :`<div class="empty"><b>${radUsers.length?"No matching users":"No RADIUS users yet"}</b>${radUsers.length?"Try changing the search or the access level.":"Use Add user to create the first device login."}${radUsers.length?"":emptyAct("Add user","#radAddUser")}</div>`;
 }
@@ -202,10 +202,10 @@ function renderRadNas(){
   const list=radNas.filter(d=>!q||`${d.name} ${d.nasname} ${vendor(d.vendor)} ${d.role||""}`.toLowerCase().includes(q));
   $("#radNasCount").textContent=`${list.length} of ${radNas.length} devices`;
   const {rows,bar}=paginate("radNas",list);
-  $("#radNasList").innerHTML=list.length?`<div class="tbl"><table><thead><tr><th>Name</th><th>Vendor</th><th>Device Group</th><th>Shared secret</th><th class="acts">Action</th></tr></thead><tbody>`+
-    rows.map(d=>{const on=radShown.has(d.id);return `<tr><td><span class="dn">${esc(d.name)}</span>${d.name===d.nasname?"":`<span class="sub m">${esc(d.nasname)}</span>`}</td><td><select class="rad-type" data-rad-vendor="${d.id}" aria-label="Vendor of ${esc(d.name)}">${radVendors.map(v=>`<option value="${esc(v.key)}"${v.key===d.vendor?" selected":""}>${esc(v.label)}</option>`).join("")}${radVendors.some(v=>v.key===d.vendor)?"":`<option selected>${esc(vendor(d.vendor))}</option>`}</select></td>
-     <td><input class="rad-role-edit" data-rad-role="${d.id}" list="radRoleList" autocomplete="off" maxlength="50" aria-label="Device Group of ${esc(d.name)}" value="${esc(d.role||"Other")}"></td>
-     <td class="rad-sec">${on?`<code>${esc(radSecrets.get(d.id)||"")}</code>`:`<span class="dots" aria-label="Hidden">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span>`}<button class="link" type="button" data-rad-show="${d.id}">${on?"Hide":"Show"}</button><button class="link" type="button" data-rad-copy="${d.id}">Copy</button></td>
+  $("#radNasList").innerHTML=list.length?`<div class="tbl"><table><thead><tr><th>Name</th><th class="ctr">Vendor</th><th class="ctr">Device Group</th><th class="ctr">Shared secret</th><th class="acts">Action</th></tr></thead><tbody>`+
+    rows.map(d=>{const on=radShown.has(d.id);return `<tr><td><span class="dn">${esc(d.name)}</span>${d.name===d.nasname?"":`<span class="sub m">${esc(d.nasname)}</span>`}</td><td class="ctr"><select class="rad-type" data-rad-vendor="${d.id}" aria-label="Vendor of ${esc(d.name)}">${radVendors.map(v=>`<option value="${esc(v.key)}"${v.key===d.vendor?" selected":""}>${esc(v.label)}</option>`).join("")}${radVendors.some(v=>v.key===d.vendor)?"":`<option selected>${esc(vendor(d.vendor))}</option>`}</select></td>
+     <td class="ctr"><input class="rad-role-edit" data-rad-role="${d.id}" list="radRoleList" autocomplete="off" maxlength="50" aria-label="Device Group of ${esc(d.name)}" value="${esc(d.role||"Other")}"></td>
+     <td class="rad-sec ctr">${on?`<code>${esc(radSecrets.get(d.id)||"")}</code>`:`<span class="dots" aria-label="Hidden">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span>`}<button class="link" type="button" data-rad-show="${d.id}">${on?"Hide":"Show"}</button><button class="link" type="button" data-rad-copy="${d.id}">Copy</button></td>
      <td class="acts">${actMenu(d.name,`<button class="link" type="button" data-rad-copy="${d.id}">Copy shared secret</button><button class="link d" type="button" data-rad-nasdel="${d.id}">Remove</button>`)}</td></tr>`}).join("")+`</tbody></table></div>`+bar
     :`<div class="empty"><b>${radNas.length?"No matching devices":"No NAS devices yet"}</b>${radNas.length?"Try changing the search.":"Use Add NAS to register the first switch, router, OLT or firewall."}${radNas.length?"":emptyAct("Add NAS","#radAddNas")}</div>`;
 }
@@ -694,10 +694,10 @@ function renderRadLogins(){
   $("#radLoginCount").textContent=radLogins.length?`${fmtNum(list.length)} attempt${list.length===1?"":"s"}${radLogins.length>=20000?" shown (newest 20,000)":""}`:"";
   if(!list.length){$("#radLoginList").innerHTML=`<div class="empty"><b>${q||res!=="ALL"?"No matching logins":"No device logins recorded yet"}</b>${q||res!=="ALL"?"Try another user, device name or IP.":"Logins appear here when users sign in to the network devices."}</div>`;return}
   const {rows,bar}=paginate("radLogins",list);
-  morph($("#radLoginList"),`<div class="tbl"><table><thead><tr><th>Time</th><th>User</th><th>Device</th><th>From</th><th>Result</th></tr></thead><tbody>`+
+  morph($("#radLoginList"),`<div class="tbl"><table><thead><tr><th>Time</th><th>User</th><th>Device</th><th class="ctr">From</th><th class="ctr">Result</th></tr></thead><tbody>`+
     rows.map(r=>`<tr data-key="${esc([r.ts,r.username,r.nas_ip,r.reply].join("|"))}"><td class="when">${fmtWhen(r.ts)}</td><td><strong>${esc(r.username||"-")}</strong></td>
       <td>${r.nas_ip||r.device?`<span class="dn">${esc(r.device||r.nas_ip)}</span>${[r.device&&r.device!==r.nas_ip?r.nas_ip:"",r.station].filter(Boolean).length?`<span class="sub m">${esc([r.device&&r.device!==r.nas_ip?r.nas_ip:"",r.station].filter(Boolean).join(" · "))}</span>`:""}`:'<span class="none">Not recorded</span>'}</td>
-      <td>${r.from_ip?`<span class="m">${esc(r.from_ip)}</span>`:'<span class="none">-</span>'}</td>
-      <td><span class="pill ${radAccepted(r)?"UP":"DOWN"}">${radAccepted(r)?"Accepted":"Rejected"}</span></td></tr>`).join("")+`</tbody></table></div>`+bar);
+      <td class="ctr">${r.from_ip?`<span class="m">${esc(r.from_ip)}</span>`:'<span class="none">-</span>'}</td>
+      <td class="ctr"><span class="pill ${radAccepted(r)?"UP":"DOWN"}">${radAccepted(r)?"Accepted":"Rejected"}</span></td></tr>`).join("")+`</tbody></table></div>`+bar);
 }
 $o("#radAuditRefresh").onclick=loadRadAudit;

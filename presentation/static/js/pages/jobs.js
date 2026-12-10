@@ -47,7 +47,7 @@ function jobCard(j,isOpen){
       <span><small>Avg per device</small><b>${j.avg_device_s!=null?j.avg_device_s+" s":"-"}</b></span><span><small>Job ID</small><b class="mono">${esc(j.id)}</b></span></div>`;
   const problems=shown.length?`<div class="job-fh"><b>Devices that need attention (${failed+(c.CANCELLED||0)})</b>
       ${j.failed_ids&&j.failed_ids.length?`<button type="button" class="b op" data-job-retry="${esc(j.id)}">Retry ${j.failed_ids.length} failed device${j.failed_ids.length===1?"":"s"}</button>`:""}</div>
-    <div class="tbl"><table><thead><tr><th>Device</th><th>IP address</th><th>Result</th><th>Reason</th></tr></thead><tbody>${shown.map(f=>`<tr><td><strong>${esc(f.name||f.ip)}</strong></td><td class="m">${esc(f.ip)}</td><td><span class="pill ${f.status==="FAILED"?"FAILED":""}">${f.status==="FAILED"?"Failed":"Stopped"}</span></td><td class="log-message">${esc(f.message||"No reason recorded")}</td></tr>`).join("")}</tbody></table></div>
+    <div class="tbl"><table><thead><tr><th>Device</th><th class="ctr">IP address</th><th class="ctr">Result</th><th>Reason</th></tr></thead><tbody>${shown.map(f=>`<tr><td><strong>${esc(f.name||f.ip)}</strong></td><td class="m ctr">${esc(f.ip)}</td><td class="ctr"><span class="pill ${f.status==="FAILED"?"FAILED":""}">${f.status==="FAILED"?"Failed":"Stopped"}</span></td><td class="log-message">${esc(f.message||"No reason recorded")}</td></tr>`).join("")}</tbody></table></div>
     ${failed+(c.CANCELLED||0)>shown.length?`<p class="rep-note">Showing the first ${shown.length}. Activity Logs lists every failure with its reason.</p>`:""}`
     :`<p class="rep-note">${!j.finished?`Running: ${j.done} of ${j.total} devices done.`:c.CANCELLED?"The job was stopped; devices that had not finished were skipped and nothing was saved for them.":"Every device in this run finished successfully."}</p>`;
   return `<details class="job ${cls}" data-key="${esc(j.id)}" data-job="${esc(j.id)}"${isOpen?" open":""}>
@@ -72,10 +72,10 @@ function renderRetryQueue(){
   const {rows,bar}=paginate("retry",q);
   morph(box,`<section class="card retry-card">
     <div class="job-fh"><b>Waiting to retry (${q.length})</b><span class="d">VAULT retries these automatically: offline devices as soon as they answer ping, temporary failures after a short wait.</span></div>
-    <div class="tbl"><table><thead><tr><th>Device</th><th>IP address</th><th>Why</th><th>Tries</th><th>Waiting since</th><th>Next check</th></tr></thead><tbody>${rows.map(r=>`<tr>
-      <td><strong>${esc(r.name)}</strong></td><td class="m">${esc(r.ip)}</td>
+    <div class="tbl"><table><thead><tr><th>Device</th><th class="ctr">IP address</th><th>Why</th><th class="ctr">Tries</th><th class="ctr">Waiting since</th><th class="ctr">Next check</th></tr></thead><tbody>${rows.map(r=>`<tr>
+      <td><strong>${esc(r.name)}</strong></td><td class="m ctr">${esc(r.ip)}</td>
       <td><span class="pill retry-${esc(r.kind)}">${esc(RETRY_LABEL[r.kind]||r.kind)}</span><span class="sub" title="${esc(r.message)}">${esc(r.why)}</span></td>
-      <td>${r.kind==="offline"?"-":r.attempts}</td><td class="when">${esc(r.since?fmtBdDateTime(r.since):"-")}</td><td class="when">${esc(r.next?fmtBdDateTime(r.next):"-")}</td></tr>`).join("")}</tbody></table></div>${bar}</section>`);
+      <td class="ctr">${r.kind==="offline"?"-":r.attempts}</td><td class="when ctr">${esc(r.since?fmtBdDateTime(r.since):"-")}</td><td class="when ctr">${esc(r.next?fmtBdDateTime(r.next):"-")}</td></tr>`).join("")}</tbody></table></div>${bar}</section>`);
 }
 
 function renderJobs(){

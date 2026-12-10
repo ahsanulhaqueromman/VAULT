@@ -358,10 +358,10 @@ function renderCmdSources(){
   const list=cmdData.sources||[],box=$("#cmdSources");
   if(!list.length){box.innerHTML=`<div class="empty"><b>No device has sent logs yet</b>Devices appear here with their first message.</div>`;return}
   const {rows,bar}=paginate("cmdSources",list);
-  box.innerHTML=`<div class="tbl"><table><thead><tr><th>Device</th><th>Last message</th><th>Messages</th><th>User actions</th><th>Status</th></tr></thead><tbody>`+
+  box.innerHTML=`<div class="tbl"><table><thead><tr><th>Device</th><th class="ctr">Last message</th><th class="ctr">Messages</th><th class="ctr">User actions</th><th class="ctr">Status</th></tr></thead><tbody>`+
     rows.map(s=>`<tr><td>${cmdDevice(s.device,s.ip)}</td>
-      <td class="when">${fmtWhen(s.last_seen)}</td><td>${fmtNum(s.received)}</td><td>${fmtNum(s.recognized)}</td>
-      <td>${s.recognized?'<span class="pill UP">Running</span>':`<span class="pill k-change">No user actions yet</span>`}
+      <td class="when ctr">${fmtWhen(s.last_seen)}</td><td class="ctr">${fmtNum(s.received)}</td><td class="ctr">${fmtNum(s.recognized)}</td>
+      <td class="ctr">${s.recognized?'<span class="pill UP">Running</span>':`<span class="pill k-change">No user actions yet</span>`}
         ${!s.recognized&&s.sample?`<details class="cmd-sample"><summary>Last message received</summary><code>${esc(s.sample)}</code></details>`:""}</td></tr>`).join("")+`</tbody></table></div>`+bar;
 }
 
