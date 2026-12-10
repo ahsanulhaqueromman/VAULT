@@ -22,6 +22,7 @@ async function loadDashboard(manual){
   catch(e){toast(e.message,{type:"error",title:"Dashboard could not refresh"})}
   await Promise.allSettled(extras);
   setBusy(btn,false);
+  clearTimeout(dashTimer);     /* two loads can overlap (tab shown again, Refresh): keep one timer, not two chains */
   dashTimer=setTimeout(()=>{if(!document.hidden)loadDashboard()},30000);
 }
 if(PAGE==="dashboard")document.addEventListener("visibilitychange",()=>{if(!document.hidden)loadDashboard()});

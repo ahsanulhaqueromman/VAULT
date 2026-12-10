@@ -23,8 +23,9 @@ async function loadUsers(){
   loadSignins();
 }
 
-/* who is signed in changes by itself: refresh the list every 30 s (not while a pop-up is open) */
-setInterval(()=>{if(PAGE==="users"&&!document.hidden&&!document.querySelector("dialog[open]"))loadUsers().catch(()=>{})},30000);
+/* who is signed in changes by itself: refresh the list every 30 s (not while a pop-up or an Action menu is open:
+   the menu's items point at the rows, and a redraw would leave them pointing at rows that are gone) */
+setInterval(()=>{if(PAGE==="users"&&!document.hidden&&!document.querySelector("dialog[open]")&&!(actBox&&!actBox.hidden))loadUsers().catch(()=>{})},30000);
 
 /* ---- Sign-in history (User Management): who signed in, from which IP and browser; failed attempts too ---- */
 let signinData=null,signinT=0;

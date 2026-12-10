@@ -104,7 +104,8 @@ async function loadDevices(){
    page on screen is asked for, so this stays cheap with any inventory size. */
 let deviceAutoRefreshBusy=false;
 setInterval(async()=>{
-  if(PAGE!=="devices"||manualJob||document.querySelector("dialog[open]")||deviceAutoRefreshBusy)return;
+  /* not while a row's Action menu is open: redrawing closes it under the pointer */
+  if(PAGE!=="devices"||manualJob||document.querySelector("dialog[open]")||deviceAutoRefreshBusy||menuId!=null)return;
   deviceAutoRefreshBusy=true;
   try{if(await fetchDevPage())drawDevices()}catch(_e){}finally{deviceAutoRefreshBusy=false}
 },15000);
