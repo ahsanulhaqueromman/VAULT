@@ -14,13 +14,11 @@ def line_counts(old_text, new_text):
     old = secret_masking.mask(old_text).splitlines()
     new = secret_masking.mask(new_text).splitlines()
     added = removed = 0
-    for line in difflib.unified_diff(old, new, lineterm="", n=0):
-        if line.startswith(("---", "+++", "@@")):
-            continue
-        if line.startswith("+"):
-            added += 1
-        elif line.startswith("-"):
-            removed += 1
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new).get_opcodes():
+        if tag in ("delete", "replace"):
+            removed += i2 - i1
+        if tag in ("insert", "replace"):
+            added += j2 - j1
     return added, removed
 
 

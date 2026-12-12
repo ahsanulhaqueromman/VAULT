@@ -154,7 +154,7 @@ def record_change(device, name, last, staged, new_text):
             return None
         folder = storage.device_folder(name)
         since = datetime.fromtimestamp(last.stat().st_mtime, tz=timezone.get_current_timezone())
-        added, removed = change_alert.line_counts(storage.read_text(last), new_text)
+        added, removed = change_alert.line_counts(normalize(storage.read_text(last)), normalize(new_text))
         return ConfigChange.objects.create(
             ip=device.ip, name=folder.name[:100], file=staged.rel[:300],     # the folder, as Diff opens it
             previous=last.relative_to(folder).as_posix()[:300], added=added, removed=removed,
@@ -169,7 +169,10 @@ def review_change(change_id, username):
     row = ConfigChange.objects.filter(pk=change_id, reviewed_at__isnull=True).first()
     if row is None:
         return None
-    ConfigChange.objects.filter(pk=row.pk).update(reviewed_at=timezone.now(), reviewed_by=username[:150])
+    updated = ConfigChange.objects.filter(pk=row.pk, reviewed_at__isnull=True).update(
+        reviewed_at=timezone.now(), reviewed_by=username[:150])
+    if not updated:
+        return None
     return {"ip": row.ip, "name": row.name, "file": row.file}
 
 
@@ -275,7 +278,8 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
             commit_result(device, name, Status.SUCCESS,
                           f"Configuration changed; new version saved as {staged.rel}{suffix}", staged=staged, abort=abort)
             try:                                 # checksum + run.json + pruning; the backup itself is already safe
-                storage.finalize_backup(staged)
+                if storage.finalize_backup(staged):
+                    drop_changes_without_files([storage.device_folder(name)])
             except Exception:
                 logger.exception("Saved %s but could not write its checksum / day metadata", staged.rel)
             if last and last.exists():           # a change, not the first backup (and not pruned when KEEP_VERSIONS=1)

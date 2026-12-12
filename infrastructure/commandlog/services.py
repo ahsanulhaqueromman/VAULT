@@ -1,5 +1,6 @@
 """Writes for Command History: what the syslog receiver hands over, and the daily clean-up."""
 import logging
+import time
 
 from django.db import transaction
 from django.db.models import F
@@ -13,7 +14,10 @@ from domain.commandlog.rules import REJECTED_FOR
 
 logger = logging.getLogger("dbms")
 
+MAX_NAMED = 10000
+RADIUS_NAME_BACKOFF = 60.0
 _named = set()   # (ip, hostname) already offered to NAS Clients by this receiver process
+_radius_retry_at = 0.0
 
 
 def record(events, stats, now=None):
@@ -36,14 +40,20 @@ def record(events, stats, now=None):
             if s.get("hostname"):
                 changes["hostname"] = s["hostname"][:64]
             SyslogSource.objects.filter(pk=source.pk).update(**changes)
-    for ip, s in stats.items():   # a NAS entry added without a name gets the device's own name
-        key = (ip, s.get("hostname") or "")
-        if key[1] and key not in _named:
-            try:
-                radius.name_nas_from_syslog(*key)
-                _named.add(key)
-            except Exception:
-                logger.exception("Could not name NAS Clients entry %s from its syslog", ip)
+    now_mono = time.monotonic()
+    if now_mono >= _radius_retry_at:
+        if len(_named) >= MAX_NAMED:
+            _named.clear()
+        for ip, s in stats.items():   # a NAS entry added without a name gets the device's own name
+            key = (ip, s.get("hostname") or "")
+            if key[1] and key not in _named:
+                try:
+                    radius.name_nas_from_syslog(*key)
+                    _named.add(key)
+                except Exception:
+                    globals()["_radius_retry_at"] = now_mono + RADIUS_NAME_BACKOFF
+                    logger.exception("Could not name NAS Clients entry %s from its syslog", ip)
+                    break
 
 
 # ---------- hardware alarms (power supply, fan, temperature, CPU) ----------

@@ -1,6 +1,7 @@
 """Prune old snapshots safely. Dry-run by default; pass --apply to delete files."""
 from datetime import timedelta
 from pathlib import Path
+import shutil
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -40,7 +41,7 @@ class Command(BaseCommand):
             for path in snapshots[:-1]:  # always preserve the latest snapshot for each device
                 try:
                     resolved = path.resolve()
-                    if root not in resolved.parents or path.stat().st_mtime >= cutoff:
+                    if root not in resolved.parents or _order_key(path)[0] >= cutoff:
                         continue
                     size = path.stat().st_size
                     count += 1
@@ -52,6 +53,12 @@ class Command(BaseCommand):
                         for sidecar in (path.with_suffix(path.suffix + '.sha256'), path.with_suffix('.sha256')):
                             if sidecar.is_file() and not sidecar.is_symlink() and root in sidecar.resolve().parents:
                                 sidecar.unlink()
+                        for parent in path.parents:
+                            if parent == device_dir or parent == root:
+                                break
+                            if any(parent.rglob('*.txt')):
+                                break
+                            shutil.rmtree(parent)
                 except OSError as exc:
                     self.stderr.write(f'Could not process {path}: {exc}')
             if removed_here:

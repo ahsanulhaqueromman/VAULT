@@ -63,11 +63,15 @@ def env_int(name, default):
 
 def env_flag(name, default=False):
     value = os.environ.get(name)
-    return default if value is None else value.strip().lower() in ("1", "true", "yes", "on")
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() in ("1", "true", "yes", "on")
 
 
 def env_list(name, default=""):
-    return [x.strip() for x in os.environ.get(name, default).split(",") if x.strip()]
+    raw = os.environ.get(name)
+    text = default if raw is None or not raw.strip() else raw
+    return [x.strip() for x in text.split(",") if x.strip()]
 
 
 # ---------- data folders (database, backups, keys) ----------
@@ -114,14 +118,14 @@ MIDDLEWARE = [
     # proxied answers by default.
     "django.middleware.gzip.GZipMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",       # serves /static/ without nginx
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "core.middleware.SecurityHeadersMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "core.middleware.ActiveUserMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
-    "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    "core.middleware.SecurityHeadersMiddleware",
 ]
 
 TEMPLATES = [{
@@ -193,6 +197,29 @@ RADIUS_DYNAMIC_CLIENTS = env_flag("RADIUS_DYNAMIC_CLIENTS")
 RADIUS_FIREWALL_CMD = os.environ.get("RADIUS_FIREWALL_CMD", "").strip()
 # RADIUS user passwords are always stored as salted SHA-256 plus the NT hash for MS-CHAPv2 / MikroTik
 # (infrastructure/radius/services.py password_rows).
+
+# ---------- caches ----------
+# Dedicated LocMemCache aliases keep brute-force fail counters ("throttle") from culling active
+# lockout flags ("throttle_locks") or evicting ping/backup summaries ("default").
+# Note: multi-process deployments (e.g. gunicorn + manage.py run_background) should point these
+# caches at a shared backend (Redis/Memcached) so workers and background ticks share state.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "vault-default",
+        "OPTIONS": {"MAX_ENTRIES": 10000, "CULL_FREQUENCY": 4},
+    },
+    "throttle": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "vault-throttle",
+        "OPTIONS": {"MAX_ENTRIES": 50000, "CULL_FREQUENCY": 10},
+    },
+    "throttle_locks": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "vault-throttle-locks",
+        "OPTIONS": {"MAX_ENTRIES": 50000, "CULL_FREQUENCY": 10},
+    },
+}
 
 # ---------- users and sessions ----------
 AUTH_USER_MODEL = "accounts.User"

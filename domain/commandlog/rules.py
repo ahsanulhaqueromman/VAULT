@@ -43,9 +43,10 @@ def parse_allowed(addresses):
 
 
 def is_single_ip(value):
-    """True for one IPv4 address (not a network) - a NAS Clients entry RADIUS logins can be read for."""
+    """True for one IPv4 or IPv6 address (not a network) - a NAS Clients entry RADIUS logins can be read for."""
     try:
-        return ipaddress.ip_address(value).version == 4
+        ipaddress.ip_address(value)
+        return True
     except ValueError:
         return False
 

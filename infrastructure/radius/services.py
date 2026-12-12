@@ -295,7 +295,11 @@ def reload_permission_ok():
     import time
     if time.monotonic() - _RELOAD_CHECK["at"] < 300:
         return _RELOAD_CHECK["ok"]
-    cmd = shlex.split(settings.RADIUS_RELOAD_CMD)
+    try:
+        cmd = shlex.split(settings.RADIUS_RELOAD_CMD)
+    except ValueError:
+        _RELOAD_CHECK.update(at=time.monotonic(), ok=False)
+        return False
     ok = True
     if cmd and cmd[0] == "sudo":
         rest = [c for c in cmd[1:] if c not in ("-n", "--non-interactive")]

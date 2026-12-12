@@ -168,7 +168,7 @@ function bkClick(e){
     if(box.dataset.loaded==="1"){box.hidden=!box.hidden;return}
     const row=bkData.find(x=>x.name===d),deviceId=row&&row.device_id;
     if(!deviceId){toast("This backup folder does not belong to a device in the inventory (it may have been deleted or renamed).",{type:"warning",title:"No device for this folder"});return}
-    box.hidden=false;box.dataset.loaded="1";api("/api/backup-tree/"+deviceId).then(tree=>renderDeviceTree(tree,box)).catch(err=>toast(err.message,{type:"error"}));return;
+    box.hidden=false;api("/api/backup-tree/"+deviceId).then(tree=>{box.dataset.loaded="1";renderDeviceTree(tree,box)}).catch(err=>{delete box.dataset.loaded;box.hidden=true;toast(err.message,{type:"error"})});return;
   }
   Promise.resolve(({view:()=>viewFile(d,f),diff:()=>diffFile(d,p,f),del:()=>delFile(d,f),delall:()=>delDevBk(d),more:()=>toggleOlder(b,d),unfocus:()=>{bkFocus=null;PAGES.backups=1;renderBackups()}})[a]()).catch(err=>toast(err.message,{type:"error"}));
 }
@@ -188,12 +188,12 @@ window.delDevBk=async d=>{if(await confirmAction({title:"Delete all versions?",m
 /* select devices in the Backups tab, then download their files as a zip or delete them */
 function updBk(){
   const n=[...selBk].filter(name=>bkData.some(d=>d.name===name&&d.count>0)).length;$("#bkCount").textContent=n?n+" selected":"";
-  {const v=bkVisible();$("#bkAll").checked=!!v.length&&v.every(d=>selBk.has(d.name))}
+  {const v=bkVisible().filter(d=>d.count>0);$("#bkAll").checked=!!v.length&&v.every(d=>selBk.has(d.name))}
   ["#bkDlSel","#bkDlAll","#bkDelSel"].forEach(i=>$(i).disabled=!n);
   $("#bkBar").hidden=!bkData.length;
 }
 $o("#bkList").addEventListener("change",e=>{if(!e.target.classList.contains("bksel"))return;e.target.checked?selBk.add(e.target.value):selBk.delete(e.target.value);updBk()});
-$o("#bkAll").onchange=e=>{bkVisible().forEach(d=>e.target.checked?selBk.add(d.name):selBk.delete(d.name));renderBackups()};
+$o("#bkAll").onchange=e=>{bkVisible().filter(d=>d.count>0).forEach(d=>e.target.checked?selBk.add(d.name):selBk.delete(d.name));renderBackups()};
 async function dlZip(all){
   const names=[...selBk].filter(name=>bkData.some(d=>d.name===name&&d.count>0));
   if(!names.length)return toast("Tick one or more devices that have saved backups, then download again.",{type:"warning",title:"No backups selected"});
@@ -218,8 +218,9 @@ async function dlZip(all){
 $o("#bkDlSel").onclick=()=>dlZip(false);
 $o("#bkDlAll").onclick=()=>dlZip(true);
 $o("#bkDelSel").onclick=async()=>{
-  if(!selBk.size)return;
-  let r;const names=[...selBk];
+  const names=[...selBk].filter(name=>bkData.some(d=>d.name===name&&d.count>0));
+  if(!names.length)return;
+  let r;
   if(await confirmAction({title:`Delete backups of ${names.length} device${names.length===1?"":"s"}?`,message:"Every saved version of the selected devices will be removed from disk. This cannot be undone.",detail:names.length>6?names.slice(0,6).join(", ")+` and ${names.length-6} more`:names.join(", "),confirm:"Delete backups",run:async()=>{r=await api("/api/backups/delete",J("POST",{names}))}})){selBk.clear();toast(`${r.deleted} backup file${r.deleted===1?"":"s"} deleted`);sfx.play("del");loadBackups()}
 };
 $o("#delBk").onclick=async()=>{let r;if(await confirmAction({title:"Delete ALL backup files?",message:"Every backup of every device will be removed from disk. This cannot be undone.",confirm:"Delete everything",typed:"DELETE",run:async()=>{r=await api("/api/backups/delete-all",{method:"POST"})}})){selBk.clear();toast(`${r.deleted} backup file${r.deleted===1?"":"s"} deleted`);sfx.play("del");loadBackups()}};

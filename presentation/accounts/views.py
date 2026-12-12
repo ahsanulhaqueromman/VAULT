@@ -16,6 +16,7 @@ from presentation.shared.client_ip import client_ip
 from core.api import ApiError, actor_of, api
 from core.utils import parse_json
 from domain.accounts.rules import KNOWN_BROWSER_DAYS, LOCK_SECONDS
+from domain.shared.errors import Conflict
 
 
 
@@ -78,7 +79,10 @@ def setup(request):
     if request.method == "POST":
         username = request.POST.get("username", "").strip()
         password = request.POST.get("password", "")
-        user, error = container.accounts().create_first_admin(username, password, request.POST.get("confirm", ""))
+        try:
+            user, error = container.accounts().create_first_admin(username, password, request.POST.get("confirm", ""))
+        except Conflict:
+            return redirect("login")
         if user is None and not error:                         # someone finished setup in the meantime
             return redirect("login")
         if user is not None:
@@ -244,10 +248,10 @@ def _ip_diagnosis(request, loopback):
     if not loopback(remote):
         return ""
     if not settings.BEHIND_PROXY:
-        return "setting_off" if request.META.get("HTTP_X_FORWARDED_FOR") or loopback(client_ip(request) or "x") else ""
-    if not loopback(client_ip(request) or "x"):
-        return ""
-    return "not_applied" if request.META.get("HTTP_X_FORWARDED_FOR") else "header_missing"
+        return "setting_off" if request.META.get("HTTP_X_FORWARDED_FOR") else ""
+    if not request.META.get("HTTP_X_FORWARDED_FOR"):
+        return "header_missing"
+    return ""
 
 
 @api(PUT="admin", DELETE="admin")

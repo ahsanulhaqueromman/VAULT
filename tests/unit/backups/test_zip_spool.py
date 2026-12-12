@@ -40,6 +40,18 @@ class ZipSpoolTests(unittest.TestCase):
         self.assertEqual(count, 2)
         self.assertEqual(files["sw2_20261201.txt"], "hostname sw2\npassword 7 <removed>\n")
 
+    def test_folders_of_deduplicates_and_skips_invalid_names(self):
+        folders = storage.folders_of(["sw1", "sw1", "sw2", "bad\x00name"])
+        self.assertEqual([f.name for f in folders], ["sw1", "sw2"])
+
+    def test_zip_every_version_tolerates_unresolved_root_and_resolved_folder(self):
+        resolved = self.root.resolve()
+        buf, count = storage.zip_of([resolved / "sw1"], every_version=True)
+        self.addCleanup(buf.close)
+        self.assertEqual(count, 1)
+        with zipfile.ZipFile(buf) as z:
+            self.assertEqual(z.namelist(), ["sw1/2026/Dec/01/sw1_20261201_020000.txt"])
+
 
 if __name__ == "__main__":
     unittest.main()

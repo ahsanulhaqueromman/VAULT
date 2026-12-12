@@ -39,7 +39,8 @@ class DeviceUseCaseTests(unittest.TestCase):
             self.uc.add(payload(ip=""), None, ADMIN)
 
     def test_add_rejects_special_use_and_bad_commands(self):
-        for bad in (payload(ip="127.0.0.1"), payload(command="configure terminal"),
+        for bad in (payload(ip="127.0.0.1"), payload(ip="0.0.0.1"), payload(username="u" * 151),
+                    payload(command="configure terminal"),
                     payload(command="show run; reload"), payload(device_type="other", command=""),
                     payload(port="70000"), payload(device_type="nokia")):
             with self.subTest(bad=bad), self.assertRaises(ValidationError):

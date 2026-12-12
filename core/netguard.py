@@ -81,10 +81,10 @@ def resolve_allowed_host(host):
     except ValueError:
         logger.error("Invalid CIDR entry in ALLOWED_DEVICE_NETWORKS; refusing all hosts")
         return None                      # a broken allow-list must not silently allow everything
-    if networks and not all(any(a.version == n.version and a in n for n in networks) for a in unwrapped):
+    actual = [a.ipv4_mapped if a.version == 6 and a.ipv4_mapped else a for a in addresses]
+    if networks and not all(any(a.version == n.version and a in n for n in networks) for a in actual):
         return None
-    first = addresses[0]
-    return str(first.ipv4_mapped if first.version == 6 and first.ipv4_mapped else first)
+    return str(actual[0])
 
 
 def may_ping(host):
@@ -110,3 +110,18 @@ def may_ping(host):
             return False                 # reject shorthand / octal / hex / integer IPv4 (127.1, 2130706433, ...)
         return True                      # a host name: ping resolves it, as it always did
     return not any(_forbidden(a) for a in unwrapped)
+
+
+def resolve_ping_target(host):
+    """Target to hand to ping/fping, or None when refused.
+
+    With DBMS_ALLOWED_NETWORKS set, resolves once and returns the pinned IP (preventing DNS rebinding
+    between check and ping). Without an allow-list, validates without DNS lookup and returns `host`.
+    """
+    try:
+        networks = _networks()
+    except ValueError:
+        return None
+    if networks:
+        return resolve_allowed_host(host)
+    return host if may_ping(host) else None

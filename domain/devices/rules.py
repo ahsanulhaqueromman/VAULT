@@ -8,7 +8,8 @@ from domain.devices.vendors import ALIASES, HOSTRX, VENDORS
 from domain.shared.errors import PermissionDenied, ValidationError
 
 IPLIKE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
-NAME_MAX, COMMAND_MAX = 100, 500
+NAME_MAX, COMMAND_MAX, USERNAME_MAX = 100, 500, 150
+_THIS_NET = ipaddress.ip_network("0.0.0.0/8")
 
 SAVED_LOGIN_ADMIN_ONLY = "Only an administrator can use a saved login. Type the username and password instead."
 NEW_ADDRESS_NEEDS_PASSWORD = ("To change the address or SSH port, type the device's password again{secret} "
@@ -21,7 +22,8 @@ def is_special_use(value):
         a = ipaddress.ip_address(value)
     except ValueError:
         return False          # a hostname: checked at connect time by core.netguard
-    return a.is_loopback or a.is_link_local or a.is_multicast or a.is_unspecified or a.is_reserved
+    return (a.is_loopback or a.is_link_local or a.is_multicast or a.is_unspecified or a.is_reserved
+            or (a.version == 4 and a in _THIS_NET))
 
 
 def _text(data, key):
@@ -50,6 +52,8 @@ def validate(data):
         raise ValidationError(f"Name can be at most {NAME_MAX} characters", field="name")
     if len(command) > COMMAND_MAX:
         raise ValidationError(f"Custom command can be at most {COMMAND_MAX} characters", field="command")
+    if len(username) > USERNAME_MAX:
+        raise ValidationError(f"Username can be at most {USERNAME_MAX} characters", field="username")
     raw_port = data.get("port")
     if isinstance(raw_port, bool):
         raise ValidationError("SSH port must be a number", field="port")

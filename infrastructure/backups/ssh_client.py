@@ -187,15 +187,16 @@ def read_paged(conn, cmd, timeout=120, idle=None):
         received += len(new)
         tail = (tail + new)[-_TAIL:]
         last_data = time.monotonic()
-        hits = list(MORE.finditer(tail))
-        if hits and not tail[hits[-1].end():].strip(" \r\n\x08"):     # marker is the last thing on screen
+        clean_tail = ANSI.sub("", tail)
+        hits = list(MORE.finditer(clean_tail))
+        if hits and not clean_tail[hits[-1].end():].strip(" \r\n\x08"):     # marker is the last thing on screen
             conn.write_channel(" ")
             tail = ""
             continue
-        last = ANSI.sub("", tail).replace("\r", "").split("\n")[-1].strip()
+        last = clean_tail.replace("\r", "").split("\n")[-1].strip()
         if prompt and last.startswith(prompt) and last.endswith(("#", ">", "$")):
             buf = "".join(chunks)
-            lines = ANSI.sub("", MORE_CLEAN.sub("", buf)).replace("\r\n", "\n").replace("\r", "").split("\n")
+            lines = MORE_CLEAN.sub("", ANSI.sub("", buf)).replace("\r\n", "\n").replace("\r", "").split("\n")
             return "\n".join(lines[1:-1]).strip("\n")                  # drop echoed command and final prompt
 
 
@@ -443,6 +444,24 @@ def repair_known_hosts_file(path=None):
                 "quarantine_file": quarantine_path}
 
 
+def _has_pinned_host_key(path):
+    """True when `path` already holds at least one valid SSH host key entry."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    for line_number, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        try:
+            if HostKeyEntry.from_line(stripped, line_number) is not None:
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def _remember_host_key(conn, host_key_file):
     """Persist a first-seen key to this device's isolated file only."""
     try:
@@ -501,8 +520,11 @@ def open_session(device, approved_ip=None, login_guard=None):
         with _cross_process_file_lock(hostkey_lock_file):
             _prepare_device_known_hosts(device, connect_ip, hostkey_file)
             repair_known_hosts_file(hostkey_file)
+            pinned = _has_pinned_host_key(hostkey_file)
+            params["ssh_strict"] = pinned
             conn = _login(params, login_guard, device.username)
-            _remember_host_key(conn, hostkey_file)
+            if not pinned:
+                _remember_host_key(conn, hostkey_file)
     else:
         conn = _login(params, login_guard, device.username)
 
@@ -580,6 +602,13 @@ def fetch_config(device, approved_ip=None, login_guard=None):
     return FetchedConfig(config, hostname, prompt)
 
 
+def _is_host_key_mismatch(exc):
+    text = str(exc)
+    return ("BadHostKeyException" in type(exc).__name__
+            or "does not match" in text
+            or "not found in known_hosts" in text)
+
+
 def failure_kind(exc):
     """How a failed backup is handled afterwards (docs/architecture/BACKUP_RELIABILITY.md):
     "auth"      login rejected: tried once more (an overloaded AAA / RADIUS server can reject), never in a loop
@@ -590,7 +619,7 @@ def failure_kind(exc):
     if isinstance(exc, LoginBlocked):          # the username was rejected too often in this job: needs a person
         return "permanent"
     text = str(exc)
-    if "BadHostKeyException" in type(exc).__name__ or "does not match" in text:
+    if _is_host_key_mismatch(exc):
         return "permanent"
     if re.search(r"(?i)no acceptable (kex|host key|cipher|mac)|incompatible ssh peer", text):
         return "permanent"
@@ -630,7 +659,7 @@ def explain_failure(exc, device):
         return ("The SSH session was closed by the device before the backup finished. The partial output was "
                 "discarded and nothing was saved; it is tried again automatically. If it keeps happening, check "
                 "the VTY limits and idle timeouts on the device.")
-    if "BadHostKeyException" in type(exc).__name__ or "does not match" in text:
+    if _is_host_key_mismatch(exc):
         return ("SSH host key CHANGED since first contact (possible man-in-the-middle, or the device was replaced/"
                 "re-keyed). Nothing was saved. If expected, delete this device's file in data/hostkeys/")
     logger.exception("Backup of %s failed", device.ip)

@@ -45,6 +45,7 @@ STYLES = {
     "backspaces": ("--More--", "\x08" * 8 + " " * 8 + "\x08" * 8),
     "plain newline, no erase": ("--More--", "\n"),
     "Cisco-style ' --More-- '": (" --More-- ", "\n          \n"),
+    "ANSI-wrapped --More--": ("\x1b[7m--More--\x1b[0m", "\n"),
 }
 
 

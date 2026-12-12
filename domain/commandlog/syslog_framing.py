@@ -17,32 +17,41 @@ class FramingError(ValueError):
 def split_frames(buffer):
     """(messages, rest of the buffer still waiting for more bytes). Raises FramingError on garbage."""
     frames = []
-    while buffer:
-        if buffer[:1].isdigit():
-            space = buffer.find(b" ", 0, 11)
+    pos, n = 0, len(buffer)
+    next_nl = next_nul = -2
+    while pos < n:
+        if 48 <= buffer[pos] <= 57:
+            space = buffer.find(b" ", pos, min(n, pos + 11))
             if space < 0:
-                if len(buffer) > 10:
+                if n - pos > 10:
                     raise FramingError("message length is not a number")
                 break                                   # the length is still arriving
-            digits = buffer[:space]
+            digits = buffer[pos:space]
             if not digits.isdigit():
                 raise FramingError("message length is not a number")
             length = int(digits)
             if length == 0 or length > MAX_FRAME:
                 raise FramingError("message length out of range")
             end = space + 1 + length
-            if len(buffer) < end:
+            if n < end:
                 break
-            frames.append(buffer[space + 1:end][:MAX_MESSAGE])
-            buffer = buffer[end:]
+            frames.append(buffer[space + 1:min(end, space + 1 + MAX_MESSAGE)])
+            pos = end
         else:
-            cut = min((i for i in (buffer.find(b"\n"), buffer.find(b"\x00")) if i >= 0), default=-1)
+            if next_nl == -2 or (0 <= next_nl < pos):
+                next_nl = buffer.find(b"\n", pos)
+            if next_nul == -2 or (0 <= next_nul < pos):
+                next_nul = buffer.find(b"\x00", pos)
+            if next_nl >= 0 and next_nul >= 0:
+                cut = next_nl if next_nl < next_nul else next_nul
+            else:
+                cut = next_nl if next_nl >= 0 else next_nul
             if cut < 0:
-                if len(buffer) > MAX_FRAME:
+                if n - pos > MAX_FRAME:
                     raise FramingError("line too long")
                 break
-            line = buffer[:cut].rstrip(b"\r")
+            line = buffer[pos:cut].rstrip(b"\r")
             if line:
                 frames.append(line[:MAX_MESSAGE])
-            buffer = buffer[cut + 1:]
-    return frames, buffer
+            pos = cut + 1
+    return frames, buffer[pos:]

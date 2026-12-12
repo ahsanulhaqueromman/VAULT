@@ -48,6 +48,26 @@ class MikroTikParserTests(unittest.TestCase):
     def test_unrelated_message(self):
         self.assertIsNone(ev("interface,info ether1 link up (speed 1G, full duplex)"))
 
+    def test_email_style_radius_usernames_with_at(self):
+        self.assertEqual(
+            ev("system,info address added by ssh:shamim@bdren.net.bd@10.0.0.5 (/ip address add address=1.1.1.1/24)"),
+            ("change", "shamim@bdren.net.bd", "10.0.0.5", "/ip address add address=1.1.1.1/24"),
+        )
+        self.assertEqual(
+            ev("system,info address added by ssh:shamim@bdren.net.bd@2001:db8::5/action:12 (/ip address add address=1.1.1.1/24)"),
+            ("change", "shamim@bdren.net.bd", "2001:db8::5", "/ip address add address=1.1.1.1/24"),
+        )
+
+    def test_automated_actors_and_other_vendor_messages_ignored(self):
+        self.assertIsNone(ev("system,info route changed by dhcp-client"))
+        self.assertIsNone(ev("system,info address added by script"))
+        for msg in (
+            "<189>%IOSXE_PEM-3-PEMFAIL: Power module removed by operator",
+            "<189>%BGP-5-ADJCHANGE: route 10.0.0.0/24 removed by peer",
+        ):
+            self.assertIsNone(parse(msg, "cisco"), msg)
+            self.assertIsNone(parse(msg, ""), msg)
+
 
 if __name__ == "__main__":
     unittest.main()

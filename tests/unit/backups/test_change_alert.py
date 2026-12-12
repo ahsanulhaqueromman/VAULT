@@ -25,6 +25,7 @@ class RuleTests(unittest.TestCase):
         new = OLD.replace("192.0.2.1", "192.0.2.2") + "logging host 192.0.2.5\n"
         self.assertEqual(change_alert.line_counts(OLD, new), (2, 1))
         self.assertEqual(change_alert.line_counts(OLD, OLD), (0, 0))
+        self.assertEqual(change_alert.line_counts("----------\n", "++ notice ++\n"), (1, 1))
 
     def test_a_secret_alone_counts_as_hidden(self):
         new = OLD.replace("Pub1ic", "N3wSecret")

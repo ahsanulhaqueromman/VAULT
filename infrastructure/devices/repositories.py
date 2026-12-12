@@ -11,6 +11,8 @@ from infrastructure.devices.models import Device as DeviceRow
 
 FIELDS = ("name", "ip", "device_type", "port", "username", "password", "secret", "command", "last_status",
           "last_run", "schedule_override", "schedule_days", "schedule_time")
+EDITABLE_FIELDS = ("name", "ip", "device_type", "port", "username", "password", "secret", "command",
+                   "schedule_override", "schedule_days", "schedule_time")
 
 
 def to_entity(row):
@@ -52,7 +54,7 @@ class DjangoDeviceRepository:
                 row = DeviceRow.objects.create(created_by_id=device.created_by_id, **values)
                 device.id, device.created_at = row.pk, row.created_at
             else:
-                DeviceRow.objects.filter(pk=device.id).update(**values)
+                DeviceRow.objects.filter(pk=device.id).update(**{f: values[f] for f in EDITABLE_FIELDS})
         except IntegrityError:
             raise Conflict("A device with this IP address already exists", field="ip")
         return device

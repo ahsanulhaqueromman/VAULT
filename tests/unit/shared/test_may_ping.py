@@ -37,6 +37,30 @@ class MayPingTests(unittest.TestCase):
         with mock.patch.object(netguard, "_networks", side_effect=ValueError("bad")):
             self.assertFalse(netguard.may_ping("10.0.0.1"))
 
+    def test_ipv6_transition_addresses_cannot_bypass_ipv4_allow_list(self):
+        with networks("10.0.0.0/8"):
+            for host in (
+                "2002:0a00:0001::1",
+                "64:ff9b::10.0.0.1",
+                "2001:0000:0a00:0001:0000:0000:f5ff:fffe",
+            ):
+                self.assertIsNone(netguard.resolve_allowed_host(host), host)
+            self.assertEqual(netguard.resolve_allowed_host("::ffff:10.0.0.1"), "10.0.0.1")
+
+    def test_explicit_nat64_allow_list_allows_valid_and_blocks_loopback(self):
+        with networks("64:ff9b::/96"):
+            self.assertEqual(netguard.resolve_allowed_host("64:ff9b::10.0.0.1"), "64:ff9b::a00:1")
+            self.assertIsNone(netguard.resolve_allowed_host("64:ff9b::127.0.0.1"))
+
+    def test_resolve_ping_target_pins_when_allow_list_set_and_skips_dns_without(self):
+        with networks("10.0.0.0/8"), mock.patch.object(
+            netguard, "_resolve", return_value=[ipaddress.ip_address("10.0.0.5")]
+        ):
+            self.assertEqual(netguard.resolve_ping_target("sw1.example.net"), "10.0.0.5")
+        with networks(), mock.patch.object(netguard.socket, "getaddrinfo") as lookup:
+            self.assertEqual(netguard.resolve_ping_target("sw1.example.net"), "sw1.example.net")
+        lookup.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

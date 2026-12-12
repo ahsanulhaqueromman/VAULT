@@ -129,6 +129,7 @@ function toast(m,opt={}){
   box.append(el);
   while(box.children.length>4)box.firstElementChild.remove();   /* never more than four on screen */
 }
+document.addEventListener("close",e=>{const box=$("#toasts");if(box&&e.target instanceof HTMLDialogElement&&e.target.contains(box))(document.querySelector("dialog[open]")||document.body).append(box)},true);
 /* a notification for the next page that opens (the current one is about to be left) */
 function toastNextPage(m,opt={}){try{sessionStorage.setItem("dbms_toast_next",JSON.stringify({m,opt:{type:opt.type,title:opt.title}}))}catch(e){}}
 (()=>{try{const s=sessionStorage.getItem("dbms_toast_next");if(!s)return;sessionStorage.removeItem("dbms_toast_next");const {m,opt}=JSON.parse(s);setTimeout(()=>toast(m,opt),300)}catch(e){}})();
@@ -420,7 +421,7 @@ const ofTotal=(n,total)=>`${fmtNum(n)}<span class="of"> / ${fmtNum(total)}</span
 /* ---- pagination for the Devices, Backups and Logs lists ----
    Each list has its own current page AND its own rows-per-page choice (10, 20 or 50), remembered in this browser. */
 const PAGE_SIZES=[10,50,100],PAGES={devices:1,backups:1,logs:1,audit:1,radUsers:1,radNas:1,radLogins:1,reports:1,signins:1,jobs:1,retry:1},SIZES={};
-for(const k of Object.keys(PAGES)){const v=+localStorage.getItem("dbms_page_size_"+k);SIZES[k]=PAGE_SIZES.includes(v)?v:10}
+for(const k of Object.keys(PAGES)){let v=0;try{v=+localStorage.getItem("dbms_page_size_"+k)}catch(e){}SIZES[k]=PAGE_SIZES.includes(v)?v:10}
 /* the slice of items to show for list `key`, plus the pager bar HTML (empty when everything fits on one page) */
 function paginate(key,items){
   const size=SIZES[key];
@@ -459,7 +460,7 @@ document.addEventListener("click",e=>{
 document.addEventListener("change",e=>{
   if(!e.target.matches(".pager select"))return;
   const key=e.target.closest(".pager").dataset.pager;if(!REDRAW[key])return;
-  SIZES[key]=+e.target.value;localStorage.setItem("dbms_page_size_"+key,SIZES[key]);
+  SIZES[key]=+e.target.value;try{localStorage.setItem("dbms_page_size_"+key,SIZES[key])}catch(err){}
   PAGES[key]=1;REDRAW[key]();pagerTop(key);
 });
 

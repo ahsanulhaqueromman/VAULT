@@ -157,7 +157,7 @@ $o("#q").oninput=()=>{clearTimeout(devSearchT);devSearchT=setTimeout(()=>{PAGES.
 /* ---- delete one device (asks first) ---- */
 window.delDev=async id=>{
   const d=devRows.find(x=>x.id===id);
-  if(await confirmAction({title:"Delete this device?",message:"Saved backup files stay on disk.",detail:d?(d.name?d.name+"  -  ":"")+d.ip:"",confirm:"Delete device",run:()=>api("/api/devices/"+id,{method:"DELETE"})})){toast("The device was removed from the inventory. Its saved backup files stay on disk.",{title:"Device deleted"});sfx.play("del");loadDevices()}
+  if(await confirmAction({title:"Delete this device?",message:"Saved backup files stay on disk.",detail:d?(d.name?d.name+"  -  ":"")+d.ip:"",confirm:"Delete device",run:()=>api("/api/devices/"+id,{method:"DELETE"})})){selected.delete(id);updSel();toast("The device was removed from the inventory. Its saved backup files stay on disk.",{title:"Device deleted"});sfx.play("del");loadDevices()}
 };
 
 /* ---- Add / Edit device: two pop-ups (#addDlg takes one IP or a comma-separated list, #editDlg).
@@ -191,18 +191,20 @@ async function fillLogin(f,c){
   u.dispatchEvent(new Event("input",{bubbles:true}));
 }
 /* "Show" next to a saved (hidden) password: administrators may reveal it on purpose; others are told why not */
-async function revealSavedPassword(f){
+async function revealSavedPassword(f,e){
   const p=f.frm.elements.password,ci=f.frm.elements.credential_id;
   if(p.value||!ci.value)return;                     /* typed password, or no saved login: just show / hide */
+  e.stopPropagation();
   if(!document.body.classList.contains("r-admin")){
     toast("Saved device passwords stay hidden. Only an administrator can reveal them; the saved password is still used when you save.",{type:"info",title:"Password hidden"});
     return;
   }
-  const requestId=f.credRequest;
+  const requestId=f.credRequest,btn=e.target;
   try{
     const r=await api("/api/credentials/password",J("POST",{credential_id:Number(ci.value)}));
     if(f.credRequest!==requestId)return;
     p.value=r.password||"";p.placeholder="Enter password or select a saved username";
+    p.type="text";btn.textContent="Hide";
     p.dispatchEvent(new Event("input",{bubbles:true}));
   }catch(err){toast(err.message,{type:"error",title:"Could not reveal the password"})}
 }
@@ -229,7 +231,7 @@ async function loadCreds(){
     }
   });
   frm.onsubmit=e=>{e.preventDefault();submitDevice(f)};
-  frm.addEventListener("click",e=>{if(e.target.classList.contains("eye")&&e.target.closest(".pwwrap")?.querySelector("[name=password]"))revealSavedPassword(f)});
+  frm.addEventListener("click",e=>{if(e.target.classList.contains("eye")&&e.target.closest(".pwwrap")?.querySelector("[name=password]"))revealSavedPassword(f,e)});
   if(mode==="add"){
     /* a pasted list (one IP per line, e.g. from Excel) would lose its line breaks in a one-line field: turn them into commas */
     frm.elements.ip.addEventListener("paste",e=>{
@@ -296,26 +298,27 @@ async function openDeviceForm(mode,d){
 async function submitDevice(f){
   const b=Object.fromEntries(new FormData(f.frm));b.device_type=chosenType(f);delete b.vendor;
   try{
+    let msg="",opt={},sound="";
     if(f.mode==="edit"){
       const all=f.frm.querySelector("[data-group] input").checked&&f.groupIds.length;
       if(all&&(!b.username||(!b.password&&!b.credential_id))){const el=b.username?f.frm.elements.password:f.frm.elements.username;setFieldError(el,"To apply the login to the other devices, choose a saved username or type a username and password.");return el.focus()}
       await api("/api/devices/"+f.editId,J("PUT",b));
-      if(all){await api("/api/credentials/apply",J("POST",{ids:f.groupIds,username:b.username,password:b.password,credential_id:b.password?"":b.credential_id}));toast(`The device and ${f.groupIds.length} other device${f.groupIds.length===1?"":"s"} with the same login were updated.`,{title:"Devices updated"})}
-      else toast("The device details were saved.",{title:"Device updated"})
+      if(all){await api("/api/credentials/apply",J("POST",{ids:f.groupIds,username:b.username,password:b.password,credential_id:b.password?"":b.credential_id}));msg=`The device and ${f.groupIds.length} other device${f.groupIds.length===1?"":"s"} with the same login were updated.`;opt={title:"Devices updated"}}
+      else{msg="The device details were saved.";opt={title:"Device updated"}}
+      sound="ok";
     }
     else if(splitIps(b.ip).length>1){
       /* several addresses in the one IP field: add them all with the same type and login */
       const ips=splitIps(b.ip);delete b.name;
       const r=await api("/api/devices/import",J("POST",{...b,lines:ips.join("\n")}));
       const why=(r.skipped_detail||[]).slice(0,4).map(s=>`${s.ip} (${s.reason})`).join("; ");
-      sfx.play(r.added?"add":"warn");
-      toast(`${r.added} of ${ips.length} devices added`+(r.added?"; their first backups start automatically.":".")+(r.skipped?` Skipped ${r.skipped}: ${why}${r.skipped>4?" and more":""}.`:""),
-            {type:!r.added?"warning":r.skipped?"warning":"success",title:r.added?`${r.added} device${r.added===1?"":"s"} added`:"No devices added"});
-      if(!r.added)return;
+      sound=r.added?"add":"warn";
+      msg=`${r.added} of ${ips.length} devices added`+(r.added?"; their first backups start automatically.":".")+(r.skipped?` Skipped ${r.skipped}: ${why}${r.skipped>4?" and more":""}.`:"");
+      opt={type:!r.added?"warning":r.skipped?"warning":"success",title:r.added?`${r.added} device${r.added===1?"":"s"} added`:"No devices added"};
+      if(!r.added){sfx.play(sound);toast(msg,opt);return}
     }
-    else{await api("/api/devices",J("POST",b));sfx.play("add");toast("The device was added. Its first backup will read the device name automatically.",{title:"Device added"})}
-    if(f.mode==="edit")sfx.play("ok");
-    f.dlg.close();loadDevices();
+    else{await api("/api/devices",J("POST",b));sound="add";msg="The device was added. Its first backup will read the device name automatically.";opt={title:"Device added"}}
+    f.dlg.close();sfx.play(sound);toast(msg,opt);loadDevices();
   }catch(err){formError(f.frm,err,{device_type:"vendor"})}
 }
 /* ---- Action menu of a device row: one shared menu (#rowMenu) placed under the clicked button.

@@ -74,6 +74,8 @@ class NotAnAlarmTests(unittest.TestCase):
     def test_changed_to_reads_the_new_state(self):
         self.assertEqual(p("Fan 1 status changed from OK to Failed"), ("fan", "1", "raise"))
         self.assertEqual(p("Fan 1 status changed from Failed to OK"), ("fan", "1", "clear"))
+        self.assertEqual(p("Power supply 1 status changed from Not OK to OK"), ("power", "1", "clear"))
+        self.assertEqual(p("Fan 1 state changed from Not Present to Normal"), ("fan", "1", "clear"))
         self.assertEqual(p("Power supply 2 is not OK"), ("power", "2", "raise"))
         self.assertEqual(p("Power supply 1 failed: power budget set to 370W"), ("power", "1", "raise"))
         self.assertEqual(p("Power supply 1 failure: failed to set voltage to normal"), ("power", "1", "raise"))

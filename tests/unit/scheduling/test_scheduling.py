@@ -53,6 +53,14 @@ class FormTests(unittest.TestCase):
     def test_unknown_mode_falls_back_to_interval(self):
         self.assertEqual(self.clean(sched_mode="hourly")["sched_mode"], "interval")
 
+    def test_switching_from_days_to_daily_or_semimonthly_allows_1_to_4(self):
+        for mode in ("daily", "semimonthly"):
+            out = self.clean(sched_mode=mode, sched_every="2")
+            self.assertEqual(out["sched_mode"], mode)
+            self.assertEqual(out["sched_every"], "2")
+        with self.assertRaises(ValidationError):
+            self.clean(sched_mode="interval", sched_every="4")
+
 
 class WhenTests(unittest.TestCase):
     def test_a_day_the_month_lacks_runs_on_its_last_day(self):
@@ -97,6 +105,16 @@ class WhenTests(unittest.TestCase):
         self.assertEqual(rules.next_run(ran, NOW.replace(hour=3)), "2026-12-01 02:00")
         self.assertEqual(rules.next_run(values(sched_on="0"), NOW), "")
 
+    def test_catchup_off_limits_same_day_missed_run_and_next_run_matches_due(self):
+        v = values(sched_on="1", sched_mode="daily", sched_at="02:00", sched_catchup="0")
+        self.assertTrue(rules.is_due(v, NOW.replace(hour=2, minute=10)))
+        late = NOW.replace(hour=15, minute=0)
+        self.assertFalse(rules.is_due(v, late))
+        self.assertEqual(rules.next_run(v, late), "2026-11-16 02:00")
+        semi = values(sched_on="1", sched_mode="semimonthly", sched_days="1,15", sched_at="02:00", sched_catchup="1")
+        self.assertTrue(rules.is_due(semi, late))
+        self.assertEqual(rules.next_run(semi, late), "2026-11-15 15:00")
+
     def test_retention(self):
         self.assertIsNone(rules.retention_cutoff(rules.retention_months("0"), NOW))
         self.assertEqual(rules.retention_cutoff(rules.retention_months("12"), NOW), NOW - timedelta(days=365))
@@ -131,6 +149,20 @@ class RetryTests(unittest.TestCase):
 
     def test_permanent_failure_needs_a_person(self):
         self.assertEqual(self.apply({6}, {}, [{"device_id": 6, "status": "FAILED", "failure": "permanent"}])[0], set())
+
+    def test_prune_expired_offline_drops_stale_offline_only(self):
+        now = 1000.0 + 8 * 86400
+        info = {
+            "1": {"kind": "offline", "n": 0, "since": 1000.0, "next": now, "msg": "down"},
+            "2": {"kind": "offline", "n": 0, "since": now - 86400, "next": now, "msg": "down"},
+            "3": {"kind": "transient", "n": 1, "since": 1000.0, "next": now, "msg": "timeout"},
+        }
+        kept, new_info, dropped = rules.prune_expired_offline({1, 2, 3}, info, now, 7)
+        self.assertEqual(kept, {2, 3})
+        self.assertEqual(dropped, {1})
+        self.assertNotIn("1", new_info)
+        self.assertIn("2", new_info)
+        self.assertIn("3", new_info)
 
 
 class ChangeBackupTests(unittest.TestCase):

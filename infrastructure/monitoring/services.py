@@ -3,6 +3,7 @@
 The ping itself is an integration with the operating system (the `ping` command); the inventory comes from
 infrastructure.devices.queries.
 """
+import ipaddress
 import platform
 import shutil
 import sys
@@ -22,6 +23,16 @@ from infrastructure.monitoring.models import PingHistory
 IS_WIN = platform.system() == "Windows"
 
 
+def _valid_ping_target(ip):
+    if HOSTRX.match(ip):
+        return True
+    try:
+        ipaddress.ip_address(ip)
+        return True
+    except ValueError:
+        return False
+
+
 def ping_host(ip):
     """Check one device with ICMP. Returns {'up': bool, 'ms': float | None}.
 
@@ -29,7 +40,7 @@ def ping_host(ip):
     attempt for this cycle. The monitor and reconnect queue keep checking later, so a
     temporarily powered-off device is not permanently skipped.
     """
-    if not HOSTRX.match(ip):
+    if not _valid_ping_target(ip):
         return {"up": False, "ms": None}
     from django.conf import settings
     timeout_ms = max(250, min(int(getattr(settings, "PING_TIMEOUT_MS", 2000)), 5000))
@@ -42,12 +53,14 @@ def ping_host(ip):
             completed = subprocess.run(cmd, capture_output=True, text=True,
                                        timeout=(timeout_ms / 1000) + 2, **kwargs)
             output = (completed.stdout or "") + "\n" + (completed.stderr or "")
+            rc = completed.returncode
         except (OSError, subprocess.SubprocessError):
-            output = ""
-        # Windows may return exit code 0 for some unreachable responses; require a TTL.
-        if "ttl=" in output.lower():
-            match = re.search(r"time[=<]\s*([\d.]+)\s*ms", output, re.I)
-            return {"up": True, "ms": float(match.group(1)) if match else None}
+            output, rc = "", 1
+        # Windows may return exit code 0 for some unreachable responses; require TTL/HLIM (or timed IPv6 reply).
+        low = output.lower()
+        time_match = re.search(r"time[=<]\s*([\d.]+)\s*ms", output, re.I)
+        if "ttl=" in low or "hlim=" in low or (IS_WIN and ":" in ip and rc == 0 and time_match):
+            return {"up": True, "ms": float(time_match.group(1)) if time_match else None}
         if attempt + 1 < attempts:
             import time
             time.sleep(0.15)
@@ -86,7 +99,7 @@ def _fping_many(ips):
     from django.conf import settings
     timeout_ms = max(250, min(int(getattr(settings, "PING_TIMEOUT_MS", 2000)), 5000))
     attempts = max(1, min(int(getattr(settings, "PING_ATTEMPTS", 2)), 3))
-    targets = list(dict.fromkeys(ip for ip in ips if HOSTRX.match(ip)))
+    targets = list(dict.fromkeys(ip for ip in ips if _valid_ping_target(ip)))
     chunks = [targets[i:i + FPING_CHUNK] for i in range(0, len(targets), FPING_CHUNK)]
     alive = {}
     if chunks:
@@ -99,6 +112,45 @@ def _fping_many(ips):
     return [dict(alive.get(ip, down)) for ip in ips]
 
 
+def _ping_targets(targets, recheck=True):
+    """Ping vetted targets (already checked or pinned by netguard) and preserve their order."""
+    if not targets:
+        return []
+    import time
+    from django.conf import settings
+    # A 500-device inventory is checked in parallel, but never launches one process
+    # per device. 64 workers keeps the worst-case offline scan bounded on an 8-core host.
+    # Scale with the inventory: 1000 devices get 63 parallel pings (one sweep of 1000 mostly-offline hosts
+    # then takes about 2 minutes instead of 7), small inventories keep the configured value.
+    # Big inventories use fping when it is installed (deploy/install.sh installs it).
+    if len(targets) >= 50:
+        results = _fping_many(targets)
+        if results is not None:
+            if recheck:
+                failed = [i for i, r in enumerate(results) if not r["up"]]
+                if failed:
+                    if len(failed) > max(5, len(targets) * 0.4):
+                        time.sleep(3)
+                    again = _fping_many([targets[i] for i in failed]) or []
+                    for i, r in zip(failed, again):
+                        if r["up"]:
+                            results[i] = r
+            return results
+    configured = int(getattr(settings, "PING_WORKERS", 20))
+    workers = max(1, min(max(configured, -(-len(targets) // 16)), 64, len(targets)))
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="dbms-ping") as pool:
+        results = list(pool.map(ping_host, targets))
+        if recheck:
+            failed = [i for i, r in enumerate(results) if not r["up"]]
+            if failed:
+                if len(failed) > max(5, len(targets) * 0.4):
+                    time.sleep(3)
+                for i, again in zip(failed, pool.map(ping_host, [targets[i] for i in failed])):
+                    if again["up"]:
+                        results[i] = again
+    return results
+
+
 def ping_many(ips, recheck=True):
     """Ping a list of hosts concurrently with a bounded worker pool; preserve input order.
 
@@ -109,55 +161,19 @@ def ping_many(ips, recheck=True):
     """
     if not ips:
         return []
-    from core.netguard import may_ping
-    allowed = [may_ping(ip) for ip in ips]
-    if not all(allowed):
-        # addresses outside DBMS_ALLOWED_NETWORKS (or special-use) are never pinged: they count as down
-        checked = iter(ping_many([ip for ip, ok in zip(ips, allowed) if ok], recheck) if any(allowed) else [])
-        return [next(checked) if ok else {"up": False, "ms": None} for ok in allowed]
-    import time
-    from django.conf import settings
-    # A 500-device inventory is checked in parallel, but never launches one process
-    # per device. 64 workers keeps the worst-case offline scan bounded on an 8-core host.
-    # Scale with the inventory: 1000 devices get 63 parallel pings (one sweep of 1000 mostly-offline hosts
-    # then takes about 2 minutes instead of 7), small inventories keep the configured value.
-    # Big inventories use fping when it is installed (deploy/install.sh installs it).
-    if len(ips) >= 50:
-        results = _fping_many(ips)
-        if results is not None:
-            if recheck:
-                failed = [i for i, r in enumerate(results) if not r["up"]]
-                if failed:
-                    if len(failed) > max(5, len(ips) * 0.4):
-                        time.sleep(3)
-                    again = _fping_many([ips[i] for i in failed]) or []
-                    for i, r in zip(failed, again):
-                        if r["up"]:
-                            results[i] = r
-            return results
-    configured = int(getattr(settings, "PING_WORKERS", 20))
-    workers = max(1, min(max(configured, -(-len(ips) // 16)), 64, len(ips)))
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="dbms-ping") as pool:
-        results = list(pool.map(ping_host, ips))
-        if recheck:
-            failed = [i for i, r in enumerate(results) if not r["up"]]
-            if failed:
-                if len(failed) > max(5, len(ips) * 0.4):
-                    time.sleep(3)
-                for i, again in zip(failed, pool.map(ping_host, [ips[i] for i in failed])):
-                    if again["up"]:
-                        results[i] = again
-    return results
+    from core.netguard import resolve_ping_target
+    targets = [resolve_ping_target(ip) for ip in ips]
+    allowed_targets = [t for t in targets if t is not None]
+    checked = iter(_ping_targets(allowed_targets, recheck) if allowed_targets else [])
+    return [next(checked) if t is not None else {"up": False, "ms": None} for t in targets]
 
 
 def ping_devices(wanted_ids=()):
-    """{device id: {up, ms}} for the Ping column. No ids: the monitor's latest sweep when it exists
-    (instead of pinging the whole inventory again on every page load)."""
+    """{device id: {up, ms}} for the Ping column. No ids: the monitor's latest sweep (never sweeps the whole
+    inventory on demand from a browser request)."""
     if not wanted_ids:
         from django.core.cache import cache
-        latest = cache.get(LATEST_KEY)
-        if latest:
-            return latest
+        return cache.get(LATEST_KEY) or {}
     pairs = devices.id_ip_pairs(wanted_ids)
     results = ping_many([ip for _, ip in pairs])
     return {str(i): r for (i, _), r in zip(pairs, results)}

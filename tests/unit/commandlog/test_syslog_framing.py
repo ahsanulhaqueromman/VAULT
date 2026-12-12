@@ -29,3 +29,9 @@ class FramingTests(unittest.TestCase):
     def test_long_messages_are_cut(self):
         frames, _ = split_frames(b"<13>" + b"a" * (MAX_MESSAGE + 50) + b"\n")
         self.assertEqual(len(frames[0]), MAX_MESSAGE)
+
+    def test_large_blank_chunks_and_mixed_framing(self):
+        self.assertEqual(split_frames(b"\n" * 65536), ([], b""))
+        self.assertEqual(split_frames(b"\x00" * 65536), ([], b""))
+        frames, rest = split_frames(b"\n\x005 <13>a\r\n<13>b\x006 <13>cd")
+        self.assertEqual((frames, rest), ([b"<13>a", b"<13>b", b"<13>cd"], b""))

@@ -773,7 +773,7 @@ const caps = document.getElementById('caps');
 pwd.addEventListener('blur', () => caps.classList.remove('on'));
 
 /* clear the invalid state while typing */
-[user, pwd].forEach(i => i.addEventListener('input', () => i.parentElement.classList.remove('invalid')));
+[user, pwd, form.elements.confirm].filter(Boolean).forEach(i => i.addEventListener('input', () => i.parentElement.classList.remove('invalid')));
 
 /* button ripple */
 btn.addEventListener('pointerdown', e => {

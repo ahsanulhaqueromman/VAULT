@@ -196,8 +196,22 @@ def device_tree(device_id):
     """The year / month / day folder tree of one configured device."""
     device_obj = devices.get_device(device_id)
     latest_log = BackupLog.objects.filter(ip=device_obj.ip, status__in=GOOD).order_by("-id").first()
-    candidates = [latest_log.name if latest_log and latest_log.name else "", device_obj.name, device_obj.ip.replace(".", "_")]
-    folder = next((storage.device_folder(n) for n in candidates if n and storage.device_folder(n).is_dir()), None)
+    folder = None
+    if latest_log and latest_log.name:
+        candidate = storage.device_folder(latest_log.name)
+        if candidate.is_dir():
+            folder = candidate
+    if folder is None:
+        for raw_name in (device_obj.name, device_obj.ip.replace(".", "_")):
+            if not raw_name:
+                continue
+            candidate = storage.device_folder(raw_name)
+            if not candidate.is_dir():
+                continue
+            if BackupLog.objects.filter(name=candidate.name, status__in=GOOD).exclude(ip=device_obj.ip).exists():
+                continue
+            folder = candidate
+            break
     if folder is None:
         return {"device": storage.safe_name(device_obj.name or device_obj.ip.replace(".", "_")), "years": []}
     return storage.tree_for_device(folder)

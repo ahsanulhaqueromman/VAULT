@@ -71,7 +71,9 @@ def bulk_delete(request):
     if delete_all:
         ids = []
     else:
-        if not isinstance(raw_ids, list) or not raw_ids or any(not isinstance(i, int) or isinstance(i, bool) for i in raw_ids):
+        if not isinstance(raw_ids, list) or not raw_ids or any(
+            not isinstance(i, int) or isinstance(i, bool) or not 1 <= i <= (1 << 63) - 1 for i in raw_ids
+        ):
             raise ApiError(400, "Provide a list of device IDs or set all=true")
         ids = raw_ids
     deleted = container.devices().delete_many(ids, delete_all=delete_all)
@@ -145,7 +147,7 @@ def apply_credentials(request):
     raw_ids = data.get("ids")
     if not isinstance(raw_ids, list):
         raise ApiError(400, "ids must be a list of device IDs")
-    ids = [i for i in raw_ids if isinstance(i, int) and not isinstance(i, bool)]
+    ids = [i for i in raw_ids if isinstance(i, int) and not isinstance(i, bool) and 1 <= i <= (1 << 63) - 1]
     raw_user, raw_pass = data.get("username"), data.get("password")
     if raw_user is not None and not isinstance(raw_user, str):
         raise ApiError(400, "Username must be text")

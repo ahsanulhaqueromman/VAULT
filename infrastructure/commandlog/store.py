@@ -33,7 +33,7 @@ class DjangoSessionLogStore:
         if q:
             match = (Q(username__icontains=q) | Q(device_ip__icontains=q) | Q(source_ip__icontains=q) |
                      Q(command__icontains=q))
-            named = [ip for ip in period.values_list("device_ip", flat=True).distinct()[:5000]
+            named = [ip for ip in period.order_by().values_list("device_ip", flat=True).distinct()[:5000]
                      if q.lower() in name_of(ip).lower()]
             if named:
                 match |= Q(device_ip__in=named)
@@ -48,7 +48,7 @@ class DjangoSessionLogStore:
     def session_events(self, since, until, user, device, limit):
         rows = _between(since, until)
         if user:
-            rows = rows.filter(username=user)
+            rows = rows.filter(username__iexact=user)
         if device:
             rows = rows.filter(device_ip=device)
         events = [{"id": r["id"], "ts": r["received_at"], "username": r["username"], "device_ip": r["device_ip"],

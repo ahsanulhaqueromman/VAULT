@@ -17,7 +17,12 @@ from infrastructure.radius.repositories import DB
 logger = logging.getLogger("dbms")
 # Crypt-Password (SHA-512-crypt) is written now; SSHA2-256-Password is the older hash, still read and removed
 # when a user's password is set again
-PASSWORD_ATTRS = ("Crypt-Password", "SSHA2-256-Password", "NT-Password")
+PASSWORD_ATTRS = (
+    "Crypt-Password", "SSHA2-256-Password", "NT-Password",
+    "Cleartext-Password", "MD5-Password", "SMD5-Password",
+    "SHA-Password", "SSHA-Password", "SHA2-256-Password",
+    "SHA2-512-Password", "SSHA2-512-Password", "LM-Password",
+)
 # A deactivated user has this radcheck row: FreeRADIUS then refuses every login of the user (services.set_user_active)
 DISABLED_ROW = {"attribute": "Auth-Type", "value": "Reject"}
 REJECTED_KEEP = timedelta(hours=24)   # rejected logins are shown, and kept, for this long only (accepted ones follow Settings)
@@ -327,7 +332,7 @@ def accepted_logins(since, nas_ips, username="", limit=20000, until=None):
     sql = ("SELECT username, nasipaddress, authdate, " + calling + " FROM radpostauth "
            "WHERE authdate >= %s AND reply = 'Access-Accept' "
            + ("AND authdate < %s " if until is not None else "")
-           + "AND nasipaddress = ANY(%s)" + (" AND username = %s" if username else "")
+           + "AND nasipaddress = ANY(%s)" + (" AND LOWER(username) = LOWER(%s)" if username else "")
            + " ORDER BY authdate DESC LIMIT %s")
     params = ([cutoff] + ([_db_clock(until)] if until is not None else []) + [ips]
               + ([username] if username else []) + [max(1, int(limit))])
@@ -395,20 +400,20 @@ def accounting_stops(since, nas_ips, username="", limit=20000, until=None, usern
     ips = sorted({ip for ip in nas_ips if ip and is_single_ip(ip)})     # radacct.nasipaddress is inet
     if not ips:
         return []
-    names = sorted({u for u in usernames if u and (not username or u == username)})
+    names = sorted({u.casefold() for u in usernames if u and (not username or u.casefold() == username.casefold())})
     _login_columns()                                # finds the database clock offset (_LOGIN_COLS["offset"])
     shift = timedelta(seconds=_LOGIN_COLS.get("offset", 0))
     where = "nasipaddress = ANY(%s::inet[])"
     where_params = [ips]
     if names:
-        where = "(" + where + " OR username = ANY(%s))"
+        where = "(" + where + " OR LOWER(username) = ANY(%s))"
         where_params.append(names)
     # a session that lasted some time: per-command accounting (Juniper interactive-commands, Cisco
     # "aaa accounting commands") writes Stop records of length 0, which are not logouts
     sql = ("SELECT username, host(nasipaddress), acctstarttime, acctstoptime, callingstationid FROM radacct "
            "WHERE acctstoptime >= %s AND (acctsessiontime > 0 OR acctstoptime > acctstarttime) "
            + ("AND acctstoptime < %s " if until is not None else "")
-           + "AND " + where + (" AND username = %s" if username else "")
+           + "AND " + where + (" AND LOWER(username) = LOWER(%s)" if username else "")
            + " ORDER BY acctstoptime DESC LIMIT %s")
     params = ([_db_clock(since)] + ([_db_clock(until)] if until is not None else []) + where_params
               + ([username] if username else []) + [max(1, int(limit))])
@@ -435,19 +440,19 @@ def accounting_open(since, nas_ips, username="", limit=5000, usernames=()):
     ips = sorted({ip for ip in nas_ips if ip and is_single_ip(ip)})
     if not ips:
         return []
-    names = sorted({u for u in usernames if u and (not username or u == username)})
+    names = sorted({u.casefold() for u in usernames if u and (not username or u.casefold() == username.casefold())})
     _login_columns()
     shift = timedelta(seconds=_LOGIN_COLS.get("offset", 0))
     where = "nasipaddress = ANY(%s::inet[])"
     where_params = [ips]
     if names:
-        where = "(" + where + " OR username = ANY(%s))"
+        where = "(" + where + " OR LOWER(username) = ANY(%s))"
         where_params.append(names)
     sql = ("SELECT username, host(nasipaddress), acctstarttime, COALESCE(acctupdatetime, acctstarttime), "
            "callingstationid, " + ("acctinterval" if "acctinterval" in _LOGIN_COLS.get("acct", ()) else "NULL")
            + " FROM radacct WHERE acctstoptime IS NULL "
            "AND COALESCE(acctupdatetime, acctstarttime) >= %s AND " + where
-           + (" AND username = %s" if username else "") + " ORDER BY acctstarttime DESC LIMIT %s")
+           + (" AND LOWER(username) = LOWER(%s)" if username else "") + " ORDER BY acctstarttime DESC LIMIT %s")
     params = [_db_clock(since), *where_params] + ([username] if username else []) + [max(1, int(limit))]
     with connections[DB].cursor() as cur:
         cur.execute(sql, params)

@@ -28,11 +28,11 @@ async function loadUsers(){
 setInterval(()=>{if(PAGE==="users"&&!document.hidden&&!document.querySelector("dialog[open]")&&!(actBox&&!actBox.hidden))loadUsers().catch(()=>{})},30000);
 
 /* ---- Sign-in history (User Management): who signed in, from which IP and browser; failed attempts too ---- */
-let signinData=null,signinT=0;
+let signinData=null,signinT=0,signinSeq=0;
 async function loadSignins(){
-  const p=new URLSearchParams({account:$("#signinAccount").value,result:$("#signinResult").value,q:$("#signinQ").value.trim(),limit:"1000"});
-  try{signinData=await api("/api/users/signins?"+p);renderSignins()}
-  catch(e){$("#signinList").innerHTML=errorState("Could not load the sign-in history",e)}
+  const seq=++signinSeq,p=new URLSearchParams({account:$("#signinAccount").value,result:$("#signinResult").value,q:$("#signinQ").value.trim(),limit:"1000"});
+  try{const d=await api("/api/users/signins?"+p);if(seq!==signinSeq)return;signinData=d;renderSignins()}
+  catch(e){if(seq===signinSeq)$("#signinList").innerHTML=errorState("Could not load the sign-in history",e)}
 }
 function renderSignins(){
   const d=signinData,s=d.summary;

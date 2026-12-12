@@ -10,8 +10,9 @@ import ipaddress
 
 
 def _ip(text):
+    raw = (text or "").strip().split("%", 1)[0]
     try:
-        return ipaddress.ip_address((text or "").strip())
+        return ipaddress.ip_address(raw)
     except ValueError:
         return None
 
@@ -23,7 +24,7 @@ def client_ip(request):
         forwarded = (request.META.get("HTTP_X_FORWARDED_FOR") or "").split(",")[-1]
         if (visitor := _ip(forwarded)) is not None:
             return str(visitor)
-    return remote
+    return str(peer) if peer is not None else remote
 
 
 def is_loopback(address):

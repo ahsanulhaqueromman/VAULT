@@ -88,6 +88,46 @@ class NewestSavesTests(unittest.TestCase):
         self.assertIsNone(parse("<189>821: R1: *Dec  9 15:40:00.080 BST: %HA_EM-5-LOG: VAULT-CLI-LOG: user=ahsan "
                                 "cmd=write erase", "cisco"))
 
+    def test_arista_and_comware_saves_and_replies(self):
+        from domain.commandlog.syslog_parsers import change_state
+        for command in ("write memory", "copy running-config startup-config", "copy run start"):
+            self.assertTrue(saves_config("arista", command), command)
+        for command in ("save", "save force", "save vrpcfg.zip"):
+            self.assertTrue(saves_config("comware", command), command)
+        real, saved, _ = change_state([
+            ("a", 1, "arista", "interface Ethernet1", ""),
+            ("a", 2, "arista", "write memory", ""),
+            ("a", 3, "arista", "configuration finished (from console)", ""),
+        ])
+        self.assertEqual((real, saved), ({"a": [1]}, {"a": 3}))
+        real_cw, saved_cw, _ = change_state([
+            ("c", 1, "comware", "vlan 10", ""),
+            ("c", 2, "comware", "save", ""),
+            ("c", 3, "comware", "Y", ""),
+        ])
+        self.assertEqual((real_cw, saved_cw), ({"c": [1]}, {"c": 3}))
+        real_no, saved_no, _ = change_state([
+            ("c", 1, "comware", "vlan 10", ""),
+            ("c", 2, "comware", "save", ""),
+            ("c", 3, "comware", "N", ""),
+        ])
+        self.assertEqual((real_no, saved_no), ({"c": [1]}, {}))
+
+    def test_security_critical_commands_are_changes_not_read_only(self):
+        from domain.commandlog.syslog_parsers import is_change
+        for cmd in (
+            "enable secret 5 $1$abc",
+            "enable password secret",
+            "configure replace flash:base.cfg force",
+            "monitor session 1 source interface Gi0/1",
+            "super password level 15 cipher xyz",
+            "export route-policy RP_OUT",
+        ):
+            self.assertTrue(is_change(cmd), cmd)
+        for cmd in ("enable", "en", "enable 15", "conf t", "configure terminal", "super 3",
+                    "system-view", "/export terse", "export", "monitor traffic"):
+            self.assertFalse(is_change(cmd), cmd)
+
 
 if __name__ == "__main__":
     unittest.main()

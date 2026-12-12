@@ -90,14 +90,15 @@ pg_dump_db "$DBMS_SQL" || die "pg_dump of $PG_DB failed"
 DBMS_SQL="$(protect "$DBMS_SQL")"
 ok "$PG_DB -> $(basename "$DBMS_SQL") ($(du -h "$DBMS_SQL" | cut -f1))"
 
-if [ -n "$(env_get RADIUS_DB_PASSWORD)" ]; then
+RAD_PASS="$(env_get RADIUS_DB_PASSWORD)"
+if [ -n "$RAD_PASS" ] && [ "$RAD_PASS" != "change-me" ]; then
   pg_login RADIUS "$ENV_FILE" || exit 1
   RAD_SQL="$DEST/radius-$STAMP.sql.gz"
   pg_dump_db "$RAD_SQL" || die "pg_dump of $PG_DB failed"
   RAD_SQL="$(protect "$RAD_SQL")"
   ok "$PG_DB -> $(basename "$RAD_SQL") ($(du -h "$RAD_SQL" | cut -f1))"
 else
-  echo "  RADIUS_DB_PASSWORD is empty in $ENV_FILE; skipping the radius database dump."
+  echo "  RADIUS_DB_PASSWORD is not configured in $ENV_FILE; skipping the radius database dump."
 fi
 
 say "2. Encryption keys and SSH host keys"

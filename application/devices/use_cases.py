@@ -94,7 +94,10 @@ class DeviceUseCases:
             if base.password is None and credential_id not in (None, ""):
                 self._use_saved_login(device, credential_id)
             device.created_by_id, device.created_by_name = actor.id, actor.username
-            created.append(self.repo.save(device))
+            try:
+                created.append(self.repo.save(device))
+            except Conflict:
+                skipped.append({"ip": ip[:64], "reason": "already exists"})
             existing.add(ip)
         return ImportResult(created=created, skipped=skipped)
 
@@ -137,6 +140,8 @@ class DeviceUseCases:
             raise ValidationError("Select at least one device")
         if username is not None and not isinstance(username, str):
             raise ValidationError("Username must be text", field="username")
+        if isinstance(username, str) and len(username) > rules.USERNAME_MAX:
+            raise ValidationError(f"Username can be at most {rules.USERNAME_MAX} characters", field="username")
         if password is not None and not isinstance(password, str):
             raise ValidationError("Password must be text", field="password")
         if username and password:

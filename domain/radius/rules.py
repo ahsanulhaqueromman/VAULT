@@ -81,23 +81,32 @@ def password(data, required):
 
 def level(data):
     value = data.get("level", "")
-    if value not in PROFILES:
+    if not isinstance(value, str) or value not in PROFILES:
         raise ValidationError("Choose a valid access level", field="level")
     return value
 
 
 def vendor(value):
-    if value not in VENDOR_KEYS:
+    if not isinstance(value, str) or value not in VENDOR_KEYS:
         raise ValidationError("Choose a valid vendor", field="vendor")
     return value
 
 
 def is_single_ip(value):
-    """One IPv4 address (not a network)."""
+    """One IPv4 or IPv6 address (not a network)."""
     try:
-        return ipaddress.ip_address(value).version == 4
+        ipaddress.ip_address(value)
+        return True
     except ValueError:
         return False
+
+
+def _ip_sort_key(value):
+    try:
+        addr = ipaddress.ip_address(value)
+        return (0, addr.version, int(addr), "")
+    except ValueError:
+        return (1, 0, 0, str(value))
 
 
 def devices(data, known):
@@ -106,7 +115,7 @@ def devices(data, known):
     raw = data.get("devices", [])
     if not isinstance(raw, list) or not all(isinstance(ip, str) for ip in raw):
         raise ValidationError("Choose the devices from the list")
-    ips = sorted(set(raw), key=lambda ip: tuple(int(p) for p in ip.split(".")) if is_single_ip(ip) else ())
+    ips = sorted(set(raw), key=_ip_sort_key)
     unknown = [ip for ip in ips if ip not in known]
     if unknown:
         raise ValidationError(f"Not a single-address RADIUS device: {unknown[0]}")
@@ -181,8 +190,8 @@ def nas_batch(addresses_text, names_text, vendor_, secret="", description=""):
         raise ValidationError(f"You entered {len(addresses)} address{'es' if len(addresses) != 1 else ''} and "
                               f"{len(names)} name{'s' if len(names) != 1 else ''}. Give one name per address, in "
                               "the same order, or leave Name empty to use the addresses as names.", field="name")
-    names = names or [a[:32] for a in addresses]
-    for addr, name in zip(addresses, names):
+    normalized = []
+    for addr in addresses:
         if len(addr) > 128:
             raise ValidationError(f"Address is too long: {addr[:40]}...", field="nasname")
         try:
@@ -196,6 +205,9 @@ def nas_batch(addresses_text, names_text, vendor_, secret="", description=""):
                 or net.network_address.is_unspecified):
             raise ValidationError(f"Not a device address: {addr} (loopback, multicast, link-local or reserved)",
                                   field="nasname")
+        normalized.append(str(net.network_address) if net.prefixlen == net.max_prefixlen else net.with_prefixlen)
+    names = names or [a[:32] for a in normalized]
+    for name in names:
         if len(name) > 32:
             raise ValidationError(f"Name can be at most 32 characters: {name}", field="name")
     if secret and len(secret) < 12:
@@ -206,7 +218,7 @@ def nas_batch(addresses_text, names_text, vendor_, secret="", description=""):
         raise ValidationError("Shared secret can be at most 60 characters", field="secret")
     if len(description) > 200:
         raise ValidationError("Description can be at most 200 characters", field="description")
-    return list(zip(addresses, names))
+    return list(zip(normalized, names))
 
 
 # ---------- station ids as FreeRADIUS stores them ----------

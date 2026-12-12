@@ -54,6 +54,7 @@ class RuleTests(unittest.TestCase):
         for bad in ("", None, "not-an-ip", "10.0.0.5, 1.2.3.4", "x" * 60):
             self.assertIsNone(rules.address(bad), bad)
         self.assertEqual(rules.address(" 2001:db8::1 "), "2001:db8::1")
+        self.assertEqual(rules.address("fe80::1%eth0"), "fe80::1")
 
     def test_read_sizes_are_bounded(self):
         self.assertEqual([rules.bounded(v) for v in (0, -5, 50, 10 ** 9, "x", None)], [1, 1, 50, rules.RECENT_MAX, 1, 1])

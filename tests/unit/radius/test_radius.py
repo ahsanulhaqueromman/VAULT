@@ -148,6 +148,23 @@ class RuleTests(unittest.TestCase):
                 rules.nas_batch(addr, "", "cisco")
         self.assertEqual(len(rules.nas_batch("10.0.0.0/8, 2001:db8::/32, 192.0.2.7", "", "cisco")), 3)
 
+    def test_nas_batch_normalizes_addresses_and_supports_ipv6_single_ips(self):
+        self.assertEqual(
+            rules.nas_batch("10.0.0.1/32, 10.0.0.5/24, 2001:0db8::1/128", "", "cisco"),
+            [("10.0.0.1", "10.0.0.1"), ("10.0.0.0/24", "10.0.0.0/24"), ("2001:db8::1", "2001:db8::1")],
+        )
+        self.assertTrue(rules.is_single_ip("2001:db8::1"))
+        self.assertEqual(
+            rules.devices({"devices": ["2001:db8::2", "10.0.0.1"]}, {"10.0.0.1", "2001:db8::2"}),
+            ["10.0.0.1", "2001:db8::2"],
+        )
+
+    def test_non_string_level_or_vendor_raises_validation_error(self):
+        with self.assertRaises(ValidationError):
+            rules.level({"level": []})
+        with self.assertRaises(ValidationError):
+            rules.vendor({})
+
 class UserTests(unittest.TestCase):
     def test_create_audits_the_scope(self):
         uc = make()

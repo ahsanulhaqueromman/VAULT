@@ -3,15 +3,17 @@
    Loaded by presentation/templates/base.html on every screen; all scripts share one global scope (see core/helpers.js). */
 
 /* ---- Device activity & backup audit log ---- */
-let logData=[],logSum=null;
+let logData=[],logSum=null,logSeq=0;
 const LOG_LIMIT=2000;            /* newest matching rows sent to the browser; search and filters run on the server */
 const logParams=()=>new URLSearchParams({status:$("#logStatus")?.value||"ALL",period:$("#logPeriod")?.value||"ALL",q:($("#logSearch")?.value||"").trim()});
 async function fetchLogs(){
-  const p=logParams();
+  const seq=++logSeq,p=logParams();
   try{
-    [logData,logSum]=await Promise.all([api(`/api/logs?${p}&limit=${LOG_LIMIT}`),api(`/api/logs/summary?${p}`)]);
+    const [rows,sum]=await Promise.all([api(`/api/logs?${p}&limit=${LOG_LIMIT}`),api(`/api/logs/summary?${p}`)]);
+    if(seq!==logSeq)return;
+    logData=rows;logSum=sum;
     renderLogs();
-  }catch(e){$("#logList").innerHTML=errorState("Could not load the activity log",e);}
+  }catch(e){if(seq===logSeq)$("#logList").innerHTML=errorState("Could not load the activity log",e);}
 }
 async function loadLogs(){await fetchLogs();await loadAudit()}
 let auditRows=[];

@@ -82,6 +82,10 @@ def close_stale_jobs(force=False):
             finished=True, finished_at=now, summary=summarize(results))
         if not claimed:
             continue
+        try:
+            put_settings({_CANCEL_KEY: job.pk})
+        except Exception:
+            logger.exception("Could not signal stale backup job %s to stop", job.pk)
         logger.warning("Closing backup job %s: no sign of life (%s of %s devices done)", job.pk, job.done, job.total)
         intended = [int(value) for value in (job.device_ids or []) if str(value).isdigit()]
         try:      # devices it never reached, offline ones and temporary failures are retried later

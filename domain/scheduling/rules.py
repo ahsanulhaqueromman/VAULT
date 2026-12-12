@@ -53,7 +53,7 @@ def clean_settings(data, current, max_workers):
     out["workers"] = str(workers)
     out["sched_on"] = "1" if str(data.get("sched_on", "0")) in ("1", "true", "True", "on") else "0"
     out["sched_mode"] = data.get("sched_mode") if data.get("sched_mode") in MODES else "interval"
-    raw_every = data.get("sched_every", DEFAULTS["sched_every"])
+    raw_every = data.get("sched_every", current.get("sched_every", DEFAULTS["sched_every"]))
     if isinstance(raw_every, bool):
         raise ValidationError("Schedule interval must be a whole number", field="sched_every")
     try:
@@ -63,8 +63,11 @@ def clean_settings(data, current, max_workers):
     if out["sched_mode"] == "days":
         if not 1 <= every <= 3650:
             raise ValidationError("Schedule interval must be between 1 and 3650 days", field="sched_every")
-    elif not 5 <= every <= 10080:
-        raise ValidationError("Schedule interval must be between 5 and 10080 minutes", field="sched_every")
+    elif out["sched_mode"] == "interval":
+        if not 5 <= every <= 10080:
+            raise ValidationError("Schedule interval must be between 5 and 10080 minutes", field="sched_every")
+    elif not 1 <= every <= 10080:
+        every = int(DEFAULTS["sched_every"])
     out["sched_every"] = str(every)
     at = data.get("sched_at") or "02:00"
     if not isinstance(at, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at):
@@ -183,12 +186,17 @@ def last_run(values):
         return 0.0
 
 
+SAME_DAY_GRACE = timedelta(minutes=15)
+
+
 def next_run(values, now):
     """Next automatic backup as 'YYYY-MM-DD HH:MM' in now's time zone, or '' when the schedule is off.
     `now` is an aware datetime in the project time zone."""
     if values["sched_on"] != "1":
         return ""
     last = last_run(values)
+    if values["sched_mode"] in ("semimonthly", "daily") and is_due(values, now):
+        return now.strftime("%Y-%m-%d %H:%M")
     if values["sched_mode"] == "semimonthly":
         at = datetime.strptime(values["sched_at"], "%H:%M").time()
         days = schedule_days(values)
@@ -210,7 +218,7 @@ def next_run(values, now):
         at = datetime.strptime(values["sched_at"], "%H:%M").time()
         candidate = datetime.combine(now.date(), at, tzinfo=now.tzinfo)
         if candidate <= now:
-            candidate = now if (last <= 0 or last < candidate.timestamp()) else candidate + timedelta(days=1)
+            candidate = candidate + timedelta(days=1)
         return candidate.strftime("%Y-%m-%d %H:%M")
     seconds = int(values["sched_every"]) * (86400 if values["sched_mode"] == "days" else 60)
     due = max(now.timestamp(), last + seconds)
@@ -226,13 +234,15 @@ def is_due(values, now):
     if mode in ("semimonthly", "daily"):
         configured = schedule_days(values) if mode == "semimonthly" else list(range(1, 32))
         at = datetime.strptime(values["sched_at"], "%H:%M").time()
+        catchup = values.get("sched_catchup", "1") == "1"
         if now.day in days_in_month(configured, now.year, now.month):
             occurrence_today = datetime.combine(now.date(), at, tzinfo=now.tzinfo)
             if now >= occurrence_today and (last <= 0 or last < occurrence_today.timestamp()):
-                return True
+                if catchup or (now - occurrence_today) <= SAME_DAY_GRACE:
+                    return True
         # Catch-up: the service was down at the scheduled time -> run the missed backup within 24 hours,
         # but never repeat an occurrence already recorded as run.
-        if values.get("sched_catchup", "1") == "1":
+        if catchup:
             previous = now.date() - timedelta(days=1)
             if previous.day in days_in_month(configured, previous.year, previous.month):
                 occurrence = datetime.combine(previous, at, tzinfo=now.tzinfo)
@@ -289,8 +299,8 @@ def apply_job_results(pending, info, results, intended, cancelled, now, reconnec
                 info.pop(key, None)
                 continue
             pending.add(dev)
-            info[key] = {"kind": "offline", "n": int(prev.get("n", 0)), "since": since,
-                         "next": now + reconnect_seconds, "msg": msg}
+            info[key] = {"kind": "offline", "n": int(prev.get("n", 0)) if prev.get("kind") == "offline" else 0,
+                         "since": since, "next": now + reconnect_seconds, "msg": msg}
         elif kind in RETRY_BACKOFF:
             n = int(prev.get("n", 0)) + 1 if prev.get("kind") == kind else 1
             delays = RETRY_BACKOFF[kind]
@@ -312,3 +322,22 @@ def apply_job_results(pending, info, results, intended, cancelled, now, reconnec
                               "since": prev.get("since", now), "next": now,
                               "msg": "The backup job stopped before it reached this device."}
     return pending, {k: v for k, v in info.items() if int(k) in pending}
+
+
+def prune_expired_offline(pending, info, now, max_days):
+    """Drop offline devices that stayed unreachable longer than `max_days` -> (pending, info, dropped)."""
+    pending, info, dropped = set(pending), dict(info), set()
+    limit = max_days * 86400
+    for dev in list(pending):
+        entry = info.get(str(dev)) or {}
+        if entry.get("kind") == "offline":
+            since = entry.get("since")
+            try:
+                age = now - float(since) if since is not None else 0
+            except (TypeError, ValueError):
+                age = 0
+            if age > limit:
+                pending.discard(dev)
+                info.pop(str(dev), None)
+                dropped.add(dev)
+    return pending, info, dropped

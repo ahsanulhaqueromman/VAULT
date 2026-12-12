@@ -68,13 +68,20 @@ def scheduler_tick():
     if pending_ids and time.time() >= retry_after:
         from infrastructure.monitoring.services import ping_many
         candidates = devices.devices_with_pks(pending_ids)
-        gone = {int(i) for i in pending_ids if str(i).isdigit()} - {int(d.id) for d in candidates}
-        if gone:                                        # deleted devices leave the queue
-            info = {k: v for k, v in retry_info().items() if int(k) not in gone}
-            put_settings({"pending_backup_device_ids": json.dumps(sorted({int(d.id) for d in candidates})),
-                          RETRY_INFO_KEY: json.dumps(info)})
-        # Only devices whose back-off has passed (offline ones: every RECONNECT_RETRY_SECONDS).
         info, now = retry_info(), time.time()
+        existing_ids = {int(d.id) for d in candidates}
+        gone = {int(i) for i in pending_ids if str(i).isdigit()} - existing_ids
+        if gone:
+            info = {k: v for k, v in info.items() if not (str(k).isdigit() and int(k) in gone)}
+        kept_ids, info, expired = rules.prune_expired_offline(existing_ids, info, now, settings.RETRY_MAX_DAYS)
+        if gone or expired:
+            candidates = [d for d in candidates if int(d.id) in kept_ids]
+            updates = {"pending_backup_device_ids": json.dumps(sorted(kept_ids)),
+                       RETRY_INFO_KEY: json.dumps(info)}
+            if not kept_ids:
+                updates["pending_retry_after"] = "0"
+            put_settings(updates)
+        # Only devices whose back-off has passed (offline ones: every RECONNECT_RETRY_SECONDS).
         candidates = [d for d in candidates if float((info.get(str(d.id)) or {}).get("next", 0)) <= now]
         # Recheck only the due devices concurrently (default every 60 seconds).
         # Never open SSH until ICMP is successful; the backup job performs a fresh
@@ -90,13 +97,14 @@ def scheduler_tick():
                 return
         # Whether still offline or temporarily unable to start a job, do not ping
         # the same offline inventory on every 30-second scheduler tick.
-        put_settings({"pending_retry_after": str(time.time() + settings.RECONNECT_RETRY_SECONDS)})
+        if kept_ids:
+            put_settings({"pending_retry_after": str(time.time() + settings.RECONNECT_RETRY_SECONDS)})
+        pending_ids = sorted(kept_ids)
 
-    # If failed devices are still offline, do not block newly added devices forever.
-    # Run their first backup after all currently reachable failed devices had priority.
+    # If failed devices are still offline, do not block newly added devices.
+    # Run their first backup after any reachable failed devices had priority.
     queued_ids = get_json_list("queued_backup_device_ids")
-    # Give pending failures their full retry window before releasing new-device jobs.
-    if queued_ids and (not pending_ids or time.time() >= retry_after):
+    if queued_ids:
         from infrastructure.backups.backup_jobs import drop_queued_ids
         queued_devices = devices.devices_with_pks(queued_ids)
         if queued_devices and start_job(queued_devices, reason="device-added-queue"):
@@ -115,7 +123,8 @@ def scheduler_tick():
             put_settings({"initial_backup_pending": "0", "sched_last": str(time.time())})
             return
 
-    # One global schedule applies to every configured device.
+    # One global schedule applies to every configured device (re-read settings after ping_many).
+    values = all_settings()
     due_global = is_due(values)
     due_devices = list(devices.devices_by_id()) if due_global else []
     if due_devices and start_job(due_devices, "scheduled"):

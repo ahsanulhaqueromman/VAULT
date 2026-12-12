@@ -111,7 +111,7 @@ RADIUSD="$(command -v freeradius || command -v radiusd || true)"
 say "Checking the FreeRADIUS configuration"
 CHECK_LOG="$(mktemp)"
 chmod 600 "$CHECK_LOG"
-trap 'rm -f "$CHECK_LOG"' EXIT
+trap 'rm -f "${CHECK_LOG:-}"; pg_cleanup' EXIT
 check_errors() {   # the lines of the check that say what is wrong (FreeRADIUS prints a lot before them)
   { grep -iE "error|fail|expect|invalid|unknown|no such|parse" "$CHECK_LOG" || tail -n 15 "$CHECK_LOG"; } \
     | tail -n 15 | sed 's/^/         | /' >&2

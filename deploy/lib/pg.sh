@@ -14,6 +14,10 @@ pg_envv() {   # pg_envv FILE KEY: value of KEY in FILE (read as text, never exec
     | sed -E -e 's/[[:space:]]+#.*$//' -e 's/^[[:space:]]+|[[:space:]]+$//g' -e "s/^[\"'](.*)[\"']\$/\1/"
 }
 
+pg_cleanup() {
+  if [ -n "${_PG_PASSFILE:-}" ]; then rm -f "$_PG_PASSFILE"; fi
+}
+
 pg_login() {  # pg_login PREFIX ENV_FILE   (PREFIX = DBMS or RADIUS)
   local prefix="$1" env_file="$2" default_db pass esc
   case "$prefix" in DBMS) default_db=dbms ;; RADIUS) default_db=radius ;; *) echo "pg_login: unknown prefix $prefix" >&2; return 1 ;; esac
@@ -28,7 +32,7 @@ pg_login() {  # pg_login PREFIX ENV_FILE   (PREFIX = DBMS or RADIUS)
     || { printf '\033[1;31mERROR:\033[0m %s\n' "${prefix}_DB_* in $env_file have unexpected characters" >&2; return 1; }
   if [ -z "${_PG_PASSFILE:-}" ]; then
     _PG_PASSFILE="$(mktemp)"; chmod 600 "$_PG_PASSFILE"
-    trap 'rm -f "$_PG_PASSFILE"' EXIT
+    trap 'pg_cleanup' EXIT
   fi
   esc="${pass//\\/\\\\}"; esc="${esc//:/\\:}"                      # .pgpass escaping
   printf '%s:%s:%s:%s:%s\n' "$PG_HOST" "$PG_PORT" "$PG_DB" "$PG_USER" "$esc" >> "$_PG_PASSFILE"

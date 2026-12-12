@@ -56,7 +56,7 @@ fi
 if [ -n "$RADIUSD" ]; then
   CHECK_LOG="$(mktemp)"
   chmod 600 "$CHECK_LOG"
-  trap 'rm -f "$CHECK_LOG"' EXIT
+  trap 'rm -f "${CHECK_LOG:-}"; pg_cleanup' EXIT
   if "$RADIUSD" -C >"$CHECK_LOG" 2>&1; then ok "configuration is valid"
   else bad "FreeRADIUS configuration check failed" "sudo freeradius -XC | tail -15"; fi
 fi

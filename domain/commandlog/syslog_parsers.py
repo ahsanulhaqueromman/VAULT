@@ -9,6 +9,7 @@ its own marker and returns a dict:
 kind is one of KINDS. A message that is not about a user (link up/down, OSPF, ...) returns None and is only
 counted. Device-side settings that make each vendor send these lines: Device Setup > Command logging.
 """
+import ipaddress
 import re
 
 KINDS = ("command", "change", "login", "logout", "login-failed")
@@ -17,13 +18,17 @@ MAX_COMMAND = 1000
 # Commands that only look or move between modes; everything else is counted as a change.
 READ_ONLY = re.compile(
     r"^(?:\?(?:\s|$)|(?:dis(?:p(?:l(?:a(?:y)?)?)?)?|sh(?:o(?:w)?)?|ping|tracert|traceroute|trace|screen-length|terminal|"
-    r"quit|q|return|exit|end|system-view|sys|configure|conf(?:ig(?:ure)?)?(?:\s+t(?:erminal)?)?|enable|en|"
-    r"undo\s+terminal|monitor|top|super|clock\s+show|dir|more|less|cd|pwd|help|history|"
-    r"/?\s*(?:print|export|monitor)|request\s+system\s+(?:storage|information)|file\s+show)\b)",
+    r"quit|q|return|exit|end|"
+    r"undo\s+terminal|monitor(?!\s+session\b)|top|clock\s+show|dir|more|less|cd|pwd|help|history|"
+    r"/\s*(?:print|export|monitor)|print|export(?:\s+(?:terse|compact|verbose|hide-sensitive|show-sensitive))*$|"
+    r"request\s+system\s+(?:storage|information)|file\s+show)\b)",
     re.I)
-# Commands that only enter a mode when typed on their own (Huawei "diagnose" opens the diagnostic view);
-# with more words after them they can do something, so only the bare command is read-only.
-MODE_ONLY = re.compile(r"^diag(?:n(?:o(?:s(?:e)?)?)?)?$", re.I)
+# Commands that only enter a mode when typed on their own (or with a privilege level, or configure terminal/private);
+# with other arguments ("enable secret ...", "configure replace ...", "super password ...") they are changes.
+MODE_ONLY = re.compile(
+    r"^(?:diag(?:n(?:o(?:s(?:e)?)?)?)?|system-view|sys|super(?:\s+\d+)?|en(?:a(?:b(?:l(?:e)?)?)?)?(?:\s+\d+)?|"
+    r"conf(?:ig(?:ure)?)?(?:\s+(?:t(?:erm(?:inal)?)?|private|exclusive))?)$",
+    re.I)
 
 
 def is_change(command):
@@ -48,8 +53,11 @@ def is_change(command):
 AUTOSAVE_VENDORS = ("mikrotik", "fortinet")
 _SAVE = {
     "huawei": re.compile(r"^save\b", re.I),
+    "comware": re.compile(r"^save\b", re.I),
     "cisco": re.compile(r"^(?:do\s+)?(?:wr(?:i(?:te?)?)?(?:\s+(?:mem(?:o(?:ry?)?)?|all))?|"
                         r"copy\s+(?:system:/?)?run\S*\s+(?:nvram:/?)?start\S*)\s*$", re.I),
+    "arista": re.compile(r"^(?:do\s+)?(?:wr(?:i(?:te?)?)?(?:\s+(?:mem(?:o(?:ry?)?)?|all))?|"
+                         r"copy\s+(?:system:/?)?run\S*\s+(?:nvram:/?)?start\S*)\s*$", re.I),
     "juniper": re.compile(r"^commit\b(?!\s+(?:check|confirmed)\b)", re.I),
 }
 # Change events a device writes as a result of the save itself, not a new change: Cisco "configuration finished"
@@ -57,6 +65,7 @@ _SAVE = {
 # while the commit runs: "set: [interfaces ...] ..."). Right after a save they leave the device saved.
 _SAVE_ECHO = {
     "cisco": re.compile(r"^configuration finished\b", re.I),
+    "arista": re.compile(r"^configuration finished\b", re.I),
     "juniper": re.compile(r"^(?:set|delete|insert|rename|activate|deactivate|replace|annotate|protect|unprotect)"
                           r":\s*\[", re.I),
 }
@@ -102,7 +111,7 @@ def classify_change(state, ts, vendor, command, result=""):
     if saves_config(vendor, text, result):
         state.update(before=state.get("saved"), saved=ts, now=True)
         return "save"
-    if vendor == "huawei" and _HW_REPLY.match(text):
+    if vendor in ("huawei", "comware") and _HW_REPLY.match(text):
         if right_after:
             state["saved"] = ts if text[:1].lower() == "y" else state.get("before")    # N cancels the save
             state["now"] = False
@@ -110,7 +119,7 @@ def classify_change(state, ts, vendor, command, result=""):
     echo = _SAVE_ECHO.get(vendor)
     if right_after and echo and echo.match(text) and _within_seconds(ts, state.get("saved"), 30):
         state["saved"] = ts
-        if vendor == "cisco":
+        if vendor in ("cisco", "arista"):
             state["now"] = False
         return "echo"
     state["now"] = False
@@ -378,10 +387,42 @@ def juniper(text):
 _MT_LOGIN = re.compile(r"\buser (\S+) logged (in|out)(?: from ([0-9A-Fa-f:.]+))?(?: via ([A-Za-z0-9_-]+))?", re.I)
 _MT_FAIL = re.compile(r"\blogin failure for user (\S+) from ([0-9A-Fa-f:.]+)(?: via ([A-Za-z0-9_-]+))?", re.I)
 _MT_CHANGE = re.compile(r"^(\S.*?) (added|changed|removed|moved) by (\S+)(?: \((.*)\))?\s*$")
-# the "by" part ends in user[@address][/action:N]; a user name never holds ':' '@' or '/'
-_MT_BY = re.compile(r"(?:^|:)([^:@/\s]+)(?:@([0-9A-Fa-f:.]+))?(?:/action:\d+)?$")
 # what comes before the message itself: "Nov 23 10:41:05 MikroTik " and the topics "system,info,account "
 _MT_HEAD = re.compile(r"^(?:[A-Z][a-z]{2}\s+\d{1,2}\s+\d\d:\d\d:\d\d\s+\S+\s+)?(?:[a-z]+(?:,[a-z]+)+:?\s+)?")
+_MT_TOPIC = re.compile(r"^(?:[A-Z][a-z]{2}\s+\d{1,2}\s+\d\d:\d\d:\d\d\s+\S+\s+)?[a-z]+(?:,[a-z]+)+:?\s+")
+_MT_ACTION = re.compile(r"/action:\d+$")
+_MT_NON_USER = {
+    "dhcp-client", "dhcp", "script", "scheduler", "system", "netwatch", "ppp", "hotspot",
+    "capsman", "ups", "cloud", "auto", "ipsec", "ospf", "bgp", "rip", "ldp", "mpls",
+    "vrrp", "bridge", "wireless", "lte",
+}
+
+
+def _mikrotik_actor(by):
+    """Extract (username, source_ip, has_session) from RouterOS 'by' token, supporting user@domain."""
+    token = _MT_ACTION.sub("", by)
+    has_action = token != by
+    head, sep, maybe_ip = token.rpartition("@")
+    source_ip = ""
+    user_part = token
+    if sep and maybe_ip:
+        try:
+            ipaddress.ip_address(maybe_ip)
+            source_ip = maybe_ip
+            user_part = head
+        except ValueError:
+            pass
+    if ":" in user_part:
+        has_session = True
+        user = user_part.rsplit(":", 1)[1]
+    else:
+        has_session = bool(source_ip) or has_action
+        user = user_part
+    if not user or "/" in user or any(ch.isspace() for ch in user):
+        return None
+    if not has_session and user.lower() in _MT_NON_USER:
+        return None
+    return user, source_ip, has_session
 
 
 def mikrotik(text):
@@ -392,14 +433,20 @@ def mikrotik(text):
     m = _MT_FAIL.search(text)
     if m:
         return _event("mikrotik", "login-failed", m.group(1), m.group(3) or "", m.group(2))
+    has_topic = bool(_MT_TOPIC.match(text))
     m = _MT_CHANGE.search(_MT_HEAD.sub("", text, count=1))
     if m:
         what, verb, by, detail = m.groups()
-        who = _MT_BY.search(by)
-        if not who:                                  # not done by a person (a script, the scheduler, ...)
+        if "%" in what or ": " in what:
+            return None
+        actor = _mikrotik_actor(by)
+        if not actor:                                # not done by a person (a script, the scheduler, ...)
+            return None
+        user, source_ip, has_session = actor
+        if not has_topic and not has_session:
             return None
         command = re.sub(r"^\*[0-9A-Fa-f]+\s*=\s*", "", detail or "") or f"{what} {verb}"
-        return _event("mikrotik", "change", who.group(1), command, who.group(2) or "")
+        return _event("mikrotik", "change", user, command, source_ip)
     return None
 
 

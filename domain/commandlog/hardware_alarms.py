@@ -64,7 +64,7 @@ _CLEAR_WEAK = re.compile(r"\bnormal\b|\bok\b|\bgood\b|\binserted\b", re.I)
 _RAISE_WEAK = re.compile(r"\bbad\b|\bhigh\b|\bover\b|alarm|\boff\b|invalid|insufficient|\bdown\b|threshold", re.I)
 # "Fan 1 status changed from OK to Failed": only what the status changed TO counts
 _CHANGED_TO = re.compile(r"\b(?:(?:status|state)\s+)?(?:changed|went|moved|transition\w*)\s+"
-                         r"(?:from\s+\S+\s+)?to\s+(.+)$", re.I)
+                         r"(?:from\s+\S+(?:\s+\S+){0,3}\s+)?to\s+(.+)$", re.I)
 
 # The part a message names: Huawei's EntPhysicalName / EntityName field first, else "power supply 1", "PEM 0",
 # "slot P0", "fan tray 2", "PS1" ...

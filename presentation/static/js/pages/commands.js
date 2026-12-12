@@ -58,7 +58,7 @@ async function loadCommands(opt={}){
       ...want.map(c=>cmdFetch(c.kind,c.key))]);
     if(seq!==cmdSeq)return;
     cmdData=act;cmdSess=sess;
-    const keep=new Set(want.map(c=>cmdId(c.kind,c.key)));
+    const keep=new Set([...want,...cmdOpenCards().filter(c=>c.kind===cmdTab)].map(c=>cmdId(c.kind,c.key)));
     for(const k of Object.keys(cmdDetail))if(!keep.has(k))delete cmdDetail[k];
     const y=window.scrollY,root=document.documentElement;
     if(opt.keepScroll)document.body.style.minHeight=root.scrollHeight+"px";    /* no collapse while redrawing */
@@ -373,7 +373,7 @@ function renderCmdSources(){
 }
 
 PAGES.cmdSources=PAGES.cmdSess=1;
-for(const k of ["cmdSources","cmdSess"]){const v=+localStorage.getItem("dbms_page_size_"+k);SIZES[k]=PAGE_SIZES.includes(v)?v:10}
+for(const k of ["cmdSources","cmdSess"]){let v=0;try{v=+localStorage.getItem("dbms_page_size_"+k)}catch(e){}SIZES[k]=PAGE_SIZES.includes(v)?v:10}
 REDRAW.cmdSources=renderCmdSources;REDRAW.cmdSess=renderCmdSessions;
 let cmdT=0;
 $o("#cmdSQ").addEventListener("input",()=>{clearTimeout(cmdT);cmdT=setTimeout(()=>{PAGES.cmdSess=1;loadCommands()},350)});
@@ -382,7 +382,7 @@ periodPicker("#cmdHours",()=>{PAGES.cmdSess=1;loadCommands()});
 $o("#cmdRefresh").addEventListener("click",()=>loadCommands());
 $o("#cmdTabs").addEventListener("click",e=>{
   const b=e.target.closest("[data-cmd-tab]");if(!b||b.dataset.cmdTab===cmdTab)return;
-  cmdTab=b.dataset.cmdTab;PAGES.cmdSess=1;
+  cmdSeq++;cmdBusy=false;cmdTab=b.dataset.cmdTab;PAGES.cmdSess=1;
   if(location.hash)history.pushState(null,"",location.pathname+location.search);
   renderCmdView();renderCmdSessions();
 });

@@ -134,8 +134,11 @@ class Receiver:
     def handle(self, data, ip, tcp=False):
         ip = _plain(ip)
         vendor = self.vendor_of(ip)
-        if vendor is None or (not tcp and ip in self.tcp_devices):
-            self.reject(ip)                    # not a NAS, or a forged UDP copy of a device that sends over TCP
+        if vendor is None:
+            self.reject(ip)
+            return
+        if not tcp and ip in self.tcp_devices:
+            self.dropped += 1                  # a forged UDP copy of a device that sends over TCP
             return
         second = int(time.monotonic())
         if second != self.rate_second:
@@ -201,8 +204,12 @@ class Receiver:
             return
         ip = _plain(addr[0])
         per_device = sum(1 for c in self.conns.values() if c["ip"] == ip)
-        if self.vendor_of(ip) is None or per_device >= TCP_PER_DEVICE or len(self.conns) >= TCP_TOTAL:
+        if self.vendor_of(ip) is None:
             self.reject(ip)
+            conn.close()
+            return
+        if per_device >= TCP_PER_DEVICE or len(self.conns) >= TCP_TOTAL:
+            self.dropped += 1
             conn.close()
             return
         conn.setblocking(False)

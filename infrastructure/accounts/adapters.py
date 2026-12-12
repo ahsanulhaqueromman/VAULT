@@ -8,7 +8,7 @@ from django.contrib.auth.hashers import check_password as check_hash
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.sessions.models import Session
-from django.core.cache import cache
+from django.core.cache import InvalidCacheBackendError, cache, caches
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -94,18 +94,34 @@ def _clean_name(username):
     return re.sub(r"[^a-z0-9._@-]", "_", (username or "").lower())[:64]
 
 
+def _cache(alias):
+    try:
+        return caches[alias]
+    except InvalidCacheBackendError:
+        return cache
+
+
+def _fail_cache():
+    return _cache("throttle")
+
+
+def _lock_cache():
+    return _cache("throttle_locks")
+
+
 def _bump(fail_key, lock_key, threshold):
-    if cache.add(fail_key, 1, rules.LOCK_SECONDS):
+    fails = _fail_cache()
+    if fails.add(fail_key, 1, rules.LOCK_SECONDS):
         count = 1
     else:
         try:
-            count = cache.incr(fail_key)
+            count = fails.incr(fail_key)
         except ValueError:
-            cache.set(fail_key, 1, rules.LOCK_SECONDS)
+            fails.set(fail_key, 1, rules.LOCK_SECONDS)
             count = 1
     if count >= threshold:
-        cache.set(lock_key, 1, rules.LOCK_SECONDS)
-        cache.delete(fail_key)
+        _lock_cache().set(lock_key, 1, rules.LOCK_SECONDS)
+        fails.delete(fail_key)
 
 
 class CacheLoginThrottle:
@@ -127,9 +143,10 @@ class CacheLoginThrottle:
 
     def is_locked(self, ip, username, known_browser=False):
         name = _clean_name(username)
-        return (cache.get(self._key(ip, username) + ":locked") is not None
-                or (not known_browser and cache.get(f"login-ip-locked:{ip}") is not None)
-                or (bool(name) and cache.get(f"login-acct-locked:{name}") is not None))
+        locks = _lock_cache()
+        return (locks.get(self._key(ip, username) + ":locked") is not None
+                or (not known_browser and locks.get(f"login-ip-locked:{ip}") is not None)
+                or (bool(name) and locks.get(f"login-acct-locked:{name}") is not None))
 
     def register_failure(self, ip, username, known_browser=False):
         with _MUTEX:
@@ -143,26 +160,31 @@ class CacheLoginThrottle:
 
     def clear(self, ip, username):
         name = _clean_name(username)
-        keys = [self._key(ip, username), self._key(ip, username) + ":locked"]
+        fail_keys = [self._key(ip, username)]
+        lock_keys = [self._key(ip, username) + ":locked"]
         if name:
-            keys += [f"login-acct-fail:{name}", f"login-acct-locked:{name}"]
-        cache.delete_many(keys)
+            fail_keys.append(f"login-acct-fail:{name}")
+            lock_keys.append(f"login-acct-locked:{name}")
+        _fail_cache().delete_many(fail_keys)
+        _lock_cache().delete_many(lock_keys)
 
     def password_change_locked(self, user_id):
-        return cache.get(f"pw-change-locked:{user_id}") is not None
+        return _lock_cache().get(f"pw-change-locked:{user_id}") is not None
 
     def register_password_change_failure(self, user_id):
         fail_key = f"pw-change-fail:{user_id}"
+        fails = _fail_cache()
         with _MUTEX:
-            count = cache.get(fail_key, 0) + 1
+            count = fails.get(fail_key, 0) + 1
             if count >= rules.MAX_FAILS:
-                cache.set(f"pw-change-locked:{user_id}", 1, rules.LOCK_SECONDS)
-                cache.delete(fail_key)
+                _lock_cache().set(f"pw-change-locked:{user_id}", 1, rules.LOCK_SECONDS)
+                fails.delete(fail_key)
             else:
-                cache.set(fail_key, count, rules.LOCK_SECONDS)
+                fails.set(fail_key, count, rules.LOCK_SECONDS)
 
     def clear_password_change(self, user_id):
-        cache.delete_many([f"pw-change-fail:{user_id}", f"pw-change-locked:{user_id}"])
+        _fail_cache().delete(f"pw-change-fail:{user_id}")
+        _lock_cache().delete(f"pw-change-locked:{user_id}")
 
 
 class DjangoSessionRevoker:
@@ -181,7 +203,8 @@ class DjangoSessionRevoker:
 
 class DjangoUnitOfWork:
     def atomic(self):
-        return transaction.atomic()
+        from infrastructure.shared.db_locks import advisory_xact_lock
+        return advisory_xact_lock(0x41434354)
 
 
 class WebSessions:

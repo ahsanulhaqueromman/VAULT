@@ -19,7 +19,7 @@ def clean(value, limit):
 
 def address(value):
     """The client address when it is a valid IP address, else None (never a header someone typed)."""
-    value = (value or "").strip()
+    value = (value or "").strip().split("%", 1)[0]
     try:
         return str(ipaddress.ip_address(value))
     except ValueError:

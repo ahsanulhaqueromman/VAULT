@@ -25,8 +25,16 @@ from core.exceptions import ApiError
 from core.utils import DT_FORMAT
 
 
+_ROOT_CACHE = ("", None)
+
+
 def root():
-    return Path(settings.BACKUP_DIR)
+    raw = str(settings.BACKUP_DIR)
+    if _ROOT_CACHE[0] == raw and _ROOT_CACHE[1] is not None:
+        return _ROOT_CACHE[1]
+    resolved = Path(raw).resolve()
+    globals()["_ROOT_CACHE"] = (raw, resolved)
+    return resolved
 
 
 def safe_name(name):
@@ -183,11 +191,23 @@ def write_run_metadata(folder, *, status, backup_at, last_change_at="", last_cha
     return payload
 
 
+def _write_atomic(path, text):
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
 def _write_json_atomic(path, payload):
     """Write via a temp file + rename so a reader (or a crash) never sees a half-written run.json."""
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    _write_atomic(path, json.dumps(payload, ensure_ascii=False, indent=2))
 
 
 @dataclass
@@ -270,30 +290,34 @@ def finalize_backup(staged):
     write_run_metadata(path.parent, status="SUCCESS", backup_at=staged.when,
                        last_change_at=staged.when.strftime(DT_FORMAT), last_change_file=staged.rel,
                        message="Configuration changed; a new snapshot was saved.")
-    _prune(staged.name)
+    return _prune(staged.name)
 
 
 def _write_text_atomic(path, text):
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    _write_atomic(path, text)
 
 
 def _prune(name):
     keep = settings.KEEP_VERSIONS
     if keep > 0:
-        old_files = versions(device_folder(name))[:-keep]
+        dev_folder = device_folder(name)
+        old_files = versions(dev_folder)[:-keep]
         for old in old_files:
             old.unlink(missing_ok=True)
             old.with_suffix(old.suffix + ".sha256").unlink(missing_ok=True)
             for parent in old.parents:
-                if parent == device_folder(name): break
+                if parent == dev_folder or parent == root():
+                    break
                 try:
-                    if parent.is_dir() and not any(parent.iterdir()): parent.rmdir()
+                    if any(parent.rglob("*.txt")):
+                        break
+                    shutil.rmtree(parent)
                 except OSError:
                     break
         if old_files:
-            _changed(device_folder(name))
+            _changed(dev_folder)
+            return True
+    return False
 
 
 def record_unchanged(name, when=None, last_file=None, last_change_at=""):
@@ -321,12 +345,20 @@ def record_unchanged(name, when=None, last_file=None, last_change_at=""):
                               message="No configuration change. Previous saved configuration is retained.")
 
 
+def _rel_to(path, folder):
+    sp, sf = str(path), str(folder)
+    if sp.startswith(sf + os.sep):
+        return sp[len(sf) + 1:].replace("\\", "/")
+    try:
+        return path.relative_to(folder).as_posix()
+    except ValueError:
+        return path.resolve().relative_to(folder.resolve()).as_posix()
+
+
 def file_info(path, device_root=None):
     st = path.stat()
     mtime = datetime.fromtimestamp(st.st_mtime, tz=timezone.get_current_timezone())
-    filename = (str(path)[len(str(device_root)) + 1:].replace("\\", "/") if device_root and
-                str(path).startswith(str(device_root) + os.sep) else
-                path.relative_to(device_root).as_posix() if device_root else path.name)
+    filename = _rel_to(path, device_root) if device_root else path.name
     return {"file": filename, "name": path.name, "size": st.st_size, "time": mtime.strftime(DT_FORMAT)}
 
 
@@ -379,25 +411,35 @@ def _scan_summaries():
 
 def folder_of(name):
     base = root().resolve()
-    folder = (root() / name).resolve()
+    try:
+        folder = (base / name).resolve()
+    except (ValueError, OSError):
+        raise ApiError(404, "Not found") from None
     if folder.parent != base or not folder.is_dir():
         raise ApiError(404, "Not found")
     return folder
 
 
 def folders_of(names):
-    base, out = root().resolve(), []
+    base, out, seen = root().resolve(), [], set()
     for name in names:
         if isinstance(name, str):
-            folder = (root() / name).resolve()
-            if folder.parent == base and folder.is_dir():
+            try:
+                folder = (base / name).resolve()
+            except (ValueError, OSError):
+                continue
+            if folder.parent == base and folder.is_dir() and folder not in seen:
+                seen.add(folder)
                 out.append(folder)
     return out
 
 
 def resolve(device, filename):
     folder = folder_of(device)
-    path = (folder / filename).resolve()
+    try:
+        path = (folder / filename).resolve()
+    except (ValueError, OSError):
+        raise ApiError(404, "Not found") from None
     if folder.resolve() not in path.parents or not path.is_file() or path.suffix.lower() != ".txt":
         raise ApiError(404, "Not found")
     return path
@@ -511,12 +553,17 @@ def missing_files(folder, rows):
 
 def delete_folders(folders):
     count = 0
-    for folder in folders:
-        count += len(versions(folder))
-        shutil.rmtree(folder)
-        with _INDEX_LOCK:
-            _INDEX.pop(str(root() / Path(folder).name), None)
-    _invalidate()
+    try:
+        for folder in folders:
+            count += len(versions(folder))
+            try:
+                shutil.rmtree(folder)
+            except FileNotFoundError:
+                continue
+            with _INDEX_LOCK:
+                _INDEX.pop(str(root() / Path(folder).name), None)
+    finally:
+        _invalidate()
     return count
 
 
@@ -551,7 +598,7 @@ def zip_of(folders, every_version=False, transform=None):
                 for f in (files if every_version else files[-1:]):
                     try:
                         if every_version:
-                            arc = f"{safe_name(folder.name)}/{f.relative_to(folder).as_posix()}"
+                            arc = f"{safe_name(folder.name)}/{_rel_to(f, folder)}"
                         else:
                             arc = _archive_snapshot_name(folder, f)
                             # two devices whose folder names clean to the same text must not replace each other

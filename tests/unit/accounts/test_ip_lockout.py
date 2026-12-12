@@ -24,6 +24,7 @@ class ClientIpTests(unittest.TestCase):
     def test_no_or_bad_header_keeps_the_connection_address(self):
         self.assertEqual(client_ip(Request("127.0.0.1")), "127.0.0.1")
         self.assertEqual(client_ip(Request("127.0.0.1", "not-an-ip")), "127.0.0.1")
+        self.assertEqual(client_ip(Request("fe80::1%eth0")), "fe80::1")
 
 
 class LockoutRuleTests(unittest.TestCase):

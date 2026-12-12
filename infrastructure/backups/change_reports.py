@@ -141,8 +141,13 @@ def _device_part(folder, stamp, start, end):
     if hit and hit[0] == stamp:
         files, times = hit[1], hit[2]
     else:
-        files = storage.versions(folder, stamp)          # from the version index, not a walk of the disk
-        times = [_when(f) for f in files]
+        files, times = [], []
+        for f in storage.versions(folder, stamp):       # from the version index, not a walk of the disk
+            try:
+                times.append(_when(f))
+                files.append(f)
+            except FileNotFoundError:
+                continue
         hit = None
     # Which versions are before / inside the period decides the result, so that is the cache key.
     dated = [i for i, t in enumerate(times) if t <= end]          # versions saved after the range are ignored
@@ -168,16 +173,24 @@ def _build_part(folder, files, times, dated, before, inside):
     changes = []
     for i in inside:
         f, t = files[i], times[i]
-        entry = {"file": rel(f), "time": t.strftime("%Y-%m-%d %H:%M:%S"), "prev": rel(prev) if prev else ""}
-        try:
-            if prev is None:
-                entry.update(first=True, added=_line_count(str(f), f.stat().st_mtime_ns), removed=0,
-                             preview=[], masked_preview=[])
-            else:
-                added, removed, preview, masked = _compare_files(str(prev), prev.stat().st_mtime_ns,
-                                                                 str(f), f.stat().st_mtime_ns)
-        except FileNotFoundError:
-            # deleted while the report ran (retention, or by hand): leave this version out, keep the report
+        while True:
+            entry = {"file": rel(f), "time": t.strftime("%Y-%m-%d %H:%M:%S"), "prev": rel(prev) if prev else ""}
+            try:
+                if prev is None:
+                    entry.update(first=True, added=_line_count(str(f), f.stat().st_mtime_ns), removed=0,
+                                 preview=[], masked_preview=[])
+                else:
+                    added, removed, preview, masked = _compare_files(str(prev), prev.stat().st_mtime_ns,
+                                                                     str(f), f.stat().st_mtime_ns)
+                break
+            except FileNotFoundError:
+                if prev is not None and not prev.exists():
+                    prev = None
+                    continue
+                # f was deleted while the report ran (retention, or by hand): leave this version out, keep the report
+                entry = None
+                break
+        if entry is None:
             continue
         if prev is not None:
             if not added and not removed:

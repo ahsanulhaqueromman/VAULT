@@ -52,6 +52,26 @@ class CommandPolicyTests(unittest.TestCase):
             if vendor.cmd:
                 self.assertEqual(command_problem(vendor.cmd), "", f"{key}: {vendor.cmd!r}")
 
+    def test_mikrotik_brackets_and_backup_actions_rejected(self):
+        for cmd in (
+            "/export [/system reset-configuration no-defaults=yes]",
+            "/export [/user add name=backdoor password=pass group=full]",
+            "/export [/interface disable 0]",
+            "/system backup save print",
+            "/system backup load print",
+        ):
+            self.assertNotEqual(command_problem(cmd), "", cmd)
+
+    def test_unix_find_actions_and_flags_rejected(self):
+        for cmd in (
+            "ls | find . -maxdepth 0 -exec id +",
+            "ls | find . -delete",
+            "dir | find / -execdir sh +",
+            "ls | find . -fprint /tmp/x",
+        ):
+            self.assertNotEqual(command_problem(cmd), "", cmd)
+        self.assertEqual(command_problem("show configuration | find bgp"), "")
+
 
 if __name__ == "__main__":
     unittest.main()

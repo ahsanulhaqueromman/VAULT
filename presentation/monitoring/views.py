@@ -17,11 +17,14 @@ def _ssh(card):
     return card
 
 
+_MAX_BIGINT = (1 << 63) - 1
+
+
 @api(GET="viewer")
 def ping_all(request):
     """Ping devices in parallel -> {device id: {up, ms}}. ?ids=1,2,3 pings only those (rows on screen)."""
-    wanted = {int(s) for x in (request.GET.get("ids") or "").split(",")
-              if (s := x.strip()).isascii() and s.isdigit()}
+    wanted = {n for x in (request.GET.get("ids") or "").split(",")
+              if (s := x.strip()).isascii() and s.isdigit() and 1 <= (n := int(s)) <= _MAX_BIGINT}
     return JsonResponse(monitoring.ping(wanted))
 
 

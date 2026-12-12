@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from infrastructure.backups import repositories as storage
@@ -52,6 +53,17 @@ class PruneTests(unittest.TestCase):
         self.assertEqual(storage.missing_files(sw1, rows), [2])     # its previous version was pruned
         storage.prune_older_than(datetime(2025, 1, 1).timestamp())
         self.assertEqual(storage.missing_files(sw1, rows), [1, 2])  # now the first one's too
+
+    def test_keep_versions_prune_removes_emptied_date_folders_with_run_json(self):
+        sw1 = self.root / "sw1"
+        old = _snapshot(sw1, "20240101_020000")
+        (old.parent / "run.json").write_text('{"status": "SUCCESS"}')
+        newest = _snapshot(sw1, "20260101_020000")
+        with mock.patch.object(storage, "settings", SimpleNamespace(KEEP_VERSIONS=1, configured=False)):
+            self.assertTrue(storage._prune("sw1"))
+        self.assertFalse(old.exists())
+        self.assertFalse((self.root / "sw1" / "2024").exists())
+        self.assertTrue(newest.exists())
 
 
 if __name__ == "__main__":

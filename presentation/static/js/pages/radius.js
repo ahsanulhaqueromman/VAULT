@@ -660,13 +660,15 @@ $o("#suBody").addEventListener("click",async e=>{
 
 /* ---- Authentication Audit: the period summary and every device login (changes on the RADIUS pages
    are in Activity Logs > Administrative audit trail) ---- */
-let radLoggingOn=true,radSummary=null;
+let radLoggingOn=true,radSummary=null,radAuditSeq=0;
 async function loadRadAudit(){
-  const q=($("#radLoginQ")?.value||"").trim(),res=$("#radLoginRes")?.value||"ALL";
-  try{const d=await api("/api/radius/audit?"+new URLSearchParams({...periodQuery("#radAuditHours"),...(q?{q}:{}),...(res!=="ALL"?{result:res}:{})}));radLogins=d.logins;radLoggingOn=d.device_logging!==false;
+  const seq=++radAuditSeq,q=($("#radLoginQ")?.value||"").trim(),res=$("#radLoginRes")?.value||"ALL";
+  try{const d=await api("/api/radius/audit?"+new URLSearchParams({...periodQuery("#radAuditHours"),...(q?{q}:{}),...(res!=="ALL"?{result:res}:{})}));
+    if(seq!==radAuditSeq)return;
+    radLogins=d.logins;radLoggingOn=d.device_logging!==false;
     radSummary=d.summary?{...d.summary,label:(d.period&&d.period.label)||""}:null;
     renderRadSummary();renderRadLogins()}
-  catch(e){radFail("#radLoginList","the RADIUS audit log",e);{const el=$("#radAuditKpis");if(el)el.innerHTML=""}}
+  catch(e){if(seq!==radAuditSeq)return;radFail("#radLoginList","the RADIUS audit log",e);{const el=$("#radAuditKpis");if(el)el.innerHTML=""}}
 }
 /* ---- summary of the chosen period ---- */
 function renderRadSummary(){
