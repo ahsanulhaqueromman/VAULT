@@ -68,6 +68,42 @@ env_set() { # env_set KEY VALUE  (replace the line, or append it; escapes sed re
   else printf '%s=%s\n' "$1" "$2" >> "$APP_DIR/.env"; fi; }
 as_app() { sudo -u "$SVC_USER" -H "$@"; }
 py() { as_app "$APP_DIR/.venv/bin/python" "$APP_DIR/manage.py" "$@"; }
+APT_UPDATED=0
+apt_wait() {
+  local waited=0 locks=(/var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock)
+  command -v fuser >/dev/null 2>&1 || return 0
+  while fuser "${locks[@]}" >/dev/null 2>&1; do
+    if [ "$waited" -eq 0 ]; then
+      warn "another package manager (e.g. unattended-upgrades) is running; waiting for it to finish..."
+    fi
+    if [ "$waited" -ge 300 ]; then
+      warn "timed out waiting for the apt/dpkg lock after 300s"
+      return 1
+    fi
+    sleep 3; waited=$((waited + 3))
+  done
+}
+apt_update_once() {
+  if [ "$APT_UPDATED" = 1 ]; then return 0; fi
+  local i=0 out=""
+  while :; do
+    apt_wait || return 1
+    if out="$(apt-get -o DPkg::Lock::Timeout=300 update -qq 2>&1)"; then
+      APT_UPDATED=1; return 0
+    fi
+    if printf '%s' "$out" | grep -qiE 'could not get lock|unable to acquire.*lock|lock.*is held' && [ "$i" -lt 60 ]; then
+      if [ "$i" -eq 0 ]; then warn "waiting for apt lock to clear..."; fi
+      sleep 5; i=$((i + 1)); continue
+    fi
+    printf '%s\n' "$out" >&2
+    return 1
+  done
+}
+apt_install() {
+  apt_update_once || return 1
+  apt_wait || return 1
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq "$@" >/dev/null
+}
 
 [ "$(id -u)" -eq 0 ] || { echo "Run it with sudo:  sudo bash $0"; exit 1; }
 [ -f "$SRC/manage.py" ] || die "Run this script from inside the unpacked package (manage.py not found next to deploy/)."
@@ -77,7 +113,12 @@ mkdir -p "$(dirname "$LOG")"; : > "$LOG"; chmod 600 "$LOG"
 WORK="$(mktemp -d /tmp/vault-install.XXXXXXXX)"; trap 'rm -rf "$WORK"' EXIT
 exec > >(tee -a "$LOG") 2>&1
 
-MODE=install; [ -f "$APP_DIR/.env" ] && MODE=update        # .env exists = VAULT is installed here
+# An existing installation has both .env and a systemd unit; .env alone can be left behind by an
+# interrupted first-time install (e.g. apt lock error before PostgreSQL/FreeRADIUS/nginx finished).
+MODE=install
+if [ -f "$APP_DIR/.env" ] && { [ -f /etc/systemd/system/vault.service ] || [ -f /etc/systemd/system/dbms.service ]; }; then
+  MODE=update
+fi
 printf "${c_b}VAULT - %s${c_0}\n" "$([ $MODE = install ] && echo "new installation in $APP_DIR" || echo "update of $APP_DIR")"
 
 # ---- 0. one-command install: ask everything once, up front, then install without stopping ----------
@@ -109,7 +150,7 @@ step "System packages"
 need=()
 for p in python3 python3-venv python3-pip rsync curl fping; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
 if [ ${#need[@]} -gt 0 ]; then
-  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need[@]}" >/dev/null
+  apt_install "${need[@]}" || die "Could not install ${need[*]}"
   ok "installed: ${need[*]}"
 else ok "already installed"; fi
 # Django 5.2 needs Python 3.10 or newer: Ubuntu 22.04 / Debian 12 and everything after them; 20.04 / Debian 11 are too old
@@ -187,7 +228,7 @@ env_set DBMS_DB_ENGINE postgresql                 # VAULT uses PostgreSQL only
 pg_ensure_server() {  # the local PostgreSQL server and client
   if ! command -v psql >/dev/null 2>&1 || ! systemctl list-unit-files 2>/dev/null | grep -qE '^postgresql(@.*)?\.service'; then
     if [ -z "$PRE_ADDR" ] && [ "$(ask "No PostgreSQL server found. Install PostgreSQL on this server? (y/n)" "y")" != y ]; then die "Set DBMS_DB_* in $APP_DIR/.env for your PostgreSQL server, then run this script again."; fi
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq postgresql postgresql-client >/dev/null || die "Could not install PostgreSQL"
+    apt_install postgresql postgresql-client || die "Could not install PostgreSQL"
     systemctl enable --now postgresql >/dev/null
     ok "PostgreSQL installed"
   fi
@@ -271,7 +312,7 @@ if [ "$WANT_RADIUS" = 1 ]; then
   step "FreeRADIUS"
   need=(); for p in freeradius freeradius-postgresql freeradius-utils postgresql-client; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
   if [ ${#need[@]} -gt 0 ]; then
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need[@]}" >/dev/null || die "Could not install ${need[*]}"
+    apt_install "${need[@]}" || die "Could not install ${need[*]}"
     ok "installed: ${need[*]}"
   fi
   [ -d "$RAD_DIR" ] || die "FreeRADIUS configuration folder $RAD_DIR not found"
@@ -406,7 +447,10 @@ fi
 if [ "$WANT_HTTPS" = 1 ]; then
   step "HTTPS website"
   need=(); for p in nginx openssl; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
-  [ ${#need[@]} -eq 0 ] || { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need[@]}" >/dev/null; ok "installed: ${need[*]}"; }
+  if [ ${#need[@]} -gt 0 ]; then
+    apt_install "${need[@]}" || die "Could not install ${need[*]}"
+    ok "installed: ${need[*]}"
+  fi
   ADDR="$(env_get DJANGO_ALLOWED_HOSTS | tr ',' '\n' | grep -vE '^(localhost|127\.0\.0\.1|::1)?$' | tail -n1 || true)"
   ADDR="${ADDR:-$(hostname -I | awk '{print $1}')}"
   mkdir -p /etc/ssl/dbms; chmod 700 /etc/ssl/dbms

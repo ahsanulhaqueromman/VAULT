@@ -19,10 +19,42 @@ die()  { printf "${c_r}ERROR:${c_0} %s\n" "$*" >&2; exit 1; }
 WARNED=0
 
 [ "$(id -u)" -eq 0 ] || die "Run it with sudo:  sudo bash $0"
+APT_UPDATED=0
+apt_wait() {
+  local waited=0 locks=(/var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock)
+  command -v fuser >/dev/null 2>&1 || return 0
+  while fuser "${locks[@]}" >/dev/null 2>&1; do
+    if [ "$waited" -eq 0 ]; then
+      printf "  another package manager (e.g. unattended-upgrades) is running; waiting for it to finish...\n"
+    fi
+    if [ "$waited" -ge 300 ]; then
+      warn "timed out waiting for the apt/dpkg lock after 300s"
+      return 1
+    fi
+    sleep 3; waited=$((waited + 3))
+  done
+}
+apt_update_once() {
+  if [ "$APT_UPDATED" = 1 ]; then return 0; fi
+  local i=0 out=""
+  while :; do
+    apt_wait || return 1
+    if out="$(apt-get -o DPkg::Lock::Timeout=300 update -qq 2>&1)"; then
+      APT_UPDATED=1; return 0
+    fi
+    if printf '%s' "$out" | grep -qiE 'could not get lock|unable to acquire.*lock|lock.*is held' && [ "$i" -lt 60 ]; then
+      if [ "$i" -eq 0 ]; then printf "  waiting for apt lock to clear...\n"; fi
+      sleep 5; i=$((i + 1)); continue
+    fi
+    return 1
+  done
+}
 apt_install() {
   local need=(); for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
-  [ ${#need[@]} -eq 0 ] && return 0
-  { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need[@]}"; } >/dev/null 2>&1
+  if [ ${#need[@]} -eq 0 ]; then return 0; fi
+  apt_update_once || return 1
+  apt_wait || return 1
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq "${need[@]}" >/dev/null 2>&1
 }
 
 # ---- 1. nginx: login rate limit ---------------------------------------------------------------------------

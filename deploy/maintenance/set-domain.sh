@@ -47,6 +47,20 @@ add_to_list() { # add_to_list KEY VALUE  (comma-separated list without duplicate
   local cur; cur="$(env_get "$1")"
   if printf '%s' ",$cur," | grep -qF ",$2,"; then return 0; fi
   env_set "$1" "${cur:+$cur,}$2"; }
+apt_wait() {
+  local waited=0 locks=(/var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock)
+  command -v fuser >/dev/null 2>&1 || return 0
+  while fuser "${locks[@]}" >/dev/null 2>&1; do
+    if [ "$waited" -eq 0 ]; then
+      warn "another package manager (e.g. unattended-upgrades) is running; waiting for it to finish..."
+    fi
+    if [ "$waited" -ge 300 ]; then
+      warn "timed out waiting for the apt/dpkg lock after 300s"
+      return 1
+    fi
+    sleep 3; waited=$((waited + 3))
+  done
+}
 
 # ---- which nginx site serves the app ---------------------------------------------------------------
 PORT="$(grep -oE -- '--port[ =]+[0-9]+' /etc/systemd/system/vault.service 2>/dev/null | grep -oE '[0-9]+' | head -n1 || true)"; PORT="${PORT:-8495}"
@@ -88,7 +102,14 @@ step "HTTPS certificate"
 GOT_LE=0
 if [ "$SELF_SIGNED" = 0 ] && [ -n "$RESOLVED" ]; then
   need=(); for p in certbot python3-certbot-nginx; do dpkg -s "$p" >/dev/null 2>&1 || need+=("$p"); done
-  [ ${#need[@]} -eq 0 ] || { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${need[@]}" >/dev/null; ok "installed: ${need[*]}"; }
+  if [ ${#need[@]} -gt 0 ]; then
+    apt_wait || { restore; die "Timed out waiting for the apt/dpkg lock."; }
+    apt-get -o DPkg::Lock::Timeout=300 update -qq || { restore; die "Could not refresh apt package lists."; }
+    apt_wait || { restore; die "Timed out waiting for the apt/dpkg lock."; }
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq "${need[@]}" >/dev/null \
+      || { restore; die "Could not install ${need[*]}"; }
+    ok "installed: ${need[*]}"
+  fi
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
   if [ -n "$EMAIL" ]; then ACCT=(-m "$EMAIL"); else ACCT=(--register-unsafely-without-email); fi
   if certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos "${ACCT[@]}" --redirect --keep-until-expiring >"$BACKUP/certbot.log" 2>&1; then
