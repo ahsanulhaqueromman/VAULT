@@ -1,6 +1,7 @@
 """RADIUS: the form rules and the use cases, with an in-memory FreeRADIUS database (no PostgreSQL, no restart)."""
 import unittest
 from datetime import datetime
+from pathlib import Path
 
 from application.radius.use_cases import RadiusUseCases
 from domain.radius import rules
@@ -277,6 +278,19 @@ class AuditTests(unittest.TestCase):
                          ("192.0.2.7", True, {"hours": 24}))
         uc.audit_page(result="reject")
         self.assertEqual(uc.directory.asked, "reject")
+
+    def test_device_limit_policy_uses_user_name_not_sql_user_name(self):
+        policy_path = Path(__file__).resolve().parents[3] / "deploy" / "radius" / "dbms_device_limit"
+        active_lines = [
+            line for line in policy_path.read_text(encoding="utf-8").splitlines()
+            if not line.lstrip().startswith("#")
+        ]
+        active_text = "\n".join(active_lines)
+        self.assertNotIn("%{SQL-User-Name}", active_text)
+        self.assertIn("%{User-Name}", active_text)
+        self.assertIn("%{Packet-Src-IP-Address}", active_text)
+        self.assertIn("'%{User-Name}' = '' THEN 'deny'", active_text)
+        self.assertIn('!= "ok"', active_text)
 
 
 if __name__ == "__main__":

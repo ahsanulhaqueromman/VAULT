@@ -69,7 +69,14 @@ if [ -z "$RADDB" ] || [ ! -f "$SITE" ]; then
   bad "FreeRADIUS site file not found ($SITE)" "re-run: sudo bash /opt/vault/deploy/install.sh"
 else
   block() { active "$SITE" | awk -v s="$1" '$0 ~ "^[[:space:]]*"s"[[:space:]]*\\{" {f=1} f {print} f && /^}/ {exit}'; }
-  if block authorize | grep -qw dbms_device_limit; then ok "per-device limits (dbms_device_limit) are enforced"
+  if block authorize | grep -qw dbms_device_limit; then
+    if [ ! -f "$RADDB/policy.d/dbms_device_limit" ]; then
+      bad "dbms_device_limit policy file is missing ($RADDB/policy.d/dbms_device_limit)" "re-run: sudo bash /opt/vault/deploy/install.sh"
+    elif active "$RADDB/policy.d/dbms_device_limit" | grep -q '%{SQL-User-Name}'; then
+      bad "dbms_device_limit uses %{SQL-User-Name} (empty in inline sql xlat — device limits are bypassed)" "re-run: sudo bash /opt/vault/deploy/install.sh"
+    else
+      ok "per-device limits (dbms_device_limit) are enforced"
+    fi
   else bad "dbms_device_limit is not in 'authorize': users can log in on switches outside their list" "re-run: sudo bash /opt/vault/deploy/install.sh"; fi
   if block post-auth | grep -qw dbms_huawei_levels; then ok "Huawei 0-3 level cap (dbms_huawei_levels) is installed"
   else warn "dbms_huawei_levels is not in 'post-auth': super-admin is not capped to 3 on 'Huawei (levels 0-3 only)' switches" "re-run: sudo bash /opt/vault/deploy/install.sh"; fi
