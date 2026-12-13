@@ -10,7 +10,8 @@ from domain.shared.errors import Conflict
 from infrastructure.devices.models import Device as DeviceRow
 
 FIELDS = ("name", "ip", "device_type", "port", "username", "password", "secret", "command", "last_status",
-          "last_run", "schedule_override", "schedule_days", "schedule_time")
+          "last_run", "schedule_override", "schedule_days", "schedule_time",
+          "maintenance_until", "maintenance_reason")
 EDITABLE_FIELDS = ("name", "ip", "device_type", "port", "username", "password", "secret", "command",
                    "schedule_override", "schedule_days", "schedule_time")
 
@@ -85,3 +86,6 @@ class DjangoDeviceRepository:
         if name:
             fields["name"] = name
         DeviceRow.objects.filter(pk=device_id).update(**fields)
+
+    def set_maintenance(self, device_id, until, reason=""):
+        DeviceRow.objects.filter(pk=device_id).update(maintenance_until=until, maintenance_reason=reason)

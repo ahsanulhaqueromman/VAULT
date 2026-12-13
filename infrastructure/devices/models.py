@@ -19,6 +19,8 @@ class Device(models.Model):
     schedule_override = models.BooleanField(default=False)
     schedule_days = models.CharField(max_length=100, default="1,15")
     schedule_time = models.CharField(max_length=5, default="02:00")
+    maintenance_until = models.DateTimeField(null=True, blank=True, db_index=True)
+    maintenance_reason = models.CharField(max_length=200, blank=True, default="")
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                    on_delete=models.SET_NULL, related_name="created_devices")

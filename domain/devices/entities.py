@@ -20,6 +20,8 @@ class Device:
     schedule_override: bool = False
     schedule_days: str = "1,15"
     schedule_time: str = "02:00"
+    maintenance_until: Optional[datetime] = None
+    maintenance_reason: str = ""
     created_at: Optional[datetime] = None
     created_by_id: Optional[int] = None
     created_by_name: str = ""
@@ -51,6 +53,10 @@ class Device:
     def moved_from(self, data):
         """True when the input points this device at another address or SSH port."""
         return data.ip != self.ip or data.port != self.port
+
+    def in_maintenance(self, now):
+        """True while a scheduled maintenance window is active."""
+        return bool(self.maintenance_until and self.maintenance_until > now)
 
 
 @dataclass(frozen=True)

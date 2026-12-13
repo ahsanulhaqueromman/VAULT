@@ -95,6 +95,12 @@ def audit_events(request):
     return JsonResponse(rows, safe=False)
 
 
+@api(GET="operator")
+def config_compliance(request):
+    """GET: read-only configuration compliance scan across every device's newest saved backup."""
+    return JsonResponse(backups_uc.config_compliance())
+
+
 @api(GET="viewer")
 def alerts(request):
     """Current backup warnings derived from recent logs and the persisted recovery queue."""

@@ -227,6 +227,35 @@ def version_text(device, filename, masked=False):
     return secret_masking.mask(text) if masked else text
 
 
+def latest_configs_for_compliance():
+    """([(device_meta, raw_text, masked_text)], devices_without_backup) for each configured device."""
+    device_by_id = {d.id: d for d in devices.devices_by_id()}
+    inputs, missing = [], 0
+    for row in backup_overview():
+        dev_id = row.get("device_id")
+        if dev_id not in device_by_id:
+            continue
+        dev = device_by_id[dev_id]
+        latest_file = (row.get("latest") or {}).get("file") or ""
+        if not row.get("count") or not latest_file:
+            missing += 1
+            continue
+        try:
+            raw_text = version_text(row["name"], latest_file, masked=False)
+        except Exception:
+            missing += 1
+            continue
+        meta = {
+            "id": dev.id,
+            "name": dev.name,
+            "ip": dev.ip,
+            "device_type": dev.device_type,
+            "file": latest_file,
+        }
+        inputs.append((meta, raw_text, secret_masking.mask(raw_text)))
+    return inputs, missing
+
+
 def version_diff(device, a, b, masked=False):
     """Unified diff of two versions of one device (both names given: the use case checks)."""
     lines_a = version_text(device, a, masked).splitlines()

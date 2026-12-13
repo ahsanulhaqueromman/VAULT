@@ -12,6 +12,7 @@ urlpatterns = [
     path("api/jobs/<str:job_id>", views.job_status, name="api-job"),
     path("api/logs", views.logs, name="api-logs"),
     path("api/reports/compliance.csv", views.compliance_report, name="api-compliance-report"),
+    path("api/compliance", views.config_compliance, name="api-config-compliance"),
     path("api/reports/changes", views.change_report, name="api-change-report"),
     path("api/reports/summary.pdf", views.summary_report, name="api-summary-report"),
     path("api/audit", views.audit_events, name="api-audit-events"),

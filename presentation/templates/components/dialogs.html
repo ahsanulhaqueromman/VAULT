@@ -43,3 +43,20 @@
     <div class="act"><button class="b" type="button" data-close-dlg="mdlg">Cancel</button><button class="b p" type="submit">Change password</button></div>
   </form>
 </dialog>
+<dialog id="maintDlg" aria-labelledby="maintTitle">
+  <div class="dh"><h2 id="maintTitle">Device maintenance window</h2><button class="x" type="button" data-close-dlg="maintDlg" aria-label="Close">&times;</button></div>
+  <form method="dialog" id="maintFrm" data-validate>
+    <p class="d maint-dlg-sub" id="maintDevName"></p>
+    <label class="w">Mute alerts for
+      <select name="hours">
+        <option value="1">1 hour</option>
+        <option value="4" selected>4 hours</option>
+        <option value="24">24 hours</option>
+        <option value="72">72 hours (3 days)</option>
+      </select>
+    </label>
+    <label class="w">Reason (optional, saved in the audit trail)<input name="reason" maxlength="200" placeholder="e.g. Fiber splice or IOS upgrade"></label>
+    <p class="hint">Down alerts, toast/sound notifications, and Dashboard offline items are muted until the window ends or you end it early.</p>
+    <div class="act"><button class="b" type="button" data-close-dlg="maintDlg">Cancel</button><button class="b p" type="submit">Mute alerts</button></div>
+  </form>
+</dialog>

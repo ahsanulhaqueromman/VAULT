@@ -4,6 +4,8 @@ They apply the domain rules and talk to the outside only through ports (DeviceRe
 InitialBackup), so they run the same against PostgreSQL or the in-memory fakes of the unit tests.
 Presentation gets an instance from the composition root (config/container.py).
 """
+from datetime import datetime, timedelta, timezone
+
 from domain.devices import rules
 from domain.devices.entities import CredentialGroup, Device, ImportResult
 from domain.shared.errors import Conflict, NotFound, OperationFailed, ValidationError
@@ -74,6 +76,25 @@ class DeviceUseCases:
         if not ids and not delete_all:
             raise ValidationError("Select at least one device to delete")
         return self.repo.delete_many(ids or None)
+
+    def set_maintenance(self, device_id, hours=None, reason="", clear=False, now=None):
+        """Mute alerts/outage noise for `hours` (1..168) or clear an active maintenance window."""
+        self.get(device_id)
+        if clear or hours == 0:
+            self.repo.set_maintenance(device_id, None, "")
+            return self.get(device_id)
+        if isinstance(hours, bool):
+            raise ValidationError("Maintenance duration must be between 1 and 168 hours", field="hours")
+        try:
+            hours_int = int(hours)
+        except (TypeError, ValueError):
+            raise ValidationError("Maintenance duration must be between 1 and 168 hours", field="hours")
+        if not 1 <= hours_int <= 168:
+            raise ValidationError("Maintenance duration must be between 1 and 168 hours", field="hours")
+        clean_reason = str(reason or "").strip()[:200]
+        ref = now or datetime.now(timezone.utc)
+        self.repo.set_maintenance(device_id, ref + timedelta(hours=hours_int), clean_reason)
+        return self.get(device_id)
 
     def import_lines(self, payload, lines, credential_id, actor):
         """One device per pasted line ("ip" or "ip name"), all with the same settings."""
