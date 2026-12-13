@@ -18,18 +18,18 @@
   unicode-range:U+0100-02AF,U+0304,U+0308,U+0329,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
 
 :root{
-  /* slate neutrals and ONE accent blue with subtle cyan highlight; green / amber / red only for status */
-  --ink:#f1f5fb;
+  /* slate neutrals and cobalt brand blue with cyan highlight; emerald / amber / rose only for status (Design System v4) */
+  --ink:#eef2f8;
   --ink-2:#cfd8e6;
-  --muted:#8f9eb5;
-  --accent:#5288ff;
-  --accent-2:#2f62e8;
-  --cyan:#22b8d6;
-  --card:rgba(10,18,34,.62);         /* frosted glass: canvas glows softly behind while text stays razor-sharp */
-  --line:rgba(160,185,225,.18);
-  --danger:#ff949d;
-  --ok:#4ade80;
-  --warn:#f2bd4f;
+  --muted:#94a3b8;
+  --accent:#4f81ff;
+  --accent-2:#1d4ed8;
+  --cyan:#22c1dc;
+  --card:rgba(11,18,32,.72);         /* frosted glass: canvas glows softly behind while text stays razor-sharp */
+  --line:rgba(160,185,225,.20);
+  --danger:#fb7185;
+  --ok:#34d399;
+  --warn:#fbbf24;
   --ease:cubic-bezier(.22,.68,.28,1);
   --ease-out:cubic-bezier(.16,1,.3,1);
   --pad-x:clamp(16px,5vw,64px);
@@ -41,7 +41,7 @@ body{
   font-family:"Inter","Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;
   font-feature-settings:"cv11","ss01";   /* Inter: single-storey a, open digits: easier to read in IDs and IPs */
   color:var(--ink);
-  background:#070d19;
+  background:#070c17;
   height:100vh;height:100svh;height:100dvh;
   display:flex;flex-direction:column;
   overflow:hidden;
@@ -50,7 +50,7 @@ body{
 
 /* ---------- animated backdrop ---------- */
 .bg{position:fixed;inset:0;z-index:-2;overflow:hidden;
-  background:radial-gradient(ellipse 90% 70% at 55% 35%,#142441 0%,#0e1a31 40%,#0a1324 75%,#060b16 100%)}
+  background:radial-gradient(ellipse 90% 70% at 55% 35%,#142441 0%,#0e1a31 40%,#091122 75%,#060a14 100%)}
 .bg canvas{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;transition:opacity 1.4s ease .2s}
 .bg canvas.ready{opacity:1}   /* auth.js: after the first frame, so the scene never pops in half drawn */
 .bg__aurora{position:absolute;inset:-20%;filter:blur(72px);opacity:.42;pointer-events:none}
@@ -166,8 +166,8 @@ label.lbl:has(+ .field:focus-within){color:#fff}
 .field{
   position:relative;
   display:flex;align-items:center;gap:10px;height:48px;padding:0 13px;margin-bottom:15px;
-  border:1px solid rgba(154,178,216,.22);border-radius:11px;
-  background:rgba(5,10,20,.68);
+  border:1px solid rgba(154,178,216,.24);border-radius:11px;
+  background:rgba(6,11,22,.76);
   box-shadow:inset 0 1px 2px rgba(0,0,0,.35);
   transition:border-color .2s,box-shadow .25s,background .2s,opacity .3s;
 }
@@ -219,8 +219,8 @@ label.lbl:has(+ .field:focus-within){color:#fff}
   width:100%;height:48px;border:0;border-radius:11px;cursor:pointer;
   display:flex;align-items:center;justify-content:center;gap:9px;
   font:inherit;font-size:15.5px;font-weight:650;color:#fff;letter-spacing:.01em;
-  background:linear-gradient(180deg,#5288ff 0%,#2f62e8 100%);
-  box-shadow:0 8px 22px -6px rgba(47,98,232,.72),inset 0 1px 0 rgba(255,255,255,.26),0 0 0 1px rgba(120,168,255,.25);
+  background:linear-gradient(180deg,#4f81ff 0%,#1d4ed8 100%);
+  box-shadow:0 8px 22px -6px rgba(29,78,216,.72),inset 0 1px 0 rgba(255,255,255,.26),0 0 0 1px rgba(120,168,255,.25);
   transition:transform .15s,box-shadow .22s,filter .2s;
 }
 .submit::after{ /* one sheen when the page opens */
@@ -229,7 +229,7 @@ label.lbl:has(+ .field:focus-within){color:#fff}
   transform:translateX(-130%);
   animation:sheen 1.6s ease-in-out 1.3s 1;
 }
-.submit:hover{transform:translateY(-1px);box-shadow:0 14px 30px -6px rgba(47,98,232,.8),inset 0 1px 0 rgba(255,255,255,.32),0 0 0 1px rgba(140,184,255,.4);filter:brightness(1.06)}
+.submit:hover{transform:translateY(-1px);box-shadow:0 14px 30px -6px rgba(29,78,216,.8),inset 0 1px 0 rgba(255,255,255,.32),0 0 0 1px rgba(140,184,255,.4);filter:brightness(1.06)}
 .submit:active{transform:translateY(1px) scale(.995)}
 .submit:focus-visible{outline:2px solid #a8c4ff;outline-offset:3px}
 .submit:disabled{cursor:progress;filter:saturate(.85);transform:none}
@@ -292,7 +292,7 @@ footer .tag{color:#a8c8ff}
 
 /* ---------- phones ---------- */
 @media (max-width:560px){
-  :root{--pad-x:12px;--card:rgba(10,18,34,.76)}
+  :root{--pad-x:12px;--card:rgba(11,18,32,.82)}
   .top{gap:12px}
   .logo{width:78px;padding:6px 7px;border-radius:11px}
   .divider{margin:4px 0}
