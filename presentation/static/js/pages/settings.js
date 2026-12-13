@@ -48,6 +48,10 @@ async function loadSettings(){
   f.alarm_sound.checked=s.alarm_sound!=="0";
   $("#hwState").textContent=s.hardware_alarms!=="0"?"On · reading the devices' syslog":"Off";
   $(".hw-card").classList.toggle("is-on",s.hardware_alarms!=="0");
+  f.device_down_alert.checked=s.device_down_alert!=="0";
+  f.device_down_sound.checked=s.device_down_sound!=="0";
+  $("#downState").textContent=s.device_down_alert!=="0"?"On · watching ping reachability":"Off";
+  $(".down-card").classList.toggle("is-on",s.device_down_alert!=="0");
   f.change_alert.checked=s.change_alert!=="0";
   $("#caState").textContent=s.change_alert!=="0"?"On · after every backup that saves a change":"Off";
   $(".ca-card").classList.toggle("is-on",s.change_alert!=="0");
@@ -99,7 +103,7 @@ sfrm.onsubmit=async e=>{
       throw Object.assign(new Error("Choose at least one backup day of the month."),{field:"sched_days"});
     }
     const schedAt=needsAt?parse12hTime(f.sched_at.value):savedSchedAt;
-    const b={workers:f.workers.value,sched_on:f.sched_on.checked?"1":"0",sched_mode:mode,sched_every:f.sched_every.value,sched_at:schedAt,sched_days:f.sched_days.value,sched_catchup:f.sched_catchup.checked?"1":"0",log_retention_months:f.log_retention_months.value,change_backup:f.change_backup.checked?"1":"0",hardware_alarms:f.hardware_alarms.checked?"1":"0",alarm_sound:f.alarm_sound.checked?"1":"0",break_glass:f.break_glass.checked?"1":"0",change_alert:f.change_alert.checked?"1":"0"};
+    const b={workers:f.workers.value,sched_on:f.sched_on.checked?"1":"0",sched_mode:mode,sched_every:f.sched_every.value,sched_at:schedAt,sched_days:f.sched_days.value,sched_catchup:f.sched_catchup.checked?"1":"0",log_retention_months:f.log_retention_months.value,change_backup:f.change_backup.checked?"1":"0",hardware_alarms:f.hardware_alarms.checked?"1":"0",alarm_sound:f.alarm_sound.checked?"1":"0",device_down_alert:f.device_down_alert.checked?"1":"0",device_down_sound:f.device_down_sound.checked?"1":"0",break_glass:f.break_glass.checked?"1":"0",change_alert:f.change_alert.checked?"1":"0"};
     const keep=b.log_retention_months,shorter=keep!=="0"&&(savedKeep==="0"||+keep<+savedKeep);
     if(shorter){      /* a shorter file retention deletes saved configurations: ask first */
       if(!await confirmAction({title:`Keep logs and backup files for ${keep} month${keep==="1"?"":"s"} only?`,message:`Logs and backup files older than ${keep} month${keep==="1"?"":"s"} will be deleted within 24 hours. The newest backup of each device is kept. This cannot be undone.`,confirm:"Save and delete old files",run:()=>api("/api/settings",J("PUT",b))}))return;
@@ -108,10 +112,10 @@ sfrm.onsubmit=async e=>{
   }catch(err){formError(sfrm,err)}
 };
 // Event-specific sound preferences are stored locally in this browser.
-const soundGroups={backup:"soundBackup",delete:"soundDelete",add:"soundAdd",system:"soundSystem"};
+const soundGroups={backup:"soundBackup",delete:"soundDelete",add:"soundAdd",system:"soundSystem",device:"soundDevice"};
 function loadSoundPreferences(){const p=sfx.prefs;Object.entries(soundGroups).forEach(([group,id])=>{const el=$("#"+id);if(el)el.checked=!!p[group]})}
-Object.entries(soundGroups).forEach(([group,id])=>{const el=$("#"+id);if(el)el.addEventListener("change",()=>{sfx.setPref(group,el.checked);if(el.checked)sfx.play(({backup:"done",delete:"del",add:"add",system:"ok"})[group]);toast(`${group[0].toUpperCase()+group.slice(1)} sound ${el.checked?"enabled":"disabled"}`)})});
-document.querySelectorAll("[data-test-sound]").forEach(btn=>btn.addEventListener("click",()=>{const kind=btn.dataset.testSound,group=({done:"backup",del:"delete",add:"add",ok:"system"})[kind];if(!sfx.on){sfx.set(true);paintSnd()}if(!sfx.prefs[group]){sfx.setPref(group,true);loadSoundPreferences()}sfx.play(kind)}));
+Object.entries(soundGroups).forEach(([group,id])=>{const el=$("#"+id);if(el)el.addEventListener("change",()=>{sfx.setPref(group,el.checked);if(el.checked)sfx.play(({backup:"done",delete:"del",add:"add",system:"ok",device:"down"})[group]);toast(`${group[0].toUpperCase()+group.slice(1)} sound ${el.checked?"enabled":"disabled"}`)})});
+document.querySelectorAll("[data-test-sound]").forEach(btn=>btn.addEventListener("click",()=>{const kind=btn.dataset.testSound,group=({done:"backup",del:"delete",add:"add",ok:"system",down:"device",up:"device"})[kind];if(!sfx.on){sfx.set(true);paintSnd()}if(!sfx.prefs[group]){sfx.setPref(group,true);loadSoundPreferences()}sfx.play(kind)}));
 loadSoundPreferences();
 
 /* Notification sounds > Hardware alarm > Test sound: one round of the alarm tone (core/alarm.js) */

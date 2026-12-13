@@ -18,7 +18,10 @@ DEFAULTS = {"workers": None, "sched_on": "0", "sched_mode": "semimonthly", "sche
             # device logins that did not go through RADIUS (a local account): domain/commandlog/break_glass.py
             "break_glass": "1",
             # a backup that saved a changed configuration waits for someone to review it: domain/backups/change_alert.py
-            "change_alert": "1"}
+            "change_alert": "1",
+            # offline devices in the bell, toast/sound on down/recovery, and optional Telegram/email alerts
+            "device_down_alert": "1",
+            "device_down_sound": "1"}
 MODES = ("interval", "daily", "days", "semimonthly")   # every N minutes / every day at HH:MM / every N days / days 1,15
 LOG_RETENTION_CHOICES = ("0", "12", "24", "48")         # months; "0" = keep logs forever
 # retry back-off per failure kind (docs/architecture/BACKUP_RELIABILITY.md)
@@ -95,6 +98,10 @@ def clean_settings(data, current, max_workers):
     out["break_glass"] = "1" if str(data.get("break_glass", current.get("break_glass", "1"))) in (
         "1", "true", "True", "on") else "0"
     out["change_alert"] = "1" if str(data.get("change_alert", current.get("change_alert", "1"))) in (
+        "1", "true", "True", "on") else "0"
+    out["device_down_alert"] = "1" if str(data.get("device_down_alert", current.get("device_down_alert", "1"))) in (
+        "1", "true", "True", "on") else "0"
+    out["device_down_sound"] = "1" if str(data.get("device_down_sound", current.get("device_down_sound", "1"))) in (
         "1", "true", "True", "on") else "0"
     return out
 

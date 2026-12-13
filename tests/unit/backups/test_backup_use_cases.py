@@ -206,6 +206,33 @@ class UseCaseTests(unittest.TestCase):
         self.assertNotIn("break-glass", [i["key"] for i in uc.notifications(False)["items"]])
         self.assertIn("break-glass", [i["key"] for i in uc.notifications(True)["items"]])
 
+    def test_offline_device_alerts_join_notifications_and_survive_errors(self):
+        class Pings:
+            def __init__(self, broken=False):
+                self.broken = broken
+
+            def offline_alerts(self):
+                if self.broken:
+                    raise RuntimeError("cache error")
+                return {
+                    "notice": {"key": "devices-offline", "severity": "critical", "icon": "offline", "count": 1},
+                    "events": [{"seq": 3, "kind": "down", "id": "1", "name": "core-1", "ip": "10.0.0.1"}],
+                    "sound": True,
+                    "seq": 3,
+                }
+
+        uc = make()
+        uc.pings = Pings()
+        res = uc.notifications(False)
+        self.assertEqual([i["key"] for i in res["items"]], ["failed", "devices-offline", "info"])
+        self.assertEqual(res["offline"]["seq"], 3)
+        self.assertTrue(res["offline"]["sound"])
+
+        uc.pings = Pings(broken=True)
+        res_err = uc.notifications(False)
+        self.assertEqual([i["key"] for i in res_err["items"]], ["failed", "info"])
+        self.assertEqual(res_err["offline"], {"sound": False, "seq": 0, "events": []})
+
     def test_download_masks_for_non_administrators(self):
         uc = make()
         self.assertEqual(uc.download("sw1", "a.cfg", True), ("text", "a.cfg", "text masked=True"))

@@ -166,7 +166,7 @@ const HTTP_TEXT={
    Played when a backup finishes, when something is deleted, added or saved. The side menu has an on/off button; the choice is kept in the browser. ---- */
 const sfx=(()=>{
   let ctx=null,on=true;
-  const defaults={backup:true,delete:true,add:true,system:true};
+  const defaults={backup:true,delete:true,add:true,system:true,device:true};
   let prefs={...defaults};
   try{on=localStorage.getItem("nb_sound")!=="0";prefs={...defaults,...JSON.parse(localStorage.getItem("nb_sound_prefs")||"{}")}}catch(e){}
   const AC=window.AudioContext||window.webkitAudioContext;
@@ -199,6 +199,8 @@ const sfx=(()=>{
     del  :c=>{const t=at(c);tone(c,587.33,t,.3,.13);tone(c,440,t+.08,.42,.12)},        /* deleted: quick falling pair (D5, A4) */
     warn :c=>{const t=at(c);tone(c,698.46,t,.4,.14);tone(c,698.46,t+.16,.55,.12)},     /* finished with some failures: two even notes (F5) */
     error:c=>{const t=at(c);tone(c,466.16,t,.45,.16);tone(c,349.23,t+.15,.7,.15)},     /* failed: lower falling pair (A#4, F4) */
+    down :c=>{const t=at(c);tone(c,880,t,.24,.18);tone(c,698.46,t+.14,.26,.18);tone(c,523.25,t+.28,.48,.18)},   /* device offline: 3-note alert */
+    up   :c=>{const t=at(c);tone(c,523.25,t,.24,.14);tone(c,659.25,t+.10,.26,.14);tone(c,783.99,t+.20,.45,.15)}, /* device recovered: rising triad */
     about:c=>{const t=at(c);                                                         /* about card: a deep low hit with a shimmer on top, like a film studio logo */
       const hit=c.createOscillator(),hg=c.createGain();hit.type="sine";              /* low hit: a sine that drops from 90 Hz to 38 Hz */
       hit.frequency.setValueAtTime(90,t);hit.frequency.exponentialRampToValueAtTime(38,t+.9);
@@ -224,7 +226,7 @@ const sfx=(()=>{
     set(v){on=!!v;try{localStorage.setItem("nb_sound",on?"1":"0")}catch(e){}},
     get prefs(){return {...prefs}},
     setPref(group,value){prefs[group]=!!value;try{localStorage.setItem("nb_sound_prefs",JSON.stringify(prefs))}catch(e){}},
-    play(kind){const group=({done:"backup",warn:"backup",error:"backup",del:"delete",add:"add",ok:"system"})[kind]||"system";if(!on||!prefs[group]||!sounds[kind])return;try{const c=engine();if(c)sounds[kind](c)}catch(e){}}
+    play(kind){const group=({done:"backup",warn:"backup",error:"backup",del:"delete",add:"add",ok:"system",down:"device",up:"device"})[kind]||"system";if(!on||!prefs[group]||!sounds[kind])return;try{const c=engine();if(c)sounds[kind](c)}catch(e){}}
   };
 })();
 let manualJob=false;   /* true while a backup started from this page is running (so the dashboard does not play a second sound) */

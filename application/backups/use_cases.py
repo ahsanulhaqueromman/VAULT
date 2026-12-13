@@ -17,11 +17,12 @@ logger = logging.getLogger("dbms")
 
 
 class BackupUseCases:
-    def __init__(self, queries, actions, jobs, reports, summary, audit, radius, clock, alarms=None):
-        """alarms: the Session Log use cases (alarm_notices()), for hardware alarms in the notifications."""
+    def __init__(self, queries, actions, jobs, reports, summary, audit, radius, clock, alarms=None, pings=None):
+        """alarms: the Session Log use cases (alarm_notices()); pings: PingMonitor (offline_alerts())."""
         self.queries, self.actions, self.jobs = queries, actions, jobs
         self.reports, self.summary, self.audit, self.radius, self.clock = reports, summary, audit, radius, clock
         self.alarms = alarms
+        self.pings = pings
 
     # ---------- jobs ----------
     def start(self, ids, force_ssh, started_by):
@@ -87,7 +88,20 @@ class BackupUseCases:
                 notice = None
             if notice:
                 items.append(notice)
-        return {"items": rules.by_severity(items), "ringing": ringing}
+        offline = {"sound": False, "seq": 0, "events": []}
+        if self.pings is not None:
+            try:
+                state = self.pings.offline_alerts() or {}
+                if state.get("notice"):
+                    items.append(state["notice"])
+                offline = {
+                    "sound": bool(state.get("sound")),
+                    "seq": int(state.get("seq") or 0),
+                    "events": list(state.get("events") or []),
+                }
+            except Exception:
+                logger.warning("Notifications: device ping state could not be read", exc_info=True)
+        return {"items": rules.by_severity(items), "ringing": ringing, "offline": offline}
 
     # ---------- saved versions ----------
     def overview(self):

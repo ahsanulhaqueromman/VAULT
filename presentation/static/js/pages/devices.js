@@ -112,7 +112,7 @@ setInterval(async()=>{
 },15000);
 
 /* ---- live ping of the rows on screen ----
-   1. The rows on screen are pinged every 15 s (a small, fast request); the chip counts come from the server.
+   1. The rows on screen are pinged every 5 s (a small, fast request); the chip counts come from the server.
    2. A device that was Online needs two failed checks in a row before it turns Offline (one lost packet is ignored).
    3. Cells are updated in place, so the colour fades instead of the badge being redrawn. */
 let pingMap={},pingFails={},pingBusyVis=false,pingQueuedVis=false,pingRetryT=0;   /* pingMap = state shown on screen, id -> {up, ms} */
@@ -126,13 +126,23 @@ function seedPing(res){
   if(!res)return;
   for(const id in res){if(!pingMap[id])pingMap[id]=res[id]}
 }
-/* merge a ping result into what is shown */
+/* merge a ping result into what is shown; returns true if any known device flipped up/down */
 function applyPing(res){
+  let flipped=false;
   for(const id in res){
-    const r=res[id],prev=pingMap[id];
-    if(r.up){pingFails[id]=0;pingMap[id]=r}
-    else{pingFails[id]=(pingFails[id]||0)+1;if(!prev||!prev.up||pingFails[id]>=2)pingMap[id]=r}
+    const r=res[id],prev=pingMap[id],prevUp=prev?!!prev.up:null;
+    if(r.up){
+      pingFails[id]=0;pingMap[id]=r;
+      if(prevUp===false)flipped=true;
+    }else{
+      pingFails[id]=(pingFails[id]||0)+1;
+      if(!prev||!prev.up||pingFails[id]>=2){
+        pingMap[id]=r;
+        if(prevUp===true)flipped=true;
+      }
+    }
   }
+  return flipped;
 }
 function paintPing(){
   document.querySelectorAll("td.ping").forEach(td=>{
@@ -155,7 +165,11 @@ async function pingVisible(){   /* only the rows on screen */
   try{
     const res=await api("/api/ping?ids="+ids.join(","));
     clearTimeout(pingRetryT);
-    applyPing(res);paintPing();
+    const flipped=applyPing(res);paintPing();
+    if(flipped){
+      if(typeof loadNotifications==="function")loadNotifications(true);
+      if(!deviceAutoRefreshBusy)fetchDevPage().then(ok=>{if(ok)paintChips()}).catch(()=>{});
+    }
   }catch(e){
     if(ids.some(id=>!pingMap[id])&&pingActive()){clearTimeout(pingRetryT);pingRetryT=setTimeout(()=>{if(pingActive())pingVisible()},3000)}
   }finally{
@@ -165,7 +179,7 @@ async function pingVisible(){   /* only the rows on screen */
 }
 let pingSoon=0;
 const pingVisibleSoon=()=>{clearTimeout(pingSoon);pingSoon=setTimeout(()=>{if(pingActive())pingVisible()},250)};   /* after a page change or search */
-(function loopVisible(){if(pingActive())pingVisible();setTimeout(loopVisible,15000)})();
+(function loopVisible(){if(pingActive())pingVisible();setTimeout(loopVisible,5000)})();
 document.addEventListener("visibilitychange",()=>{if(pingActive())pingVisible()});
 $o("#pingOn").onchange=e=>{if(e.target.checked)pingVisible()};
 let devSearchT=0;

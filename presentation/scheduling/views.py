@@ -34,6 +34,12 @@ def settings_view(request):
         if saved["break_glass"] != before["break_glass"]:
             record_audit(request, "settings.break_glass", "login without RADIUS alarm",
                          "turned on" if saved["break_glass"] == "1" else "turned off")
+        if saved["device_down_alert"] != before["device_down_alert"]:
+            record_audit(request, "settings.device_down_alert", "device down and recovery alerts",
+                         "turned on" if saved["device_down_alert"] == "1" else "turned off")
+        if saved["device_down_sound"] != before["device_down_sound"]:
+            record_audit(request, "settings.device_down_sound", "device down alert sound",
+                         "turned on" if saved["device_down_sound"] == "1" else "turned off")
         return JsonResponse({"ok": True})
     page = scheduling.settings_page()
     last = page.pop("last_run")

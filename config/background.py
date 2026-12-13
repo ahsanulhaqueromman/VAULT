@@ -107,4 +107,4 @@ def start_background():
     from config import container
     _run_forever("break-glass", lambda: container.session_log().check_break_glass(), 60, first_delay=100)
     if settings.PING_SECONDS > 0:
-        _run_forever("ping-monitor", ping_monitor_tick, max(15, settings.PING_SECONDS), first_delay=10)
+        _run_forever("ping-monitor", ping_monitor_tick, max(5, settings.PING_SECONDS), first_delay=10)

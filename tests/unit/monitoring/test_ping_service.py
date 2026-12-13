@@ -109,6 +109,86 @@ class PingServiceTests(unittest.TestCase):
             self.assertNotIn(LATEST_KEY, cache_obj.data)
             self.assertNotIn(FAILS_KEY, cache_obj.data)
 
+    def test_ping_targets_uses_fping_for_small_lists_and_falls_back_when_unavailable(self):
+        cache_obj = FakeCache()
+        with _with_services(cache_obj) as services:
+            targets = ["10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4", "10.0.0.5"]
+            fping_res = [{"up": True, "ms": 1.0} for _ in targets]
+            with mock.patch.object(services, "_fping_many", return_value=fping_res) as fm, \
+                    mock.patch.object(services, "ping_host") as ph:
+                out = services._ping_targets(targets, recheck=False, timeout_ms=1000, attempts=1)
+            self.assertEqual(out, fping_res)
+            fm.assert_called_once_with(targets, timeout_ms=1000, attempts=1)
+            ph.assert_not_called()
+
+            with mock.patch.object(services, "_fping_many", return_value=None), \
+                    mock.patch.object(services, "ping_host", return_value={"up": True, "ms": 2.0}) as ph:
+                out2 = services._ping_targets(targets[:2], recheck=False, timeout_ms=1000, attempts=1)
+            self.assertEqual(out2, [{"up": True, "ms": 2.0}, {"up": True, "ms": 2.0}])
+            self.assertEqual(ph.call_count, 2)
+
+    def test_ping_transitions_and_format_transition_alert(self):
+        from domain.monitoring import rules
+        info = {"1": {"name": "core-rtr-01", "ip": "10.0.0.1"}, "2": {"name": "", "ip": "10.0.0.2"}}
+        # Initial sweep with device 2 already down: no spurious down event, records down_since
+        events0, ds0 = rules.ping_transitions({}, {"1": {"up": True}, "2": {"up": False}}, info, 100.0, {})
+        self.assertEqual(events0, [])
+        self.assertEqual(ds0, {"2": 100.0})
+        # Device 1 goes down, device 2 recovers after 90 s
+        events1, ds1 = rules.ping_transitions(
+            {"1": {"up": True}, "2": {"up": False}},
+            {"1": {"up": False}, "2": {"up": True}},
+            info, 190.0, ds0,
+        )
+        self.assertEqual([e["kind"] for e in events1], ["down", "up"])
+        self.assertEqual(events1[1]["down_s"], 90)
+        self.assertEqual(ds1, {"1": 190.0})
+        title, body = rules.format_transition_alert(events1)
+        self.assertIn("1 offline, 1 back online", title)
+        self.assertIn("core-rtr-01 (10.0.0.1)", body)
+        self.assertIn("10.0.0.2 (down 1 min)", body)
+        notice = rules.offline_notice([{"id": "1", "name": "core-rtr-01", "ip": "10.0.0.1"}])
+        self.assertEqual((notice["key"], notice["severity"], notice["icon"], notice["count"]),
+                         ("devices-offline", "critical", "offline", 1))
+        self.assertIsNone(rules.offline_notice([]))
+
+    def test_live_ping_records_down_and_recovery_events_and_respects_setting_toggle(self):
+        from infrastructure.monitoring.cache_keys import EVENT_SEQ_KEY, EVENTS_KEY, FAILS_KEY, LATEST_KEY
+        cache_obj = FakeCache({
+            LATEST_KEY: {"1": {"up": True, "ms": 2.0}},
+            FAILS_KEY: {"1": 0},
+        })
+        with _with_services(cache_obj, pairs=[(1, "10.0.0.1")]) as services:
+            services.devices.device_names.return_value = [{"id": 1, "name": "edge-r1", "ip": "10.0.0.1"}]
+            # 1st miss -> still UP under 2-strike rule, no transition event
+            with mock.patch.object(services, "ping_many", return_value=[{"up": False, "ms": None}]):
+                services.ping_devices({1})
+            self.assertEqual(cache_obj.data.get(EVENT_SEQ_KEY, 0), 0)
+
+            # 2nd miss -> flips DOWN, records event + Bell state
+            with mock.patch.object(services, "ping_many", return_value=[{"up": False, "ms": None}]), \
+                    mock.patch.object(services, "_setting_on", return_value=True):
+                services.ping_devices({1})
+            self.assertEqual(cache_obj.data[EVENT_SEQ_KEY], 1)
+            self.assertEqual(cache_obj.data[EVENTS_KEY][0]["kind"], "down")
+            state = services.offline_notification_state()
+            self.assertEqual(state["seq"], 1)
+            self.assertTrue(state["sound"])
+            self.assertEqual(state["notice"]["title"], "1 device offline")
+            self.assertEqual(state["notice"]["detail"], "edge-r1")
+
+            # Recovery -> emits UP event; disabled toggle hides notice and events
+            with mock.patch.object(services, "ping_many", return_value=[{"up": True, "ms": 1.1}]), \
+                    mock.patch.object(services, "_setting_on", return_value=True):
+                services.ping_devices({1})
+            self.assertEqual(cache_obj.data[EVENT_SEQ_KEY], 2)
+            self.assertEqual(cache_obj.data[EVENTS_KEY][-1]["kind"], "up")
+            with mock.patch.object(services, "_setting_on", return_value=False):
+                off_state = services.offline_notification_state()
+            self.assertIsNone(off_state["notice"])
+            self.assertEqual(off_state["events"], [])
+            self.assertFalse(off_state["sound"])
+
 
 if __name__ == "__main__":
     unittest.main()

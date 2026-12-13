@@ -290,6 +290,14 @@ class UseCaseTests(unittest.TestCase):
             uc.save_settings({"workers": 999})
         self.assertEqual(self.store.rows, {})
 
+    def test_device_down_alert_and_sound_defaults_and_toggle(self):
+        uc = self.make()
+        self.assertEqual((uc.current()["device_down_alert"], uc.current()["device_down_sound"]), ("1", "1"))
+        saved = uc.save_settings({"workers": 5, "device_down_alert": "0", "device_down_sound": "0"})
+        self.assertEqual((saved["device_down_alert"], saved["device_down_sound"]), ("0", "0"))
+        saved2 = uc.save_settings({"workers": 5, "device_down_alert": True, "device_down_sound": True})
+        self.assertEqual((saved2["device_down_alert"], saved2["device_down_sound"]), ("1", "1"))
+
 
 if __name__ == "__main__":
     unittest.main()

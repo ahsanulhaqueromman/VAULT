@@ -39,11 +39,42 @@ function renderNotifications(items){
     <span class="notif-tx"><b>${esc(it.title)}</b>${it.detail?`<small>${esc(it.detail)}</small>`:""}</span>${NOTIF_CHEV}</button>`).join("");
 }
 
+const OFFLINE_SEQ_KEY="vault.offline.seq";
+let lastOfflineSeq=null;
+try{const v=sessionStorage.getItem(OFFLINE_SEQ_KEY);if(v!==null&&v!==""){const n=Number(v);if(Number.isFinite(n))lastOfflineSeq=n}}catch(e){}
+const fmtDown=s=>{s=Math.max(0,Math.round(s));if(s<60)return s+" s";const m=Math.round(s/60);if(m<60)return m+" min";const h=Math.floor(m/60),r=m%60;return r?`${h} h ${r} min`:`${h} h`};
+const evLabel=ev=>ev.name&&ev.ip&&ev.name!==ev.ip?`${ev.name} (${ev.ip})`:(ev.name||ev.ip||`Device #${ev.id}`);
+function handleOfflineEvents(offline){
+  if(!offline||typeof offline.seq!=="number")return;
+  const seq=offline.seq;
+  if(lastOfflineSeq===null||seq<lastOfflineSeq){
+    lastOfflineSeq=seq;
+    try{sessionStorage.setItem(OFFLINE_SEQ_KEY,String(seq))}catch(e){}
+    return;
+  }
+  if(seq===lastOfflineSeq)return;
+  const prev=lastOfflineSeq;
+  lastOfflineSeq=seq;
+  try{sessionStorage.setItem(OFFLINE_SEQ_KEY,String(seq))}catch(e){}
+  const fresh=(offline.events||[]).filter(ev=>ev.seq>prev);
+  const down=fresh.filter(ev=>ev.kind==="down"),up=fresh.filter(ev=>ev.kind==="up");
+  if(down.length){
+    const names=down.slice(0,3).map(evLabel).join(", ")+(down.length>3?` +${down.length-3} more`:"");
+    toast(names,{type:"error",title:down.length===1?"Device offline":`${down.length} devices offline`,action:{label:"Device Inventory",run:()=>showTab("devices")}});
+    if(offline.sound)sfx.play("down");
+  }
+  if(up.length){
+    const names=up.slice(0,3).map(ev=>evLabel(ev)+(ev.down_s!=null?` (down ${fmtDown(ev.down_s)})`:"")).join(", ")+(up.length>3?` +${up.length-3} more`:"");
+    toast(names,{type:"success",title:up.length===1?"Device back online":`${up.length} devices back online`});
+    if(offline.sound&&!down.length)sfx.play("up");
+  }
+}
+
 let notifBusy=false,notifAgain=false;
 async function loadNotifications(force){
   if(notifBusy){if(force)notifAgain=true;return}
   notifBusy=true;
-  try{const d=await api("/api/notifications");renderNotifications(d.items||[]);if(typeof alarmUpdate==="function")alarmUpdate(d.ringing)}
+  try{const d=await api("/api/notifications");renderNotifications(d.items||[]);handleOfflineEvents(d.offline);if(typeof alarmUpdate==="function")alarmUpdate(d.ringing)}
   catch(e){/* the bell must never nag: a failed poll is ignored */}
   finally{
     notifBusy=false;
@@ -58,9 +89,9 @@ document.addEventListener("click",e=>{
   showTab(b.dataset.notifGo);
 });
 $o("#notifRefresh").addEventListener("click",e=>{e.preventDefault();loadNotifications()});
-/* refresh when the panel is opened, and every 60 s, also in a background tab: a hardware alarm must ring on a
-   NOC screen nobody is looking at (core/alarm.js). One small request a minute per open tab. */
+/* refresh when the panel is opened, and every 15 s, also in a background tab: hardware alarms and device-down
+   alerts must ring promptly on any open VAULT screen. */
 $o("#notifMenu").addEventListener("toggle",e=>{if(e.target.open)loadNotifications()});
 document.addEventListener("click",e=>{const m=$("#notifMenu");if(m&&m.open&&!m.contains(e.target))m.removeAttribute("open")});
-setInterval(loadNotifications,60000);
+setInterval(loadNotifications,15000);
 loadNotifications();

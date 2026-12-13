@@ -18,7 +18,7 @@ from django.utils import timezone
 from infrastructure.devices import queries as devices
 from domain.devices.vendors import HOSTRX
 
-from infrastructure.monitoring.cache_keys import FAILS_KEY, LATEST_KEY
+from infrastructure.monitoring.cache_keys import DOWN_SINCE_KEY, EVENT_SEQ_KEY, EVENTS_KEY, FAILS_KEY, LATEST_KEY
 from infrastructure.monitoring.models import PingHistory
 
 IS_WIN = platform.system() == "Windows"
@@ -124,20 +124,20 @@ def _ping_targets(targets, recheck=True, timeout_ms=None, attempts=None):
     # per device. 64 workers keeps the worst-case offline scan bounded on an 8-core host.
     # Scale with the inventory: 1000 devices get 63 parallel pings (one sweep of 1000 mostly-offline hosts
     # then takes about 2 minutes instead of 7), small inventories keep the configured value.
-    # Big inventories use fping when it is installed (deploy/install.sh installs it).
-    if len(targets) >= 50:
-        results = _fping_many(targets, timeout_ms=timeout_ms, attempts=attempts)
-        if results is not None:
-            if recheck:
-                failed = [i for i, r in enumerate(results) if not r["up"]]
-                if failed:
-                    if len(failed) > max(5, len(targets) * 0.4):
-                        time.sleep(3)
-                    again = _fping_many([targets[i] for i in failed], timeout_ms=timeout_ms, attempts=attempts) or []
-                    for i, r in zip(failed, again):
-                        if r["up"]:
-                            results[i] = r
-            return results
+    # Big inventories (and any Linux host with fping installed) run via fping instead of spawning
+    # one `ping` process per device; _fping_many returns None on Windows or when fping is missing.
+    results = _fping_many(targets, timeout_ms=timeout_ms, attempts=attempts)
+    if results is not None:
+        if recheck:
+            failed = [i for i, r in enumerate(results) if not r["up"]]
+            if failed:
+                if len(failed) > max(5, len(targets) * 0.4):
+                    time.sleep(3)
+                again = _fping_many([targets[i] for i in failed], timeout_ms=timeout_ms, attempts=attempts) or []
+                for i, r in zip(failed, again):
+                    if r["up"]:
+                        results[i] = r
+        return results
     configured = int(getattr(settings, "PING_WORKERS", 20))
     workers = max(1, min(max(configured, -(-len(targets) // 16)), 64, len(targets)))
     probe = lambda target: ping_host(target, timeout_ms=timeout_ms, attempts=attempts)
@@ -182,6 +182,77 @@ def _apply_ping_sample(key, result, previous, fails):
     return before if before and before.get("up") and fails[key] < 2 else result
 
 
+def _setting_on(key, default="1"):
+    try:
+        from infrastructure.scheduling.selectors import get_setting
+        val = get_setting(key)
+        return (val if val != "" else default) != "0"
+    except Exception:
+        return default != "0"
+
+
+def _device_info_map(id_keys):
+    pks = [int(k) for k in id_keys if str(k).isdigit()]
+    if not pks:
+        return {}
+    try:
+        rows = devices.device_names(pks) or []
+        return {str(r["id"]): {"name": r.get("name") or "", "ip": r.get("ip") or ""}
+                for r in rows if isinstance(r, dict) and r.get("id") is not None}
+    except Exception:
+        return {}
+
+
+def _record_transitions_locked(cache, previous, current, keep):
+    import time
+    from domain.monitoring.rules import format_transition_alert, ping_transitions
+    if not current:
+        return
+    down_since = cache.get(DOWN_SINCE_KEY) or {}
+    flipped = [k for k, cur in current.items()
+               if cur and (previous or {}).get(k) is not None and bool(cur.get("up")) != bool(previous[k].get("up"))]
+    info_by_id = _device_info_map(flipped) if flipped else {}
+    events, next_down_since = ping_transitions(previous, current, info_by_id, time.time(), down_since)
+    cache.set(DOWN_SINCE_KEY, next_down_since, keep * 10)
+    if not events or not _setting_on("device_down_alert", "1"):
+        return
+    seq = int(cache.get(EVENT_SEQ_KEY) or 0)
+    stored = list(cache.get(EVENTS_KEY) or [])
+    for ev in events:
+        seq += 1
+        ev["seq"] = seq
+        stored.append(ev)
+    cache.set(EVENT_SEQ_KEY, seq, max(86400, keep * 20))
+    cache.set(EVENTS_KEY, stored[-50:], max(600, keep * 2))
+    alert = format_transition_alert(events)
+    if alert:
+        try:
+            from core.alerts import send_alert
+            send_alert(alert[0], alert[1])
+        except Exception:
+            pass
+
+
+def offline_notification_state():
+    """Current offline-device Bell notice + recent down/recovery transitions for /api/notifications."""
+    from django.core.cache import cache
+    from domain.monitoring.rules import offline_notice
+    seq = int(cache.get(EVENT_SEQ_KEY) or 0)
+    if not _setting_on("device_down_alert", "1"):
+        return {"notice": None, "events": [], "sound": False, "seq": seq}
+    latest = cache.get(LATEST_KEY) or {}
+    down_ids = [k for k, r in latest.items() if r and not r.get("up")]
+    info = _device_info_map(down_ids) if down_ids else {}
+    down_devices = [{"id": k, "name": (info.get(k) or {}).get("name", ""),
+                     "ip": (info.get(k) or {}).get("ip", "")} for k in down_ids]
+    return {
+        "notice": offline_notice(down_devices),
+        "events": list(cache.get(EVENTS_KEY) or []),
+        "sound": _setting_on("device_down_sound", "1"),
+        "seq": seq,
+    }
+
+
 def _merge_live_ping_cache(live_results):
     """Fold on-demand visible-page ping results into an existing full-inventory monitor cache,
     preserving the 2-strike offline protection and never creating a partial LATEST_KEY."""
@@ -209,6 +280,7 @@ def _merge_live_ping_cache(live_results):
             if changed:
                 cache.set(FAILS_KEY, fails, keep * 10)
                 cache.set(LATEST_KEY, cached, keep)
+                _record_transitions_locked(cache, previous, cached, keep)
     except Exception:
         pass
 
@@ -251,7 +323,9 @@ def ping_monitor_tick():
         keep = max(180, interval * 3)
         cache.set(FAILS_KEY, {str(i): fails.get(str(i), 0) for i, _ in inventory}, keep * 10)
         # The browser reads this full result instead of pinging every device on each page load.
-        cache.set(LATEST_KEY, {str(i): r for (i, _), r in zip(inventory, results)}, keep)
+        current = {str(i): r for (i, _), r in zip(inventory, results)}
+        cache.set(LATEST_KEY, current, keep)
+        _record_transitions_locked(cache, previous, current, keep)
     times = [r["ms"] for r in results if r["up"] and r["ms"] is not None]
     PingHistory.objects.create(total=len(inventory), up=sum(1 for r in results if r["up"]),
                                avg_ms=round(sum(times) / len(times), 1) if times else None)

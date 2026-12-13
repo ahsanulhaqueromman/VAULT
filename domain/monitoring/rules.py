@@ -107,3 +107,108 @@ def changed_after_backup(changes, newest_good):
 def down_for(fail_sweeps, interval_s):
     """Consecutive failed ping sweeps -> about how long a device has been down, in seconds (None when unknown)."""
     return fail_sweeps * interval_s if fail_sweeps and interval_s else None
+
+
+def _names_line(names, keep=5):
+    shown = ", ".join(names[:keep])
+    extra = len(names) - keep
+    return f"{shown} and {extra} more" if extra > 0 else shown
+
+
+def offline_notice(down_devices):
+    """Top-bar bell item for devices currently offline in the ping cache, or None when all are up."""
+    if not down_devices:
+        return None
+    names = [d.get("name") or d.get("ip") or str(d.get("id", "")) for d in down_devices]
+    return {
+        "key": "devices-offline",
+        "severity": "critical",
+        "icon": "offline",
+        "count": len(down_devices),
+        "title": f"{len(down_devices)} device{'s' if len(down_devices) != 1 else ''} offline",
+        "detail": _names_line(names),
+        "page": "devices",
+    }
+
+
+def ping_transitions(previous, current, info_by_id, now_ts, down_since):
+    """Detect up->down and down->up transitions between `previous` and `current` ping maps.
+
+    Returns (events, next_down_since). Devices first seen down without an existing True entry
+    in `previous` do not emit a transition event (avoids spurious alerts on initial sweep).
+    """
+    events = []
+    next_down_since = {}
+    down_since = down_since or {}
+    now_f = float(now_ts)
+    for key, cur in (current or {}).items():
+        if not cur:
+            continue
+        is_up = bool(cur.get("up"))
+        prev = (previous or {}).get(key)
+        info = (info_by_id or {}).get(key) or {}
+        name = info.get("name") or ""
+        ip = info.get("ip") or ""
+        if is_up:
+            if prev is not None and not prev.get("up"):
+                started = down_since.get(key)
+                down_s = max(0, int(now_f - started)) if started is not None else None
+                events.append({"kind": "up", "id": key, "name": name, "ip": ip, "at": now_f, "down_s": down_s})
+        else:
+            if prev is not None and prev.get("up"):
+                events.append({"kind": "down", "id": key, "name": name, "ip": ip, "at": now_f, "down_s": None})
+                next_down_since[key] = now_f
+            else:
+                next_down_since[key] = float(down_since.get(key, now_f))
+    return events, next_down_since
+
+
+def _fmt_duration(seconds):
+    s = max(0, int(seconds))
+    if s < 60:
+        return f"{s} s"
+    m = s // 60
+    if m < 60:
+        return f"{m} min"
+    h, rem = divmod(m, 60)
+    return f"{h} h {rem} min" if rem else f"{h} h"
+
+
+def format_transition_alert(events):
+    """Format down/recovery ping transitions into one (title, body) alert, or None when empty."""
+    if not events:
+        return None
+    down = [e for e in events if e.get("kind") == "down"]
+    up = [e for e in events if e.get("kind") == "up"]
+    if not down and not up:
+        return None
+    parts = []
+    if down:
+        parts.append(f"{len(down)} offline")
+    if up:
+        parts.append(f"{len(up)} back online")
+    title = "VAULT Ping Alert: " + ", ".join(parts)
+
+    def _label(ev):
+        name, ip = ev.get("name") or "", ev.get("ip") or ""
+        if name and ip and name != ip:
+            return f"{name} ({ip})"
+        return name or ip or f"Device {ev.get('id', '')}"
+
+    lines = [title]
+    if down:
+        lines.append("")
+        lines.append(f"Offline ({len(down)}):")
+        for ev in down[:30]:
+            lines.append(f"• {_label(ev)}")
+        if len(down) > 30:
+            lines.append(f"… and {len(down) - 30} more")
+    if up:
+        lines.append("")
+        lines.append(f"Back online ({len(up)}):")
+        for ev in up[:30]:
+            dur = f" (down {_fmt_duration(ev['down_s'])})" if ev.get("down_s") is not None else ""
+            lines.append(f"• {_label(ev)}{dur}")
+        if len(up) > 30:
+            lines.append(f"… and {len(up) - 30} more")
+    return title, "\n".join(lines)

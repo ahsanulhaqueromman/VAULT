@@ -37,9 +37,10 @@ def backups():
     from django.utils import timezone
     from application.backups.use_cases import BackupUseCases
     from infrastructure.backups import backup_jobs, change_reports, selectors, services, summary_report
+    from infrastructure.monitoring.adapters import PingMonitor
     return BackupUseCases(queries=selectors, actions=services, jobs=backup_jobs, reports=change_reports,
                           summary=summary_report, audit=audit(), radius=radius_queries(), clock=timezone.localtime,
-                          alarms=session_log())
+                          alarms=session_log(), pings=PingMonitor())
 
 
 @lru_cache(maxsize=1)

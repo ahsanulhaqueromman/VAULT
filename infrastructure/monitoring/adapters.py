@@ -94,6 +94,9 @@ class PingMonitor:
     def fail_sweeps(self):
         return {int(k): n for k, n in (cache.get(FAILS_KEY) or {}).items()}
 
+    def offline_alerts(self):
+        return services.offline_notification_state()
+
 
 class RadiusAccess:
     def summary(self, hours):
