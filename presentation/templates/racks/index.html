@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{# Data Center Racks (/racks): 2D rack elevation, U capacity, power budget and mounted devices. Data: pages/racks.js #}
+{% block content %}
+<section id="racks">
+  <div class="title">
+    <div>{% include "components/_page_heading.html" with title=page.title subtitle="Visual 2D rack elevation, U capacity, power budget and live switch reachability." %}</div>
+    <div class="tacts">
+      <button class="b" id="rkPrint" type="button">Print / Export PDF</button>
+      <button class="b" id="rkCsv" type="button">Export CSV</button>
+      <button class="b op" id="rkAddBtn" type="button">Add rack</button>
+      <button class="b p op" id="rkMountBtn" type="button" disabled>Mount equipment</button>
+    </div>
+  </div>
+
+  <div class="kpis rk-kpis" id="rkKpis">
+    <div class="kpi"><small>Total racks</small><strong>-</strong><span class="d">Data centers and PoPs</span></div>
+    <div class="kpi"><small>U capacity used</small><strong>-</strong><span class="d">Loading rack occupancy</span></div>
+    <div class="kpi"><small>Mounted units</small><strong>-</strong><span class="d">Switches, servers &amp; infra</span></div>
+    <div class="kpi"><small>Linked switches online</small><strong>-</strong><span class="d">Synced from live ping monitor</span></div>
+  </div>
+
+  <div class="bar flt rk-toolbar" id="rkBar" hidden>
+    <div class="search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="rkQ" autocomplete="off" spellcheck="false" placeholder="Find switch, IP, model, serial or U slot" aria-label="Search rack equipment">
+    </div>
+    <div class="chips" id="rkSites" role="group" aria-label="Filter racks by site"></div>
+    <span class="sp"></span>
+    <div class="rk-seg" id="rkFaceSeg" role="group" aria-label="Rack face view">
+      <button type="button" class="on" data-face="front" aria-pressed="true">Front</button>
+      <button type="button" data-face="rear" aria-pressed="false">Rear</button>
+      <button type="button" data-face="both" aria-pressed="false">Front + Rear</button>
+    </div>
+    <button type="button" class="b rk-order-btn" id="rkOrderBtn" title="Toggle U1 bottom-up vs U1 top-down numbering">U42 &rarr; U1</button>
+  </div>
+
+  <div class="rk-tabs" id="rkTabs" role="tablist" aria-label="Select data center rack" hidden></div>
+
+  <div id="rkRoot"><div class="loading-block" role="status"><span class="spin"></span>Loading data center racks&hellip;</div></div>
+</section>
+
+<dialog id="rackDlg" aria-labelledby="rackDlgTitle">
+  <div class="dh"><h2 id="rackDlgTitle">Add rack</h2><button class="x" type="button" data-close-dlg="rackDlg" aria-label="Close">&times;</button></div>
+  <form method="dialog" id="rackFrm" data-validate>
+    <label>Site / Data Center<input name="site" list="rkSiteHints" maxlength="80" placeholder="e.g. BdREN Core DC, RUET PoP" required></label>
+    <datalist id="rkSiteHints"></datalist>
+    <label>Rack name<input name="name" maxlength="80" placeholder="e.g. Rack-A1" required></label>
+    <label>Room / Row<input name="room" maxlength="80" placeholder="e.g. Hall 1 · Row A, Bay 01"></label>
+    <label>Height (U)<input name="u_height" type="number" min="4" max="60" value="42" required></label>
+    <label>Depth (mm)<input name="depth_mm" type="number" min="400" max="1500" value="1000"></label>
+    <label>Power budget (Watts)<input name="power_budget_w" type="number" min="0" max="100000" value="3000" placeholder="0 = unset"></label>
+    <label class="w">Rack notes<textarea name="notes" rows="2" maxlength="500" placeholder="PDU feeds, cooling aisle, access instructions…"></textarea></label>
+    <div class="act"><button class="b" type="button" data-close-dlg="rackDlg">Cancel</button><button class="b p" type="submit">Save rack</button></div>
+  </form>
+</dialog>
+
+<dialog id="rackItemDlg" aria-labelledby="rkItemDlgTitle">
+  <div class="dh"><h2 id="rkItemDlgTitle">Mount equipment</h2><button class="x" type="button" data-close-dlg="rackItemDlg" aria-label="Close">&times;</button></div>
+  <form method="dialog" id="rkItemFrm" data-validate>
+    <label>Target rack<select name="rack_id" id="rkItemRack" required></select></label>
+    <label>Equipment category<select name="category" id="rkItemCat" required></select></label>
+    <label class="w">Link VAULT device (optional — syncs live ping &amp; backup status)
+      <select name="device_id" id="rkItemDev"><option value="">Standalone hardware (not in Device Inventory)</option></select>
+    </label>
+    <label>Display label<input name="label" id="rkItemLabel" maxlength="120" placeholder="e.g. CORE-RTR-01 or ODF-48F" required></label>
+    <label>Model / chassis<input name="model_name" maxlength="120" placeholder="e.g. Cisco C9300-48P, Huawei S6730"></label>
+    <label>Bottom U slot<input name="start_u" id="rkItemStartU" type="number" min="1" max="60" value="1" required></label>
+    <label>Height (U)<input name="u_size" id="rkItemSize" type="number" min="1" max="16" value="1" required></label>
+    <label>Rack mounting side<select name="face" id="rkItemFace">
+      <option value="front">Front only</option>
+      <option value="rear">Rear only</option>
+      <option value="both">Full depth (Front + Rear)</option>
+    </select></label>
+    <label>Ports shown on 2D faceplate<input name="port_count" id="rkItemPorts" type="number" min="0" max="128" value="24"></label>
+    <label>Power draw (Watts)<input name="power_w" type="number" min="0" max="50000" value="0"></label>
+    <label>Serial / Asset tag<input name="serial_number" maxlength="80" placeholder="Optional asset ID or S/N"></label>
+    <label class="w">Uplink / cabling notes<textarea name="notes" rows="2" maxlength="500" placeholder="e.g. Dual PSU to PDU-A/B; Fiber uplink to ODF-01 ports 1-2"></textarea></label>
+    <p class="hint">Bottom U slot is the lowest rack unit occupied (for example, a 2U router at Bottom U39 occupies U39–U40). Overlapping slots on the same side are prevented automatically.</p>
+    <div class="act"><button class="b" type="button" data-close-dlg="rackItemDlg">Cancel</button><button class="b p" type="submit">Save mount</button></div>
+  </form>
+</dialog>
+{% endblock %}

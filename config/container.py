@@ -115,3 +115,11 @@ def devices():
     from infrastructure.shared.secret_box import FernetSecretBox
     return DeviceUseCases(repo=DjangoDeviceRepository(), box=FernetSecretBox(),
                           initial_backup=JobRunnerInitialBackup(), pings=PingMonitor())
+
+
+@lru_cache(maxsize=1)
+def racks():
+    from application.racks.use_cases import RackUseCases
+    from infrastructure.monitoring.adapters import PingMonitor
+    from infrastructure.racks.repositories import DjangoRackRepository
+    return RackUseCases(repo=DjangoRackRepository(), devices=device_directory(), pings=PingMonitor())

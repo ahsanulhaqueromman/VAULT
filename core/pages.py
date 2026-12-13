@@ -28,6 +28,7 @@ class Page:
 PAGES = [
     Page("dashboard", "dashboard", "Dashboard", "Overview", "dashboard/index.html", "dashboard"),
     Page("devices", "devices", "Device Inventory", "Network", "devices/index.html", "devices"),
+    Page("racks", "racks", "Data Center Racks", "Network", "racks/index.html", "racks"),
     Page("backups", "backups", "Configuration Backups", "Network", "backups/index.html", "backups"),
     Page("reports", "reports", "Change Reports", "Network", "reports/index.html", "reports"),
     Page("jobs", "jobs", "Backup Jobs", "Operations", "jobs/index.html", "jobs"),

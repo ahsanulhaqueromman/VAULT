@@ -23,6 +23,7 @@ urlpatterns = [
     path("", include("presentation.backups.urls")),         # /api/backup /api/backups /api/logs /api/diff
     path("", include("presentation.scheduling.urls")),      # /api/settings
     path("", include("presentation.monitoring.urls")),      # /api/ping /api/dashboard
+    path("", include("presentation.racks.urls")),           # /api/racks
     path("", include("presentation.radius.urls")),          # /api/radius/users /api/radius/nas /api/radius/audit
     path("", include("presentation.commandlog.urls")),      # /api/radius/commands
 ]

@@ -108,6 +108,7 @@ INSTALLED_APPS = [
     "infrastructure.backups",
     "infrastructure.scheduling",
     "infrastructure.monitoring",
+    "infrastructure.racks",           # Data Center Racks: physical rack elevations & U capacity
     "infrastructure.radius",          # RADIUS Admin: FreeRADIUS users, devices (NAS) and audit
     "infrastructure.commandlog",      # Command History: who ran which command on a device (device syslog)
 ]

@@ -8,6 +8,7 @@
 const PAGE_INIT={
   dashboard:loadDashboard,
   devices:loadDevices,
+  racks:loadRacks,
   device:()=>loadDevicePage(Number(document.body.dataset.deviceId)),
   backups:loadBackups,
   reports:loadReport,
