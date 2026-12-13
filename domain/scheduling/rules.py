@@ -19,7 +19,7 @@ DEFAULTS = {"workers": None, "sched_on": "0", "sched_mode": "semimonthly", "sche
             "break_glass": "1",
             # a backup that saved a changed configuration waits for someone to review it: domain/backups/change_alert.py
             "change_alert": "1",
-            # offline devices in the bell, toast/sound on down/recovery, and optional Telegram/email alerts
+            # offline devices in the bell and browser toast/sound on down/recovery
             "device_down_alert": "1",
             "device_down_sound": "1"}
 MODES = ("interval", "daily", "days", "semimonthly")   # every N minutes / every day at HH:MM / every N days / days 1,15

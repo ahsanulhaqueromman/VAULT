@@ -205,7 +205,7 @@ def _device_info_map(id_keys):
 
 def _record_transitions_locked(cache, previous, current, keep):
     import time
-    from domain.monitoring.rules import format_transition_alert, ping_transitions
+    from domain.monitoring.rules import ping_transitions
     if not current:
         return
     down_since = cache.get(DOWN_SINCE_KEY) or {}
@@ -224,13 +224,6 @@ def _record_transitions_locked(cache, previous, current, keep):
         stored.append(ev)
     cache.set(EVENT_SEQ_KEY, seq, max(86400, keep * 20))
     cache.set(EVENTS_KEY, stored[-50:], max(600, keep * 2))
-    alert = format_transition_alert(events)
-    if alert:
-        try:
-            from core.alerts import send_alert
-            send_alert(alert[0], alert[1])
-        except Exception:
-            pass
 
 
 def offline_notification_state():

@@ -61,7 +61,7 @@
         <div class="schedule-summary change-summary" aria-live="polite" aria-label="Hardware alarms status">
           <div><span class="schedule-dot"></span><div><strong>Status</strong><p id="hwState">On</p></div></div>
         </div></div>
-      <div class="card schedule-card change-card down-card"><div class="schedule-heading"><div><h3>Device down &amp; recovery alerts</h3><p class="d">Top-bar bell, browser toast, sound, and optional Telegram/email when devices go offline or come back online.</p></div><span class="schedule-mark" aria-hidden="true">📡</span></div>
+      <div class="card schedule-card change-card down-card"><div class="schedule-heading"><div><h3>Device down &amp; recovery alerts</h3><p class="d">Top-bar bell, browser toast, and alert sound when devices go offline or come back online.</p></div><span class="schedule-mark" aria-hidden="true">📡</span></div>
         <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="downOnLbl">Show offline devices in the bell and alert on down / recovery</strong><small>Reports offline after two consecutive failed pings (2-strike protection) and sends recovery notice with downtime.</small></div>
           <label class="switch-control"><input type="checkbox" name="device_down_alert" aria-labelledby="downOnLbl"><span class="switch-slider"></span></label></div>
         <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="downSoundLbl">Play alert sound when a device goes down or recovers</strong><small>Plays a distinct tone in open VAULT tabs alongside the toast notification.</small></div>
@@ -69,7 +69,6 @@
         <ul class="change-rules">
           <li><b>2-strike guard</b><span>ignores a single dropped packet; alerts once per down/up transition.</span></li>
           <li><b>Live ping</b><span>Device Inventory refreshes visible devices every 5 seconds; background monitor sweeps all devices.</span></li>
-          <li><b>Telegram &amp; email</b><span>sent automatically when configured in .env.</span></li>
         </ul>
         <div class="schedule-summary change-summary" aria-live="polite" aria-label="Device down alerts status">
           <div><span class="schedule-dot"></span><div><strong>Status</strong><p id="downState">On</p></div></div>

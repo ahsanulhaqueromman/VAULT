@@ -127,7 +127,7 @@ class PingServiceTests(unittest.TestCase):
             self.assertEqual(out2, [{"up": True, "ms": 2.0}, {"up": True, "ms": 2.0}])
             self.assertEqual(ph.call_count, 2)
 
-    def test_ping_transitions_and_format_transition_alert(self):
+    def test_ping_transitions_and_offline_notice(self):
         from domain.monitoring import rules
         info = {"1": {"name": "core-rtr-01", "ip": "10.0.0.1"}, "2": {"name": "", "ip": "10.0.0.2"}}
         # Initial sweep with device 2 already down: no spurious down event, records down_since
@@ -143,10 +143,6 @@ class PingServiceTests(unittest.TestCase):
         self.assertEqual([e["kind"] for e in events1], ["down", "up"])
         self.assertEqual(events1[1]["down_s"], 90)
         self.assertEqual(ds1, {"1": 190.0})
-        title, body = rules.format_transition_alert(events1)
-        self.assertIn("1 offline, 1 back online", title)
-        self.assertIn("core-rtr-01 (10.0.0.1)", body)
-        self.assertIn("10.0.0.2 (down 1 min)", body)
         notice = rules.offline_notice([{"id": "1", "name": "core-rtr-01", "ip": "10.0.0.1"}])
         self.assertEqual((notice["key"], notice["severity"], notice["icon"], notice["count"]),
                          ("devices-offline", "critical", "offline", 1))
