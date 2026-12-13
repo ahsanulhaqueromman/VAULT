@@ -6,6 +6,7 @@ records who did what (presentation/shared/audit.py), turns datetimes into text a
 import csv
 import logging
 
+from django.core.cache import cache
 from django.http import FileResponse, HttpResponse, JsonResponse
 from django.utils import timezone
 
@@ -101,13 +102,33 @@ def alerts(request):
     return JsonResponse(backups_uc.alerts())
 
 
+_NOTIF_TTL = 5
+_NOTIF_KEYS = ("vault:notif:0", "vault:notif:1")
+
+
+def _clear_notif_cache():
+    cache.delete_many(_NOTIF_KEYS)
+
+
 @api(GET="viewer")
 def notifications(request):
     """Top-bar notifications centre: a short list of problems that need attention, grouped by kind with a
     count each. Backup / device problems for everyone; RADIUS problems for administrators."""
-    data = backups_uc.notifications(show_radius=request.user.has_role("admin"))
-    data["ringing"]["rows"] = [{**r, "first_at": fmt_dt(r["first_at"])} for r in data["ringing"]["rows"]]
-    data["ringing"]["can_silence"] = request.user.has_role("operator")
+    show_radius = request.user.has_role("admin")
+    key = _NOTIF_KEYS[1 if show_radius else 0]
+    base = None if request.GET.get("fresh") == "1" else cache.get(key)
+    if base is None:
+        raw = backups_uc.notifications(show_radius=show_radius)
+        base = {
+            "items": raw["items"],
+            "offline": raw["offline"],
+            "ringing": {
+                "sound": raw["ringing"]["sound"],
+                "rows": [{**r, "first_at": fmt_dt(r["first_at"])} for r in raw["ringing"]["rows"]],
+            },
+        }
+        cache.set(key, base, _NOTIF_TTL)
+    data = {**base, "ringing": {**base["ringing"], "can_silence": request.user.has_role("operator")}}
     return JsonResponse(data)
 
 
@@ -162,6 +183,7 @@ def review_change(request, change_id):
     """Changes to review: someone looked at this change (the Dashboard's Reviewed button)."""
     done = backups_uc.review_change(change_id, request.user.username)
     record_audit(request, "backup.change_reviewed", done["name"] or done["ip"], done["file"])
+    _clear_notif_cache()
     return JsonResponse({"ok": True})
 
 
@@ -169,6 +191,7 @@ def review_change(request, change_id):
 def review_all_changes(request):
     count = backups_uc.review_all_changes(request.user.username)
     record_audit(request, "backup.change_reviewed", f"{count} change(s)", "Mark all reviewed")
+    _clear_notif_cache()
     return JsonResponse({"reviewed": count})
 
 

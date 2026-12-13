@@ -106,7 +106,7 @@ async function loadDevices(){
 let deviceAutoRefreshBusy=false;
 setInterval(async()=>{
   /* not while a row's Action menu is open: redrawing closes it under the pointer */
-  if(PAGE!=="devices"||manualJob||document.querySelector("dialog[open]")||deviceAutoRefreshBusy||menuId!=null)return;
+  if(PAGE!=="devices"||document.hidden||manualJob||document.querySelector("dialog[open]")||deviceAutoRefreshBusy||menuId!=null)return;
   deviceAutoRefreshBusy=true;
   try{if(await fetchDevPage())drawDevices()}catch(_e){}finally{deviceAutoRefreshBusy=false}
 },15000);
@@ -180,7 +180,7 @@ async function pingVisible(){   /* only the rows on screen */
 let pingSoon=0;
 const pingVisibleSoon=()=>{clearTimeout(pingSoon);pingSoon=setTimeout(()=>{if(pingActive())pingVisible()},250)};   /* after a page change or search */
 (function loopVisible(){if(pingActive())pingVisible();setTimeout(loopVisible,5000)})();
-document.addEventListener("visibilitychange",()=>{if(pingActive())pingVisible()});
+document.addEventListener("visibilitychange",()=>{if(pingActive())pingVisible();if(PAGE==="devices"&&!document.hidden&&!manualJob&&!document.querySelector("dialog[open]")&&!deviceAutoRefreshBusy&&menuId==null)renderDevices()});
 $o("#pingOn").onchange=e=>{if(e.target.checked)pingVisible()};
 let devSearchT=0;
 $o("#q").oninput=()=>{clearTimeout(devSearchT);devSearchT=setTimeout(()=>{PAGES.devices=1;renderDevices()},250)};   /* the server searches */

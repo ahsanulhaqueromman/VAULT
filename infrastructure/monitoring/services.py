@@ -10,6 +10,7 @@ import sys
 import re
 import subprocess
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
@@ -23,6 +24,9 @@ from infrastructure.monitoring.models import PingHistory
 
 IS_WIN = platform.system() == "Windows"
 _CACHE_LOCK = threading.Lock()
+LIVE_PING_TTL = 3.5      # seconds: multiple open tabs share one live probe without flooding devices
+_LIVE_LOCK = threading.Lock()
+_LIVE_RECENT = {}        # str(device_id) -> (monotonic_ts, {"up": bool, "ms": float | None})
 
 
 def _valid_ping_target(ip):
@@ -280,17 +284,44 @@ def _merge_live_ping_cache(live_results):
 
 def ping_devices(wanted_ids=()):
     """{device id: {up, ms}} for the Ping column. No ids: the monitor's latest sweep (never sweeps the whole
-    inventory on demand from a browser request). With ids: fast single-pass interactive probe."""
+    inventory on demand from a browser request). With ids: fast single-pass interactive probe with short
+    per-device deduplication so multiple open tabs never flood network devices."""
     if not wanted_ids:
         from django.core.cache import cache
         return cache.get(LATEST_KEY) or {}
-    from django.conf import settings
-    live_timeout_ms = max(250, min(int(getattr(settings, "PING_TIMEOUT_MS", 1000)), 1000))
-    pairs = devices.id_ip_pairs(wanted_ids)
-    results = ping_many([ip for _, ip in pairs], recheck=False, timeout_ms=live_timeout_ms, attempts=1)
-    out = {str(i): r for (i, _), r in zip(pairs, results)}
-    _merge_live_ping_cache(out)
-    return out
+    wanted = list(dict.fromkeys(wanted_ids))
+    cached_out, stale_ids = {}, []
+    if LIVE_PING_TTL > 0:
+        now = time.monotonic()
+        with _LIVE_LOCK:
+            if len(_LIVE_RECENT) > 5000:
+                cutoff = now - LIVE_PING_TTL
+                for k, (ts, _) in list(_LIVE_RECENT.items()):
+                    if ts <= cutoff:
+                        _LIVE_RECENT.pop(k, None)
+            for item_id in wanted:
+                key = str(item_id)
+                hit = _LIVE_RECENT.get(key)
+                if hit and (now - hit[0]) < LIVE_PING_TTL:
+                    cached_out[key] = dict(hit[1])
+                else:
+                    stale_ids.append(item_id)
+    else:
+        stale_ids = wanted
+    fresh_out = {}
+    if stale_ids:
+        from django.conf import settings
+        live_timeout_ms = max(250, min(int(getattr(settings, "PING_TIMEOUT_MS", 1000)), 1000))
+        pairs = devices.id_ip_pairs(stale_ids)
+        results = ping_many([ip for _, ip in pairs], recheck=False, timeout_ms=live_timeout_ms, attempts=1)
+        fresh_out = {str(i): r for (i, _), r in zip(pairs, results)}
+        if LIVE_PING_TTL > 0 and fresh_out:
+            recorded_at = time.monotonic()
+            with _LIVE_LOCK:
+                for k, r in fresh_out.items():
+                    _LIVE_RECENT[k] = (recorded_at, dict(r))
+        _merge_live_ping_cache(fresh_out)
+    return {**cached_out, **fresh_out}
 
 
 def ping_monitor_tick():

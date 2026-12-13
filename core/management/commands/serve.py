@@ -16,7 +16,7 @@ class Command(BaseCommand):
         # Only this server listens; nginx sits in front (vault.service passes --host 127.0.0.1 --port 8495).
         parser.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
         parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
-        parser.add_argument("--threads", type=int, default=8)
+        parser.add_argument("--threads", type=int, default=16)
         parser.add_argument("--no-background", action="store_true",
                             help="do not start the scheduler / ping monitor in this process")
 

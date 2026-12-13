@@ -79,7 +79,8 @@ class PingServiceTests(unittest.TestCase):
             FAILS_KEY: {"1": 0, "2": 2, "3": 0},
         })
         with _with_services(cache_obj, ping_seconds=300, ping_timeout_ms=1500, ping_attempts=2,
-                            pairs=[(1, "10.0.0.1"), (2, "10.0.0.2")]) as services:
+                            pairs=[(1, "10.0.0.1"), (2, "10.0.0.2")]) as services, \
+                mock.patch.object(services, "LIVE_PING_TTL", 0):
             first = [{"up": False, "ms": None}, {"up": True, "ms": 1.5}]
             with mock.patch.object(services, "ping_many", return_value=first) as pm:
                 out1 = services.ping_devices({1, 2})
@@ -102,7 +103,8 @@ class PingServiceTests(unittest.TestCase):
     def test_ping_devices_does_not_create_partial_cache_before_first_full_sweep(self):
         from infrastructure.monitoring.cache_keys import FAILS_KEY, LATEST_KEY
         cache_obj = FakeCache()
-        with _with_services(cache_obj, pairs=[(1, "10.0.0.1")]) as services:
+        with _with_services(cache_obj, pairs=[(1, "10.0.0.1")]) as services, \
+                mock.patch.object(services, "LIVE_PING_TTL", 0):
             with mock.patch.object(services, "ping_many", return_value=[{"up": True, "ms": 0.9}]):
                 out = services.ping_devices({1})
             self.assertEqual(out, {"1": {"up": True, "ms": 0.9}})
@@ -154,7 +156,8 @@ class PingServiceTests(unittest.TestCase):
             LATEST_KEY: {"1": {"up": True, "ms": 2.0}},
             FAILS_KEY: {"1": 0},
         })
-        with _with_services(cache_obj, pairs=[(1, "10.0.0.1")]) as services:
+        with _with_services(cache_obj, pairs=[(1, "10.0.0.1")]) as services, \
+                mock.patch.object(services, "LIVE_PING_TTL", 0):
             services.devices.device_names.return_value = [{"id": 1, "name": "edge-r1", "ip": "10.0.0.1"}]
             # 1st miss -> still UP under 2-strike rule, no transition event
             with mock.patch.object(services, "ping_many", return_value=[{"up": False, "ms": None}]):
@@ -184,6 +187,44 @@ class PingServiceTests(unittest.TestCase):
             self.assertIsNone(off_state["notice"])
             self.assertEqual(off_state["events"], [])
             self.assertFalse(off_state["sound"])
+
+    def test_ping_devices_deduplicates_rapid_multi_tab_probes(self):
+        from infrastructure.monitoring.cache_keys import FAILS_KEY, LATEST_KEY
+        cache_obj = FakeCache({
+            LATEST_KEY: {"1": {"up": True, "ms": 1.0}, "2": {"up": True, "ms": 2.0}, "3": {"up": True, "ms": 3.0}},
+            FAILS_KEY: {"1": 0, "2": 0, "3": 0},
+        })
+        now = [100.0]
+        with _with_services(cache_obj, pairs=[(1, "10.0.0.1"), (2, "10.0.0.2"), (3, "10.0.0.3")]) as services, \
+                mock.patch.object(services, "LIVE_PING_TTL", 3.5), \
+                mock.patch.object(services.time, "monotonic", side_effect=lambda: now[0]):
+            services.devices.id_ip_pairs.side_effect = lambda ids=(): [
+                (i, f"10.0.0.{i}") for i in sorted(int(x) for x in ids)
+            ]
+            with mock.patch.object(services, "ping_many",
+                                   return_value=[{"up": False, "ms": None}, {"up": True, "ms": 2.1}]) as pm:
+                out1 = services.ping_devices({1, 2})
+                # Second tab asks right away: must reuse cached result without another ICMP probe or strike-2 flip
+                out2 = services.ping_devices({1, 2})
+            pm.assert_called_once_with(["10.0.0.1", "10.0.0.2"], recheck=False, timeout_ms=1000, attempts=1)
+            self.assertEqual(out1, out2)
+            self.assertEqual(cache_obj.data[FAILS_KEY]["1"], 1)
+            self.assertTrue(cache_obj.data[LATEST_KEY]["1"]["up"])
+
+            # Asking for {1, 3} only probes uncached device 3
+            with mock.patch.object(services, "ping_many", return_value=[{"up": True, "ms": 3.4}]) as pm2:
+                out3 = services.ping_devices({1, 3})
+            pm2.assert_called_once_with(["10.0.0.3"], recheck=False, timeout_ms=1000, attempts=1)
+            self.assertEqual(out3, {"1": {"up": False, "ms": None}, "3": {"up": True, "ms": 3.4}})
+
+            # After TTL expires, all requested devices are probed fresh
+            now[0] = 104.0
+            with mock.patch.object(services, "ping_many",
+                                   return_value=[{"up": False, "ms": None}, {"up": True, "ms": 2.0}]) as pm3:
+                services.ping_devices({1, 2})
+            self.assertEqual(pm3.call_count, 1)
+            self.assertEqual(cache_obj.data[FAILS_KEY]["1"], 2)
+            self.assertFalse(cache_obj.data[LATEST_KEY]["1"]["up"])
 
 
 if __name__ == "__main__":

@@ -70,15 +70,15 @@ function handleOfflineEvents(offline){
   }
 }
 
-let notifBusy=false,notifAgain=false;
+let notifBusy=false,notifAgain=false,notifForce=false;
 async function loadNotifications(force){
-  if(notifBusy){if(force)notifAgain=true;return}
+  if(notifBusy){if(force){notifAgain=true;notifForce=true}return}
   notifBusy=true;
-  try{const d=await api("/api/notifications");renderNotifications(d.items||[]);handleOfflineEvents(d.offline);if(typeof alarmUpdate==="function")alarmUpdate(d.ringing)}
+  try{const d=await api(force?"/api/notifications?fresh=1":"/api/notifications");renderNotifications(d.items||[]);handleOfflineEvents(d.offline);if(typeof alarmUpdate==="function")alarmUpdate(d.ringing)}
   catch(e){/* the bell must never nag: a failed poll is ignored */}
   finally{
     notifBusy=false;
-    if(notifAgain){notifAgain=false;loadNotifications()}
+    if(notifAgain){const f=notifForce;notifAgain=false;notifForce=false;loadNotifications(f)}
   }
 }
 
@@ -88,7 +88,7 @@ document.addEventListener("click",e=>{
   $("#notifMenu")?.removeAttribute("open");
   showTab(b.dataset.notifGo);
 });
-$o("#notifRefresh").addEventListener("click",e=>{e.preventDefault();loadNotifications()});
+$o("#notifRefresh").addEventListener("click",e=>{e.preventDefault();loadNotifications(true)});
 /* refresh when the panel is opened, and every 15 s, also in a background tab: hardware alarms and device-down
    alerts must ring promptly on any open VAULT screen. */
 $o("#notifMenu").addEventListener("toggle",e=>{if(e.target.open)loadNotifications()});
