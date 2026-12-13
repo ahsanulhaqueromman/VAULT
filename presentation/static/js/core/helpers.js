@@ -25,7 +25,10 @@ function openDevice(id){location.href="/devices/"+Number(id)}                   
    own children (for example ping cells that devices.js updates in place). */
 function morph(el,html){
   const t=document.createElement("template");t.innerHTML=html;
-  const first=!el.firstChild;
+  const loading=!el._morphed&&!!el.querySelector(".sk,.card-load,.loading-block");
+  const first=!el._morphed||!el.firstChild||loading;
+  el._morphed=true;
+  if(loading){el.replaceChildren(...t.content.childNodes);return}
   morphKids(el,t.content,first);
 }
 function morphKids(a,b,quiet){
