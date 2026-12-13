@@ -74,8 +74,12 @@ else
       bad "dbms_device_limit policy file is missing ($RADDB/policy.d/dbms_device_limit)" "re-run: sudo bash /opt/vault/deploy/install.sh"
     elif active "$RADDB/policy.d/dbms_device_limit" | grep -q '%{SQL-User-Name}'; then
       bad "dbms_device_limit uses %{SQL-User-Name} (empty in inline sql xlat — device limits are bypassed)" "re-run: sudo bash /opt/vault/deploy/install.sh"
+    elif active "$RADDB/policy.d/dbms_device_limit" | grep -Eq 'COUNT\(\*\)[[:space:]]*=[[:space:]]*0' \
+      || ! active "$RADDB/policy.d/dbms_device_limit" | grep -Fq '%{%{Stripped-User-Name}:-%{User-Name}}' \
+      || ! active "$RADDB/policy.d/dbms_device_limit" | grep -Fq "nasname IN ('*'"; then
+      bad "dbms_device_limit uses the old fail-open policy (realm/case variants can bypass device limits)" "run manage.py radius_init, then re-run: sudo bash /opt/vault/deploy/install.sh"
     else
-      ok "per-device limits (dbms_device_limit) are enforced"
+      ok "per-device limits (dbms_device_limit) are enforced (fail-closed)"
     fi
   else bad "dbms_device_limit is not in 'authorize': users can log in on switches outside their list" "re-run: sudo bash /opt/vault/deploy/install.sh"; fi
   if block post-auth | grep -qw dbms_huawei_levels; then ok "Huawei 0-3 level cap (dbms_huawei_levels) is installed"
@@ -176,10 +180,16 @@ else
     [ -n "$u" ] || continue
     ue="${u//\'/\'\'}"
     groups="$(sql "SELECT groupname FROM radusergroup WHERE username='$ue' ORDER BY priority" | paste -sd, -)"
-    where="all devices"
+    where="no entry (denied)"
     if [ "$HAS_LIMITS" = 1 ]; then
-      lim="$(sql "SELECT COALESCE(n.shortname, l.nasname) FROM dbms_user_nas l LEFT JOIN nas n ON n.nasname = l.nasname WHERE l.username='$ue' ORDER BY 1" | paste -sd, -)"
-      [ -n "$lim" ] && where="$lim"
+      lim="$(sql "SELECT CASE WHEN l.nasname = '*' THEN 'all devices' WHEN l.nasname = 'none' THEN 'no devices' ELSE COALESCE(n.shortname, l.nasname) END FROM dbms_user_nas l LEFT JOIN nas n ON n.nasname = l.nasname WHERE LOWER(l.username)=LOWER('$ue') ORDER BY 1" | paste -sd, -)"
+      if [ -n "$lim" ]; then
+        where="$lim"
+      else
+        bad "user '$u' has no device-access entry in dbms_user_nas (fail-closed policy will deny logins)" "run: sudo -u vault /opt/vault/.venv/bin/python /opt/vault/manage.py radius_init"
+      fi
+    else
+      where="all devices (no dbms_user_nas table)"
     fi
     printf '  %-18s %-13s %s\n' "$u" "${groups:--}" "$where"
     case "$groups" in

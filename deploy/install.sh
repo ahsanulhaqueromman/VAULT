@@ -303,6 +303,7 @@ fi
 # ---- 5b. FreeRADIUS: install and connect it to its PostgreSQL database (fresh servers) ----------------------
 RAD_DIR=/etc/freeradius/3.0
 WANT_RADIUS=0
+RADIUS_INIT_DONE=0
 if command -v freeradius >/dev/null 2>&1; then WANT_RADIUS=1
 elif [ "$MODE" = install ]; then
   if [ -n "$PRE_WANT_RADIUS" ]; then [ "$PRE_WANT_RADIUS" = y ] && WANT_RADIUS=1
@@ -347,23 +348,35 @@ if [ "$WANT_RADIUS" = 1 ]; then
     && ok "FreeRADIUS sql module configured from .env" \
     || warn "could not configure the FreeRADIUS sql module; run: sudo bash $APP_DIR/deploy/radius/setup_sql.sh"
 
+  # Make .env readable by $SVC_USER before running radius_init (env_set above may reset ownership to root),
+  # and backfill '*' markers for unrestricted users BEFORE activating the fail-closed dbms_device_limit policy.
+  chown "root:$SVC_USER" "$APP_DIR/.env"; chmod 640 "$APP_DIR/.env"
+  if py radius_init >/dev/null 2>&1; then
+    RADIUS_INIT_DONE=1
+    ok "RADIUS tables and device-access markers ready"
+  else
+    warn "RADIUS database not reachable yet: skipping dbms_device_limit update until radius_init succeeds"
+  fi
+
   # "where this user may log in" policy (RADIUS / AAA -> AAA Users)
   # written on every install, so an update of the policy reaches a server that already has it (the FreeRADIUS
   # folder is backed up above and restored if the configuration check below fails)
-  if ! cmp -s "$APP_DIR/deploy/radius/dbms_device_limit" "$RAD_DIR/policy.d/dbms_device_limit"; then
-    install -m 640 -o root -g freerad "$APP_DIR/deploy/radius/dbms_device_limit" "$RAD_DIR/policy.d/dbms_device_limit"
-  fi
-  SITE_DEF="$RAD_DIR/sites-enabled/default"
-  if [ -f "$SITE_DEF" ] && ! grep -q "dbms_device_limit" "$SITE_DEF"; then
-    awk 'BEGIN{inauth=0;done=0}
-         /^authorize[ \t]*\{/{inauth=1}
-         {print}
-         inauth && !done && /^[ \t]*-?sql[ \t]*$/ {print "\tdbms_device_limit"; done=1}
-         inauth && /^\}/{inauth=0}' "$(readlink -f "$SITE_DEF")" > "$WORK/dbms-default"
-    if grep -q "dbms_device_limit" "$WORK/dbms-default"; then
-      cp "$WORK/dbms-default" "$(readlink -f "$SITE_DEF")"; ok "per-device login limits enabled"
-    else warn "no 'sql' line in authorize { } of $SITE_DEF: per-device login limits not enabled"; fi
-    rm -f "$WORK/dbms-default"
+  if [ "$RADIUS_INIT_DONE" = 1 ]; then
+    if ! cmp -s "$APP_DIR/deploy/radius/dbms_device_limit" "$RAD_DIR/policy.d/dbms_device_limit"; then
+      install -m 640 -o root -g freerad "$APP_DIR/deploy/radius/dbms_device_limit" "$RAD_DIR/policy.d/dbms_device_limit"
+    fi
+    SITE_DEF="$RAD_DIR/sites-enabled/default"
+    if [ -f "$SITE_DEF" ] && ! grep -q "dbms_device_limit" "$SITE_DEF"; then
+      awk 'BEGIN{inauth=0;done=0}
+           /^authorize[ \t]*\{/{inauth=1}
+           {print}
+           inauth && !done && /^[ \t]*-?sql[ \t]*$/ {print "\tdbms_device_limit"; done=1}
+           inauth && /^\}/{inauth=0}' "$(readlink -f "$SITE_DEF")" > "$WORK/dbms-default"
+      if grep -q "dbms_device_limit" "$WORK/dbms-default"; then
+        cp "$WORK/dbms-default" "$(readlink -f "$SITE_DEF")"; ok "per-device login limits enabled"
+      else warn "no 'sql' line in authorize { } of $SITE_DEF: per-device login limits not enabled"; fi
+      rm -f "$WORK/dbms-default"
+    fi
   fi
   # Huawei switches limited to privilege 0-3 (NAS Clients type "Huawei (levels 0-3 only)")
   install -m 640 -o root -g freerad "$APP_DIR/deploy/radius/dbms_huawei_levels" "$RAD_DIR/policy.d/dbms_huawei_levels"
@@ -387,7 +400,9 @@ chown "root:$SVC_USER" "$APP_DIR/.env"; chmod 640 "$APP_DIR/.env"
 # ---- 6. RADIUS (only when it is configured) ------------------------------------------------------------
 if [ -n "$(env_get RADIUS_DB_PASSWORD)" ] && [ "$(env_get RADIUS_DB_PASSWORD)" != "change-me" ]; then
   step "RADIUS / AAA"
-  if py radius_init >/dev/null 2>&1; then ok "RADIUS tables ready"; else warn "RADIUS database not reachable: check RADIUS_DB_* in .env (the rest works)"; fi
+  if [ "$RADIUS_INIT_DONE" != 1 ]; then
+    if py radius_init >/dev/null 2>&1; then ok "RADIUS tables ready"; else warn "RADIUS database not reachable: check RADIUS_DB_* in .env (the rest works)"; fi
+  fi
   if command -v freeradius >/dev/null 2>&1 || command -v radiusd >/dev/null 2>&1; then
     # radpostauth columns (nasipaddress, nasidentifier, calledstationid, callingstationid = source IP) + the post-auth query
     if ENV_FILE="$APP_DIR/.env" bash "$APP_DIR/deploy/radius/enable_login_log.sh" >"$WORK/dbms-login-log" 2>&1; then ok "logins are recorded with their device and source IP"

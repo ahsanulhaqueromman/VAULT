@@ -1,12 +1,12 @@
-#  FreeRADIUS 3 policy for RADIUS Admin -> Users -> "Where this user can log in".
+#  FreeRADIUS 3 policy for RADIUS Admin -> Users -> "Where this user can log in" (FAIL-CLOSED).
 #
-#  A user with no rows in the dbms_user_nas table may log in on every device.
-#  A user with rows may log in only when the request comes from one of those addresses,
-#  i.e. from a device registered under RADIUS Admin -> Devices (NAS).
+#  Every unrestricted user must have a '*' row in dbms_user_nas; restricted users have their allowed
+#  device IPs (or 'none' when restricted to a device type with zero matching devices). A user with NO
+#  rows in dbms_user_nas is DENIED by default.
 #
-#  Install once (Debian/Ubuntu paths; on RHEL use /etc/raddb instead of /etc/freeradius/3.0):
+#  Install / upgrade (Debian/Ubuntu paths; on RHEL use /etc/raddb instead of /etc/freeradius/3.0):
 #
-#    1. python manage.py radius_init                  (creates the dbms_user_nas table)
+#    1. python manage.py radius_init                  (creates tables, index, and backfills '*' markers FIRST)
 #    2. sudo cp deploy/radius/dbms_device_limit /etc/freeradius/3.0/policy.d/
 #    3. In /etc/freeradius/3.0/sites-enabled/default, inside "authorize { ... }",
 #       add this line directly AFTER the "-sql" (or "sql") line:
@@ -18,11 +18,14 @@
 #
 #  Later changes on the Users page need no restart: the table is read on every login.
 
-#  Use %{User-Name} (auto-escaped by FreeRADIUS sql_xlat), NOT %{SQL-User-Name}: SQL-User-Name is
-#  transient inside rlm_sql and expands empty in inline %{sql:...} xlats, which would make COUNT(*) = 0
-#  and allow every restricted user on every device.
+#  Fail-closed and immune to realm/case/whitespace mismatches:
+#  - Never use %{SQL-User-Name} here: it is transient inside rlm_sql and expands empty in inline %{sql:...}.
+#  - Check both %{User-Name} and %{%{Stripped-User-Name}:-%{User-Name}} with LOWER(BTRIM(...)) so realm
+#    stripping (e.g. user@realm), casing, or trailing whitespace cannot bypass per-device limits.
+#  - GROUP BY username + BOOL_AND ensures that if two case-variants ever exist in dbms_user_nas, every
+#    matching user record must permit the device.
 dbms_device_limit {
-	if ("%{sql:SELECT CASE WHEN '%{User-Name}' = '' THEN 'deny' WHEN COUNT(*) = 0 OR SUM(CASE WHEN nasname = '%{Packet-Src-IP-Address}' THEN 1 ELSE 0 END) > 0 THEN 'ok' ELSE 'deny' END FROM dbms_user_nas WHERE username = '%{User-Name}'}" != "ok") {
+	if ("%{sql:SELECT CASE WHEN '%{User-Name}' = '' THEN 'deny' WHEN BTRIM('%{%{Stripped-User-Name}:-%{User-Name}}') = '' THEN 'deny' WHEN (SELECT BOOL_AND(allowed) FROM (SELECT BOOL_OR(nasname IN ('*', '%{Packet-Src-IP-Address}')) AS allowed FROM dbms_user_nas WHERE LOWER(username) IN (LOWER(BTRIM('%{User-Name}')), LOWER(BTRIM('%{%{Stripped-User-Name}:-%{User-Name}}'))) GROUP BY username) t) IS TRUE THEN 'ok' ELSE 'deny' END}" != "ok") {
 		update reply {
 			&Reply-Message := "This account may not log in on this device"
 		}

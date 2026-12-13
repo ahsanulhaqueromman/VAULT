@@ -36,13 +36,19 @@ class RadiusUseCases:
         return {"username": username, "level": level, "devices": devices, "types": groups}
 
     def _existing(self, username):
+        if hasattr(self.directory, "canonical_username"):
+            stored = self.directory.canonical_username(username)
+            if stored is None:
+                raise NotFound("RADIUS user not found")
+            return stored
         if not self.directory.user_exists(username):
             raise NotFound("RADIUS user not found")
+        return username
 
     def update_user(self, actor, ip, username, data):
         """Change the level, and the password and / or the devices when the form sends them (both "devices" and
         "types" absent = keep the current access)."""
-        self._existing(username)
+        username = self._existing(username)
         level, password = rules.level(data), rules.password(data, required=False)
         access = "devices" in data or "types" in data
         if access:
@@ -61,7 +67,7 @@ class RadiusUseCases:
     def set_active(self, actor, ip, username, data):
         """Deactivate ({"active": false}) or activate ({"active": true}) a user. A deactivated user cannot log in
         to any device; the password, level and devices are kept, so activating gives the same access back."""
-        self._existing(username)
+        username = self._existing(username)
         active = data.get("active")
         if not isinstance(active, bool):
             raise ValidationError("Send active: true or false", field="active")
@@ -70,7 +76,7 @@ class RadiusUseCases:
         return {"username": username, "active": active}
 
     def delete_user(self, actor, ip, username):
-        self._existing(username)
+        username = self._existing(username)
         self.admin.delete_user(username)
         self.admin.audit(actor, "user.delete", username, "", ip)
 

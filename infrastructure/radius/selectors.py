@@ -11,7 +11,7 @@ from domain.shared.errors import NotFound
 from domain.audit.entities import AuditEntry
 from domain.radius.entities import NasClient
 
-from infrastructure.radius.models import NO_DEVICE, AuditLog, Nas, NasRole, RadCheck, RadUserGroup, UserDevice, UserGrant
+from infrastructure.radius.models import ALL_DEVICES, NO_DEVICE, AuditLog, Nas, NasRole, RadCheck, RadUserGroup, UserDevice, UserGrant
 from infrastructure.radius.repositories import DB
 
 logger = logging.getLogger("dbms")
@@ -42,6 +42,8 @@ def user_devices():
     """{username: [ip, ...]}: the addresses FreeRADIUS lets each limited user log in on (dbms_user_nas)."""
     limits = {}
     for name, ip in UserDevice.objects.order_by("id").values_list("username", "nasname"):
+        if ip == ALL_DEVICES:
+            continue
         if ip != NO_DEVICE:
             limits.setdefault(name, []).append(ip)
         else:
@@ -78,8 +80,17 @@ def nas_by_role():
     return out
 
 
+def canonical_username(username):
+    """Return the stored RadCheck username matching `username` (exact first, then case-insensitive), or None."""
+    exact = RadCheck.objects.filter(username=username).values_list("username", flat=True).first()
+    if exact is not None:
+        return exact
+    return (RadCheck.objects.filter(username__iexact=username)
+            .order_by("id").values_list("username", flat=True).first())
+
+
 def user_exists(username):
-    return RadCheck.objects.filter(username=username).exists()
+    return RadCheck.objects.filter(username__iexact=username).exists()
 
 
 def list_users(query=""):
@@ -512,15 +523,17 @@ def limit_violations(hours=24):
         sql = ("SELECT p.username, p.nasipaddress, MAX(p.authdate), COUNT(*) FROM radpostauth p "
                "WHERE p.reply = 'Access-Accept' AND p.nasipaddress <> '' "
                "AND p.authdate >= %s "
-               "AND EXISTS (SELECT 1 FROM dbms_user_nas a WHERE a.username = p.username) "
-               "AND NOT EXISTS (SELECT 1 FROM dbms_user_nas d WHERE d.username = p.username AND d.nasname = p.nasipaddress) "
+               "AND EXISTS (SELECT 1 FROM dbms_user_nas a WHERE LOWER(a.username) = LOWER(BTRIM(p.username))) "
+               "AND NOT EXISTS (SELECT 1 FROM dbms_user_nas d WHERE LOWER(d.username) = LOWER(BTRIM(p.username)) "
+               "AND d.nasname IN (%s, p.nasipaddress)) "
                "GROUP BY p.username, p.nasipaddress "
                # already fixed: FreeRADIUS has REFUSED this user on this device after the last accepted login
-               "HAVING MAX(p.id) > COALESCE((SELECT MAX(r.id) FROM radpostauth r WHERE r.username = p.username "
+               "HAVING MAX(p.id) > COALESCE((SELECT MAX(r.id) FROM radpostauth r "
+               "WHERE LOWER(BTRIM(r.username)) = LOWER(BTRIM(p.username)) "
                "AND r.nasipaddress = p.nasipaddress AND r.reply = 'Access-Reject'), 0) "
                "ORDER BY MAX(p.authdate) DESC LIMIT 20")
         with connections[DB].cursor() as cur:
-            cur.execute(sql, [cutoff])
+            cur.execute(sql, [cutoff, ALL_DEVICES])
             rows = cur.fetchall()
     except Exception:
         logger.warning("Could not check per-device login limits", exc_info=True)
@@ -528,7 +541,7 @@ def limit_violations(hours=24):
     # a login accepted BEFORE the user's devices were last changed was allowed then (e.g. "All devices"
     # until an hour ago): only a login after the change can break the current limit
     changed = _last_user_change({u for u, _, _, _ in rows})
-    rows = [r for r in rows if not _before(r[2], changed.get(r[0]))]
+    rows = [r for r in rows if not _before(r[2], changed.get((r[0] or "").strip().lower()))]
     from django.utils import timezone as dj_tz
     name_of = device_namer()
     local = lambda t: dj_tz.localtime(t) if getattr(t, "tzinfo", None) is not None else t   # timestamptz is UTC
@@ -538,13 +551,16 @@ def limit_violations(hours=24):
 
 
 def _last_user_change(usernames):
-    """{username: when the user was last created or edited (RADIUS admin log), in the database clock}."""
+    """{username.lower(): when the user was last created or edited (RADIUS admin log), in the database clock}."""
     from django.db.models import Max
-    if not usernames:
+    from django.db.models.functions import Lower
+    lower_names = {(u or "").strip().lower() for u in usernames if (u or "").strip()}
+    if not lower_names:
         return {}
-    rows = (AuditLog.objects.filter(action__in=("user.create", "user.update"), target__in=usernames)
-            .order_by().values("target").annotate(at=Max("created_at")))
-    return {r["target"]: _db_clock(r["at"]) for r in rows if r["at"]}
+    rows = (AuditLog.objects.annotate(target_lower=Lower("target"))
+            .filter(action__in=("user.create", "user.update"), target_lower__in=lower_names)
+            .order_by().values("target_lower").annotate(at=Max("created_at")))
+    return {r["target_lower"]: _db_clock(r["at"]) for r in rows if r["at"]}
 
 
 def _before(login_at, changed_at):

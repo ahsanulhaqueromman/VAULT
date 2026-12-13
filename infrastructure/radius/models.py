@@ -57,9 +57,14 @@ class RadPostAuth(models.Model):
         db_table = "radpostauth"
 
 
+# Explicit wildcard row in dbms_user_nas for unrestricted users ("all devices").
+# dbms_device_limit is fail-closed: a user with NO rows in dbms_user_nas is denied,
+# so every unrestricted user carries this marker row instead of relying on 0 rows = allow.
+ALL_DEVICES = "*"
+
 # A dbms_user_nas row FreeRADIUS can never match (Packet-Src-IP-Address is always an address). Written when a
-# user is limited to device types that have no device yet: without it the user would have NO rows, which the
-# dbms_device_limit policy reads as "every device".
+# user is limited to device types that have no device yet, making explicit that the user is restricted with
+# zero matching devices (and distinct from an unmigrated user with zero rows).
 NO_DEVICE = "none"
 
 # Starting suggestions for a NAS client's network role (free text, not a fixed list - see NasRole below).
@@ -93,10 +98,12 @@ class UserGrant(models.Model):
 
 
 class UserDevice(models.Model):
-    """"This RADIUS user may log in on this switch only". No rows for a user = every switch.
+    """"This RADIUS user may log in on this switch only" (or ALL_DEVICES = "*" for every switch,
+    NO_DEVICE = "none" when restricted to types with zero matching devices).
 
-    FreeRADIUS reads it through the dbms_device_limit policy (deploy/radius/dbms_device_limit),
-    which compares `nasname` with the address the request came from (Packet-Src-IP-Address).
+    FreeRADIUS reads it through the fail-closed dbms_device_limit policy (deploy/radius/dbms_device_limit),
+    which compares `nasname` with `*` or the address the request came from (Packet-Src-IP-Address).
+    A user with no rows at all is denied.
     """
     username = models.CharField(max_length=64, db_index=True)
     nasname = models.CharField(max_length=128)

@@ -17,16 +17,16 @@ from core.sha512crypt import sha512_crypt
 from domain.radius import rules
 
 from infrastructure.radius import selectors
-from infrastructure.radius.models import (NO_DEVICE, AuditLog, Nas, NasRole, RadCheck, RadGroupReply, RadUserGroup,
-                     UserDevice, UserGrant, RadPostAuth)
+from infrastructure.radius.models import (ALL_DEVICES, NO_DEVICE, AuditLog, Nas, NasRole, RadCheck, RadGroupReply,
+                     RadUserGroup, UserDevice, UserGrant, RadPostAuth)
 from infrastructure.radius.repositories import DB
 from infrastructure.radius.selectors import DISABLED_ROW, PASSWORD_ATTRS, is_single_ip
 
 logger = logging.getLogger("dbms")
 
-# "This user may log in on these switches only" is one row per switch in dbms_user_nas.
-# FreeRADIUS checks it with the dbms_device_limit policy (deploy/radius/dbms_device_limit), which
-# compares the rows with the address the request came from. No rows = every switch.
+# "This user may log in on these switches only" is one row per switch in dbms_user_nas (or ALL_DEVICES = "*"
+# for unrestricted users). FreeRADIUS checks it with the fail-closed dbms_device_limit policy
+# (deploy/radius/dbms_device_limit), which compares rows with '*' or Packet-Src-IP-Address. No rows = deny.
 
 
 # access level -> vendor attributes returned to the device.
@@ -149,7 +149,8 @@ def _write_effective(username, access, by_role):
     """Rewrite the user's dbms_user_nas rows (what FreeRADIUS checks) from their grants."""
     UserDevice.objects.filter(username=username).delete()
     if not access["devices"] and not access["types"]:
-        return                                      # no rows = every device
+        UserDevice.objects.create(username=username, nasname=ALL_DEVICES)
+        return
     ips = _effective_ips(access["devices"], access["types"], by_role) or [NO_DEVICE]
     UserDevice.objects.bulk_create([UserDevice(username=username, nasname=ip) for ip in ips], batch_size=2000)
 
@@ -203,16 +204,41 @@ def resync_devices(nasnames):
             UserDevice.objects.filter(nasname=ip, username__in=users).delete()
         UserDevice.objects.bulk_create([UserDevice(username=n, nasname=ip) for n, ip in new],
                                        batch_size=2000, ignore_conflicts=True)
-        # a user limited by type with no device of that type left keeps the "none" marker (no row = every device)
+        # a user limited by type with no device of that type left keeps the "none" marker (and never "*")
         touched = {n for n, _ in gone | new}
         if touched:
-            real = set(UserDevice.objects.filter(username__in=touched).exclude(nasname=NO_DEVICE)
+            UserDevice.objects.filter(username__in=touched, nasname=ALL_DEVICES).delete()
+            real = set(UserDevice.objects.filter(username__in=touched).exclude(nasname__in=(NO_DEVICE, ALL_DEVICES))
                        .values_list("username", flat=True).distinct())
             UserDevice.objects.filter(username__in=real, nasname=NO_DEVICE).delete()
             missing = touched - real - set(UserDevice.objects.filter(username__in=touched, nasname=NO_DEVICE)
                                             .values_list("username", flat=True))
             UserDevice.objects.bulk_create([UserDevice(username=n, nasname=NO_DEVICE) for n in missing],
                                            ignore_conflicts=True)
+
+
+def ensure_all_device_markers():
+    """Backfill `ALL_DEVICES` ("*") in dbms_user_nas for existing unrestricted RADIUS users that have
+    neither UserGrant nor UserDevice rows yet (needed before activating the fail-closed policy).
+    Idempotent; returns (added_count, case_collisions) where case_collisions is a sorted list of
+    lowercase usernames that appear with more than one casing in radcheck."""
+    from infrastructure.shared.db_locks import advisory_xact_lock
+    with advisory_xact_lock(0x52414453, using=DB):
+        users = set(RadCheck.objects.filter(attribute__in=PASSWORD_ATTRS).values_list("username", flat=True))
+        by_lower = {}
+        for u in users:
+            by_lower.setdefault(u.lower(), set()).add(u)
+        collisions = sorted(k for k, vals in by_lower.items() if len(vals) > 1)
+        with_grant = set(UserGrant.objects.values_list("username", flat=True))
+        with_device = set(UserDevice.objects.values_list("username", flat=True))
+        missing = sorted(users - with_grant - with_device)
+        if missing:
+            UserDevice.objects.bulk_create(
+                [UserDevice(username=u, nasname=ALL_DEVICES) for u in missing],
+                batch_size=2000,
+                ignore_conflicts=True,
+            )
+        return len(missing), collisions
 
 
 

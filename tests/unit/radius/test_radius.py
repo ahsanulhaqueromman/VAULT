@@ -1,7 +1,11 @@
 """RADIUS: the form rules and the use cases, with an in-memory FreeRADIUS database (no PostgreSQL, no restart)."""
+import sys
 import unittest
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 from application.radius.use_cases import RadiusUseCases
 from domain.radius import rules
@@ -20,7 +24,15 @@ class Directory:
         return [u for u in self.users.values() if query in u["username"]]
 
     def user_exists(self, username):
-        return username in self.users
+        return any(k.lower() == username.lower() for k in self.users)
+
+    def canonical_username(self, username):
+        if username in self.users:
+            return username
+        for k in self.users:
+            if k.lower() == username.lower():
+                return k
+        return None
 
     def selectable_devices(self):
         return [{"name": "sw1", "ip": "10.0.0.1", "single": True, "role": "Core switch"},
@@ -181,6 +193,25 @@ class UserTests(unittest.TestCase):
             uc.create_user("admin", None, {**GOOD, "username": "bob"})
         self.assertEqual(uc.admin.lines, [])
 
+    def test_create_refuses_case_insensitive_duplicate(self):
+        uc = make()
+        for taken in ("BOB", "Bob"):
+            with self.subTest(taken=taken), self.assertRaises(Conflict):
+                uc.create_user("admin", None, {**GOOD, "username": taken})
+        self.assertEqual(uc.admin.lines, [])
+
+    def test_update_active_and_delete_resolve_canonical_username(self):
+        uc = make()
+        uc.update_user("admin", None, "BOB", {"level": "super-admin"})
+        uc.set_active("admin", None, "Bob", {"active": False})
+        uc.delete_user("admin", None, "bOb")
+        self.assertEqual(uc.admin.calls, [("update", "bob", "super-admin", None, None, None),
+                                          ("active", "bob", False)])
+        self.assertEqual(uc.admin.lines, [("user.update", "bob", "super-admin"),
+                                          ("user.disable", "bob", ""),
+                                          ("user.delete", "bob", "")])
+        self.assertNotIn("bob", uc.directory.users)
+
     def test_update_keeps_access_when_not_sent(self):
         uc = make()
         uc.update_user("admin", None, "bob", {"level": "super-admin"})
@@ -287,10 +318,105 @@ class AuditTests(unittest.TestCase):
         ]
         active_text = "\n".join(active_lines)
         self.assertNotIn("%{SQL-User-Name}", active_text)
+        self.assertNotIn("COUNT(*) = 0", active_text)
         self.assertIn("%{User-Name}", active_text)
+        self.assertIn("%{%{Stripped-User-Name}:-%{User-Name}}", active_text)
         self.assertIn("%{Packet-Src-IP-Address}", active_text)
         self.assertIn("'%{User-Name}' = '' THEN 'deny'", active_text)
+        self.assertIn("LOWER(username)", active_text)
+        self.assertIn("nasname IN ('*', '%{Packet-Src-IP-Address}')", active_text)
+        self.assertIn("GROUP BY username", active_text)
+        self.assertIn("BOOL_AND(allowed)", active_text)
         self.assertIn('!= "ok"', active_text)
+
+
+class FailClosedMarkerTests(unittest.TestCase):
+    @staticmethod
+    def _fake_models():
+        class FakeRow(SimpleNamespace):
+            pass
+
+        models_mod = mock.MagicMock()
+        models_mod.ALL_DEVICES = "*"
+        models_mod.NO_DEVICE = "none"
+        models_mod.UserDevice = mock.MagicMock(side_effect=lambda **kw: FakeRow(**kw))
+        return models_mod
+
+    def test_write_effective_writes_wildcard_or_none_markers(self):
+        models_mod = self._fake_models()
+        fake = {name: mock.MagicMock() for name in (
+            "django.conf", "django.db", "django.db.models",
+            "infrastructure.radius.repositories", "infrastructure.radius.selectors", "domain.radius",
+        )}
+        fake["infrastructure.radius.models"] = models_mod
+        with mock.patch.dict(sys.modules, fake):
+            sys.modules.pop("infrastructure.radius.services", None)
+            from infrastructure.radius import services
+            try:
+                services._write_effective("alice", {"devices": [], "types": []}, {})
+                models_mod.UserDevice.objects.create.assert_called_once_with(username="alice", nasname="*")
+                models_mod.UserDevice.objects.bulk_create.assert_not_called()
+
+                models_mod.UserDevice.reset_mock()
+                services._write_effective("alice", {"devices": [], "types": ["Core"]}, {})
+                rows = models_mod.UserDevice.objects.bulk_create.call_args[0][0]
+                self.assertEqual([(r.username, r.nasname) for r in rows], [("alice", "none")])
+
+                models_mod.UserDevice.reset_mock()
+                services._write_effective("alice", {"devices": ["10.0.0.1"], "types": []}, {})
+                rows = models_mod.UserDevice.objects.bulk_create.call_args[0][0]
+                self.assertEqual([(r.username, r.nasname) for r in rows], [("alice", "10.0.0.1")])
+            finally:
+                sys.modules.pop("infrastructure.radius.services", None)
+
+    def test_ensure_all_device_markers_backfills_only_unrestricted_users_and_reports_collisions(self):
+        models_mod = self._fake_models()
+        models_mod.RadCheck.objects.filter.return_value.values_list.return_value = [
+            "alice", "bob", "Bob", "charlie", "dave",
+        ]
+        models_mod.UserGrant.objects.values_list.return_value = ["charlie"]
+        models_mod.UserDevice.objects.values_list.return_value = ["dave"]
+        locks_mod = mock.MagicMock()
+        locks_mod.advisory_xact_lock.side_effect = lambda *a, **kw: nullcontext()
+        fake = {name: mock.MagicMock() for name in (
+            "django.conf", "django.db", "django.db.models",
+            "infrastructure.radius.repositories", "infrastructure.radius.selectors", "domain.radius",
+        )}
+        fake["infrastructure.radius.models"] = models_mod
+        fake["infrastructure.shared.db_locks"] = locks_mod
+        with mock.patch.dict(sys.modules, fake):
+            sys.modules.pop("infrastructure.radius.services", None)
+            from infrastructure.radius import services
+            try:
+                added, collisions = services.ensure_all_device_markers()
+            finally:
+                sys.modules.pop("infrastructure.radius.services", None)
+        self.assertEqual(added, 3)
+        self.assertEqual(collisions, ["bob"])
+        created = models_mod.UserDevice.objects.bulk_create.call_args[0][0]
+        self.assertEqual([(r.username, r.nasname) for r in created],
+                         [("Bob", "*"), ("alice", "*"), ("bob", "*")])
+
+    def test_user_devices_selector_hides_wildcard_and_none_rows(self):
+        models_mod = self._fake_models()
+        models_mod.UserDevice.objects.order_by.return_value.values_list.return_value = [
+            ("admin", "*"),
+            ("limited", "10.0.0.1"),
+            ("empty_type", "none"),
+        ]
+        fake = {name: mock.MagicMock() for name in (
+            "domain.radius", "domain.shared.errors", "domain.audit.entities",
+            "domain.radius.entities", "infrastructure.radius.repositories",
+        )}
+        fake["infrastructure.radius.models"] = models_mod
+        with mock.patch.dict(sys.modules, fake):
+            sys.modules.pop("infrastructure.radius.selectors", None)
+            from infrastructure.radius import selectors
+            try:
+                limits = selectors.user_devices()
+            finally:
+                sys.modules.pop("infrastructure.radius.selectors", None)
+        self.assertEqual(limits, {"limited": ["10.0.0.1"], "empty_type": []})
 
 
 if __name__ == "__main__":

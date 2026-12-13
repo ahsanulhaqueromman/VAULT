@@ -3,7 +3,7 @@ from django.db import connections
 
 from infrastructure.radius.models import AuditLog, NasRole, UserDevice, UserGrant
 from infrastructure.radius.repositories import DB
-from infrastructure.radius.services import seed_groups
+from infrastructure.radius.services import ensure_all_device_markers, seed_groups
 
 
 class Command(BaseCommand):
@@ -24,8 +24,20 @@ class Command(BaseCommand):
                 self.stdout.write(self.style.SUCCESS(f"{table}: created."))
         self.index_login_time(connection, existing)
         self.index_admin_log_time(connection)
+        self.index_device_limit_user(connection)
         seed_groups()
         self.stdout.write(self.style.SUCCESS("Access-level groups seeded."))
+        if "radcheck" in existing:
+            added, collisions = ensure_all_device_markers()
+            if added:
+                self.stdout.write(self.style.SUCCESS(
+                    f"dbms_user_nas: added '*' marker for {added} unrestricted user(s)."
+                ))
+            if collisions:
+                self.stdout.write(self.style.WARNING(
+                    "radcheck has usernames differing only by case (" + ", ".join(collisions)
+                    + "); remove or rename duplicates so fail-closed device limits match unambiguously."
+                ))
 
     @staticmethod
     def _has_index(connection, table, column):
@@ -41,6 +53,14 @@ class Command(BaseCommand):
         with connection.cursor() as cursor:
             cursor.execute(f"CREATE INDEX dbms_auditlog_created ON {AuditLog._meta.db_table} (created_at)")
         self.stdout.write(self.style.SUCCESS(f"{AuditLog._meta.db_table}: added an index on created_at."))
+
+    def index_device_limit_user(self, connection):
+        """Case-insensitive lookup index for dbms_device_limit (WHERE LOWER(username) IN (...))."""
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS dbms_user_nas_user_lower "
+                "ON dbms_user_nas (LOWER(username))"
+            )
 
     def index_login_time(self, connection, existing):
         """radpostauth (written by FreeRADIUS) has no index on authdate; the Authentication Audit summary
