@@ -35,7 +35,23 @@ class InventoryPageTests(unittest.TestCase):
 
     def test_no_ping_sweep_yet(self):
         page = inventory_page(DEVICES, {}, flt="online")
-        self.assertEqual((page["rows"], page["counts"]["online"], page["counts"]["offline"]), ([], None, None))
+        self.assertEqual((page["rows"], page["ping"], page["counts"]["online"], page["counts"]["offline"]),
+                         ([], {}, None, None))
+
+    def test_page_returns_cached_ping_for_visible_rows_only(self):
+        many = DEVICES + [dev(i, f"10.0.2.{i}") for i in range(6, 13)]
+        ping = {**PING, "11": {"up": False, "ms": None}}
+        page = inventory_page(many, ping, sort="ip", page=1, size=10)
+        self.assertEqual([d.id for d in page["rows"]], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+        self.assertEqual(page["ping"], {
+            "1": {"up": True, "ms": 3.0},
+            "2": {"up": False, "ms": None},
+            "3": {"up": True, "ms": 1.0},
+            "5": {"up": True, "ms": None},
+        })
+        page2 = inventory_page(many, ping, sort="ip", page=2, size=10)
+        self.assertEqual([d.id for d in page2["rows"]], [11, 12])
+        self.assertEqual(page2["ping"], {"11": {"up": False, "ms": None}})
 
     def test_filters(self):
         self.assertEqual(ids(inventory_page(DEVICES, PING, flt="online", sort="ip")), [1, 3, 5])

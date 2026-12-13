@@ -41,6 +41,7 @@ async function fetchDevPage(){
   const d=await api("/api/devices?"+query);
   if(seq!==devSeq)return false;
   devRows=d.rows;devMeta=d;PAGES.devices=d.page;devLoaded=true;
+  seedPing(d.ping);
   try{sessionStorage.setItem("devPageCache",JSON.stringify({query:devQuery().toString(),d}))}catch(e){}
   return true;
 }
@@ -96,9 +97,9 @@ async function loadDevices(){
   try{sessionStorage.removeItem("devListCache");localStorage.removeItem("devListCache")}catch(e){}
   if(PAGE!=="devices")return;
   /* show the last page of this tab at once, then ask the server */
-  if(!devLoaded){try{const c=JSON.parse(sessionStorage.getItem("devPageCache")||"null");if(c&&c.query===devQuery().toString()){devRows=c.d.rows;devMeta=c.d;drawDevices()}}catch(e){}}
+  if(!devLoaded){try{const c=JSON.parse(sessionStorage.getItem("devPageCache")||"null");if(c&&c.query===devQuery().toString()){devRows=c.d.rows;devMeta=c.d;seedPing(c.d.ping);drawDevices()}}catch(e){}}
   if(await fetchDevPage())drawDevices();
-  if(!Object.keys(pingMap).length)pingVisible();
+  if(pingActive()&&devRows.some(d=>!pingMap[d.id]))pingVisible();
 }
 /* Keep names and backup status fresh while the page is open (initial backups finish in the background): only the
    page on screen is asked for, so this stays cheap with any inventory size. */
@@ -114,11 +115,16 @@ setInterval(async()=>{
    1. The rows on screen are pinged every 15 s (a small, fast request); the chip counts come from the server.
    2. A device that was Online needs two failed checks in a row before it turns Offline (one lost packet is ignored).
    3. Cells are updated in place, so the colour fades instead of the badge being redrawn. */
-let pingMap={},pingFails={},pingBusyVis=false;   /* pingMap = state shown on screen, id -> {up, ms} */
+let pingMap={},pingFails={},pingBusyVis=false,pingQueuedVis=false,pingRetryT=0;   /* pingMap = state shown on screen, id -> {up, ms} */
 function pingState(id){
   const p=pingMap[id];
   if(!p)return{cls:"chk",text:"Checking"};
   return p.up?{cls:"UP",text:p.ms!=null?Math.round(p.ms*10)/10+" ms":"Online"}:{cls:"DOWN",text:"Offline"};
+}
+/* seed cached ping from /api/devices?page=... so known devices render instantly without overwriting live pings */
+function seedPing(res){
+  if(!res)return;
+  for(const id in res){if(!pingMap[id])pingMap[id]=res[id]}
 }
 /* merge a ping result into what is shown */
 function applyPing(res){
@@ -141,10 +147,21 @@ function paintPing(){
 }
 const pingActive=()=>PAGE==="devices"&&!!$("#pingOn")?.checked&&!document.hidden;
 async function pingVisible(){   /* only the rows on screen */
+  clearTimeout(pingSoon);
   const ids=[...document.querySelectorAll("td.ping")].map(td=>td.dataset.id);
-  if(pingBusyVis||!ids.length)return;pingBusyVis=true;
-  try{applyPing(await api("/api/ping?ids="+ids.join(",")));paintPing()}catch(e){}
-  pingBusyVis=false;
+  if(!ids.length)return;
+  if(pingBusyVis){pingQueuedVis=true;return}
+  pingBusyVis=true;
+  try{
+    const res=await api("/api/ping?ids="+ids.join(","));
+    clearTimeout(pingRetryT);
+    applyPing(res);paintPing();
+  }catch(e){
+    if(ids.some(id=>!pingMap[id])&&pingActive()){clearTimeout(pingRetryT);pingRetryT=setTimeout(()=>{if(pingActive())pingVisible()},3000)}
+  }finally{
+    pingBusyVis=false;
+    if(pingQueuedVis){pingQueuedVis=false;if(pingActive())pingVisible()}
+  }
 }
 let pingSoon=0;
 const pingVisibleSoon=()=>{clearTimeout(pingSoon);pingSoon=setTimeout(()=>{if(pingActive())pingVisible()},250)};   /* after a page change or search */

@@ -153,7 +153,7 @@ def inventory_page(devices, ping=None, q="", flt="all", sort="priority", directi
     sweep, or None/{} when there is none yet (Online / Offline then match nothing and have no count).
     q: text in the name, address, type, vendor or username. flt: all | online | offline | failed.
     sort: priority (failed first, oldest failed first, then newest added) | name | ip | ping | status | when;
-    direction 1 or -1 (ties keep IP order). Returns {"rows", "total", "page", "pages", "size", "counts"}."""
+    direction 1 or -1 (ties keep IP order). Returns {"rows", "ping", "total", "page", "pages", "size", "counts"}."""
     flt = flt if flt in INVENTORY_FILTERS else "all"
     sort = sort if sort in INVENTORY_SORTS else "priority"
     direction = -1 if direction == -1 else 1
@@ -190,5 +190,11 @@ def inventory_page(devices, ping=None, q="", flt="all", sort="priority", directi
     counts = {"all": len(devices), "failed": sum(1 for d in devices if failed(d)),
               "online": sum(1 for d in devices if up(d)) if known else None,
               "offline": sum(1 for d in devices if down(d)) if known else None}
-    return {"rows": found[(page - 1) * size:page * size], "total": len(found), "page": page, "pages": pages,
+    page_rows = found[(page - 1) * size:page * size]
+    page_ping = {}
+    for d in page_rows:
+        p = _ping_of(d, ping)
+        if p is not None:
+            page_ping[str(d.id)] = {"up": bool(p.get("up")), "ms": p.get("ms")}
+    return {"rows": page_rows, "ping": page_ping, "total": len(found), "page": page, "pages": pages,
             "size": size, "counts": counts, "found": found}
