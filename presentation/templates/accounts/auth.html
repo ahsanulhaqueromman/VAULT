@@ -12,7 +12,7 @@
 <title>{{ title }} · BdREN VAULT</title>
 <link rel="icon" type="image/png" href="{% static 'img/bdren-logo.png' %}">
 <link rel="preload" href="{% static 'fonts/inter-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="{% static 'css/auth.css' %}?v=123">
+<link rel="stylesheet" href="{% static 'css/auth.css' %}?v=124">
 <script src="{% static 'js/core/transition.js' %}?v=125"></script>
 </head>
 <body>
@@ -64,7 +64,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/><path class="slash" d="M4 4l16 16"/></svg>
       </button>
     </div>
-    <p class="caps" id="caps">Caps Lock is on</p>
+    <p class="caps" id="caps" role="status" aria-live="polite">Caps Lock is on</p>
 
     {% if setup %}
     <label class="lbl" for="confirm">Confirm password</label>

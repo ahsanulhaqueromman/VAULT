@@ -18,11 +18,14 @@ $("#outBtn").onclick=async()=>{
 };
 document.addEventListener("click",e=>{
   if(!e.target.classList.contains("eye"))return;
-  const i=e.target.previousElementSibling,hide=i.type==="password";i.type=hide?"text":"password";e.target.textContent=hide?"Hide":"Show";
+  const i=e.target.previousElementSibling,hide=i.type==="password",what=i.name==="newpw"?"new password":"password";
+  i.type=hide?"text":"password";e.target.textContent=hide?"Hide":"Show";
+  e.target.setAttribute("aria-pressed",String(hide));
+  e.target.setAttribute("aria-label",(hide?"Hide ":"Show ")+what);
 });
 
 const mdlg=$("#mdlg"),mfrm=$("#mfrm");
-$("#pwBtn").onclick=()=>{mfrm.reset();mfrm.elements.newpw.type="password";mdlg.querySelector(".eye").textContent="Show";mdlg.showModal()};
+$("#pwBtn").onclick=()=>{mfrm.reset();mfrm.elements.newpw.type="password";const eye=mdlg.querySelector(".eye");eye.textContent="Show";eye.setAttribute("aria-pressed","false");eye.setAttribute("aria-label","Show new password");mdlg.showModal()};
 mfrm.onsubmit=async e=>{
   e.preventDefault();const f=mfrm.elements;
   if(f.newpw.value!==f.confirm.value){setFieldError(f.confirm,"The confirmation does not match the new password. Type the same password in both fields.");return f.confirm.focus()}

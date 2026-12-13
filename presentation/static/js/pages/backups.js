@@ -246,10 +246,10 @@ async function loadDevicePage(id){
     if(devPageId!==id)return;
     const latest=files[0],prev=files[1];
     $("#dpKpis").innerHTML=
-      `<div class="kpi"><small>Saved versions</small><strong>${files.length}</strong></div>`+
-      `<div class="kpi"><small>Latest backup</small><strong class="sm2">${latest?esc(fmtBdDateTime(latest.time)):"Never"}</strong></div>`+
-      `<div class="kpi"><small>Total backup size</small><strong>${files.length?dpBytes(files.reduce((n,f)=>n+(f.size||0),0)):"-"}</strong></div>`+
-      `<div class="kpi"><small>Last backup status</small><strong class="sm2">${pill(d.last_status)}</strong></div>`;
+      `<div class="kpi ki-archive"><small>Saved versions</small><strong>${files.length}</strong></div>`+
+      `<div class="kpi ki-clock"><small>Latest backup</small><strong class="sm2">${latest?esc(fmtBdDateTime(latest.time)):"Never"}</strong></div>`+
+      `<div class="kpi ki-disk"><small>Total backup size</small><strong>${files.length?dpBytes(files.reduce((n,f)=>n+(f.size||0),0)):"-"}</strong></div>`+
+      `<div class="kpi ki-check"><small>Last backup status</small><strong class="sm2">${pill(d.last_status)}</strong></div>`;
 
     /* --- this device only, laid out exactly like a device card in the Backups tab:
            header, latest version, dated folder tree, then "Show older versions" --- */
@@ -273,10 +273,19 @@ $o("#dpBack").onclick=()=>showTab("devices");
 $o("#devpage").addEventListener("click",e=>{if(e.target.closest("button[data-a]"))bkClick(e)});
 
 /* ---- backup viewer pop-up (#vdlg): shows a config or a comparison, with Copy, Download and line wrap ---- */
-const vdlg=$("#vdlg");let vRaw="",vName="backup.txt";
-function openViewer(title,meta){vRaw="";vName=title;$("#vTitle").textContent=title;$("#vMeta").textContent=meta||"";$("#vBody").textContent="Loading…";["#vCopy","#vDl"].forEach(i=>$(i).disabled=true);if(!vdlg.open)vdlg.showModal();$("#vBody").scrollTop=0}
+const vdlg=$("#vdlg");let vRaw="",vName="backup.txt",vMetaSuffix="";
+function shortBackupLabel(path){
+  const file=String(path||"").split("/").pop();
+  const m=file.match(/(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/);
+  if(!m)return file;
+  const dt=new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));
+  const day=dt.toLocaleDateString("en-GB",{timeZone:"UTC",day:"2-digit",month:"short"});
+  const h=+m[4],ampm=h>=12?"PM":"AM",h12=h%12||12;
+  return `${day}, ${String(h12).padStart(2,"0")}:${m[5]} ${ampm}`;
+}
+function openViewer(title,meta,fullTitle=""){vRaw="";vName=fullTitle||title;vMetaSuffix="";$("#vTitle").textContent=title;$("#vTitle").title=fullTitle||title;$("#vMeta").textContent=meta||"";$("#vBody").textContent="Loading…";["#vCopy","#vDl"].forEach(i=>$(i).disabled=true);if(!vdlg.open)vdlg.showModal();$("#vBody").scrollTop=0}
 function fillViewer(text,html){vRaw=text;const pre=$("#vBody");if(html)pre.innerHTML=html;else pre.textContent=text;pre.scrollTop=0;
-  const n=text?text.split("\n").length:0;$("#vMeta").textContent=n.toLocaleString()+" lines - "+(new Blob([text]).size/1024).toFixed(1)+" KB";["#vCopy","#vDl"].forEach(i=>$(i).disabled=!text)}
+  const n=text?text.split("\n").length:0;$("#vMeta").textContent=`${n.toLocaleString()} lines - ${(new Blob([text]).size/1024).toFixed(1)} KB${vMetaSuffix?" · "+vMetaSuffix:""}`;["#vCopy","#vDl"].forEach(i=>$(i).disabled=!text)}
 function viewerError(m){const pre=$("#vBody");pre.textContent=m;$("#vMeta").textContent="Could not load the backup"}
 $("#vClose").onclick=()=>vdlg.close();
 vdlg.addEventListener("click",e=>{if(e.target===vdlg)vdlg.close()});   /* click on the dark area */
@@ -292,7 +301,8 @@ window.viewFile=async(d,f)=>{
   try{fillViewer(await api(`/api/backups/${E(d)}/${f.split("/").map(E).join("/")}`))}catch(e){viewerError(e.message)}
 };
 window.diffFile=async(d,a,b)=>{
-  openViewer(`${a}  to  ${b}`,d);
+  openViewer(`${d} · ${shortBackupLabel(a)} → ${shortBackupLabel(b)}`,d,`${a}  to  ${b}`);
+  vMetaSuffix=`${a.split("/").pop()} → ${b.split("/").pop()}`;
   try{
     const t=await api(`/api/diff/${E(d)}?a=${E(a)}&b=${E(b)}`),L=t.split("\n");
     /* the first two lines are the file headers; after that "+" = added, "-" = removed (so a removed line that starts with "--" is still shown correctly) */

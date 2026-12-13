@@ -7,12 +7,12 @@
   const dlg=document.createElement("dialog");
   dlg.className="gs";dlg.setAttribute("aria-label","Search devices and pages");
   dlg.innerHTML=`<div class="gs-in"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input id="gsQ" type="search" placeholder="Search devices by name, IP or vendor, or type a page name" autocomplete="off" spellcheck="false" aria-controls="gsList">
+    <input id="gsQ" type="search" role="combobox" aria-label="Search devices and pages" aria-expanded="true" aria-autocomplete="list" placeholder="Search devices by name, IP or vendor, or type a page name" autocomplete="off" spellcheck="false" aria-controls="gsList">
     <kbd>Esc</kbd></div><ul id="gsList" role="listbox"></ul>
     <div class="gs-f"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></div>`;
   document.body.append(dlg);
   const q=dlg.querySelector("#gsQ"),list=dlg.querySelector("#gsList");
-  let items=[],sel=0,loading=false;
+  let items=[],sel=0,loading=false,opener=null,navigating=false;
 
   /* the menu is rendered by the server for this role, so every link in it may be opened */
   const pages=()=>[...document.querySelectorAll(".side nav a[data-tab]")]
@@ -35,17 +35,18 @@
     let i=-1;
     list.innerHTML=(t&&!dv.length&&!pg.length?`<li class="gs-empty">${loading?"Loading devices…":`No device or page matches “${esc(q.value.trim())}”.`}</li>`:"")+
       head(`Devices${dv.length>=30?" (first 30)":""}`,dv.length)+dv.map(x=>{i++;const d=x.d,v=vInfo(d.device_type);
-        return `<li role="option" data-i="${i}" aria-selected="${i===sel}"><span class="brand-logo v-${slug(v.group||d.device_type)}">${brandMark(d.device_type)}</span>
+        return `<li id="gs-opt-${i}" role="option" data-i="${i}" aria-selected="${i===sel}"><span class="brand-logo v-${slug(v.group||d.device_type)}">${brandMark(d.device_type)}</span>
           <span class="gs-t"><b>${esc(d.name||d.ip)}</b><small>${esc(d.ip)} · ${esc(v.group||d.device_type)}</small></span>${pill(d.last_status)}</li>`}).join("")+
-      head(t?"Pages":"Go to",pg.length)+pg.map(p=>{i++;return `<li role="option" data-i="${i}" aria-selected="${i===sel}"><span class="gs-pg">↳</span>
+      head(t?"Pages":"Go to",pg.length)+pg.map(p=>{i++;return `<li id="gs-opt-${i}" role="option" data-i="${i}" aria-selected="${i===sel}"><span class="gs-pg">↳</span>
           <span class="gs-t"><b>${esc(p.label)}</b><small>${esc(p.group)}</small></span></li>`}).join("");
+    if(items.length)q.setAttribute("aria-activedescendant","gs-opt-"+sel);else q.removeAttribute("aria-activedescendant");
     list.querySelector('[aria-selected="true"]')?.scrollIntoView({block:"nearest"});
   }
   function go(it){
-    if(!it)return;dlg.close();
+    if(!it)return;navigating=true;dlg.close();
     if(it.kind==="device")openDevice(it.d.id);else showTab(it.tab);
   }
-  function open(){if(dlg.open)return;q.value="";sel=0;dlg.showModal();draw();ensureDevices();q.focus()}
+  function open(){if(dlg.open)return;opener=document.activeElement;navigating=false;q.value="";sel=0;dlg.showModal();draw();ensureDevices();q.focus()}
   q.addEventListener("input",()=>{sel=0;draw()});
   q.addEventListener("keydown",e=>{
     if(e.key==="ArrowDown"){e.preventDefault();sel=Math.min(items.length-1,sel+1);draw()}
@@ -53,8 +54,9 @@
     else if(e.key==="Enter"){e.preventDefault();go(items[sel])}
   });
   list.addEventListener("click",e=>{const li=e.target.closest("[data-i]");if(li)go(items[+li.dataset.i])});
-  list.addEventListener("mousemove",e=>{const li=e.target.closest("[data-i]");if(li&&+li.dataset.i!==sel){sel=+li.dataset.i;list.querySelectorAll("[data-i]").forEach(x=>x.setAttribute("aria-selected",String(+x.dataset.i===sel)))}});
+  list.addEventListener("mousemove",e=>{const li=e.target.closest("[data-i]");if(li&&+li.dataset.i!==sel){sel=+li.dataset.i;list.querySelectorAll("[data-i]").forEach(x=>x.setAttribute("aria-selected",String(+x.dataset.i===sel)));q.setAttribute("aria-activedescendant","gs-opt-"+sel)}});
   dlg.addEventListener("click",e=>{if(e.target===dlg)dlg.close()});
+  dlg.addEventListener("close",()=>{if(!navigating){const t=opener&&opener.isConnected?opener:$("#gsBtn");t?.focus()}opener=null;navigating=false});
   $("#gsBtn").onclick=open;
   document.addEventListener("keydown",e=>{
     const typing=/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)||document.activeElement?.isContentEditable;

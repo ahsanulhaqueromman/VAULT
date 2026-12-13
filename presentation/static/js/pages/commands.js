@@ -128,10 +128,10 @@ function renderCmdKpis(){
   const by={};(cmdSess.sessions||[]).forEach(s=>{if(s.changes)by[s.username]=(by[s.username]||0)+s.changes});
   const top=Object.entries(by).sort((a,b)=>b[1]-a[1])[0];
   radKpis("#cmdKpis",[
-    ["Sessions",t.sessions||0,t.active?`${fmtNum(t.active)} active now`:`Device logins ${per}`,"g"],
-    ["Changes",t.changes||0,top?`Most by ${top[0]} (${fmtNum(top[1])})`:"No configuration changed",t.changes?"warn":""],
-    ["Commands",t.commands||0,"Show / display and other view-only commands"],
-    ["Users",t.users||0,`On ${fmtNum(t.devices||0)} device${t.devices===1?"":"s"}`]]);
+    ["Sessions",t.sessions||0,t.active?`${fmtNum(t.active)} active now`:`Device logins ${per}`,"g","ki-term"],
+    ["Changes",t.changes||0,top?`Most by ${top[0]} (${fmtNum(top[1])})`:"No configuration changed",t.changes?"warn":"","ki-diff"],
+    ["Commands",t.commands||0,"Show / display and other view-only commands","","ki-cmd"],
+    ["Users",t.users||0,`On ${fmtNum(t.devices||0)} device${t.devices===1?"":"s"}`,"","ki-users"]]);
 }
 
 /* ---- the list: one card per device (or per user) ---- */

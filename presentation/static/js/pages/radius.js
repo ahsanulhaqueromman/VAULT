@@ -20,8 +20,9 @@ async function radSecret(id){
   return radSecrets.get(id);
 }
 const RAD_LEVEL_NOTE={"super-admin":"Full control","read-write":"Limited changes","read-only":"View only"};
+const RAD_LEVEL_ICON={"super-admin":"ki-shield","read-write":"ki-edit","read-only":"ki-eye"};
 const radFail=(sel,what,e)=>{radDown=e&&e.message||"The RADIUS pages could not load.";$(sel).innerHTML=errorState(`Could not load ${what}`,e)};
-const radKpis=(sel,items)=>{$(sel).innerHTML=items.map(x=>`<div class="kpi"><span>${esc(x[0])}</span><strong class="${esc(x[3]||"")}">${typeof x[1]==="number"?fmtNum(x[1]):esc(x[1])}</strong><small>${esc(x[2])}</small></div>`).join("")};
+const radKpis=(sel,items)=>{$(sel).innerHTML=items.map(x=>`<div class="kpi${x[4]?" "+esc(x[4]):""}"><span>${esc(x[0])}</span><strong class="${esc(x[3]||"")}">${typeof x[1]==="number"?fmtNum(x[1]):esc(x[1])}</strong><small>${esc(x[2])}</small></div>`).join("")};
 /* access levels are stored in lower case (the FreeRADIUS group name); shown as "Super-admin", "Read-only" */
 const lvLabel=l=>l==="-"||!l?"No level":l.charAt(0).toUpperCase()+l.slice(1);
 const lvOptions=()=>radLevels.map(l=>`<option value="${esc(l)}">${esc(lvLabel(l))}</option>`).join("");
@@ -69,7 +70,7 @@ function renderRadUsers(){
   const q=$("#radQ").value.trim().toLowerCase(),lv=$("#radLevel").value;
   const list=radUsers.filter(u=>(lv==="ALL"||u.level===lv)&&(!q||u.username.toLowerCase().includes(q)));
   const off=radUsers.filter(u=>u.active===false).length;
-  radKpis("#radUserKpis",[["RADIUS users",radUsers.length,off?`${off} deactivated`:"All access levels"],...radLevels.map(l=>[lvLabel(l),radUsers.filter(u=>u.level===l).length,RAD_LEVEL_NOTE[l]||"Access level"])]);
+  radKpis("#radUserKpis",[["RADIUS users",radUsers.length,off?`${off} deactivated`:"All access levels","","ki-users"],...radLevels.map(l=>[lvLabel(l),radUsers.filter(u=>u.level===l).length,RAD_LEVEL_NOTE[l]||"Access level","",RAD_LEVEL_ICON[l]||"ki-shield"])]);
   $("#radUserCount").textContent=`${list.length} of ${radUsers.length} users`;
   const {rows,bar}=paginate("radUsers",list);
   $("#radUserList").innerHTML=list.length?`<div class="tbl"><table><thead><tr><th>Username</th><th class="ctr">Access level</th><th class="ctr">Can log in on</th><th class="ctr">Status</th><th class="acts">Action</th></tr></thead><tbody>`+
@@ -675,11 +676,11 @@ function renderRadSummary(){
   const s=radSummary;if(!s||!$("#radAuditKpis"))return;
   const per=s.label||"",rate=s.total?Math.round(s.accepted*100/s.total):0;
   radKpis("#radAuditKpis",[
-    ["Login attempts",s.total,`Accepted ${per}, failed in the last 24 hours`],
-    ["Successful",s.accepted,s.total?`Accepted logins ${per}`:"No attempts","g"],
-    ["Failed",s.rejected,s.rejected?"Last 24 hours: wrong password, not allowed or unknown user":"No failed logins in the last 24 hours",s.rejected?"bad":""],
-    ["Users",s.users,"Different usernames that tried"],
-    ["Devices",s.device_logging?s.devices:"-",s.device_logging?"Different devices logged in to":"Device not recorded yet"]]);
+    ["Login attempts",s.total,`Accepted ${per}, failed in the last 24 hours`,"","ki-login"],
+    ["Successful",s.accepted,s.total?`Accepted logins ${per}`:"No attempts","g","ki-check"],
+    ["Failed",s.rejected,s.rejected?"Last 24 hours: wrong password, not allowed or unknown user":"No failed logins in the last 24 hours",s.rejected?"bad":"","ki-warn"],
+    ["Users",s.users,"Different usernames that tried","","ki-users"],
+    ["Devices",s.device_logging?s.devices:"-",s.device_logging?"Different devices logged in to":"Device not recorded yet","","ki-server"]]);
 }
 periodPicker("#radAuditHours",loadRadAudit);
 /* search runs on the server (user, device IP, or a device name from NAS / Device Inventory) */

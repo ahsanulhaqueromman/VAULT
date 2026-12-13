@@ -7,7 +7,11 @@
    desktop: minimise / expand the side menu (icons only when minimised), remembered in this browser;
    phones and tablets: the side menu slides in over the page and closes on outside tap or Esc */
 const NAV_DRAWER=matchMedia("(max-width:1024px)");
-function closeSide(){document.body.classList.remove("nav-open");if(NAV_DRAWER.matches)$("#menuBtn").setAttribute("aria-expanded","false")}
+function closeSide(restoreFocus){
+  document.body.classList.remove("nav-open");
+  const main=$("#main");if(main)main.inert=false;
+  if(NAV_DRAWER.matches){$("#menuBtn").setAttribute("aria-expanded","false");if(restoreFocus)$("#menuBtn").focus()}
+}
 function setMin(on){
   document.body.classList.toggle("side-min",on);
   if(!NAV_DRAWER.matches){const b=$("#menuBtn"),t=on?"Expand menu":"Minimize menu";b.setAttribute("aria-expanded",!on);b.title=t;b.setAttribute("aria-label",t)}
@@ -19,12 +23,27 @@ function paintMenuBtn(){
   else setMin(document.body.classList.contains("side-min"));
 }
 $("#menuBtn").onclick=()=>{
-  if(NAV_DRAWER.matches){const o=document.body.classList.toggle("nav-open");$("#menuBtn").setAttribute("aria-expanded",o)}
+  if(NAV_DRAWER.matches){
+    const o=document.body.classList.toggle("nav-open");
+    $("#menuBtn").setAttribute("aria-expanded",o);
+    const main=$("#main");if(main)main.inert=o;
+    if(o){const first=document.querySelector("#side nav a[href],#side nav button:not([disabled])");first?.focus()}
+  }
   else setMin(!document.body.classList.contains("side-min"));
 };
-NAV_DRAWER.addEventListener("change",()=>{closeSide();paintMenuBtn()});
-$("#scrim").onclick=closeSide;
-document.addEventListener("keydown",e=>{if(e.key==="Escape")closeSide()});
+NAV_DRAWER.addEventListener("change",()=>{closeSide(false);paintMenuBtn()});
+$("#scrim").onclick=()=>closeSide(true);
+document.addEventListener("keydown",e=>{
+  if(!document.body.classList.contains("nav-open"))return;
+  if(e.key==="Escape"){e.preventDefault();closeSide(true);return}
+  if(e.key==="Tab"&&NAV_DRAWER.matches){
+    const focusable=[...document.querySelectorAll("#side a[href],#side button:not([disabled])")].filter(el=>!el.closest("[hidden]")&&el.getClientRects().length);
+    if(!focusable.length)return;
+    const first=focusable[0],last=focusable[focusable.length-1];
+    if(e.shiftKey&&(!document.activeElement||document.activeElement===first||!$("#side").contains(document.activeElement))){e.preventDefault();last.focus()}
+    else if(!e.shiftKey&&(document.activeElement===last||!$("#side").contains(document.activeElement))){e.preventDefault();first.focus()}
+  }
+});
 paintMenuBtn();
 /* back to where the menu was scrolled on the last screen (core/transition.js saves it) */
 try{const y=+sessionStorage.getItem("vault_nav_y"),n=$(".side nav");if(n&&y>0)n.scrollTop=y}catch(e){}

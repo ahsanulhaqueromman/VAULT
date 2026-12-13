@@ -17,7 +17,7 @@
 <meta name="theme-color" content="#0a0e16" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/png" href="{% static 'img/bdren-logo.png' %}">
 <link rel="preload" href="{% static 'fonts/inter-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="{% static 'css/app.css' %}?v=1311">
+<link rel="stylesheet" href="{% static 'css/app.css' %}?v=1312">
 <script src="{% static 'js/core/transition.js' %}?v=125"></script>
 </head>
 <body class="r-{{ request.user.role }}" data-user-id="{{ request.user.id }}" data-alarm-sound="{% static 'sounds/hardware-alarm.mp3' %}" data-page="{% if denied %}denied{% else %}{{ page.key }}{% endif %}" data-idle-timeout-ms="{{ session_idle_ms|default:900000 }}"{% if device_id %} data-device-id="{{ device_id }}"{% endif %}{% if denied %} data-denied="1"{% endif %}>
@@ -94,24 +94,24 @@
 {{ vmeta|json_script:"vendors-data" }}
 {{ page_urls|json_script:"page-urls" }}
 {# core first, then one file per screen, then search / start / responsive (start.js must stay after every loader) #}
-<script src="{% static 'js/core/helpers.js' %}?v=147"></script>
-<script src="{% static 'js/core/menu.js' %}?v=128"></script>
-<script src="{% static 'js/core/account.js' %}?v=126"></script>
-<script src="{% static 'js/core/alarm.js' %}?v=129"></script>
-<script src="{% static 'js/core/notifications.js' %}?v=130"></script>
-<script src="{% static 'js/pages/dashboard.js' %}?v=151"></script>
-<script src="{% static 'js/pages/devices.js' %}?v=144"></script>
-<script src="{% static 'js/core/backup-jobs.js' %}?v=130"></script>
-<script src="{% static 'js/pages/backups.js' %}?v=134"></script>
-<script src="{% static 'js/pages/logs.js' %}?v=128"></script>
-<script src="{% static 'js/pages/users.js' %}?v=132"></script>
-<script src="{% static 'js/pages/settings.js' %}?v=142"></script>
-<script src="{% static 'js/pages/radius.js' %}?v=165"></script>
-<script src="{% static 'js/pages/commands.js' %}?v=163"></script>
-<script src="{% static 'js/pages/reports.js' %}?v=129"></script>
-<script src="{% static 'js/pages/jobs.js' %}?v=128"></script>
-<script src="{% static 'js/core/search.js' %}?v=124"></script>
-<script src="{% static 'js/core/start.js' %}?v=134"></script>
-<script src="{% static 'js/core/responsive.js' %}?v=124"></script>
+<script src="{% static 'js/core/helpers.js' %}?v=148" defer></script>
+<script src="{% static 'js/core/menu.js' %}?v=129" defer></script>
+<script src="{% static 'js/core/account.js' %}?v=127" defer></script>
+<script src="{% static 'js/core/alarm.js' %}?v=129" defer></script>
+<script src="{% static 'js/core/notifications.js' %}?v=131" defer></script>
+<script src="{% static 'js/pages/dashboard.js' %}?v=152" defer></script>
+<script src="{% static 'js/pages/devices.js' %}?v=144" defer></script>
+<script src="{% static 'js/core/backup-jobs.js' %}?v=130" defer></script>
+<script src="{% static 'js/pages/backups.js' %}?v=135" defer></script>
+<script src="{% static 'js/pages/logs.js' %}?v=128" defer></script>
+<script src="{% static 'js/pages/users.js' %}?v=132" defer></script>
+<script src="{% static 'js/pages/settings.js' %}?v=142" defer></script>
+<script src="{% static 'js/pages/radius.js' %}?v=166" defer></script>
+<script src="{% static 'js/pages/commands.js' %}?v=164" defer></script>
+<script src="{% static 'js/pages/reports.js' %}?v=129" defer></script>
+<script src="{% static 'js/pages/jobs.js' %}?v=128" defer></script>
+<script src="{% static 'js/core/search.js' %}?v=125" defer></script>
+<script src="{% static 'js/core/start.js' %}?v=134" defer></script>
+<script src="{% static 'js/core/responsive.js' %}?v=124" defer></script>
 </body>
 </html>

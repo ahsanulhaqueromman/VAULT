@@ -315,7 +315,7 @@ function validateForm(form){
     const m=fieldProblem(el);
     if(m){setFieldError(el,m);first=first||el}
   }
-  if(first){first.focus({preventScroll:true});first.scrollIntoView({block:"nearest",behavior:"smooth"});sfx?.play?.("warn")}
+  if(first){first.focus({preventScroll:true});first.scrollIntoView({block:"nearest",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});sfx?.play?.("warn")}
   return !first;
 }
 /* Show an error from api() on its form. `alias` maps a server field name to the form's name ({new:"newpw"}).
@@ -324,7 +324,7 @@ function formError(form,err,alias={}){
   const name=err&&err.field?(alias[err.field]||err.field):"",el=name&&form.elements[name];
   const target=el&&(el.length&&!el.tagName?el[0]:el);
   if(target&&target.getClientRects().length){
-    formAlert(form,"");setFieldError(target,err.message);target.focus({preventScroll:true});target.scrollIntoView({block:"nearest",behavior:"smooth"});
+    formAlert(form,"");setFieldError(target,err.message);target.focus({preventScroll:true});target.scrollIntoView({block:"nearest",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
     return true;
   }
   formAlert(form,err&&err.message||"Something went wrong. Please try again.");

@@ -15,11 +15,20 @@ const NOTIF_IC={
 };
 const NOTIF_CHEV='<svg class="notif-go" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
 
+let lastNotifCount=null;
 function renderNotifications(items){
   const badge=$("#notifBadge"),list=$("#notifList"),menu=$("#notifMenu");
   const n=items.length;
   if(badge){badge.hidden=!n;badge.textContent=n>9?"9+":String(n)}
-  if(menu)menu.classList.toggle("has",n>0);
+  if(menu){
+    menu.classList.toggle("has",n>0);
+    const label=n?`Notifications, ${n} ${n===1?"problem needs":"problems need"} attention`:"Notifications, all clear";
+    menu.querySelector("summary")?.setAttribute("aria-label",label);
+    let live=$("#notifLive");
+    if(!live){live=document.createElement("span");live.id="notifLive";live.className="sr-only";live.setAttribute("role","status");live.setAttribute("aria-live","polite");live.setAttribute("aria-atomic","true");menu.append(live)}
+    if(lastNotifCount!==null&&n!==lastNotifCount)live.textContent=label;
+  }
+  lastNotifCount=n;
   if(!list)return;
   if(!items.length){
     list.innerHTML=`<div class="notif-empty"><span class="notif-ok"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><b>All clear</b><span>No problems need your attention right now.</span></div>`;

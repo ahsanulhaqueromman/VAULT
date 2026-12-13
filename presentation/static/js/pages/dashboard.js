@@ -33,23 +33,24 @@ const noData=t=>`<div class="nodata">${t}</div>`;
 function barChart(days){
   const W=640,H=210,L=30,B=26,T=10,n=days.length,max=Math.max(4,...days.map(d=>d.ok+d.same+d.bad)),bw=(W-L)/n;
   if(!days.some(d=>d.ok+d.same+d.bad))return noData("No backups in the last 14 days");
-  let g="";
+  let g="",totOk=0,totSame=0,totBad=0;
   for(let i=0;i<=4;i++){const y=T+(H-T-B)*(1-i/4);g+=`<line x1="${L}" x2="${W}" y1="${y}" y2="${y}" class="gl"/><text x="${L-6}" y="${y+4}" class="ax" text-anchor="end">${Math.round(max*i/4)}</text>`}
   days.forEach((d,i)=>{
     const x=L+i*bw+bw*.18,w=bw*.64;let y=H-B;
-    [["ok",d.ok],["same",d.same],["bad",d.bad]].forEach(([k,v])=>{if(!v)return;const h=v/max*(H-T-B);y-=h;g+=`<rect x="${x}" y="${y}" width="${w}" height="${h}" class="s-${k}" rx="2"><title>${d.d}: ${v} ${k==="ok"?"saved":k==="same"?"unchanged":"failed"}</title></rect>`});
+    totOk+=d.ok||0;totSame+=d.same||0;totBad+=d.bad||0;
+    [["ok",d.ok],["same",d.same],["bad",d.bad]].forEach(([k,v])=>{if(!v)return;const h=v/max*(H-T-B);y-=h;const lbl=k==="ok"?"saved":k==="same"?"unchanged":"failed";g+=`<rect x="${x}" y="${y}" width="${w}" height="${h}" class="s-${k} ch-pt" rx="2" tabindex="0" aria-label="${esc(d.d)}: ${v} ${lbl}"><title>${d.d}: ${v} ${lbl}</title></rect>`});
     if(i%2===0||n<8)g+=`<text x="${x+w/2}" y="${H-8}" class="ax" text-anchor="middle">${d.d.slice(5)}</text>`;
   });
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Backups per day" style="width:100%;height:auto">${g}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Backups per day: ${totOk} saved, ${totSame} unchanged, ${totBad} failed" style="width:100%;height:auto">${g}</svg>`;
 }
 function donut(st,total){
   if(!total)return noData("No devices yet");
   const parts=[["SUCCESS","Saved","var(--ok)"],["UNCHANGED","Unchanged","var(--info)"],["FAILED","Failed","var(--bad)"],["NONE","Not run","var(--idle)"]];
   const r=52,C=2*Math.PI*r;let off=0,arcs="";
   parts.forEach(([k,,c])=>{const v=st[k];if(!v)return;const len=v/total*C;arcs+=`<circle cx="70" cy="70" r="${r}" fill="none" stroke="${c}" stroke-width="18" stroke-dasharray="${len} ${C-len}" stroke-dashoffset="${-off}" transform="rotate(-90 70 70)"/>`;off+=len});
-  const done=st.SUCCESS+st.UNCHANGED;
-  return `<div class="donut"><svg viewBox="0 0 140 140" width="150" height="150" role="img" aria-label="Backup result per device"><circle cx="70" cy="70" r="${r}" fill="none" stroke="var(--line)" stroke-width="18"/>${arcs}
-    <text x="70" y="68" text-anchor="middle" class="dn1">${Math.round(done/total*100)}%</text><text x="70" y="86" text-anchor="middle" class="ax">healthy</text></svg>
+  const done=st.SUCCESS+st.UNCHANGED,pct=Math.round(done/total*100);
+  return `<div class="donut"><svg viewBox="0 0 140 140" width="150" height="150" role="img" aria-label="Backup result per device: ${pct}% healthy (${done} of ${total})"><circle cx="70" cy="70" r="${r}" fill="none" stroke="var(--line)" stroke-width="18"/>${arcs}
+    <text x="70" y="68" text-anchor="middle" class="dn1">${pct}%</text><text x="70" y="86" text-anchor="middle" class="ax">healthy</text></svg>
     <ul>${parts.map(([k,l,c])=>`<li><i style="background:${c}"></i>${l}<b>${st[k]}</b></li>`).join("")}</ul></div>`;
 }
 function lineChart(ping,monitorOn){
@@ -61,8 +62,9 @@ function lineChart(ping,monitorOn){
   const line=pts.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)).join(" ");
   g+=`<path d="${line} L${pts[n-1][0]} ${H-B} L${pts[0][0]} ${H-B}Z" class="area"/><path d="${line}" class="ln" pathLength="1"/>`;
   [0,Math.floor(n/2),n-1].forEach(i=>g+=`<text x="${pts[i][0]}" y="${H-8}" class="ax" text-anchor="${i===0?"start":i===n-1?"end":"middle"}">${bdClock(ping[i].ts)}</text>`);
-  pts.forEach((p,i)=>g+=`<circle cx="${p[0]}" cy="${p[1]}" r="6" fill="transparent"><title>${bdClock(ping[i].ts)}: ${ping[i].up}/${ping[i].total} online${ping[i].avg_ms!=null?", avg "+ping[i].avg_ms+" ms":""}</title></circle>`);
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Devices online over 24 hours" style="width:100%;height:auto">${g}</svg>`;
+  pts.forEach((p,i)=>{const lbl=`${bdClock(ping[i].ts)}: ${ping[i].up}/${ping[i].total} online${ping[i].avg_ms!=null?", avg "+ping[i].avg_ms+" ms":""}`;g+=`<circle cx="${p[0]}" cy="${p[1]}" r="6" fill="transparent" class="ch-pt" tabindex="0" aria-label="${esc(lbl)}"><title>${lbl}</title></circle>`});
+  const latest=ping[n-1];
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Devices online over 24 hours: latest ${latest.up} of ${latest.total} online" style="width:100%;height:auto">${g}</svg>`;
 }
 /* one device row: coloured dot, name + IP (and the reason), time on the right; opens the device page */
 const devRow=(d,kind,right,why)=>{const label=esc(d.name||d.ip),href=d.id?`/devices/${d.id}`:"/devices";
@@ -132,7 +134,7 @@ function attentionHTML(a,bg){
   if(hw&&hw.count)parts.push(`<h4><span>Hardware alarms</span><b class="r">${fmtNum(hw.count)}</b></h4><ul class="dl hw-l">${hw.rows.map(r=>hwRow(r,hw.can_dismiss)).join("")}</ul>${hw.count>hw.rows.length?`<p class="dl-note">+ ${fmtNum(hw.count-hw.rows.length)} more hardware alarms.</p>`:""}`);
   if(rv&&rv.count)parts.push(`<h4><span>Changes to review</span>${rv.can_review&&rv.count>1?`<button class="link rv-all" type="button" data-rv-all="${rv.count}">Mark all reviewed</button>`:""}<b class="r w">${fmtNum(rv.count)}</b></h4><ul class="dl hw-l">${rv.rows.map(r=>rvRow(r,rv.can_review)).join("")}</ul>${rv.count>rv.rows.length?`<p class="dl-note">+ ${fmtNum(rv.count-rv.rows.length)} more changes to review.</p>`:""}`);
   if(a.offline.length)parts.push(`<h4><span>Offline now</span><b class="r">${fmtNum(a.offline_count)}</b></h4><ul class="dl">${a.offline.map(d=>devRow(d,"bad",`<span class="tagx bad">${d.down_s?"Down "+ago(d.down_s):"Offline"}</span>`)).join("")}</ul>${more(a.offline_count,a.offline.length,"/devices","offline")}`);
-  if(a.failed.length)parts.push(`<h4><span>Last backup failed</span><b class="r">${fmtNum(a.failed_count)}</b></h4><ul class="dl">${a.failed.map(d=>devRow(d,"warn",d.ts?esc(fmtBdDateTime(d.ts)):"",d.message)).join("")}</ul>${more(a.failed_count,a.failed.length,"/devices","failed")}`);
+  if(a.failed.length)parts.push(`<h4><span>Last backup failed</span><b class="r">${fmtNum(a.failed_count)}</b></h4><ul class="dl">${a.failed.map(d=>devRow(d,"bad",d.ts?esc(fmtBdDateTime(d.ts)):"",d.message)).join("")}</ul>${more(a.failed_count,a.failed.length,"/devices","failed")}`);
   const u=a.unsaved;
   if(u&&u.count)parts.push(`<h4><span>Changed since the last backup</span><b class="r w">${fmtNum(u.count)}</b></h4><ul class="dl">${u.rows.map(r=>devRow({id:r.id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.ts))+changeBackupTag(r.backup),"by "+r.user)).join("")}</ul><p class="dl-note">${u.rows.some(r=>r.backup)?"Changed since the last good backup. Backup on configuration change takes a new one at the time shown.":"Changed since the last good backup."}</p>`);
   if(a.retry_count)parts.push(`<p class="dl-note">${fmtNum(a.retry_count)} device${a.retry_count===1?"":"s"} will be retried automatically. <a class="link" href="/jobs">Backup Jobs</a></p>`);
