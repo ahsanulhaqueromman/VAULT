@@ -38,22 +38,6 @@ class DashboardUseCases:
             raise ValidationError(f"Ping at most {rules.PING_IDS_MAX} devices at a time")
         return self.pings.ping(ids)
 
-    def device_uptime(self, device_id, days=30):
-        """Per-device SLA %, daily availability bars, latency stats, and outage timeline."""
-        device = self.devices.get_device(device_id)
-        window = days if days in (7, 30, 90) else 30
-        now = self.clock()
-        today = now.date()
-        since_day = today - timedelta(days=window - 1)
-        since_dt = now - timedelta(days=window)
-        day_rows = self.pings.device_uptime_days(device_id, since_day)
-        outage_rows = self.pings.device_outages(device_id, since_dt)
-        summary = rules.device_uptime_summary(day_rows, outage_rows, window, today, now)
-        summary["in_maintenance"] = device.in_maintenance(now)
-        summary["maintenance_until"] = device.maintenance_until
-        summary["maintenance_reason"] = device.maintenance_reason or ""
-        return summary
-
     # ---------- Dashboard cards ----------
     def uptime(self, hours=24):
         """[{ts, total, up, avg_ms}] for the uptime chart, oldest first, at most rules.CHART_POINTS."""
@@ -66,8 +50,7 @@ class DashboardUseCases:
         latest = self.pings.latest()
         offline, offline_count = [], None
         if latest:
-            maint = self.pings.maintenance_ids() if hasattr(self.pings, "maintenance_ids") else set()
-            down = sorted(int(k) for k, r in latest.items() if not (r or {}).get("up") and int(k) not in maint)
+            down = sorted(int(k) for k, r in latest.items() if not (r or {}).get("up"))
             offline_count = len(down)
             fails = self.pings.fail_sweeps()
             offline = [{"id": d.id, "name": d.name, "ip": d.ip,

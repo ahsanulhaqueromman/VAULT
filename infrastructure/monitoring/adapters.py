@@ -13,7 +13,7 @@ from django.utils import timezone
 from domain.shared.errors import Unavailable
 from infrastructure.monitoring import services
 from infrastructure.monitoring.cache_keys import FAILS_KEY, LATEST_KEY
-from infrastructure.monitoring.models import DeviceOutage, DeviceUptimeDay, PingHistory
+from infrastructure.monitoring.models import PingHistory
 
 
 class DjangoBackupStats:
@@ -96,20 +96,6 @@ class PingMonitor:
 
     def offline_alerts(self):
         return services.offline_notification_state()
-
-    def maintenance_ids(self):
-        from infrastructure.devices import queries as device_queries
-        return device_queries.maintenance_device_ids()
-
-    def device_uptime_days(self, device_id, since_day):
-        return list(DeviceUptimeDay.objects.filter(device_id=device_id, day__gte=since_day)
-                    .order_by("day")
-                    .values("day", "checks", "up_checks", "rtt_sum", "rtt_count", "max_ms"))
-
-    def device_outages(self, device_id, since_dt):
-        return list(DeviceOutage.objects.filter(device_id=device_id, started_at__gte=since_dt)
-                    .order_by("-started_at")
-                    .values("started_at", "ended_at", "duration_s", "source", "maintenance")[:50])
 
 
 class RadiusAccess:

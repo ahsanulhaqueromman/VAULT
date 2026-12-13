@@ -19,7 +19,7 @@ from infrastructure.devices import queries as devices
 from domain.devices.vendors import HOSTRX
 
 from infrastructure.monitoring.cache_keys import DOWN_SINCE_KEY, EVENT_SEQ_KEY, EVENTS_KEY, FAILS_KEY, LATEST_KEY
-from infrastructure.monitoring.models import DeviceOutage, DeviceUptimeDay, PingHistory
+from infrastructure.monitoring.models import PingHistory
 
 IS_WIN = platform.system() == "Windows"
 _CACHE_LOCK = threading.Lock()
@@ -203,76 +203,7 @@ def _device_info_map(id_keys):
         return {}
 
 
-def _maintenance_ids():
-    try:
-        ids = devices.maintenance_device_ids()
-        return set(ids) if isinstance(ids, (set, list, tuple)) else set()
-    except Exception:
-        return set()
-
-
-def _record_uptime_day(inventory, results):
-    """Aggregate one full-inventory ping sweep into DeviceUptimeDay (kept 90 days)."""
-    try:
-        today = timezone.localdate()
-        existing = {row.device_id: row for row in DeviceUptimeDay.objects.filter(day=today)}
-        to_create, to_update = [], []
-        for (device_id, _), r in zip(inventory, results):
-            up = 1 if r.get("up") else 0
-            ms = r.get("ms") if r.get("up") and isinstance(r.get("ms"), (int, float)) else None
-            row = existing.get(device_id)
-            if row is None:
-                to_create.append(DeviceUptimeDay(
-                    device_id=device_id, day=today, checks=1, up_checks=up,
-                    rtt_sum=float(ms) if ms is not None else 0.0,
-                    rtt_count=1 if ms is not None else 0,
-                    max_ms=float(ms) if ms is not None else None,
-                ))
-            else:
-                row.checks += 1
-                row.up_checks += up
-                if ms is not None:
-                    row.rtt_sum += float(ms)
-                    row.rtt_count += 1
-                    row.max_ms = float(ms) if row.max_ms is None else max(row.max_ms, float(ms))
-                to_update.append(row)
-        if to_create:
-            DeviceUptimeDay.objects.bulk_create(to_create, ignore_conflicts=True)
-        if to_update:
-            DeviceUptimeDay.objects.bulk_update(to_update, ["checks", "up_checks", "rtt_sum", "rtt_count", "max_ms"])
-        DeviceUptimeDay.objects.filter(day__lt=today - timedelta(days=90)).delete()
-    except Exception:
-        pass
-
-
-def _record_outages(events, source, maint_ids):
-    """Persist confirmed down/recovery transitions as DeviceOutage intervals (kept 90 days)."""
-    if not events:
-        return
-    try:
-        now_dt = timezone.now()
-        for ev in events:
-            key = str(ev.get("id") or "")
-            if not key.isdigit():
-                continue
-            dev_id = int(key)
-            if ev.get("kind") == "down":
-                if not DeviceOutage.objects.filter(device_id=dev_id, ended_at__isnull=True).exists():
-                    DeviceOutage.objects.create(
-                        device_id=dev_id, started_at=now_dt, source=source,
-                        maintenance=(dev_id in maint_ids),
-                    )
-            elif ev.get("kind") == "up":
-                for row in DeviceOutage.objects.filter(device_id=dev_id, ended_at__isnull=True):
-                    row.ended_at = now_dt
-                    row.duration_s = max(0, int((now_dt - row.started_at).total_seconds()))
-                    row.save(update_fields=["ended_at", "duration_s"])
-        DeviceOutage.objects.filter(started_at__lt=now_dt - timedelta(days=90), ended_at__isnull=False).delete()
-    except Exception:
-        pass
-
-
-def _record_transitions_locked(cache, previous, current, keep, source="monitor"):
+def _record_transitions_locked(cache, previous, current, keep):
     import time
     from domain.monitoring.rules import ping_transitions
     if not current:
@@ -283,16 +214,11 @@ def _record_transitions_locked(cache, previous, current, keep, source="monitor")
     info_by_id = _device_info_map(flipped) if flipped else {}
     events, next_down_since = ping_transitions(previous, current, info_by_id, time.time(), down_since)
     cache.set(DOWN_SINCE_KEY, next_down_since, keep * 10)
-    if not events:
-        return
-    maint_ids = _maintenance_ids()
-    _record_outages(events, source, maint_ids)
-    alert_events = [ev for ev in events if not (str(ev.get("id") or "").isdigit() and int(ev["id"]) in maint_ids)]
-    if not alert_events or not _setting_on("device_down_alert", "1"):
+    if not events or not _setting_on("device_down_alert", "1"):
         return
     seq = int(cache.get(EVENT_SEQ_KEY) or 0)
     stored = list(cache.get(EVENTS_KEY) or [])
-    for ev in alert_events:
+    for ev in events:
         seq += 1
         ev["seq"] = seq
         stored.append(ev)
@@ -308,9 +234,7 @@ def offline_notification_state():
     if not _setting_on("device_down_alert", "1"):
         return {"notice": None, "events": [], "sound": False, "seq": seq}
     latest = cache.get(LATEST_KEY) or {}
-    maint_ids = _maintenance_ids()
-    down_ids = [k for k, r in latest.items()
-                if r and not r.get("up") and not (str(k).isdigit() and int(k) in maint_ids)]
+    down_ids = [k for k, r in latest.items() if r and not r.get("up")]
     info = _device_info_map(down_ids) if down_ids else {}
     down_devices = [{"id": k, "name": (info.get(k) or {}).get("name", ""),
                      "ip": (info.get(k) or {}).get("ip", "")} for k in down_ids]
@@ -349,7 +273,7 @@ def _merge_live_ping_cache(live_results):
             if changed:
                 cache.set(FAILS_KEY, fails, keep * 10)
                 cache.set(LATEST_KEY, cached, keep)
-                _record_transitions_locked(cache, previous, cached, keep, source="live")
+                _record_transitions_locked(cache, previous, cached, keep)
     except Exception:
         pass
 
@@ -394,8 +318,7 @@ def ping_monitor_tick():
         # The browser reads this full result instead of pinging every device on each page load.
         current = {str(i): r for (i, _), r in zip(inventory, results)}
         cache.set(LATEST_KEY, current, keep)
-        _record_transitions_locked(cache, previous, current, keep, source="monitor")
-    _record_uptime_day(inventory, results)
+        _record_transitions_locked(cache, previous, current, keep)
     times = [r["ms"] for r in results if r["up"] and r["ms"] is not None]
     PingHistory.objects.create(total=len(inventory), up=sum(1 for r in results if r["up"]),
                                avg_ms=round(sum(times) / len(times), 1) if times else None)

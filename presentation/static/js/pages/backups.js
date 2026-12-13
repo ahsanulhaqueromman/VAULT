@@ -229,104 +229,15 @@ $o("#delBk").onclick=async()=>{let r;if(await confirmAction({title:"Delete ALL b
    dated folder tree, older versions). The page is opened with openDevice(id) (helpers.js). */
 /* bytes -> "47.1 KB" / "3.2 MB" / "1.4 GB" */
 function dpBytes(n){const u=["B","KB","MB","GB"];let i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return (i?n.toFixed(1):n)+" "+u[i]}
-let dpUpDays=30,dpCurDev=null;
-function fmtOutageDur(s){if(s==null)return "-";s=Math.max(0,Math.round(s));if(s<60)return s+" s";const m=Math.round(s/60);if(m<60)return m+" min";const h=Math.floor(m/60),r=m%60;return r?`${h} h ${r} min`:`${h} h`}
-function paintDeviceMaint(d){
-  dpCurDev=d;
-  const btn=$("#dpMaintBtn"),banner=$("#dpMaintBanner");
-  if(btn){btn.hidden=false;btn.textContent=d.in_maintenance?"End maintenance":"Maintenance"}
-  if(banner){
-    if(d.in_maintenance){
-      banner.hidden=false;
-      banner.innerHTML=`<span class="maint-pill">Maintenance</span><span>Alerts muted${d.maintenance_until?" until <b>"+esc(fmtBdDateTime(d.maintenance_until))+"</b>":""}${d.maintenance_reason?" · "+esc(d.maintenance_reason):""}.</span>`;
-    }else{banner.hidden=true;banner.innerHTML=""}
-  }
-}
-function renderDeviceUptime(u){
-  const body=$("#dpUptimeBody");if(!body)return;
-  if(!u.total_checks&&!(u.outages&&u.outages.length)){
-    body.innerHTML=`<div class="nodata">No per-device ping history recorded yet. Data builds automatically as the ping monitor sweeps.</div>`;
-    return;
-  }
-  const sla=u.uptime_pct==null?"-":u.uptime_pct.toFixed(2)+"%";
-  const slaCls=u.uptime_pct==null?"":u.uptime_pct>=99.9?"g":u.uptime_pct>=99?"w":"r";
-  const rttTxt=u.avg_ms==null?"-":`${u.avg_ms} ms${u.max_ms!=null?" / "+u.max_ms+" max":""}`;
-  const bars=u.series.map(d=>{
-    const pct=d.uptime_pct,cls=pct==null?"none":pct===100?"ok":pct>=99?"warn":"bad";
-    const h=pct==null?22:Math.max(30,Math.round((pct-90)*10));
-    const lbl=`${d.day}: ${pct==null?"no samples":pct.toFixed(2)+"% uptime ("+d.checks+" checks"+(d.avg_ms!=null?", avg "+d.avg_ms+" ms":"")+")"}`;
-    return `<button type="button" class="uptime-bar ${cls}" style="height:${Math.min(100,h)}%" data-up-tip="${esc(lbl)}" title="${esc(lbl)}" aria-label="${esc(lbl)}"></button>`;
-  }).join("");
-
-  const pts=u.series.map((d,i)=>[i,d.avg_ms]).filter(([,v])=>v!=null);
-  let spark="";
-  if(pts.length>=2){
-    const W=640,H=110,L=34,R=10,T=10,B=22,mx=Math.max(10,...pts.map(([,v])=>v)*1.2);
-    const coords=pts.map(([idx,v])=>[L+(idx/Math.max(1,u.series.length-1))*(W-L-R),T+(1-v/mx)*(H-T-B)]);
-    const line=coords.map((p,i)=>(i?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)).join(" ");
-    const area=`${line} L${coords[coords.length-1][0].toFixed(1)} ${H-B} L${coords[0][0].toFixed(1)} ${H-B}Z`;
-    spark=`<div class="uptime-spark-wrap"><div class="uptime-strip-head"><span>Daily average latency (ms)</span><span class="d">${u.series[0]?.day||""} → ${u.series[u.series.length-1]?.day||""}</span></div>
-      <svg viewBox="0 0 ${W} ${H}" class="uptime-spark" role="img" aria-label="Device daily latency trend">
-        <line x1="${L}" x2="${W-R}" y1="${T}" y2="${T}" class="gl"/><text x="${L-6}" y="${T+4}" class="ax" text-anchor="end">${Math.round(mx)}</text>
-        <line x1="${L}" x2="${W-R}" y1="${H-B}" y2="${H-B}" class="gl"/><text x="${L-6}" y="${H-B+4}" class="ax" text-anchor="end">0</text>
-        <path d="${area}" class="area"/><path d="${line}" class="ln"/>
-      </svg></div>`;
-  }
-  const outRows=u.outages&&u.outages.length?`<div class="tbl uptime-outages"><table><thead><tr><th>Started</th><th>Recovered</th><th class="ctr">Duration</th><th class="ctr">Source</th><th class="ctr">Mode</th></tr></thead><tbody>`+
-    u.outages.map(o=>`<tr><td class="when">${esc(fmtBdDateTime(o.started_at))}</td><td class="when">${o.ongoing?'<span class="pill FAILED">Ongoing</span>':esc(fmtBdDateTime(o.ended_at))}</td><td class="ctr m">${esc(fmtOutageDur(o.duration_s))}</td><td class="ctr">${esc(o.source==="live"?"Live ping":"Monitor")}</td><td class="ctr">${o.maintenance?'<span class="maint-pill">Maintenance</span>':"Active"}</td></tr>`).join("")+`</tbody></table></div>`
-    :`<p class="d uptime-none">No outages recorded in the last ${u.days} days.</p>`;
-
-  body.innerHTML=`<div class="uptime-kpis">
-      <div class="uptime-stat"><small>Uptime SLA (${u.days}d)</small><strong class="${slaCls}">${esc(sla)}</strong><span>${fmtNum(u.total_checks)} ping checks</span></div>
-      <div class="uptime-stat"><small>Latency (Avg / Max)</small><strong>${esc(rttTxt)}</strong><span>ICMP round-trip</span></div>
-      <div class="uptime-stat"><small>Unplanned outages</small><strong class="${u.outage_count?"r":"g"}">${fmtNum(u.outage_count)}</strong><span>${u.maintenance_outages?`+${fmtNum(u.maintenance_outages)} during maintenance`:"2-strike confirmed"}</span></div>
-      <div class="uptime-stat"><small>Total downtime</small><strong>${esc(fmtOutageDur(u.total_down_s))}</strong><span>${u.outage_count?"MTTR "+esc(fmtOutageDur(u.mttr_s)):"No unplanned drops"}</span></div>
-    </div>
-    <div class="uptime-strip-box">
-      <div class="uptime-strip-head"><span>Daily availability (${u.days} days)</span><span id="dpStripInfo" class="d">Click any day bar to inspect</span></div>
-      <div class="uptime-strip" style="grid-template-columns:repeat(${u.series.length},minmax(0,1fr))">${bars}</div>
-    </div>
-    ${spark}
-    <h4 class="uptime-out-h">Outage history</h4>
-    ${outRows}`;
-}
-async function loadDeviceUptime(id,days=dpUpDays){
-  dpUpDays=days;
-  document.querySelectorAll("[data-up-days]").forEach(b=>b.classList.toggle("on",Number(b.dataset.upDays)===days));
-  const body=$("#dpUptimeBody");if(!body)return;
-  try{
-    const u=await api(`/api/devices/${id}/uptime?days=${days}`);
-    if(devPageId!==id)return;
-    renderDeviceUptime(u);
-  }catch(e){body.innerHTML=errorState("Could not load uptime history",e)}
-}
-$o("#dpUptime").addEventListener("click",e=>{
-  const d=e.target.closest("[data-up-days]");
-  if(d&&devPageId){loadDeviceUptime(devPageId,Number(d.dataset.upDays));return}
-  const bar=e.target.closest("[data-up-tip]");
-  if(bar){const el=$("#dpStripInfo");if(el)el.textContent=bar.dataset.upTip}
-});
-$o("#dpMaintBtn").onclick=()=>{
-  if(!dpCurDev)return;
-  const sync=updated=>{const i=devs.findIndex(x=>x.id===updated.id);if(i>=0)devs[i]=updated;paintDeviceMaint(updated);if(devPageId)loadDeviceUptime(devPageId,dpUpDays)};
-  if(dpCurDev.in_maintenance)endMaintenanceWindow(dpCurDev,sync);
-  else openMaintenanceDialog(dpCurDev,sync);
-};
-
 async function loadDevicePage(id){
   devPageId=id;
   $("#dpTitle").textContent="Loading…";$("#dpSub").textContent="";
   $("#dpKpis").innerHTML="";$("#dpGroup").innerHTML="";
-  if($("#dpMaintBanner")){$("#dpMaintBanner").hidden=true;$("#dpMaintBanner").innerHTML=""}
-  if($("#dpMaintBtn"))$("#dpMaintBtn").hidden=true;
-  if($("#dpUptimeBody"))$("#dpUptimeBody").innerHTML='<div class="card-load" role="status"><span class="spin"></span>Loading uptime…</div>';
   try{
     if(!devs.length)devs=await api("/api/devices");
     if(devPageId!==id)return;
     const d=devs.find(x=>x.id===id);
     if(!d){toastNextPage("That device is no longer in the inventory; it may have been deleted.",{type:"warning",title:"Device not found"});showTab("devices");return}
-    paintDeviceMaint(d);
-    loadDeviceUptime(id,dpUpDays);
     $("#dpTitle").textContent=d.name||d.ip;
     $("#dpSub").textContent=`${d.ip} · ${vInfo(d.device_type).label||d.device_type}`;
     { const lg=$("#dpLogo"); const grp=vInfo(d.device_type).group||d.device_type; lg.className="brand-logo v-"+slug(grp); lg.title=grp; lg.innerHTML=brandMark(d.device_type); }

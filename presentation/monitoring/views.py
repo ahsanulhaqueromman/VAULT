@@ -29,20 +29,6 @@ def ping_all(request):
 
 
 @api(GET="viewer")
-def device_uptime(request, pk):
-    """GET ?days=7|30|90 -> per-device uptime %, daily strip, latency stats, and outage timeline."""
-    try:
-        days = int(request.GET.get("days", 30))
-    except (TypeError, ValueError):
-        days = 30
-    data = monitoring.device_uptime(pk, days=days)
-    data["maintenance_until"] = fmt_dt(data.get("maintenance_until"))
-    data["outages"] = [{**o, "started_at": fmt_dt(o["started_at"]), "ended_at": fmt_dt(o["ended_at"])}
-                       for o in data["outages"]]
-    return JsonResponse(data)
-
-
-@api(GET="viewer")
 def dashboard(request):
     """Numbers for the Dashboard graphs: backups per day, uptime history, vendors, next scheduled run."""
     data = monitoring.dashboard(show_internals=request.user.has_role("admin"))

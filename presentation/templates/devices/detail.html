@@ -4,20 +4,8 @@
 <section id="devpage">
     <div class="title"><div><button class="link" id="dpBack" type="button">&larr; Back to Device Inventory</button>
       <div class="dp-head"><span id="dpLogo" class="brand-logo" aria-hidden="true"></span><div><h1 id="dpTitle">Device</h1><p id="dpSub"></p></div></div></div>
-      <div class="tacts"><button class="b op" id="dpMaintBtn" type="button" hidden>Maintenance</button><button class="b d adm" id="dpDelAll" type="button" hidden>Delete all versions</button></div></div>
-    <div class="maint-banner" id="dpMaintBanner" hidden></div>
+      <div class="tacts"><button class="b d adm" id="dpDelAll" type="button" hidden>Delete all versions</button></div></div>
     <div class="kpis" id="dpKpis"></div>
-    <section class="card uptime-card" id="dpUptime">
-      <div class="title">
-        <div><h3>Availability &amp; Uptime</h3><p class="d" id="dpUptimeSub">ICMP reachability, latency and outage history</p></div>
-        <div class="uptime-ranges" role="group" aria-label="Uptime period">
-          <button type="button" class="chip" data-up-days="7">7d</button>
-          <button type="button" class="chip on" data-up-days="30">30d</button>
-          <button type="button" class="chip" data-up-days="90">90d</button>
-        </div>
-      </div>
-      <div id="dpUptimeBody"><div class="card-load" role="status"><span class="spin"></span>Loading uptime…</div></div>
-    </section>
     <div id="dpGroup"></div>
   </section>
 {% endblock %}

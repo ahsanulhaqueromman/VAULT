@@ -10,7 +10,7 @@ datetimes into text. Presentation gets an instance from config/container.py.
 import logging
 import time
 
-from domain.backups import compliance, config_search, rules
+from domain.backups import config_search, rules
 from domain.shared.errors import NotFound, Unavailable, ValidationError
 
 logger = logging.getLogger("dbms")
@@ -128,12 +128,6 @@ class BackupUseCases:
         if not a or not b:
             raise ValidationError("Two backup versions are required")
         return self.queries.version_diff(device, a, b, masked)
-
-    def config_compliance(self):
-        """Scan each configured device's latest saved backup against the read-only security policies."""
-        inputs, missing = self.queries.latest_configs_for_compliance()
-        audits = [compliance.audit_config(meta, raw, masked) for meta, raw, masked in inputs]
-        return compliance.summarize_compliance(audits, devices_without_backup=missing)
 
     def search_configs(self, query, masked, seconds=20):
         """Devices whose saved configuration has a line with every piece of `query`

@@ -11,7 +11,7 @@ const slug=g=>g.toLowerCase().replace(/[^a-z0-9]+/g,"-");
 const VENDOR_LOGO={Cisco:"cisco.svg",Huawei:"huawei.svg",Juniper:"juniper.svg",MikroTik:"mikrotik.svg",Fortinet:"fortinet.svg"};
 const brandMark=t=>{const g=vInfo(t).group||t;if(VENDOR_LOGO[g])return `<img src="/static/img/vendors/${VENDOR_LOGO[g]}" alt="${esc(g)} logo" loading="lazy">`;const marks={Cisco:"cisco",Huawei:"H",Juniper:"J",BDCOM:"BD", "V-SOL":"VS", "TP-Link Omada":"TP",MikroTik:"M",Arista:"A",HPE:"HPE",Fortinet:"F",Other:"SSH"};return marks[g]||esc(String(g).slice(0,3).toUpperCase())};
 /* the line under the device name: a reachability dot and the address the backups connect to (the vendor is the logo) */
-const addrLine=d=>`<span class="vt addr ${devBad(d)?"st-bad":"st-ok"}" data-vid="${d.id}" title="${esc(vInfo(d.device_type).label)}"><span>${esc(d.ip)}<span class="port">:${d.port}</span></span></span>${d.in_maintenance?` <span class="maint-pill" title="${esc((d.maintenance_reason||"Planned maintenance")+(d.maintenance_until?" · until "+fmtBdDateTime(d.maintenance_until):""))}">Maintenance</span>`:""}`;
+const addrLine=d=>`<span class="vt addr ${devBad(d)?"st-bad":"st-ok"}" data-vid="${d.id}" title="${esc(vInfo(d.device_type).label)}"><span>${esc(d.ip)}<span class="port">:${d.port}</span></span></span>`;
 /* `devs` = the FULL inventory, shared with global search, Backups, Settings and the backup bar: they load it
    themselves when it is empty. The Device Inventory table does not use it: the server searches, filters, sorts and
    pages (GET /api/devices?page=...), so the browser holds only the rows on screen, even with 20,000 devices. */
@@ -65,15 +65,7 @@ function drawDevices(){
   :`<div class="empty"><b>${any?"No matching devices":"No devices yet"}</b>${any?"Try a different search or filter.":"Add a device: one IP adds one device, several IPs separated by commas add them all."}${any?"":emptyAct("Add device","#addBtn")}</div>`);
   updSel();
   paintPing();
-  paintMaintBanner();
   pingVisibleSoon();
-}
-function paintMaintBanner(){
-  const box=$("#maintBanner");if(!box)return;
-  const rows=devRows.filter(d=>d.in_maintenance);
-  if(!rows.length){box.hidden=true;box.innerHTML="";return}
-  box.hidden=false;
-  box.innerHTML=`<span class="maint-pill">Maintenance</span><span><b>${fmtNum(rows.length)}</b> device${rows.length===1?" is":"s are"} in planned maintenance on this page (down alerts muted).</span>`;
 }
 $o("#devChips").addEventListener("click",e=>{const c=e.target.closest(".chip");if(!c)return;devFilter=c.dataset.f;PAGES.devices=1;renderDevices()});
 $o("#devList").addEventListener("click",e=>{const h=e.target.closest("th.sortable");if(!h)return;const k=h.dataset.sort;devSort=devSort.k===k?{k,dir:-devSort.dir}:{k,dir:1};PAGES.devices=1;renderDevices()});
@@ -364,64 +356,26 @@ async function submitDevice(f){
         It lives outside the table so the scrolling table never cuts it off. ---- */
 const rowMenu=document.createElement("div");
 rowMenu.id="rowMenu";rowMenu.hidden=true;rowMenu.setAttribute("role","menu");
-rowMenu.innerHTML='<button type="button" role="menuitem" class="op" data-do="edit">Edit</button><button type="button" role="menuitem" class="op" data-do="maint">Maintenance</button><button type="button" role="menuitem" class="d adm" data-do="del">Delete</button>';
+rowMenu.innerHTML='<button type="button" role="menuitem" class="op" data-do="edit">Edit</button><button type="button" role="menuitem" class="d adm" data-do="del">Delete</button>';
 document.body.append(rowMenu);
 let menuId=null,menuAt=0;
 const closeMenu=()=>{rowMenu.hidden=true;menuId=null};
 function openMenu(btn){
   const id=+btn.dataset.id;
   if(menuId===id)return closeMenu();               /* clicking the same button again closes it */
-  menuId=id;menuAt=Date.now();
-  const d=devRows.find(x=>x.id===id);
-  const mb=rowMenu.querySelector('[data-do="maint"]');
-  if(mb)mb.textContent=d&&d.in_maintenance?"End maintenance":"Maintenance";
-  rowMenu.hidden=false;
+  menuId=id;menuAt=Date.now();rowMenu.hidden=false;
   const r=btn.getBoundingClientRect(),w=rowMenu.offsetWidth,hgt=rowMenu.offsetHeight;
   const below=r.bottom+4+hgt<=innerHeight;          /* open upwards when there is no room underneath */
   rowMenu.style.left=Math.max(8,Math.min(r.right-w,innerWidth-w-8))+"px";
   rowMenu.style.top=(below?r.bottom+4:r.top-hgt-4)+"px";
-}
-/* ---- Maintenance modal (#maintDlg) shared by Device Inventory and Device Detail ---- */
-const maintDlg=$("#maintDlg"),maintFrm=$("#maintFrm");let maintTarget=null,maintDone=null;
-window.openMaintenanceDialog=function(device,onDone){
-  if(!maintDlg||!maintFrm||!device)return;
-  maintTarget=device;maintDone=onDone||null;
-  maintFrm.reset();
-  $("#maintDevName").textContent=(device.name?device.name+" · ":"")+device.ip;
-  maintDlg.showModal();
-};
-window.endMaintenanceWindow=async function(device,onDone){
-  if(!device)return;
-  try{
-    const updated=await api(`/api/devices/${device.id}/maintenance`,J("POST",{clear:true}));
-    sfx.play("ok");
-    toast(`Maintenance ended for ${device.name||device.ip}.`,{title:"Monitoring active"});
-    if(typeof loadNotifications==="function")loadNotifications(true);
-    if(onDone)onDone(updated);else loadDevices();
-  }catch(err){toast(err.message,{type:"error"})}
-};
-if(maintFrm){
-  maintFrm.onsubmit=async e=>{
-    e.preventDefault();if(!maintTarget)return;
-    const f=maintFrm.elements;
-    try{
-      const updated=await api(`/api/devices/${maintTarget.id}/maintenance`,J("POST",{hours:Number(f.hours.value),reason:f.reason.value.trim()}));
-      maintDlg.close();sfx.play("ok");
-      toast(`Down alerts muted for ${maintTarget.name||maintTarget.ip} (${f.hours.value} h).`,{title:"Maintenance active"});
-      if(typeof loadNotifications==="function")loadNotifications(true);
-      if(maintDone)maintDone(updated);else loadDevices();
-    }catch(err){formError(maintFrm,err)}
-  };
 }
 /* the whole checkbox cell toggles the box (bigger touch target on phones) */
 $o("#devList").addEventListener("click",e=>{const td=e.target.closest("td.c");if(td&&e.target.tagName!=="INPUT")td.querySelector("input")?.click()});
 $o("#devList").addEventListener("click",e=>{const b=e.target.closest(".menu-btn");if(b){e.stopPropagation();openMenu(b)}});
 rowMenu.addEventListener("click",e=>{
   const a=e.target.closest("[data-do]");if(!a)return;
-  const id=menuId,d=devRows.find(x=>x.id===id);closeMenu();
-  if(a.dataset.do==="edit")editDev(id);
-  else if(a.dataset.do==="maint"){if(d&&d.in_maintenance)endMaintenanceWindow(d);else openMaintenanceDialog(d)}
-  else delDev(id);
+  const id=menuId;closeMenu();
+  a.dataset.do==="edit"?editDev(id):delDev(id);
 });
 document.addEventListener("click",e=>{if(!e.target.closest("#rowMenu"))closeMenu()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});

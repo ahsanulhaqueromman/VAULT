@@ -78,11 +78,6 @@ class FakeRepo:
         if name:
             d.name = name
 
-    def set_maintenance(self, device_id, until, reason=""):
-        d = self.rows[device_id]
-        d.maintenance_until = until
-        d.maintenance_reason = reason
-
 
 class FakeInitialBackup:
     def __init__(self, job="job-1"):

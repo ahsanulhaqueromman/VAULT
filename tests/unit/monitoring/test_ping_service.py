@@ -185,47 +185,6 @@ class PingServiceTests(unittest.TestCase):
             self.assertEqual(off_state["events"], [])
             self.assertFalse(off_state["sound"])
 
-    def test_maintenance_mode_suppresses_bell_and_transition_alerts(self):
-        from infrastructure.monitoring.cache_keys import EVENT_SEQ_KEY, EVENTS_KEY, FAILS_KEY, LATEST_KEY
-        cache_obj = FakeCache({
-            LATEST_KEY: {"1": {"up": True, "ms": 2.0}},
-            FAILS_KEY: {"1": 1},
-        })
-        with _with_services(cache_obj, pairs=[(1, "10.0.0.1")]) as services:
-            services.devices.maintenance_device_ids.return_value = {1}
-            with mock.patch.object(services, "ping_many", return_value=[{"up": False, "ms": None}]), \
-                    mock.patch.object(services, "_setting_on", return_value=True):
-                services.ping_devices({1})
-            self.assertEqual(cache_obj.data[LATEST_KEY]["1"], {"up": False, "ms": None})
-            self.assertEqual(cache_obj.data.get(EVENT_SEQ_KEY, 0), 0)
-            self.assertEqual(cache_obj.data.get(EVENTS_KEY, []), [])
-            state = services.offline_notification_state()
-            self.assertIsNone(state["notice"])
-
-    def test_device_uptime_summary_calculates_sla_latency_and_mttr(self):
-        from datetime import date, datetime, timedelta, timezone
-        from domain.monitoring import rules
-        now = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
-        today = date(2026, 12, 13)
-        day_rows = [
-            {"day": today - timedelta(days=2), "checks": 100, "up_checks": 100, "rtt_sum": 400.0, "rtt_count": 100, "max_ms": 8.0},
-            {"day": today - timedelta(days=1), "checks": 100, "up_checks": 98, "rtt_sum": 490.0, "rtt_count": 98, "max_ms": 21.5},
-            {"day": today, "checks": 50, "up_checks": 50, "rtt_sum": 250.0, "rtt_count": 50, "max_ms": 11.0},
-        ]
-        outages = [
-            {"started_at": now - timedelta(days=1, minutes=20), "ended_at": now - timedelta(days=1, minutes=8),
-             "duration_s": 720, "source": "monitor", "maintenance": False},
-            {"started_at": now - timedelta(hours=2), "ended_at": now - timedelta(hours=1),
-             "duration_s": 3600, "source": "monitor", "maintenance": True},
-        ]
-        summary = rules.device_uptime_summary(day_rows, outages, window_days=7, today=today, now=now)
-        self.assertEqual(summary["days"], 7)
-        self.assertEqual(len(summary["series"]), 7)
-        self.assertEqual(summary["uptime_pct"], 99.2)
-        self.assertEqual((summary["avg_ms"], summary["max_ms"]), (4.6, 21.5))
-        self.assertEqual((summary["outage_count"], summary["maintenance_outages"]), (1, 1))
-        self.assertEqual((summary["total_down_s"], summary["mttr_s"]), (720, 720))
-
 
 if __name__ == "__main__":
     unittest.main()

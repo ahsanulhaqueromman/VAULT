@@ -1,6 +1,5 @@
 """Monitoring - rules for the Dashboard: when the backup disk is short of space, how the uptime chart is
 thinned out, and how devices are counted per vendor and per last result. Pure Python."""
-from datetime import timedelta
 GB = 1024 ** 3
 SHOW = 6                # rows per Dashboard list; the card says how many more there are
 CHART_POINTS = 288      # uptime chart: a 640-pixel line needs no more; a 60 s sweep writes 1,440 a day
@@ -129,85 +128,6 @@ def offline_notice(down_devices):
         "title": f"{len(down_devices)} device{'s' if len(down_devices) != 1 else ''} offline",
         "detail": _names_line(names),
         "page": "devices",
-    }
-
-
-def device_uptime_summary(day_rows, outage_rows, window_days, today, now):
-    """Build per-device SLA %, daily availability strip, latency stats, and outage timeline.
-
-    day_rows: [{"day": date, "checks": int, "up_checks": int, "rtt_sum": float, "rtt_count": int, "max_ms": float|None}]
-    outage_rows: [{"started_at": dt, "ended_at": dt|None, "duration_s": int|None, "source": str, "maintenance": bool}]
-    """
-    days_n = window_days if window_days in (7, 30, 90) else 30
-    by_day = {r["day"]: r for r in (day_rows or []) if r.get("day") is not None}
-    series = []
-    tot_checks = tot_up = rtt_cnt = 0
-    rtt_sum = 0.0
-    max_ms = None
-    start_day = today - timedelta(days=days_n - 1)
-    for offset in range(days_n):
-        d = start_day + timedelta(days=offset)
-        row = by_day.get(d)
-        if not row or not row.get("checks"):
-            series.append({"day": d.isoformat(), "uptime_pct": None, "checks": 0, "avg_ms": None, "max_ms": None})
-            continue
-        c = int(row["checks"])
-        u = min(c, int(row.get("up_checks") or 0))
-        rc = int(row.get("rtt_count") or 0)
-        rs = float(row.get("rtt_sum") or 0.0)
-        mx = row.get("max_ms")
-        tot_checks += c
-        tot_up += u
-        rtt_cnt += rc
-        rtt_sum += rs
-        if mx is not None:
-            max_ms = mx if max_ms is None else max(max_ms, float(mx))
-        series.append({
-            "day": d.isoformat(),
-            "uptime_pct": round(u * 100.0 / c, 2),
-            "checks": c,
-            "avg_ms": round(rs / rc, 1) if rc else None,
-            "max_ms": round(float(mx), 1) if mx is not None else None,
-        })
-
-    outages = []
-    total_down_s = 0
-    maint_outages = 0
-    for o in (outage_rows or []):
-        started = o["started_at"]
-        ended = o.get("ended_at")
-        ongoing = ended is None
-        dur = o.get("duration_s")
-        if dur is None and started is not None:
-            end_ref = now if ongoing else ended
-            dur = max(0, int((end_ref - started).total_seconds()))
-        is_maint = bool(o.get("maintenance"))
-        if is_maint:
-            maint_outages += 1
-        elif dur is not None:
-            total_down_s += int(dur)
-        outages.append({
-            "started_at": started,
-            "ended_at": ended,
-            "duration_s": dur,
-            "ongoing": ongoing,
-            "source": o.get("source") or "monitor",
-            "maintenance": is_maint,
-        })
-
-    non_maint_count = max(0, len(outages) - maint_outages)
-    return {
-        "days": days_n,
-        "uptime_pct": round(tot_up * 100.0 / tot_checks, 2) if tot_checks else None,
-        "total_checks": tot_checks,
-        "avg_ms": round(rtt_sum / rtt_cnt, 1) if rtt_cnt else None,
-        "max_ms": round(float(max_ms), 1) if max_ms is not None else None,
-        "outage_count": non_maint_count,
-        "maintenance_outages": maint_outages,
-        "total_down_s": total_down_s,
-        "mttr_s": round(total_down_s / non_maint_count) if non_maint_count else 0,
-        "series": series,
-        "outages": outages,
     }
 
 

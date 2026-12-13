@@ -62,22 +62,6 @@ def device_detail(request, pk):
     return JsonResponse({"ok": True})
 
 
-@api(POST="operator")
-def device_maintenance(request, pk):
-    """POST: start/update a maintenance window ({hours, reason}) or clear it ({clear: true})."""
-    data = parse_json(request)
-    clear = bool(data.get("clear"))
-    device = container.devices().set_maintenance(
-        pk, hours=data.get("hours"), reason=data.get("reason", ""), clear=clear,
-    )
-    if clear or data.get("hours") == 0:
-        record_audit(request, "device.maintenance_end", device.label, "Maintenance window ended")
-    else:
-        record_audit(request, "device.maintenance_start", device.label,
-                     f"{data.get('hours')}h" + (f" ({device.maintenance_reason})" if device.maintenance_reason else ""))
-    return JsonResponse(serializers.device_json(device))
-
-
 @api(POST="admin")
 def bulk_delete(request):
     """Delete the given device ids (or all devices when all=true). Backup files stay on disk."""

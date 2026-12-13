@@ -6,7 +6,6 @@ so a caller cannot save, delete or lazily query through what it was given. The d
 DjangoDeviceRepository (repositories.py).
 """
 from django.db.models import Q
-from django.utils import timezone
 
 from domain.shared.errors import NotFound
 from infrastructure.devices.models import Device as DeviceRow
@@ -89,8 +88,3 @@ def type_and_status():
 def names_by_ip():
     """{ip: name} of every named device (to label RADIUS logins)."""
     return {ip: name for ip, name in DeviceRow.objects.values_list("ip", "name") if name}
-
-
-def maintenance_device_ids():
-    """{id} of devices currently inside a planned maintenance window."""
-    return set(DeviceRow.objects.filter(maintenance_until__gt=timezone.now()).values_list("id", flat=True))
