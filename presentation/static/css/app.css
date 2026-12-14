@@ -999,6 +999,7 @@ td.when .tm::before{content:none}
 /* a value that just changed glows briefly (helpers.js morph / flashChange) */
 .upd{animation:updGlow 1.6s var(--ease)}
 @keyframes updGlow{0%{background:color-mix(in srgb,var(--c2) 28%,transparent);box-shadow:0 0 0 4px color-mix(in srgb,var(--c2) 18%,transparent);border-radius:6px}100%{background:transparent;box-shadow:0 0 0 0 transparent}}
+.b.upd,.pill.upd,.tag.upd{animation:none}
 .s-ok,.s-same,.s-bad{transition:y .7s var(--ease),height .7s var(--ease)}
 .ln,.area{transition:d .7s var(--ease)}
 .bar2 i{transition:width .7s var(--ease)}
@@ -1967,6 +1968,7 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .rk-side-col>.card{margin-bottom:0}
 .rk-side-col .card .title>div:first-child{flex:1 1 160px}
 .rk-insp{border-top:3px solid var(--insp-accent,var(--primary));padding-top:17px}
+.rk-insp-empty .b.p{width:100%;max-width:100%;margin-top:4px;white-space:normal;text-align:center}
 .rk-insp-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--line)}
 .rk-insp-title{flex:1 1 160px;min-width:0}
 .rk-insp-title h3{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

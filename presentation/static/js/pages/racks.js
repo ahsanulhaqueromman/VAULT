@@ -80,6 +80,7 @@
 
   const canWrite = () => document.body.classList.contains("r-admin") || document.body.classList.contains("r-operator");
   const isAdmin = () => document.body.classList.contains("r-admin");
+  const rkMorph = (el, html) => { if (el) morph(el, html, true); };
   const rackDlg = $("#rackDlg");
   const rackFrm = $("#rackFrm");
   const itemDlg = $("#rackItemDlg");
@@ -393,7 +394,7 @@
 
   function inspectorHTML(rack, item) {
     if (!item) {
-      return `<div class="card rk-insp-empty">
+      return `<div class="card rk-insp-empty" data-key="insp-empty-${rack.id}">
         <h3>Equipment Inspector</h3>
         <p class="d">Select any switch, router, server, ODF, or power unit on the rack diagram to inspect chassis specs, asset tags, notes, and U positioning.</p>
         ${canWrite() ? `<button type="button" class="b p" data-mount-open>+ Mount equipment in ${esc(rack.name)}</button>` : ""}
@@ -409,7 +410,7 @@
       ? `<span class="brand-logo v-${esc(slug(vName))}">${brandMark(dev.device_type)}</span>`
       : `<span class="brand-logo rk-cat-logo cat-${esc(item.group)}">${esc(CAT_SHORT[item.category] || "EQ")}</span>`;
 
-    return `<div class="card rk-insp" style="--insp-accent:${CAT_COLOR[item.group] || "#2563eb"}">
+    return `<div class="card rk-insp" data-key="insp-item-${item.id}" style="--insp-accent:${CAT_COLOR[item.group] || "#2563eb"}">
       <div class="rk-insp-head">
         ${logo}
         <div class="rk-insp-title">
@@ -466,7 +467,7 @@
     const eqHref = `${PAGE_URL["racks-equipment"] || "/racks/equipment"}?rack=${rack.id}`;
     const capHref = `${PAGE_URL["racks-capacity"] || "/racks/capacity"}?site=${encodeURIComponent(rack.site)}`;
 
-    return `<div class="card">
+    return `<div class="card" data-key="cap-${rack.id}">
       <div class="title">
         <div><h3>${esc(rack.name)} Capacity</h3><p class="d">${st.occupied_u}U used &middot; ${st.free_u}U free of ${rack.u_height}U (${st.utilization_pct}%)</p></div>
         ${canWrite() ? `<div class="tacts"><button type="button" class="link" data-edit-rack="${rack.id}">Edit rack</button>${isAdmin() ? `<button type="button" class="link d" data-del-rack="${rack.id}">Delete</button>` : ""}</div>` : ""}
@@ -500,7 +501,7 @@
       </button>`;
     }).join("");
 
-    return `<div class="card rk-site-ctx">
+    return `<div class="card rk-site-ctx" data-key="site-ctx">
       <div class="rk-site-ctx-lead">
         <span class="rk-site-ico" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 10h8M8 14h8M9 18h6"/></svg></span>
         <div class="rk-site-ctx-info">
@@ -577,7 +578,7 @@
     if (sortBtn) sortBtn.textContent = rkDirSort === "util" ? "Load %" : "A–Z";
 
     if (!siteNames.length) {
-      morph($("#rkDirList"), '<div class="rk-dir-empty">No matching sites or racks</div>');
+      rkMorph($("#rkDirList"), '<div class="rk-dir-empty">No matching sites or racks</div>');
       return;
     }
 
@@ -613,7 +614,7 @@
       </div>`;
     }).join("");
 
-    morph($("#rkDirList"), html);
+    rkMorph($("#rkDirList"), html);
   }
 
   function renderJumpSelects(pool, active) {
@@ -652,7 +653,7 @@
     if (!hasRacks) {
       dcim.hidden = true;
       $("#rkState").hidden = false;
-      morph($("#rkState"), `<div class="empty"><b>No Data Center racks configured yet</b>Create your first 42U / 24U cabinet across your sites to visualize switches, routers, ODFs, servers, and UPS hardware per U slot.${canWrite() ? emptyAct("Add first rack", "#rkAddBtn") : ""}</div>`);
+      rkMorph($("#rkState"), `<div class="empty"><b>No Data Center racks configured yet</b>Create your first 42U / 24U cabinet across your sites to visualize switches, routers, ODFs, servers, and UPS hardware per U slot.${canWrite() ? emptyAct("Add first rack", "#rkAddBtn") : ""}</div>`);
       return;
     }
 
@@ -674,7 +675,7 @@
     if (!pool.length || !rack) {
       dcim.hidden = false;
       $("#rkState").hidden = true;
-      morph($("#rkMain"), '<div class="card"><div class="empty"><b>No matching racks or equipment</b>Try clearing the search box or switching the site selector to All sites.</div></div>');
+      rkMorph($("#rkMain"), '<div class="card"><div class="empty"><b>No matching racks or equipment</b>Try clearing the search box or switching the site selector to All sites.</div></div>');
       return;
     }
 
@@ -714,7 +715,7 @@
     </div>`;
 
     const sideCol = `<div class="rk-side-col">${inspectorHTML(rack, selItem)}${capacityCardHTML(rack)}</div>`;
-    morph($("#rkMain"), `${siteContextHTML(rack)}<div class="rk-layout">${rackHeader}${sideCol}</div>`);
+    rkMorph($("#rkMain"), `${siteContextHTML(rack)}<div class="rk-layout" data-key="rack-${rack.id}">${rackHeader}${sideCol}</div>`);
   }
 
   /* ---- Submenu 2: Sites & Racks (/racks/sites) ---- */
@@ -770,7 +771,7 @@
     const allSites = rkState.sites || [];
     const hotspotSites = allSites.filter(st => st.utilization_pct >= 75 || (st.power_pct != null && st.power_pct >= 75)).length;
 
-    morph($("#rkSitesKpis"), `
+    rkMorph($("#rkSitesKpis"), `
       <div class="kpi"><small>Total Sites / PoPs</small><strong>${fmtNum(s.sites)}</strong><span class="d">${s.sites ? "Active data centers & PoPs" : "No sites added yet"}</span></div>
       <div class="kpi"><small>Total Cabinets</small><strong>${fmtNum(s.racks)}</strong><span class="d">${fmtNum(s.total_u)} total rack U capacity</span></div>
       <div class="kpi"><small>Occupied Space</small><strong>${s.total_u ? s.utilization_pct + "%" : "-"}</strong><span class="d">${fmtNum(s.occupied_u)} U used &middot; ${fmtNum(s.free_u)} U free</span></div>
@@ -784,7 +785,7 @@
     if (!hasRacks) {
       $("#rkSitesBody").hidden = true;
       $("#rkSitesState").hidden = false;
-      morph($("#rkSitesState"), `<div class="empty"><b>No Data Center sites or racks yet</b>Create your first cabinet to build out your multi-site DCIM directory and 2D elevations.${canWrite() ? emptyAct("Add first rack", "#rkAddBtn") : ""}</div>`);
+      rkMorph($("#rkSitesState"), `<div class="empty"><b>No Data Center sites or racks yet</b>Create your first cabinet to build out your multi-site DCIM directory and 2D elevations.${canWrite() ? emptyAct("Add first rack", "#rkAddBtn") : ""}</div>`);
       return;
     }
 
@@ -793,7 +794,7 @@
 
     const { matchedSites, matchedRacks } = filterSitesAndRacks();
     if ((sitesView === "cards" && !matchedSites.length) || (sitesView === "table" && !matchedRacks.length)) {
-      morph($("#rkSitesBody"), '<div class="card"><div class="empty"><b>No matching sites or cabinets</b>Try clearing the search query or switching the occupancy filter back to All.</div></div>');
+      rkMorph($("#rkSitesBody"), '<div class="card"><div class="empty"><b>No matching sites or cabinets</b>Try clearing the search query or switching the occupancy filter back to All.</div></div>');
       return;
     }
 
@@ -839,7 +840,7 @@
           </div>` : ""}
         </article>`;
       }).join("");
-      morph($("#rkSitesBody"), `<div class="rk-site-grid">${cardsHTML}</div>${bar}`);
+      rkMorph($("#rkSitesBody"), `<div class="rk-site-grid">${cardsHTML}</div>${bar}`);
       return;
     }
 
@@ -871,7 +872,7 @@
         </td>
       </tr>`;
     }).join("");
-    morph($("#rkSitesBody"), `<div class="card"><div class="tbl stack rk-tbl-compact"><table>
+    rkMorph($("#rkSitesBody"), `<div class="card"><div class="tbl stack rk-tbl-compact"><table>
       <thead><tr><th>Site / Data Center</th><th>Cabinet</th><th>Room / Row</th><th>Dimensions</th><th>U Occupancy</th><th class="ctr">Units</th><th>Power</th><th class="ac">Action</th></tr></thead>
       <tbody>${tblRows}</tbody>
     </table></div>${bar}</div>`);
@@ -936,7 +937,7 @@
     const passPwrCnt = allUnits.length - netCompCnt;
     const unrackedAll = (rkState.devices || []).filter(d => !d.mounted);
 
-    morph($("#rkEqKpis"), `
+    rkMorph($("#rkEqKpis"), `
       <div class="kpi"><small>Mounted Units</small><strong>${fmtNum(allUnits.length)}</strong><span class="d">Across ${fmtNum(rkState.summary.racks)} rack${rkState.summary.racks === 1 ? "" : "s"}</span></div>
       <div class="kpi"><small>Network &amp; Compute</small><strong>${fmtNum(netCompCnt)}</strong><span class="d">Switches, routers, firewalls, servers</span></div>
       <div class="kpi"><small>Passive &amp; Power</small><strong>${fmtNum(passPwrCnt)}</strong><span class="d">ODF, patch panels, PDU &amp; UPS</span></div>
@@ -952,7 +953,7 @@
     if (!hasAnyContent) {
       $("#rkEqBody").hidden = true;
       $("#rkEqState").hidden = false;
-      morph($("#rkEqState"), `<div class="empty"><b>No hardware or racks configured yet</b>Add a rack under Sites &amp; Racks first, then mount switches, routers, servers, ODFs, or PDUs here.</div>`);
+      rkMorph($("#rkEqState"), `<div class="empty"><b>No hardware or racks configured yet</b>Add a rack under Sites &amp; Racks first, then mount switches, routers, servers, ODFs, or PDUs here.</div>`);
       return;
     }
 
@@ -975,7 +976,7 @@
     const elevationUrl = PAGE_URL.racks || "/racks";
     if (!isUnracked) {
       if (!mountedRows.length) {
-        morph($("#rkEqBody"), `<div class="card"><div class="empty"><b>No mounted equipment matches your filters</b>${hasRacks ? "Adjust the filters above or mount new hardware into a cabinet." : "Add a rack first to mount equipment."}</div></div>`);
+        rkMorph($("#rkEqBody"), `<div class="card"><div class="empty"><b>No mounted equipment matches your filters</b>${hasRacks ? "Adjust the filters above or mount new hardware into a cabinet." : "Add a rack first to mount equipment."}</div></div>`);
         return;
       }
       const { rows, bar } = paginate("rackEquip", mountedRows);
@@ -999,7 +1000,7 @@
           <td class="acts"><a class="link" href="${esc(elevationUrl)}#rack=${rack.id}&amp;item=${it.id}">Locate</a>${canWrite() ? `<button type="button" class="link" data-edit-item="${it.id}">Edit</button><button type="button" class="link d" data-unmount="${it.id}">Unmount</button>` : ""}</td>
         </tr>`;
       }).join("");
-      morph($("#rkEqBody"), `<div class="card"><div class="tbl stack rk-tbl-compact"><table>
+      rkMorph($("#rkEqBody"), `<div class="card"><div class="tbl stack rk-tbl-compact"><table>
         <thead><tr><th>Site &amp; Rack</th><th>U Slot</th><th>Equipment</th><th>Category</th><th>Mgmt IP / Source</th><th>Serial / Asset</th><th class="ctr">Power</th><th class="ac">Action</th></tr></thead>
         <tbody>${trs}</tbody>
       </table></div>${bar}</div>`);
@@ -1007,7 +1008,7 @@
     }
 
     if (!unrackedRows.length) {
-      morph($("#rkEqBody"), '<div class="card"><div class="empty"><b>No unracked VAULT devices found</b>All matching devices in Device Inventory are already assigned to physical rack slots.</div></div>');
+      rkMorph($("#rkEqBody"), '<div class="card"><div class="empty"><b>No unracked VAULT devices found</b>All matching devices in Device Inventory are already assigned to physical rack slots.</div></div>');
       return;
     }
     const { rows, bar } = paginate("rackEquip", unrackedRows);
@@ -1022,7 +1023,7 @@
         <td class="acts">${canWrite() && hasRacks ? `<button type="button" class="b p rk-inv-add-btn" data-mount-dev="${d.id}">+ Mount in Rack</button>` : `<a class="link" href="/devices/${Number(d.id)}">Open Device</a>`}</td>
       </tr>`;
     }).join("");
-    morph($("#rkEqBody"), `<div class="card"><div class="tbl stack"><table>
+    rkMorph($("#rkEqBody"), `<div class="card"><div class="tbl stack"><table>
       <thead><tr><th>Device</th><th>Host / IP</th><th>Platform</th><th>Backup Status</th><th class="ac">Action</th></tr></thead>
       <tbody>${devRows}</tbody>
     </table></div>${bar}</div>`);
@@ -1048,7 +1049,7 @@
     const s = rkState.summary;
     const hotspots = rkState.racks.filter(r => maxRackLoad(r) >= 75).length;
 
-    morph($("#rkCapKpis"), `
+    rkMorph($("#rkCapKpis"), `
       <div class="kpi"><small>Fleet U Utilization</small><strong>${s.total_u ? s.utilization_pct + "%" : "-"}</strong><span class="d">${fmtNum(s.occupied_u)} of ${fmtNum(s.total_u)} U occupied</span></div>
       <div class="kpi"><small>Available Rack Space</small><strong class="g">${fmtNum(s.free_u)} U</strong><span class="d">Across ${fmtNum(s.racks)} rack${s.racks === 1 ? "" : "s"} &middot; ${fmtNum(s.sites)} site${s.sites === 1 ? "" : "s"}</span></div>
       <div class="kpi"><small>Total Power Load</small><strong>${fmtNum(s.power_w)} W</strong><span class="d">${s.power_budget_w ? `${s.power_pct ?? 0}% of ${fmtNum(s.power_budget_w)} W total budget` : "Set cabinet budgets to track %"}</span></div>
@@ -1063,7 +1064,7 @@
       $("#rkCapCharts").hidden = true;
       $("#rkCapTable").hidden = true;
       $("#rkCapState").hidden = false;
-      morph($("#rkCapState"), `<div class="empty"><b>No Data Center racks to analyze yet</b>Add cabinets across your sites to track U headroom, hardware footprint, electrical load, and export A4 PDF elevation reports.${canWrite() ? emptyAct("Add first rack", "#rkAddBtn") : ""}</div>`);
+      rkMorph($("#rkCapState"), `<div class="empty"><b>No Data Center racks to analyze yet</b>Add cabinets across your sites to track U headroom, hardware footprint, electrical load, and export A4 PDF elevation reports.${canWrite() ? emptyAct("Add first rack", "#rkAddBtn") : ""}</div>`);
       return;
     }
 
@@ -1082,7 +1083,7 @@
     if (!pool.length) {
       $("#rkCapCharts").hidden = true;
       $("#rkCapTable").hidden = false;
-      morph($("#rkCapTable"), '<div class="card"><div class="empty"><b>No racks match the selected capacity threshold</b>Switch back to All Racks or clear your site/search filters.</div></div>');
+      rkMorph($("#rkCapTable"), '<div class="card"><div class="empty"><b>No racks match the selected capacity threshold</b>Switch back to All Racks or clear your site/search filters.</div></div>');
       return;
     }
 
@@ -1165,7 +1166,7 @@
       <div class="rk-watch-list">${watchHTML}</div>
     </div>`;
 
-    morph($("#rkCapCharts"), `${footprintCard}${watchCard}`);
+    rkMorph($("#rkCapCharts"), `${footprintCard}${watchCard}`);
 
     const sortedPool = [...pool].sort((a, b) =>
       a.site.localeCompare(b.site, undefined, { sensitivity: "base" }) ||
@@ -1200,7 +1201,7 @@
       </tr>`;
     }).join("");
 
-    morph($("#rkCapTable"), `<div class="card">
+    rkMorph($("#rkCapTable"), `<div class="card">
       <div class="title"><div><h3>Cabinet Capacity &amp; Engineering Reports</h3><p class="d">Per-rack U space breakdown, power headroom, and vector A4 PDF blueprints</p></div></div>
       <div class="tbl stack rk-tbl-compact"><table>
         <thead><tr><th>Site &amp; Cabinet</th><th>Specs &amp; Inventory</th><th>U Utilization</th><th>Power Budget</th><th class="ac">Reports &amp; Actions</th></tr></thead>

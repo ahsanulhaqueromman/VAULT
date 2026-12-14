@@ -23,10 +23,10 @@ function openDevice(id){location.href="/devices/"+Number(id)}                   
    Unchanged rows, charts and inputs stay untouched (no flicker, no lost hover / focus / scroll), and a value that
    changed gets a short highlight (.upd) so the eye sees what moved. Elements marked data-morph-skip keep their
    own children (for example ping cells that devices.js updates in place). */
-function morph(el,html){
+function morph(el,html,quiet=false){
   const t=document.createElement("template");t.innerHTML=html;
   const loading=!el._morphed&&!!el.querySelector(".sk,.card-load,.loading-block");
-  const first=!el._morphed||!el.firstChild||loading;
+  const first=quiet||!el._morphed||!el.firstChild||loading;
   el._morphed=true;
   if(loading){el.replaceChildren(...t.content.childNodes);return}
   morphKids(el,t.content,first);
@@ -60,7 +60,7 @@ function morphNode(x,y,quiet){
   morphKids(x,y,quiet);
 }
 function flashChange(el){
-  if(!el||el.closest("svg,.pager"))return;      /* the "Showing 1-10 of N" counter changes on every search: no glow */
+  if(!el||el.closest("svg,.pager,button,a.b,.b,.pill,.tag,[data-no-flash]"))return;      /* never glow styled controls or pager counters */
   el.classList.remove("upd");void el.offsetWidth;el.classList.add("upd");
   clearTimeout(el._upd);el._upd=setTimeout(()=>el.classList.remove("upd"),1600);
 }
