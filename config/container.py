@@ -120,6 +120,6 @@ def devices():
 @lru_cache(maxsize=1)
 def racks():
     from application.racks.use_cases import RackUseCases
-    from infrastructure.monitoring.adapters import PingMonitor
+    from infrastructure.racks import pdf_report
     from infrastructure.racks.repositories import DjangoRackRepository
-    return RackUseCases(repo=DjangoRackRepository(), devices=device_directory(), pings=PingMonitor())
+    return RackUseCases(repo=DjangoRackRepository(), devices=device_directory(), pdf=pdf_report)

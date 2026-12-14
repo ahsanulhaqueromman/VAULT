@@ -3,28 +3,38 @@
 {% block content %}
 <section id="racks">
   <div class="title">
-    <div>{% include "components/_page_heading.html" with title=page.title subtitle="Visual 2D rack elevation, U capacity, power budget and live switch reachability." %}</div>
+    <div>{% include "components/_page_heading.html" with title=page.title subtitle="Enterprise 2D rack elevation, U capacity, power budget &amp; physical hardware directory across all sites." %}</div>
     <div class="tacts">
-      <button class="b" id="rkPrint" type="button">Print / Export PDF</button>
-      <button class="b" id="rkCsv" type="button">Export CSV</button>
-      <button class="b op" id="rkAddBtn" type="button">Add rack</button>
-      <button class="b p op" id="rkMountBtn" type="button" disabled>Mount equipment</button>
+      <div class="rk-export-grp" role="group" aria-label="Export racks">
+        <button class="b" id="rkPrint" type="button" title="Download vector 2D Rack Elevation &amp; Schedule PDF"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg><span>Export PDF</span></button>
+        <button class="b" id="rkCsv" type="button" title="Export active rack CSV"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Rack CSV</span></button>
+        <button class="b" id="rkCsvAll" type="button" title="Export all visible sites CSV">All Sites CSV</button>
+      </div>
+      <button class="b op" id="rkAddBtn" type="button">+ Add rack</button>
+      <button class="b p op" id="rkMountBtn" type="button" disabled>+ Mount equipment</button>
     </div>
   </div>
 
   <div class="kpis rk-kpis" id="rkKpis">
-    <div class="kpi"><small>Total racks</small><strong>-</strong><span class="d">Data centers and PoPs</span></div>
+    <div class="kpi"><small>Total racks</small><strong>-</strong><span class="d">Data centers &amp; PoPs</span></div>
     <div class="kpi"><small>U capacity used</small><strong>-</strong><span class="d">Loading rack occupancy</span></div>
-    <div class="kpi"><small>Mounted units</small><strong>-</strong><span class="d">Switches, servers &amp; infra</span></div>
-    <div class="kpi"><small>Linked switches online</small><strong>-</strong><span class="d">Synced from live ping monitor</span></div>
+    <div class="kpi"><small>Mounted units</small><strong>-</strong><span class="d">Switches, routers, servers &amp; ODF</span></div>
+    <div class="kpi"><small>Power &amp; VAULT links</small><strong>-</strong><span class="d">Total draw &amp; linked devices</span></div>
   </div>
 
   <div class="bar flt rk-toolbar" id="rkBar" hidden>
+    <button type="button" class="b rk-dir-toggle" id="rkDirBtn" aria-pressed="true" title="Toggle Site Directory panel">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+      <span>Sites</span>
+    </button>
     <div class="search">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input id="rkQ" autocomplete="off" spellcheck="false" placeholder="Find switch, IP, model, serial or U slot" aria-label="Search rack equipment">
+      <input id="rkQ" autocomplete="off" spellcheck="false" placeholder="Find site, rack, switch, IP, model, serial or U slot" aria-label="Search sites, racks, and equipment">
     </div>
-    <div class="chips" id="rkSites" role="group" aria-label="Filter racks by site"></div>
+    <div class="rk-jumps">
+      <select id="rkSitePick" aria-label="Filter or jump to site"></select>
+      <select id="rkRackPick" aria-label="Jump to rack"></select>
+    </div>
     <span class="sp"></span>
     <div class="rk-seg" id="rkFaceSeg" role="group" aria-label="Rack face view">
       <button type="button" class="on" data-face="front" aria-pressed="true">Front</button>
@@ -34,9 +44,33 @@
     <button type="button" class="b rk-order-btn" id="rkOrderBtn" title="Toggle U1 bottom-up vs U1 top-down numbering">U42 &rarr; U1</button>
   </div>
 
-  <div class="rk-tabs" id="rkTabs" role="tablist" aria-label="Select data center rack" hidden></div>
+  <div id="rkState"><div class="loading-block" role="status"><span class="spin"></span>Loading data center racks&hellip;</div></div>
 
-  <div id="rkRoot"><div class="loading-block" role="status"><span class="spin"></span>Loading data center racks&hellip;</div></div>
+  <div class="rk-dcim" id="rkDcim" hidden>
+    <aside class="card rk-dir" id="rkDir" aria-label="Site and rack directory">
+      <div class="rk-dir-head">
+        <div>
+          <h3>Site Directory</h3>
+          <small id="rkDirStats">0 sites &middot; 0 racks</small>
+        </div>
+        <button type="button" class="link" id="rkDirToggleAll">Expand all</button>
+      </div>
+      <div class="rk-dir-search">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="rkDirQ" autocomplete="off" spellcheck="false" placeholder="Filter sites or racks&hellip;" aria-label="Filter site and rack directory">
+      </div>
+      <div class="rk-dir-tools">
+        <div class="rk-dir-flts" id="rkDirFilter" role="group" aria-label="Filter directory sites">
+          <button type="button" class="on" data-dir-flt="all" aria-pressed="true">All</button>
+          <button type="button" data-dir-flt="used" aria-pressed="false" title="Sites with mounted equipment">In Use</button>
+          <button type="button" data-dir-flt="high" aria-pressed="false" title="Sites at 75%+ U or power capacity">75%+</button>
+        </div>
+        <button type="button" class="b rk-sort-btn" id="rkDirSort" title="Sort sites alphabetically or by highest U utilization">A&ndash;Z</button>
+      </div>
+      <div class="rk-dir-list" id="rkDirList" role="tree" aria-label="Data center sites and racks"></div>
+    </aside>
+    <div class="rk-main" id="rkMain"></div>
+  </div>
 </section>
 
 <dialog id="rackDlg" aria-labelledby="rackDlgTitle">
@@ -59,9 +93,14 @@
   <form method="dialog" id="rkItemFrm" data-validate>
     <label>Target rack<select name="rack_id" id="rkItemRack" required></select></label>
     <label>Equipment category<select name="category" id="rkItemCat" required></select></label>
-    <label class="w">Link VAULT device (optional — syncs live ping &amp; backup status)
-      <select name="device_id" id="rkItemDev"><option value="">Standalone hardware (not in Device Inventory)</option></select>
-    </label>
+    <div class="w rk-dev-field">
+      <label for="rkItemDev">Link VAULT device (optional &mdash; links to Device Inventory &amp; backups)</label>
+      <div class="rk-dev-pick">
+        <select name="device_id" id="rkItemDev"><option value="">Standalone hardware (not in Device Inventory)</option></select>
+        <button type="button" class="b op rk-new-dev-btn" id="rkQuickAddDev" title="Add a missing switch/router to Device Inventory">+ New device</button>
+      </div>
+      <small class="rk-field-tip">Device not in Device Inventory? Click <b>+ New device</b> to add it and auto-select it here.</small>
+    </div>
     <label>Display label<input name="label" id="rkItemLabel" maxlength="120" placeholder="e.g. CORE-RTR-01 or ODF-48F" required></label>
     <label>Model / chassis<input name="model_name" maxlength="120" placeholder="e.g. Cisco C9300-48P, Huawei S6730"></label>
     <label>Bottom U slot<input name="start_u" id="rkItemStartU" type="number" min="1" max="60" value="1" required></label>

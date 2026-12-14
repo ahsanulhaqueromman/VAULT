@@ -168,8 +168,8 @@ def free_slot(rack_u_height, existing_items, u_size=1, face="front", exclude_id=
     return None
 
 
-def rack_stats(rack, items, pings_by_id):
-    """Compute U capacity, category breakdown, power utilization, and linked device ping summary."""
+def rack_stats(rack, items):
+    """Compute U capacity, category breakdown, power utilization, and linked device count."""
     u_group = {}
     power_w = 0
     linked_ids = set()
@@ -189,16 +189,6 @@ def rack_stats(rack, items, pings_by_id):
     for grp in u_group.values():
         groups_u[grp] = groups_u.get(grp, 0) + 1
 
-    online = offline = unknown = 0
-    for dev_id in linked_ids:
-        ping = (pings_by_id or {}).get(str(dev_id))
-        if not ping:
-            unknown += 1
-        elif ping.get("up"):
-            online += 1
-        else:
-            offline += 1
-
     budget = rack.power_budget_w or 0
     power_pct = min(999, round(power_w / budget * 100)) if budget > 0 else None
     return {
@@ -210,14 +200,65 @@ def rack_stats(rack, items, pings_by_id):
         "power_w": power_w,
         "power_pct": power_pct,
         "linked_devices": len(linked_ids),
-        "online": online,
-        "offline": offline,
-        "unknown": unknown,
     }
 
 
+def site_summaries(racks_payload):
+    """Aggregate per-site rack counts, U capacity, hardware count, and power budget alphabetically."""
+    by_site = {}
+    for rack in racks_payload:
+        site = rack["site"]
+        entry = by_site.setdefault(
+            site,
+            {
+                "site": site,
+                "racks": 0,
+                "total_u": 0,
+                "occupied_u": 0,
+                "items": 0,
+                "power_w": 0,
+                "power_budget_w": 0,
+                "linked_ids": set(),
+            },
+        )
+        entry["racks"] += 1
+        entry["total_u"] += rack["u_height"]
+        entry["occupied_u"] += rack["stats"]["occupied_u"]
+        entry["items"] += rack["stats"]["item_count"]
+        entry["power_w"] += rack["stats"]["power_w"]
+        entry["power_budget_w"] += rack["power_budget_w"]
+        for item in rack["items"]:
+            dev = item.get("device")
+            if dev:
+                entry["linked_ids"].add(dev["id"])
+
+    out = []
+    for site in sorted(by_site.keys(), key=str.lower):
+        e = by_site[site]
+        total_u = e["total_u"]
+        occupied_u = e["occupied_u"]
+        budget = e["power_budget_w"]
+        power_pct = min(999, round(e["power_w"] / budget * 100)) if budget > 0 else None
+        out.append(
+            {
+                "site": site,
+                "racks": e["racks"],
+                "total_u": total_u,
+                "occupied_u": occupied_u,
+                "free_u": max(0, total_u - occupied_u),
+                "utilization_pct": round(occupied_u / total_u * 100) if total_u else 0,
+                "items": e["items"],
+                "power_w": e["power_w"],
+                "power_budget_w": budget,
+                "power_pct": power_pct,
+                "linked_devices": len(e["linked_ids"]),
+            }
+        )
+    return out
+
+
 def overview_summary(racks_payload):
-    """Aggregate KPI totals across all racks (total U, utilization %, mounted hardware, live device health)."""
+    """Aggregate KPI totals across all racks and sites (total U, utilization %, mounted hardware, power)."""
     total_racks = len(racks_payload)
     sites = sorted({r["site"] for r in racks_payload}, key=str.lower)
     total_u = sum(r["u_height"] for r in racks_payload)
@@ -226,15 +267,14 @@ def overview_summary(racks_payload):
     total_power_w = sum(r["stats"]["power_w"] for r in racks_payload)
     total_budget_w = sum(r["power_budget_w"] for r in racks_payload)
     utilization_pct = round(occupied_u / total_u * 100) if total_u else 0
+    power_pct = min(999, round(total_power_w / total_budget_w * 100)) if total_budget_w > 0 else None
 
-    seen_devs = {}
+    seen_devs = set()
     for rack in racks_payload:
         for item in rack["items"]:
             dev = item.get("device")
             if dev:
-                seen_devs[dev["id"]] = dev.get("ping")
-    online = sum(1 for p in seen_devs.values() if p and p.get("up"))
-    offline = sum(1 for p in seen_devs.values() if p and not p.get("up"))
+                seen_devs.add(dev["id"])
 
     return {
         "racks": total_racks,
@@ -246,8 +286,7 @@ def overview_summary(racks_payload):
         "utilization_pct": utilization_pct,
         "items": total_items,
         "linked_devices": len(seen_devs),
-        "online": online,
-        "offline": offline,
         "power_w": total_power_w,
         "power_budget_w": total_budget_w,
+        "power_pct": power_pct,
     }

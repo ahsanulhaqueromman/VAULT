@@ -305,8 +305,8 @@ function setupLoginList(f){
 }
 Object.values(DEVFORMS).forEach(setupLoginList);
 
-/* open a pop-up: d = the device to edit (edit mode only) */
-async function openDeviceForm(mode,d){
+/* open a pop-up: d = the device to edit (edit mode only), prefill = optional {name, ip, vendorHint} when invoked from /racks */
+async function openDeviceForm(mode,d,prefill=null){
   const f=DEVFORMS[mode],e=f.frm.elements;
   f.frm.reset();f.origType=d?d.device_type:null;f.editId=d?d.id:null;f.autoPw="";f.groupIds=[];f.selectedCred=null;
   e.password.type="password";e.password.value="";e.credential_id.value="";e.password.placeholder="Enter password or select a saved username";f.frm.querySelector(".eye").textContent="Show";
@@ -321,8 +321,18 @@ async function openDeviceForm(mode,d){
     const row=f.frm.querySelector("[data-group]");   /* "apply to the other devices" option, only if others share this login */
     row.hidden=!f.groupIds.length;row.querySelector("input").checked=false;
     row.querySelector("span").textContent=`Also apply this username and password to the other ${f.groupIds.length} device${f.groupIds.length===1?"":"s"} that use the same login`;
+  }else if(mode==="add"&&prefill){
+    if(prefill.name&&e.name)e.name.value=prefill.name;
+    if(prefill.ip&&e.ip)e.ip.value=prefill.ip;
+    if(prefill.vendorHint&&e.vendor){
+      const h=String(prefill.vendorHint).toLowerCase();
+      const wanted=h==="firewall"?"forti":h==="olt"?"olt":h==="router"?"mikrotik":"";
+      const match=wanted&&[...e.vendor.options].find(o=>o.value.toLowerCase().includes(wanted)||o.text.toLowerCase().includes(wanted));
+      if(match)e.vendor.value=match.value;
+    }
   }
   f.dlg.showModal();
+  if(mode==="add"&&prefill&&e.ip)e.ip.focus();
 }
 
 /* Save: send the form to the server, then close the pop-up and refresh the table */
@@ -347,8 +357,16 @@ async function submitDevice(f){
       msg=`${r.added} of ${ips.length} devices added`+(r.added?"; their first backups start automatically.":".")+(r.skipped?` Skipped ${r.skipped}: ${why}${r.skipped>4?" and more":""}.`:"");
       opt={type:!r.added?"warning":r.skipped?"warning":"success",title:r.added?`${r.added} device${r.added===1?"":"s"} added`:"No devices added"};
       if(!r.added){sfx.play(sound);toast(msg,opt);return}
+      f.dlg.close();sfx.play(sound);toast(msg,opt);loadDevices();
+      document.dispatchEvent(new CustomEvent("vault:device-added",{detail:{imported:true,added:r.added}}));
+      return;
     }
-    else{await api("/api/devices",J("POST",b));sound="add";msg="The device was added. Its first backup will read the device name automatically.";opt={title:"Device added"}}
+    else{
+      const res=await api("/api/devices",J("POST",b));sound="add";msg="The device was added. Its first backup will read the device name automatically.";opt={title:"Device added"};
+      f.dlg.close();sfx.play(sound);toast(msg,opt);loadDevices();
+      document.dispatchEvent(new CustomEvent("vault:device-added",{detail:{id:res.id,device:res.device||null}}));
+      return;
+    }
     f.dlg.close();sfx.play(sound);toast(msg,opt);loadDevices();
   }catch(err){formError(f.frm,err,{device_type:"vendor"})}
 }
@@ -395,3 +413,4 @@ $o("#addBtn").onclick=()=>openDeviceForm("add");
    administrators; the API checks the role again), then drop the #add so a reload does not open it twice */
 if(PAGE==="devices"&&location.hash==="#add"){history.replaceState(null,"",location.pathname+location.search);if(!document.body.classList.contains("r-viewer"))openDeviceForm("add")}
 window.editDev=id=>openDeviceForm("edit",devRows.find(d=>d.id===id));
+window.openDeviceForm=openDeviceForm;

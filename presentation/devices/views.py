@@ -46,7 +46,7 @@ def devices(request):
     device = container.devices().add(data, data.get("credential_id"), actor)
     job, state = container.devices().start_initial_backup([device], actor)
     record_audit(request, "device.add", device.label, "Device created; initial backup queued")
-    return JsonResponse({"ok": True, "initial_backup": state, "job": job})
+    return JsonResponse({"ok": True, "id": device.id, "device": serializers.device_json(device), "initial_backup": state, "job": job})
 
 
 @api(PUT="operator", DELETE="admin")

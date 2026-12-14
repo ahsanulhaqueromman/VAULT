@@ -1,11 +1,10 @@
-"""Racks use cases: manage Data Center racks, mount/move/unmount devices, and enrich with live ping status."""
+"""Racks use cases: manage Data Center racks, mount/move/unmount devices, and summarize DCIM capacity."""
 from domain.racks import rules
 from domain.racks.entities import Rack, RackItem
 from domain.shared.errors import Conflict, NotFound, ValidationError
 
 
-def _device_summary(device, pings_by_id):
-    ping = (pings_by_id or {}).get(str(device.id))
+def _device_summary(device):
     return {
         "id": device.id,
         "name": device.name,
@@ -14,11 +13,10 @@ def _device_summary(device, pings_by_id):
         "device_type": device.device_type,
         "last_status": device.last_status,
         "last_run": device.last_run,
-        "ping": {"up": bool(ping.get("up")), "ms": ping.get("ms")} if ping else None,
     }
 
 
-def _item_dict(item, devices_by_id, pings_by_id):
+def _item_dict(item, devices_by_id):
     dev = devices_by_id.get(item.device_id) if item.device_id is not None else None
     cat = rules.CATEGORIES.get(item.category, rules.CATEGORIES["other"])
     return {
@@ -38,13 +36,30 @@ def _item_dict(item, devices_by_id, pings_by_id):
         "power_w": item.power_w,
         "port_count": item.port_count,
         "notes": item.notes,
-        "device": _device_summary(dev, pings_by_id) if dev else None,
+        "device": _device_summary(dev) if dev else None,
+    }
+
+
+def _rack_dict(rack, rack_items, devices_by_id):
+    stats = rules.rack_stats(rack, rack_items)
+    return {
+        "id": rack.id,
+        "name": rack.name,
+        "site": rack.site,
+        "room": rack.room,
+        "u_height": rack.u_height,
+        "depth_mm": rack.depth_mm,
+        "power_budget_w": rack.power_budget_w,
+        "notes": rack.notes,
+        "created_at": rack.created_at,
+        "stats": stats,
+        "items": [_item_dict(item, devices_by_id) for item in rack_items],
     }
 
 
 class RackUseCases:
-    def __init__(self, repo, devices, pings):
-        self.repo, self.devices, self.pings = repo, devices, pings
+    def __init__(self, repo, devices, pdf=None):
+        self.repo, self.devices, self.pdf = repo, devices, pdf
 
     def _require_rack(self, rack_id):
         rack = self.repo.get_rack(rack_id)
@@ -77,7 +92,6 @@ class RackUseCases:
         items = self.repo.list_items()
         all_devices = self.devices.devices_by_id()
         devices_by_id = {d.id: d for d in all_devices}
-        pings_by_id = self.pings.latest() or {}
 
         by_rack = {}
         mounted_dev_ids = set()
@@ -89,23 +103,11 @@ class RackUseCases:
         rack_rows = []
         for rack in racks:
             rack_items = sorted(by_rack.get(rack.id, []), key=lambda i: (-i.start_u, i.face))
-            stats = rules.rack_stats(rack, rack_items, pings_by_id)
-            rack_rows.append({
-                "id": rack.id,
-                "name": rack.name,
-                "site": rack.site,
-                "room": rack.room,
-                "u_height": rack.u_height,
-                "depth_mm": rack.depth_mm,
-                "power_budget_w": rack.power_budget_w,
-                "notes": rack.notes,
-                "created_at": rack.created_at,
-                "stats": stats,
-                "items": [_item_dict(item, devices_by_id, pings_by_id) for item in rack_items],
-            })
+            rack_rows.append(_rack_dict(rack, rack_items, devices_by_id))
 
         return {
             "summary": rules.overview_summary(rack_rows),
+            "sites": rules.site_summaries(rack_rows),
             "racks": rack_rows,
             "devices": [
                 {
@@ -123,6 +125,29 @@ class RackUseCases:
             "groups": rules.GROUP_LABELS,
             "faces": rules.FACE_LABELS,
         }
+
+    def rack_detail_payload(self, rack_id):
+        rack = self._require_rack(rack_id)
+        rack_items = sorted(self.repo.list_items(rack.id), key=lambda i: (-i.start_u, i.face))
+        needed_ids = sorted({i.device_id for i in rack_items if i.device_id is not None})
+        devices_by_id = {d.id: d for d in self.devices.devices_with_pks(needed_ids)} if needed_ids else {}
+        payload = _rack_dict(rack, rack_items, devices_by_id)
+        payload["categories"] = rules.CATEGORIES
+        payload["groups"] = rules.GROUP_LABELS
+        payload["faces"] = rules.FACE_LABELS
+        return payload
+
+    def rack_pdf(self, rack_id, *, face="auto", top_down=True, generated_by=""):
+        if self.pdf is None:
+            raise NotFound("PDF report generator is unavailable")
+        chosen_face = face if face in {"auto", "front", "rear", "both"} else "auto"
+        payload = self.rack_detail_payload(rack_id)
+        return self.pdf.build_rack_pdf(
+            payload,
+            face=chosen_face,
+            top_down=bool(top_down),
+            generated_by=str(generated_by or ""),
+        )
 
     def create_rack(self, data):
         clean = rules.validate_rack(data)

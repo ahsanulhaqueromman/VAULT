@@ -1,8 +1,8 @@
-"""Racks HTTP views: /api/racks, /api/racks/<id>, /api/racks/<rack_id>/items, /api/racks/items/<id>."""
-from django.http import JsonResponse
+"""Racks HTTP views: /api/racks, /api/racks/<id>, /api/racks/<id>/elevation.pdf, /api/racks/items/<id>."""
+from django.http import HttpResponse, JsonResponse
 
 from config import container
-from core.api import api
+from core.api import actor_of, api
 from core.utils import fmt_dt, parse_json
 from presentation.shared.audit import record_audit
 
@@ -19,7 +19,7 @@ def _format_overview(data):
 
 @api(GET="viewer", POST="operator")
 def racks(request):
-    """GET: all racks, mounted hardware with live ping status, capacity summary and inventory devices.
+    """GET: all racks, mounted hardware, per-site summaries, capacity metrics and inventory devices.
     POST: create a new rack."""
     if request.method == "GET":
         return JsonResponse(_format_overview(container.racks().overview()))
@@ -67,3 +67,21 @@ def rack_item_detail(request, pk):
     span = f"U{item.start_u}" if item.u_size == 1 else f"U{item.start_u}-U{end_u}"
     record_audit(request, "rack.move_or_edit", f"{rack.name} {span}", f"{item.label} ({item.face})")
     return JsonResponse({"ok": True, "id": item.id})
+
+
+@api(GET="viewer")
+def rack_pdf(request, pk):
+    """GET: download a vector A4 Engineering Rack Elevation & Equipment Schedule PDF for one rack."""
+    face = request.GET.get("face", "auto")
+    top_down = request.GET.get("order", "down") != "up"
+    pdf_bytes, filename = container.racks().rack_pdf(
+        pk,
+        face=face,
+        top_down=top_down,
+        generated_by=actor_of(request),
+    )
+    record_audit(request, "rack.export_pdf", filename, f"face={face}")
+    response = HttpResponse(pdf_bytes, content_type="application/pdf")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response["Cache-Control"] = "no-store"
+    return response

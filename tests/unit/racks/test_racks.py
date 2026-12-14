@@ -87,19 +87,6 @@ class FakeDevices:
         return [d for d in self._devices if d.id in wanted]
 
 
-class FakePings:
-    def __init__(self, latest_map=None):
-        self._latest = dict(latest_map or {})
-        self.active_called = False
-
-    def latest(self):
-        return dict(self._latest)
-
-    def ping(self, ids=()):
-        self.active_called = True
-        return {}
-
-
 class RackRulesTests(unittest.TestCase):
     def test_validate_rack_bounds_and_defaults(self):
         clean = rules.validate_rack({"name": "  Rack-A1  ", "u_height": "42"})
@@ -151,11 +138,10 @@ class RackUseCaseTests(unittest.TestCase):
             FakeDevice(1, "CORE-RTR-01", "103.28.121.1"),
             FakeDevice(2, "DHAKA-CORE-SW2", "10.252.0.188", last_status="FAILED"),
         ]
-        pings = FakePings({"1": {"up": True, "ms": 0.8}, "2": {"up": False, "ms": None}})
-        return RackUseCases(MemoryRackRepo(), FakeDevices(devs), pings), pings
+        return RackUseCases(MemoryRackRepo(), FakeDevices(devs))
 
-    def test_create_duplicate_and_overview_with_live_pings(self):
-        uc, pings = self.make_uc()
+    def test_create_duplicate_and_overview_without_ping_clutter(self):
+        uc = self.make_uc()
         r1 = uc.create_rack({"site": "BdREN Core DC", "name": "Rack-A1", "u_height": 42, "power_budget_w": 2000})
         with self.assertRaises(Conflict):
             uc.create_rack({"site": "bdren core dc", "name": "rack-a1", "u_height": 42})
@@ -166,14 +152,19 @@ class RackUseCaseTests(unittest.TestCase):
         self.assertEqual(it2.label, "DHAKA-CORE-SW2")
 
         ov = uc.overview()
-        self.assertFalse(pings.active_called)
         self.assertEqual(ov["summary"]["racks"], 1)
         self.assertEqual(ov["summary"]["occupied_u"], 3)
         self.assertEqual(ov["summary"]["free_u"], 39)
-        self.assertEqual(ov["summary"]["online"], 1)
-        self.assertEqual(ov["summary"]["offline"], 1)
+        self.assertEqual(ov["summary"]["linked_devices"], 2)
         self.assertEqual(ov["summary"]["power_w"], 600)
+        self.assertEqual(ov["summary"]["power_pct"], 30)
+        self.assertNotIn("online", ov["summary"])
+        self.assertNotIn("offline", ov["summary"])
+        self.assertNotIn("ping", ov["racks"][0]["items"][0]["device"])
         self.assertEqual(ov["racks"][0]["stats"]["power_pct"], 30)
+        self.assertEqual(len(ov["sites"]), 1)
+        self.assertEqual(ov["sites"][0]["site"], "BdREN Core DC")
+        self.assertEqual(ov["sites"][0]["power_pct"], 30)
 
         # Move device down 1U cleanly, then unmount
         moved, _ = uc.update_item(it2.id, {"label": "DHAKA-CORE-SW2", "category": "switch", "start_u": 28, "u_size": 1, "face": "front"})
@@ -181,13 +172,62 @@ class RackUseCaseTests(unittest.TestCase):
         uc.unmount_item(it2.id)
         self.assertEqual(uc.overview()["summary"]["items"], 1)
 
+    def test_many_sites_summary_and_alphabetical_ordering(self):
+        uc = self.make_uc()
+        # Create 120 sites in reverse order with multiple racks in one site
+        for i in range(120, 0, -1):
+            r = uc.create_rack({"site": f"Site-{i:03d} PoP", "name": "Rack-A1", "u_height": 42, "power_budget_w": 2000})
+            if i % 30 == 0:
+                uc.mount_item(r.id, {"label": f"CORE-SW-{i}", "category": "switch", "start_u": 40, "u_size": 2, "power_w": 300})
+        extra = uc.create_rack({"site": "Site-001 PoP", "name": "Rack-A2", "u_height": 24, "power_budget_w": 1500})
+        uc.mount_item(extra.id, {"label": "POP-RTR-02", "category": "router", "start_u": 20, "u_size": 2, "power_w": 250})
+
+        ov = uc.overview()
+        self.assertEqual(ov["summary"]["sites"], 120)
+        self.assertEqual(ov["summary"]["racks"], 121)
+        self.assertEqual(ov["sites"][0]["site"], "Site-001 PoP")
+        self.assertEqual(ov["sites"][0]["racks"], 2)
+        self.assertEqual(ov["sites"][0]["total_u"], 66)
+        self.assertEqual(ov["sites"][0]["occupied_u"], 2)
+        self.assertEqual(ov["sites"][0]["power_pct"], 7)
+        self.assertEqual(ov["sites"][-1]["site"], "Site-120 PoP")
+
     def test_invalid_device_and_missing_rack_raise_clean_errors(self):
-        uc, _ = self.make_uc()
+        uc = self.make_uc()
         with self.assertRaises(NotFound):
             uc.mount_item(999, {"label": "X", "start_u": 1})
         r = uc.create_rack({"name": "Rack-B1"})
         with self.assertRaises(ValidationError):
             uc.mount_item(r.id, {"device_id": 999, "label": "Missing", "start_u": 1})
+
+    def test_rack_pdf_generates_valid_pdf_bytes_and_safe_filename(self):
+        from infrastructure.racks import pdf_report
+
+        devs = [FakeDevice(1, "CORE-RTR-01", "103.28.121.1")]
+        uc = RackUseCases(MemoryRackRepo(), FakeDevices(devs), pdf=pdf_report)
+        r = uc.create_rack({
+            "site": "BdREN Core <DC> / Dhaka",
+            "name": "Rack-A1 \"Main\"",
+            "room": "Hall 1 & Row A",
+            "u_height": 42,
+            "power_budget_w": 6000,
+            "notes": "Primary BGP/MPLS core & A+B PDU feed",
+        })
+        uc.mount_item(r.id, {"device_id": 1, "category": "router", "model_name": "Cisco ASR-9904", "start_u": 39, "u_size": 3, "face": "both", "power_w": 1150, "serial_number": "FOC2419R001"})
+        uc.mount_item(r.id, {"label": "ODF-144F", "category": "odf", "model_name": "144F Patch Panel", "start_u": 37, "u_size": 2, "face": "front", "port_count": 48})
+        uc.mount_item(r.id, {"label": "PDU-REAR-A", "category": "pdu", "start_u": 8, "u_size": 1, "face": "rear", "power_w": 180})
+
+        pdf_dual, fname = uc.rack_pdf(r.id, face="auto", top_down=True, generated_by="admin")
+        self.assertTrue(pdf_dual.startswith(b"%PDF-"))
+        self.assertGreater(len(pdf_dual), 2000)
+        self.assertEqual(fname, "BdREN_Core_DC_Dhaka_Rack-A1_Main_elevation.pdf")
+
+        pdf_single, _ = uc.rack_pdf(r.id, face="front", top_down=False)
+        self.assertTrue(pdf_single.startswith(b"%PDF-"))
+        self.assertGreater(len(pdf_single), 2000)
+
+        with self.assertRaises(NotFound):
+            uc.rack_pdf(999)
 
 
 if __name__ == "__main__":
