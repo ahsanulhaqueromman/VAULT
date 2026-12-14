@@ -477,8 +477,8 @@
       ${pwrRow}
       ${rack.notes ? `<div class="rk-insp-note rk-rack-note"><b>Cabinet Notes:</b> ${esc(rack.notes)}</div>` : ""}
       <div class="rk-cross-links">
-        <a class="link" href="${esc(eqHref)}">Equipment Register (${fmtNum(st.item_count)}) &rarr;</a>
-        <a class="link" href="${esc(capHref)}">Capacity &amp; Power &rarr;</a>
+        <a class="link" href="${esc(eqHref)}">Mounted Assets (${fmtNum(st.item_count)}) &rarr;</a>
+        <a class="link" href="${esc(capHref)}">Space &amp; Power &rarr;</a>
       </div>
     </div>`;
   }
@@ -696,7 +696,7 @@
     const rackHeader = `<div class="card rk-cabinet-card">
       <div class="rk-cab-head">
         <div>
-          <h3>${esc(rack.name)} &mdash; 2D Elevation</h3>
+          <h3>${esc(rack.name)} &mdash; Rack Elevation</h3>
           <p class="d">${esc(rack.site)}${rack.room ? " &middot; " + esc(rack.room) : ""} &middot; ${rack.u_height}U &middot; ${rack.depth_mm} mm</p>
         </div>
         <div class="rk-cab-meta">
@@ -809,7 +809,7 @@
         const firstId = site.rackList[0]?.id || 0;
         const chips = site.rackList.map(r => {
           const rLvl = levelClass(r.stats.utilization_pct);
-          return `<a class="rk-cab-chip" href="${esc(elevationUrl)}#rack=${r.id}" title="Open ${esc(r.name)} 2D Elevation (${r.stats.occupied_u}/${r.u_height}U)">
+          return `<a class="rk-cab-chip" href="${esc(elevationUrl)}#rack=${r.id}" title="Open ${esc(r.name)} Rack Elevation (${r.stats.occupied_u}/${r.u_height}U)">
             <span>${esc(r.name)}</span>
             <small>${r.stats.occupied_u}/${r.u_height}U</small>
             <i class="rk-mini" aria-hidden="true"><b class="${rLvl}" style="width:${r.stats.utilization_pct}%"></b></i>
@@ -822,7 +822,7 @@
               <h3 title="${esc(site.site)}">${esc(site.site)}</h3>
               <small>${fmtNum(site.racks)} rack${site.racks === 1 ? "" : "s"} &middot; ${fmtNum(site.items)} unit${site.items === 1 ? "" : "s"} &middot; ${fmtNum(site.linked_devices)} linked</small>
             </div>
-            ${firstId ? `<a class="link" href="${esc(elevationUrl)}#rack=${firstId}">2D Diagram &rarr;</a>` : ""}
+            ${firstId ? `<a class="link" href="${esc(elevationUrl)}#rack=${firstId}">Elevation &rarr;</a>` : ""}
           </div>
           <div class="rk-meters">
             <div class="rk-meter-row">
@@ -865,7 +865,7 @@
         <td class="ctr m">${fmtNum(st.item_count)}</td>
         <td class="m">${pwrText}</td>
         <td class="acts">
-          <a class="link" href="${esc(elevationUrl)}#rack=${r.id}" title="Open 2D Elevation">2D</a>
+          <a class="link" href="${esc(elevationUrl)}#rack=${r.id}" title="Open Rack Elevation">Elevation</a>
           <button type="button" class="link" data-pdf-rack="${r.id}">PDF</button>
           ${canWrite() ? `<button type="button" class="link" data-edit-rack="${r.id}">Edit</button>` : ""}
           ${isAdmin() ? `<button type="button" class="link d" data-del-rack="${r.id}">Delete</button>` : ""}
@@ -953,7 +953,7 @@
     if (!hasAnyContent) {
       $("#rkEqBody").hidden = true;
       $("#rkEqState").hidden = false;
-      rkMorph($("#rkEqState"), `<div class="empty"><b>No hardware or racks configured yet</b>Add a rack under Sites &amp; Racks first, then mount switches, routers, servers, ODFs, or PDUs here.</div>`);
+      rkMorph($("#rkEqState"), `<div class="empty"><b>No hardware or racks configured yet</b>Add a rack under Sites &amp; Cabinets first, then mount switches, routers, servers, ODFs, or PDUs here.</div>`);
       return;
     }
 
@@ -1152,7 +1152,7 @@
       return `<div class="rk-watch-item">
         <div class="rk-watch-head">
           <div><b>${esc(r.name)}</b><span>${esc(r.site)}${r.room ? " · " + esc(r.room) : ""}</span></div>
-          <a class="link" href="${esc(elevationUrl)}#rack=${r.id}">Open 2D &rarr;</a>
+          <a class="link" href="${esc(elevationUrl)}#rack=${r.id}">Elevation &rarr;</a>
         </div>
         <div class="rk-watch-bars">
           <div class="rk-watch-meter"><small>U: ${st.occupied_u}/${r.u_height}U (${st.utilization_pct}%)</small><div class="rk-meter-bar"><i class="${uLvl}" style="width:${st.utilization_pct}%"></i></div></div>
@@ -1194,7 +1194,7 @@
           <div class="rk-cap-acts">
             <button type="button" class="b" data-pdf-rack="${r.id}" title="Download vector A4 Rack Elevation PDF">PDF</button>
             <button type="button" class="b" data-csv-rack="${r.id}" title="Export rack CSV">CSV</button>
-            <a class="link" href="${esc(elevationUrl)}#rack=${r.id}">2D View</a>
+            <a class="link" href="${esc(elevationUrl)}#rack=${r.id}">Elevation</a>
             ${canWrite() ? `<button type="button" class="link" data-edit-rack="${r.id}">Edit</button>` : ""}
           </div>
         </td>

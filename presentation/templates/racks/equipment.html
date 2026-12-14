@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{# Rack Equipment (/racks/equipment): independent DCIM physical hardware register across all cabinets, with optional Backup Inventory import. Data: pages/racks.js #}
+{# Mounted Assets (/racks/equipment): physical hardware assets mounted across all cabinets, with optional read-only import from Backup Inventory. Data: pages/racks.js #}
 {% block content %}
 <section id="racks-equipment">
   <div class="title">
-    <div>{% include "components/_page_heading.html" with title=page.title subtitle="Independent physical hardware register across all cabinets, with optional read-only import from Backup Inventory." %}</div>
+    <div>{% include "components/_page_heading.html" with title=page.title subtitle="Physical hardware assets mounted across all cabinets, with optional read-only import from Backup Inventory." %}</div>
     <div class="tacts">
       <button class="b" id="rkEqCsv" type="button" title="Export filtered mounted hardware register to CSV"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Export Hardware CSV</span></button>
       <button class="b p op" id="rkMountBtn" type="button" disabled>+ Mount equipment</button>

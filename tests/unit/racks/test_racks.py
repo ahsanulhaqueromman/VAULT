@@ -293,7 +293,7 @@ class RackMenuStructureTests(unittest.TestCase):
         self.assertIsNotNone(dd)
         self.assertEqual(dd["icon"], "racks")
         self.assertEqual([p.key for p in dd["pages"]], ["racks", "racks-sites", "racks-equipment", "racks-capacity"])
-        self.assertEqual([p.title for p in dd["pages"]], ["2D Elevation", "Sites & Racks", "Rack Equipment", "Capacity & Power"])
+        self.assertEqual([p.title for p in dd["pages"]], ["Rack Elevation", "Sites & Cabinets", "Mounted Assets", "Space & Power"])
 
         admin_groups = {g["group"]: g["items"] for g in menu_for(self._fake_user("admin"))}
         rad_dd = next((i for i in admin_groups["Access Control"] if isinstance(i, dict) and i.get("submenu") == "RADIUS / AAA"), None)
