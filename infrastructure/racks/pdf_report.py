@@ -224,8 +224,13 @@ def _draw_cabinet(rack, side, width, u_h, top_down=True):
             return (t[: max(1, lo)].rstrip() + "…") if lo > 0 else ""
 
         dev = it.get("device")
-        ip_str = dev["ip"] if dev else ""
-        model_str = it.get("model_name") or it.get("category_label") or ""
+        ip_str = it.get("display_ip") or it.get("mgmt_ip") or (dev["ip"] if dev else "")
+        vendor_str = str(it.get("vendor") or "").strip()
+        raw_model = str(it.get("model_name") or "").strip()
+        if vendor_str and raw_model and not raw_model.lower().startswith(vendor_str.lower()):
+            model_str = f"{vendor_str} {raw_model}"
+        else:
+            model_str = raw_model or vendor_str or it.get("category_label") or ""
         u_span = f"U{start_u}" if span_u == 1 else f"U{start_u}-U{end_u}"
 
         if span_u >= 2 and box_h >= 6.4 * mm:
@@ -488,20 +493,27 @@ def build_rack_pdf(rack, *, face="auto", top_down=True, generated_by=""):
             Paragraph("<b>Equipment</b>", ParagraphStyle("th", parent=s_small, textColor=colors.white, fontName="Helvetica-Bold")),
             Paragraph("<b>Type</b>", ParagraphStyle("th", parent=s_small, textColor=colors.white, fontName="Helvetica-Bold")),
             Paragraph("<b>Model / Chassis</b>", ParagraphStyle("th", parent=s_small, textColor=colors.white, fontName="Helvetica-Bold")),
-            Paragraph("<b>Linked IP</b>", ParagraphStyle("th", parent=s_small, textColor=colors.white, fontName="Helvetica-Bold")),
+            Paragraph("<b>Management IP</b>", ParagraphStyle("th", parent=s_small, textColor=colors.white, fontName="Helvetica-Bold")),
             Paragraph("<b>Serial / S/N</b>", ParagraphStyle("th", parent=s_small, textColor=colors.white, fontName="Helvetica-Bold")),
             Paragraph("<b>Power</b>", ParagraphStyle("thr", parent=s_small, textColor=colors.white, fontName="Helvetica-Bold", alignment=2)),
         ]]
         for it in items:
             span = f"U{it['start_u']}" if it["u_size"] == 1 else f"U{it['start_u']}-U{it['end_u']}"
             dev = it.get("device")
+            ip_val = it.get("display_ip") or it.get("mgmt_ip") or (dev["ip"] if dev else "")
+            v_str = str(it.get("vendor") or "").strip()
+            m_str = str(it.get("model_name") or "").strip()
+            if v_str and m_str and not m_str.lower().startswith(v_str.lower()):
+                model_disp = f"{v_str} {m_str}"
+            else:
+                model_disp = m_str or v_str or "-"
             sched_rows.append([
                 Paragraph(f"{span} ({it['u_size']}U)", s_cell_m),
                 Paragraph(escape(it["face"].title()), s_cell),
                 Paragraph(escape(it["label"]), s_cell_b),
                 Paragraph(escape(it.get("category_label", "")), s_cell),
-                Paragraph(escape(it.get("model_name") or "-"), s_cell),
-                Paragraph(escape(dev["ip"] if dev else "Standalone"), s_cell_m),
+                Paragraph(escape(model_disp), s_cell),
+                Paragraph(escape(ip_val or "Rack-only"), s_cell_m),
                 Paragraph(escape(it.get("serial_number") or "-"), s_cell_m),
                 Paragraph(f"{it['power_w']:,} W" if it.get("power_w") else "-", ParagraphStyle("pr", parent=s_cell_m, alignment=2)),
             ])

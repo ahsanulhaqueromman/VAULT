@@ -120,7 +120,11 @@ def validate_item(data, rack_u_height, existing_items, exclude_id=None, default_
     power_w = _int(data.get("power_w"), 0, 0, MAX_ITEM_POWER_W, "power_w", "Power draw (W)")
     port_count = _int(data.get("port_count"), meta["default_ports"], 0, MAX_ITEM_PORTS, "port_count", "Port count")
     label = _text(data.get("label") if data.get("label") else default_label, 120, "label", "Label", required=True)
+    vendor = _text(data.get("vendor"), 60, "vendor", "Vendor / Brand", required=False, default="")
     model_name = _text(data.get("model_name"), 120, "model_name", "Model", required=False, default="")
+    mgmt_ip = _text(data.get("mgmt_ip"), 64, "mgmt_ip", "Management IP", required=False, default="")
+    if mgmt_ip and any(ch.isspace() for ch in mgmt_ip):
+        raise ValidationError("Management IP cannot contain spaces", field="mgmt_ip")
     serial_number = _text(data.get("serial_number"), 80, "serial_number", "Serial number", required=False, default="")
     notes = _text(data.get("notes"), 500, "notes", "Notes", required=False, default="")
 
@@ -139,7 +143,9 @@ def validate_item(data, rack_u_height, existing_items, exclude_id=None, default_
     return {
         "label": label,
         "category": category,
+        "vendor": vendor,
         "model_name": model_name,
+        "mgmt_ip": mgmt_ip,
         "serial_number": serial_number,
         "start_u": start_u,
         "u_size": u_size,

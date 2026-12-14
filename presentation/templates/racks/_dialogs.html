@@ -16,18 +16,37 @@
 <dialog id="rackItemDlg" aria-labelledby="rkItemDlgTitle">
   <div class="dh"><h2 id="rkItemDlgTitle">Mount equipment</h2><button class="x" type="button" data-close-dlg="rackItemDlg" aria-label="Close">&times;</button></div>
   <form method="dialog" id="rkItemFrm" data-validate>
+    <div class="w rk-src-box">
+      <div class="rk-seg rk-src-seg" id="rkItemMode" role="group" aria-label="Device source">
+        <button type="button" class="on" data-mode="rack" aria-pressed="true">Rack-Only Device</button>
+        <button type="button" data-mode="inventory" aria-pressed="false">Link from Backup Inventory</button>
+      </div>
+      <small class="rk-src-hint" id="rkItemModeHint">Stored only in Rack Diagram &mdash; never added to Device Inventory or Configuration Backups.</small>
+    </div>
+    <label class="w" id="rkItemDevWrap" hidden>Select existing Backup Inventory device
+      <select name="device_id" id="rkItemDev"><option value="">Choose a device from Device Inventory…</option></select>
+    </label>
     <label>Target rack<select name="rack_id" id="rkItemRack" required></select></label>
     <label>Equipment category<select name="category" id="rkItemCat" required></select></label>
-    <div class="w rk-dev-field">
-      <label for="rkItemDev">Link VAULT device (optional &mdash; links to Device Inventory &amp; backups)</label>
-      <div class="rk-dev-pick">
-        <select name="device_id" id="rkItemDev"><option value="">Standalone hardware (not in Device Inventory)</option></select>
-        <button type="button" class="b op rk-new-dev-btn" id="rkQuickAddDev" title="Add a missing switch/router to Device Inventory">+ New device</button>
-      </div>
-      <small class="rk-field-tip">Device not in Device Inventory? Click <b>+ New device</b> to add it and auto-select it here.</small>
-    </div>
     <label>Display label<input name="label" id="rkItemLabel" maxlength="120" placeholder="e.g. CORE-RTR-01 or ODF-48F" required></label>
-    <label>Model / chassis<input name="model_name" maxlength="120" placeholder="e.g. Cisco C9300-48P, Huawei S6730"></label>
+    <label>Vendor / Brand<input name="vendor" id="rkItemVendor" list="rkVendorHints" maxlength="60" placeholder="e.g. Cisco, Huawei, MikroTik, HPE, APC"></label>
+    <datalist id="rkVendorHints">
+      <option value="Cisco">
+      <option value="Huawei">
+      <option value="Juniper">
+      <option value="MikroTik">
+      <option value="Fortinet">
+      <option value="Arista">
+      <option value="BDCOM">
+      <option value="HPE">
+      <option value="Dell">
+      <option value="APC">
+      <option value="Panduit">
+      <option value="Vertiv">
+      <option value="Supermicro">
+    </datalist>
+    <label>Model / chassis<input name="model_name" maxlength="120" placeholder="e.g. C9300-48P, S6730, DL380 Gen11"></label>
+    <label>Management IP (optional)<input name="mgmt_ip" id="rkItemIp" maxlength="64" placeholder="e.g. 10.252.0.55 (rack-only record)"></label>
     <label>Bottom U slot<input name="start_u" id="rkItemStartU" type="number" min="1" max="60" value="1" required></label>
     <label>Height (U)<input name="u_size" id="rkItemSize" type="number" min="1" max="16" value="1" required></label>
     <label>Rack mounting side<select name="face" id="rkItemFace">

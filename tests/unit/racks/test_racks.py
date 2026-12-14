@@ -229,6 +229,52 @@ class RackUseCaseTests(unittest.TestCase):
         with self.assertRaises(NotFound):
             uc.rack_pdf(999)
 
+    def test_rack_only_device_with_vendor_and_mgmt_ip_is_independent_of_backup_inventory(self):
+        from infrastructure.racks import pdf_report
+
+        uc = RackUseCases(MemoryRackRepo(), FakeDevices([]), pdf=pdf_report)
+        r = uc.create_rack({"site": "Edge PoP", "name": "Cab-01", "u_height": 24})
+        with self.assertRaises(ValidationError):
+            uc.mount_item(r.id, {"label": "BAD-SW", "mgmt_ip": "10.0.0.1 bad", "start_u": 1})
+
+        item, _ = uc.mount_item(r.id, {
+            "label": "POP-ACC-SW-01",
+            "category": "switch",
+            "vendor": "Huawei",
+            "model_name": "S5735-L24T4S",
+            "mgmt_ip": "10.252.0.55",
+            "start_u": 20,
+            "u_size": 1,
+            "power_w": 65,
+        })
+        ov = uc.overview()
+        self.assertEqual(ov["devices"], [])
+        mounted = ov["racks"][0]["items"][0]
+        self.assertEqual(mounted["source"], "rack")
+        self.assertEqual(mounted["vendor"], "Huawei")
+        self.assertEqual(mounted["mgmt_ip"], "10.252.0.55")
+        self.assertEqual(mounted["display_ip"], "10.252.0.55")
+        self.assertIsNone(mounted["device"])
+
+        uc.update_item(item.id, {
+            "rack_id": r.id,
+            "label": item.label,
+            "category": "switch",
+            "vendor": "Huawei",
+            "model_name": "S5735-L24T4S",
+            "mgmt_ip": "10.252.0.55",
+            "start_u": 18,
+            "u_size": 1,
+            "face": "front",
+        })
+        moved = uc.rack_detail_payload(r.id)["items"][0]
+        self.assertEqual(moved["start_u"], 18)
+        self.assertEqual(moved["vendor"], "Huawei")
+        self.assertEqual(moved["mgmt_ip"], "10.252.0.55")
+
+        pdf_bytes, _ = uc.rack_pdf(r.id)
+        self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
+
 
 class RackMenuStructureTests(unittest.TestCase):
     def _fake_user(self, role):
@@ -241,12 +287,13 @@ class RackMenuStructureTests(unittest.TestCase):
 
         root = Path(__file__).resolve().parents[3]
         viewer_groups = {g["group"]: g["items"] for g in menu_for(self._fake_user("viewer"))}
-        net_items = viewer_groups["Network"]
-        dd = next((i for i in net_items if isinstance(i, dict) and i.get("submenu") == "Rack Diagram"), None)
+        self.assertEqual([p.key for p in viewer_groups["Network"]], ["devices", "backups", "reports"])
+        dc_items = viewer_groups["Data Center"]
+        dd = next((i for i in dc_items if isinstance(i, dict) and i.get("submenu") == "Rack Diagram"), None)
         self.assertIsNotNone(dd)
         self.assertEqual(dd["icon"], "racks")
         self.assertEqual([p.key for p in dd["pages"]], ["racks", "racks-sites", "racks-equipment", "racks-capacity"])
-        self.assertEqual([p.title for p in dd["pages"]], ["2D Elevation", "Sites & Racks", "Mounted Equipment", "Capacity & Power"])
+        self.assertEqual([p.title for p in dd["pages"]], ["2D Elevation", "Sites & Racks", "Rack Equipment", "Capacity & Power"])
 
         admin_groups = {g["group"]: g["items"] for g in menu_for(self._fake_user("admin"))}
         rad_dd = next((i for i in admin_groups["Access Control"] if isinstance(i, dict) and i.get("submenu") == "RADIUS / AAA"), None)

@@ -19,6 +19,7 @@ def _device_summary(device):
 def _item_dict(item, devices_by_id):
     dev = devices_by_id.get(item.device_id) if item.device_id is not None else None
     cat = rules.CATEGORIES.get(item.category, rules.CATEGORIES["other"])
+    display_ip = item.mgmt_ip or (dev.ip if dev else "")
     return {
         "id": item.id,
         "rack_id": item.rack_id,
@@ -27,7 +28,11 @@ def _item_dict(item, devices_by_id):
         "category": item.category,
         "category_label": cat["label"],
         "group": cat["group"],
+        "vendor": item.vendor,
         "model_name": item.model_name,
+        "mgmt_ip": item.mgmt_ip,
+        "display_ip": display_ip,
+        "source": "inventory" if dev else "rack",
         "serial_number": item.serial_number,
         "start_u": item.start_u,
         "end_u": item.start_u + item.u_size - 1,

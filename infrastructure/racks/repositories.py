@@ -7,7 +7,7 @@ from infrastructure.racks.models import Rack as RackRow
 from infrastructure.racks.models import RackItem as RackItemRow
 
 RACK_FIELDS = ("name", "site", "room", "u_height", "depth_mm", "power_budget_w", "notes")
-ITEM_FIELDS = ("rack_id", "device_id", "label", "category", "model_name", "serial_number",
+ITEM_FIELDS = ("rack_id", "device_id", "label", "category", "vendor", "model_name", "mgmt_ip", "serial_number",
                "start_u", "u_size", "face", "power_w", "port_count", "notes")
 
 

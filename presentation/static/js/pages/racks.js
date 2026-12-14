@@ -75,7 +75,7 @@
   // Modal & Drag state
   let rkEditRackId = null;
   let rkEditItemId = null;
-  let rkLinkPendingItemId = null;
+  let rkItemMode = "rack";
   let rkDrag = null;
   let rkMoving = false;
 
@@ -137,11 +137,28 @@
     });
   }
 
+  function itemDisplayIp(it) {
+    return it?.display_ip || it?.mgmt_ip || (it?.device ? it.device.ip : "");
+  }
+
+  function itemVendorName(it) {
+    if (it?.vendor) return it.vendor;
+    if (it?.device) return vInfo(it.device.device_type).group || it.device.device_type || "";
+    return "";
+  }
+
+  function itemModelText(it) {
+    const v = String(it?.vendor || "").trim();
+    const m = String(it?.model_name || "").trim();
+    if (v && m && !m.toLowerCase().startsWith(v.toLowerCase())) return `${v} ${m}`;
+    return m || v || "";
+  }
+
   function itemMatches(it, q) {
     if (!q) return false;
     const uText = it.u_size > 1 ? `u${it.start_u} u${it.end_u} u${it.start_u}-${it.end_u}` : `u${it.start_u}`;
     const hay = [
-      it.label, it.model_name, it.serial_number, it.category_label, it.notes, uText,
+      it.label, it.vendor, it.model_name, it.mgmt_ip, it.serial_number, it.category_label, it.notes, uText,
       it.device?.name, it.device?.ip, it.device?.device_type,
     ].map(x => String(x || "").toLowerCase());
     return hay.some(h => h.includes(q));
@@ -227,10 +244,10 @@
   }
 
   function vendorBadgeHTML(it) {
-    if (it.device) {
-      const grp = vInfo(it.device.device_type).group || it.device.device_type;
-      const sl = slug(grp);
-      return `<span class="rk-v v-${esc(sl)}">${esc(CAT_SHORT[it.category] || grp.slice(0, 4))}</span>`;
+    const vName = itemVendorName(it);
+    if (vName) {
+      const sl = slug(vName);
+      return `<span class="rk-v v-${esc(sl)}">${esc(CAT_SHORT[it.category] || vName.slice(0, 4))}</span>`;
     }
     return `<span class="rk-v cat-${esc(it.group)}">${esc(CAT_SHORT[it.category] || "EQP")}</span>`;
   }
@@ -286,9 +303,11 @@
       const isHit = q && itemMatches(it, q);
       const isDim = rkLayer !== "all" && it.group !== rkLayer;
       const uSpan = it.u_size === 1 ? `U${it.start_u}` : `U${it.start_u}–${it.end_u}`;
+      const ipStr = itemDisplayIp(it);
+      const modelTxt = itemModelText(it);
       const subParts = it.u_size >= 2
-        ? [it.device ? it.device.ip : "", it.model_name || it.category_label, uSpan, isGhost ? "Full depth" : ""].filter(Boolean)
-        : [it.device ? it.device.ip : (it.model_name || it.category_label), isGhost ? "Full depth" : ""].filter(Boolean);
+        ? [ipStr, modelTxt || it.category_label, uSpan, isGhost ? "Full depth" : ""].filter(Boolean)
+        : [ipStr || modelTxt || it.category_label, isGhost ? "Full depth" : ""].filter(Boolean);
       const cls = [
         "rk-unit",
         `cat-${it.group}`,
@@ -349,7 +368,9 @@
         device_id: item.device_id,
         label: item.label,
         category: item.category,
+        vendor: item.vendor || "",
         model_name: item.model_name,
+        mgmt_ip: item.mgmt_ip || "",
         serial_number: item.serial_number,
         start_u: newStartU,
         u_size: item.u_size,
@@ -380,12 +401,13 @@
       </div>`;
     }
     const dev = item.device;
+    const ipStr = itemDisplayIp(item);
+    const vName = itemVendorName(item);
     const uSpan = item.u_size === 1 ? `U${item.start_u}` : `U${item.start_u}–U${item.end_u}`;
     const canUp = canWrite() && freeRangeCheck(rack, item, item.start_u + 1);
     const canDown = canWrite() && freeRangeCheck(rack, item, item.start_u - 1);
-    const vgrp = dev ? (vInfo(dev.device_type).group || dev.device_type) : "";
     const logo = dev
-      ? `<span class="brand-logo v-${esc(slug(vgrp))}">${brandMark(dev.device_type)}</span>`
+      ? `<span class="brand-logo v-${esc(slug(vName))}">${brandMark(dev.device_type)}</span>`
       : `<span class="brand-logo rk-cat-logo cat-${esc(item.group)}">${esc(CAT_SHORT[item.category] || "EQ")}</span>`;
 
     return `<div class="card rk-insp" style="--insp-accent:${CAT_COLOR[item.group] || "#2563eb"}">
@@ -396,22 +418,23 @@
           <small>${esc(rack.name)} &middot; ${uSpan} (${item.u_size}U &middot; ${esc(rkState.faces[item.face] || item.face)})</small>
         </div>
         <div class="rk-insp-badges">
-          ${dev ? '<span class="pill rk-linked-pill">Linked</span>' : ""}
+          ${dev ? '<span class="pill rk-linked-pill">Backup Linked</span>' : '<span class="pill">Rack-Only</span>'}
           <span class="pill">${esc(item.category_label)}</span>
         </div>
       </div>
       <div class="rk-insp-grid">
-        ${dev ? `<div class="rk-insp-kv"><div class="rk-kv-top"><small>Host / IP</small><button type="button" class="link rk-copy-ip" data-copy-text="${esc(dev.ip)}" title="Copy IP address">Copy</button></div><b class="m rk-ip-val" title="${esc(dev.ip)}:${dev.port}">${esc(dev.ip)}<span class="port">:${dev.port}</span></b></div>
-                 <div class="rk-insp-kv"><small>Platform &amp; Backups</small><b>${esc(vInfo(dev.device_type).label)}</b>${pill(dev.last_status)}</div>`
-              : `<div class="rk-insp-kv"><small>Hardware Type</small><b>${esc(item.category_label)}</b></div>
-                 <div class="rk-insp-kv"><small>Ports (Front)</small><b>${item.port_count ? fmtNum(item.port_count) + " ports" : "Passive / None"}</b></div>`}
+        <div class="rk-insp-kv">
+          <div class="rk-kv-top"><small>Mgmt IP</small>${ipStr ? `<button type="button" class="link rk-copy-ip" data-copy-text="${esc(ipStr)}" title="Copy IP address">Copy</button>` : ""}</div>
+          ${ipStr ? `<b class="m rk-ip-val" title="${esc(ipStr)}">${esc(ipStr)}${dev ? `<span class="port">:${dev.port}</span>` : ""}</b>` : '<b>Not set</b>'}
+        </div>
+        ${dev ? `<div class="rk-insp-kv"><small>Platform &amp; Backups</small><b>${esc(vInfo(dev.device_type).label)}</b>${pill(dev.last_status)}</div>`
+              : `<div class="rk-insp-kv"><small>Vendor &amp; Ports</small><b>${esc(vName || item.category_label)}</b>${item.port_count ? `<span class="rk-sn">${fmtNum(item.port_count)} ports</span>` : ""}</div>`}
         <div class="rk-insp-kv"><small>Model / Chassis</small><b>${esc(item.model_name || "Not set")}</b></div>
         <div class="rk-insp-kv"><small>Power &amp; Serial</small><b>${item.power_w ? fmtNum(item.power_w) + " W" : "0 W"}</b>${item.serial_number ? `<span class="rk-sn" title="${esc(item.serial_number)}">${esc(item.serial_number)}</span>` : ""}</div>
       </div>
       ${item.notes ? `<div class="rk-insp-note"><b>Rack Notes:</b> ${esc(item.notes)}</div>` : ""}
-      ${!dev && canWrite() ? `<div class="rk-inv-cta"><span>Not linked to Device Inventory</span><button type="button" class="b p rk-inv-add-btn" data-add-inv-item="${item.id}">+ Add to Inventory</button></div>` : ""}
       <div class="rk-insp-acts">
-        ${dev ? `<a class="b p rk-insp-primary" href="/devices/${Number(dev.id)}">Open Device &amp; Backups</a>` : ""}
+        ${dev ? `<a class="b p rk-insp-primary" href="/devices/${Number(dev.id)}">Open in Backup Inventory</a>` : ""}
         ${canWrite() ? `<div class="rk-act-grp" role="group" aria-label="Unit actions">
           <button type="button" class="b" data-nudge="${item.id}" data-du="1"${canUp ? "" : " disabled"} title="Move up 1U (Alt+Up)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg><span>U+1</span></button>
           <button type="button" class="b" data-nudge="${item.id}" data-du="-1"${canDown ? "" : " disabled"} title="Move down 1U (Alt+Down)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><span>U-1</span></button>
@@ -910,14 +933,15 @@
     if (!rkState) return;
     const allUnits = allItems();
     const linkedCnt = allUnits.filter(i => Boolean(i.device)).length;
-    const standaloneCnt = allUnits.length - linkedCnt;
+    const netCompCnt = allUnits.filter(i => i.group === "network" || i.group === "security" || i.group === "compute").length;
+    const passPwrCnt = allUnits.length - netCompCnt;
     const unrackedAll = (rkState.devices || []).filter(d => !d.mounted);
 
     morph($("#rkEqKpis"), `
       <div class="kpi"><small>Mounted Units</small><strong>${fmtNum(allUnits.length)}</strong><span class="d">Across ${fmtNum(rkState.summary.racks)} rack${rkState.summary.racks === 1 ? "" : "s"}</span></div>
-      <div class="kpi"><small>Linked to VAULT</small><strong class="g">${fmtNum(linkedCnt)}</strong><span class="d">Paired with backup inventory</span></div>
-      <div class="kpi"><small>Standalone Hardware</small><strong>${fmtNum(standaloneCnt)}</strong><span class="d">ODF, patch, PDU &amp; unlinked</span></div>
-      <div class="kpi"><small>Unracked Inventory</small><strong class="${unrackedAll.length ? "warn" : ""}">${fmtNum(unrackedAll.length)}</strong><span class="d">${unrackedAll.length ? "VAULT devices awaiting rack slot" : "All inventory devices mounted"}</span></div>
+      <div class="kpi"><small>Network &amp; Compute</small><strong>${fmtNum(netCompCnt)}</strong><span class="d">Switches, routers, firewalls, servers</span></div>
+      <div class="kpi"><small>Passive &amp; Power</small><strong>${fmtNum(passPwrCnt)}</strong><span class="d">ODF, patch panels, PDU &amp; UPS</span></div>
+      <div class="kpi"><small>Backup-Linked</small><strong class="g">${fmtNum(linkedCnt)}</strong><span class="d">${fmtNum(allUnits.length - linkedCnt)} rack-only &middot; ${fmtNum(unrackedAll.length)} importable</span></div>
     `);
 
     const hasAnyContent = rkState.racks.length > 0 || unrackedAll.length > 0;
@@ -958,24 +982,26 @@
       const { rows, bar } = paginate("rackEquip", mountedRows);
       const trs = rows.map(({ rack, item: it }) => {
         const dev = it.device;
+        const ipStr = itemDisplayIp(it);
+        const modelTxt = itemModelText(it);
         const uSpan = it.u_size === 1 ? `U${it.start_u}` : `U${it.start_u}–U${it.end_u}`;
-        const vgrp = dev ? (vInfo(dev.device_type).group || dev.device_type) : "";
-        const devCell = dev
-          ? `<div class="rk-dev-cell"><a class="dv-a" href="/devices/${Number(dev.id)}">${esc(dev.ip)}<span class="port">:${dev.port}</span></a><button type="button" class="link rk-copy-ip" data-copy-text="${esc(dev.ip)}" title="Copy IP">Copy</button>${pill(dev.last_status)}</div>`
-          : `<span class="none">Standalone</span>${canWrite() ? ` <button type="button" class="link rk-tbl-add-inv" data-add-inv-item="${it.id}" title="Add to VAULT Device Inventory">+ Inventory</button>` : ""}`;
+        const vgrp = itemVendorName(it);
+        const ipCell = ipStr
+          ? `<div class="rk-dev-cell">${dev ? `<a class="dv-a" href="/devices/${Number(dev.id)}">${esc(ipStr)}<span class="port">:${dev.port}</span></a>` : `<span class="m">${esc(ipStr)}</span>`}<button type="button" class="link rk-copy-ip" data-copy-text="${esc(ipStr)}" title="Copy IP">Copy</button>${dev ? '<span class="tag">Backup</span>' : '<span class="tag">Rack-Only</span>'}</div>`
+          : `<span class="tag">${dev ? "Backup" : "Rack-Only"}</span>`;
         return `<tr>
           <td><a class="rk-rack-link" href="${esc(elevationUrl)}#rack=${rack.id}&amp;item=${it.id}" title="${esc(rack.site)} · ${esc(rack.name)}"><b>${esc(rack.site)}</b><span>${esc(rack.name)}</span></a></td>
           <td class="m"><b>${uSpan}</b><span class="sub">${it.u_size}U &middot; ${esc(it.face)}</span></td>
-          <td><div class="rk-eq-unit">${dev ? `<span class="brand-logo v-${esc(slug(vgrp))}">${brandMark(dev.device_type)}</span>` : ""}<div><b class="dn">${dev ? `<a class="dv-a" href="/devices/${Number(dev.id)}">${esc(it.label)}</a>` : esc(it.label)}</b>${it.model_name ? `<span class="sub">${esc(it.model_name)}</span>` : ""}</div></div></td>
+          <td><div class="rk-eq-unit">${dev ? `<span class="brand-logo v-${esc(slug(vgrp))}">${brandMark(dev.device_type)}</span>` : ""}<div><b class="dn">${dev ? `<a class="dv-a" href="/devices/${Number(dev.id)}">${esc(it.label)}</a>` : esc(it.label)}</b>${modelTxt ? `<span class="sub">${esc(modelTxt)}</span>` : ""}</div></div></td>
           <td><span class="rk-type-cell"><i class="rk-type-dot" style="background:${CAT_COLOR[it.group] || "#64748b"}"></i>${esc(it.category_label)}</span></td>
-          <td>${devCell}</td>
+          <td>${ipCell}</td>
           <td class="m">${esc(it.serial_number || "-")}</td>
           <td class="ctr m">${it.power_w ? fmtNum(it.power_w) + " W" : "-"}</td>
           <td class="acts"><a class="link" href="${esc(elevationUrl)}#rack=${rack.id}&amp;item=${it.id}">Locate</a>${canWrite() ? `<button type="button" class="link" data-edit-item="${it.id}">Edit</button><button type="button" class="link d" data-unmount="${it.id}">Unmount</button>` : ""}</td>
         </tr>`;
       }).join("");
       morph($("#rkEqBody"), `<div class="card"><div class="tbl stack rk-tbl-compact"><table>
-        <thead><tr><th>Site &amp; Rack</th><th>U Slot</th><th>Equipment</th><th>Category</th><th>Inventory / IP</th><th>Serial / Asset</th><th class="ctr">Power</th><th class="ac">Action</th></tr></thead>
+        <thead><tr><th>Site &amp; Rack</th><th>U Slot</th><th>Equipment</th><th>Category</th><th>Mgmt IP / Source</th><th>Serial / Asset</th><th class="ctr">Power</th><th class="ac">Action</th></tr></thead>
         <tbody>${trs}</tbody>
       </table></div>${bar}</div>`);
       return;
@@ -1324,19 +1350,38 @@
   function populateItemDeviceSelect(linkedId = null) {
     const sel = $("#rkItemDev");
     if (!sel || !rkState) return;
-    sel.innerHTML = '<option value="">Standalone hardware (not in Device Inventory)</option>' +
+    sel.innerHTML = '<option value="">Choose a device from Device Inventory…</option>' +
       rkState.devices.map(d => {
         const tag = d.mounted && d.id !== linkedId ? " (already mounted)" : "";
         return `<option value="${d.id}">${esc(d.name || d.ip)} &middot; ${esc(d.ip)}${tag}</option>`;
       }).join("");
   }
 
+  function setItemModalMode(mode) {
+    rkItemMode = mode === "inventory" ? "inventory" : "rack";
+    syncSegActive("#rkItemMode", "mode", rkItemMode);
+    const wrap = $("#rkItemDevWrap");
+    if (wrap) wrap.hidden = rkItemMode !== "inventory";
+    const hint = $("#rkItemModeHint");
+    if (hint) {
+      hint.textContent = rkItemMode === "inventory"
+        ? "Optional read-only link to an existing Backup Inventory device — Rack edits never alter Backup Inventory."
+        : "Stored only in Rack Diagram — never added to Device Inventory or Configuration Backups.";
+    }
+    if (rkItemMode === "rack" && itemFrm?.elements.device_id) {
+      itemFrm.elements.device_id.value = "";
+    }
+  }
+
   function applyDeviceDefaultsToItemForm(devId, f) {
     if (!devId || !rkState) return;
     const d = rkState.devices.find(x => x.id === devId);
     if (!d) return;
+    const info = vInfo(d.device_type);
     if (!f.label.value.trim()) f.label.value = d.name || d.ip;
-    if (!f.model_name.value.trim()) f.model_name.value = vInfo(d.device_type).label || "";
+    if (f.vendor && !f.vendor.value.trim()) f.vendor.value = info.group || "";
+    if (!f.model_name.value.trim()) f.model_name.value = info.label || "";
+    if (f.mgmt_ip && !f.mgmt_ip.value.trim()) f.mgmt_ip.placeholder = d.ip ? `${d.ip} (from Backup Inventory)` : f.mgmt_ip.placeholder;
     const low = String(d.device_type || "").toLowerCase();
     if (rkEditItemId == null) {
       if (low.includes("forti")) f.category.value = "firewall";
@@ -1367,6 +1412,7 @@
       `<option value="${k}">${esc(v.label)} (${v.default_u}U default)</option>`).join("");
     const linkedId = item ? item.device_id : (deviceId ? Number(deviceId) : null);
     populateItemDeviceSelect(linkedId);
+    setItemModalMode(linkedId ? "inventory" : "rack");
 
     const f = itemFrm.elements;
     const cat = item ? item.category : "switch";
@@ -1376,7 +1422,12 @@
     f.category.value = cat;
     f.device_id.value = linkedId ? String(linkedId) : "";
     f.label.value = item ? item.label : "";
+    if (f.vendor) f.vendor.value = item ? (item.vendor || "") : "";
     f.model_name.value = item ? item.model_name : "";
+    if (f.mgmt_ip) {
+      f.mgmt_ip.value = item ? (item.mgmt_ip || "") : "";
+      f.mgmt_ip.placeholder = "e.g. 10.252.0.55 (rack-only record)";
+    }
     f.u_size.value = item ? item.u_size : meta.default_u;
     f.face.value = useFace;
     f.port_count.value = item ? item.port_count : meta.default_ports;
@@ -1384,28 +1435,32 @@
     f.serial_number.value = item ? item.serial_number : "";
     f.notes.value = item ? item.notes : "";
 
-    if (!item && linkedId) applyDeviceDefaultsToItemForm(linkedId, f);
+    if (linkedId) applyDeviceDefaultsToItemForm(linkedId, f);
     f.start_u.value = item ? item.start_u : (startU || nextFreeForForm(rack, Number(f.u_size.value || meta.default_u), useFace));
     itemDlg.showModal();
     if (!item && linkedId) f.rack_id.focus();
     else f.label.focus();
   }
 
+  const CSV_ITEM_HDR = ["Site", "Room", "Rack", "Height_U", "Slot", "Unit_U", "Side", "Label", "Category", "Vendor", "Model", "Serial", "Management_IP", "Source", "Power_W", "Notes"];
+
+  function itemCsvRow(rack, it) {
+    const slot = it.u_size === 1 ? `U${it.start_u}` : `U${it.start_u}-U${it.end_u}`;
+    return [
+      rack.site, rack.room, rack.name, rack.u_height, slot, it.u_size, it.face, it.label,
+      it.category_label, it.vendor || "", it.model_name, it.serial_number, itemDisplayIp(it),
+      it.device ? "Backup Inventory" : "Rack-Only", it.power_w, it.notes,
+    ].map(csvCell).join(",");
+  }
+
   function exportCsvForRacks(racks, filename) {
-    const hdr = ["Site", "Room", "Rack", "Height_U", "Slot", "Unit_U", "Side", "Label", "Category", "Model", "Serial", "Device_IP", "Power_W", "Notes"];
-    const lines = [hdr.map(csvCell).join(",")];
+    const lines = [CSV_ITEM_HDR.map(csvCell).join(",")];
     racks.forEach(rack => {
       if (!rack.items.length) {
-        lines.push([rack.site, rack.room, rack.name, rack.u_height, "", "", "", "(empty rack)", "", "", "", "", 0, rack.notes].map(csvCell).join(","));
+        lines.push([rack.site, rack.room, rack.name, rack.u_height, "", "", "", "(empty rack)", "", "", "", "", "", "", 0, rack.notes].map(csvCell).join(","));
         return;
       }
-      rack.items.forEach(it => {
-        const slot = it.u_size === 1 ? `U${it.start_u}` : `U${it.start_u}-U${it.end_u}`;
-        lines.push([
-          rack.site, rack.room, rack.name, rack.u_height, slot, it.u_size, it.face, it.label,
-          it.category_label, it.model_name, it.serial_number, it.device ? it.device.ip : "", it.power_w, it.notes,
-        ].map(csvCell).join(","));
-      });
+      rack.items.forEach(it => lines.push(itemCsvRow(rack, it)));
     });
     triggerCsvDownload(lines, filename);
   }
@@ -1429,8 +1484,8 @@
         it.face,
         it.label,
         it.category_label,
-        it.device ? it.device.ip : "-",
-        it.model_name || "-",
+        itemDisplayIp(it) || "-",
+        itemModelText(it) || "-",
         it.serial_number || "-",
         it.power_w ? `${it.power_w}W` : "-",
       ];
@@ -1526,15 +1581,6 @@
     if (copyIpBtn) {
       const txt = copyIpBtn.dataset.copyText;
       if (txt) copyTextToClipboard(txt, `Copied ${txt}`);
-      return;
-    }
-    const addInvBtn = e.target.closest("[data-add-inv-item]");
-    if (addInvBtn) {
-      const it = findItem(Number(addInvBtn.dataset.addInvItem));
-      if (it && typeof window.openDeviceForm === "function") {
-        rkLinkPendingItemId = it.id;
-        window.openDeviceForm("add", null, { name: it.label, vendorHint: it.category });
-      }
       return;
     }
     const mountDevBtn = e.target.closest("[data-mount-dev]");
@@ -1735,16 +1781,9 @@
   $o("#rkEqCsv").onclick = () => {
     if (!rkState) return;
     const rows = filteredEquipmentRows();
-    const hdr = ["Site", "Room", "Rack", "Slot", "Unit_U", "Side", "Label", "Category", "Model", "Serial", "Device_IP", "Power_W", "Notes"];
-    const lines = [hdr.map(csvCell).join(",")];
-    rows.forEach(({ rack, item: it }) => {
-      const slot = it.u_size === 1 ? `U${it.start_u}` : `U${it.start_u}-U${it.end_u}`;
-      lines.push([
-        rack.site, rack.room, rack.name, slot, it.u_size, it.face, it.label,
-        it.category_label, it.model_name, it.serial_number, it.device ? it.device.ip : "", it.power_w, it.notes,
-      ].map(csvCell).join(","));
-    });
-    triggerCsvDownload(lines, "vault_mounted_equipment.csv");
+    const lines = [CSV_ITEM_HDR.map(csvCell).join(",")];
+    rows.forEach(({ rack, item: it }) => lines.push(itemCsvRow(rack, it)));
+    triggerCsvDownload(lines, "vault_rack_equipment.csv");
   };
 
   // Submenu 4 controls (Capacity & Power)
@@ -1921,6 +1960,11 @@
   });
 
   /* ---- Dialog form listeners ---- */
+  $o("#rkItemMode").addEventListener("click", e => {
+    const b = e.target.closest("[data-mode]");
+    if (b) setItemModalMode(b.dataset.mode);
+  });
+
   itemFrm?.elements.rack_id.addEventListener("change", e => {
     if (rkEditItemId != null || !rkState) return;
     const target = rkState.racks.find(r => r.id === Number(e.target.value));
@@ -1979,10 +2023,12 @@
     const rackId = Number(f.rack_id.value);
     const body = {
       rack_id: rackId,
-      device_id: f.device_id.value ? Number(f.device_id.value) : null,
+      device_id: rkItemMode === "inventory" && f.device_id.value ? Number(f.device_id.value) : null,
       label: f.label.value.trim(),
       category: f.category.value,
+      vendor: f.vendor ? f.vendor.value.trim() : "",
       model_name: f.model_name.value.trim(),
+      mgmt_ip: f.mgmt_ip ? f.mgmt_ip.value.trim() : "",
       serial_number: f.serial_number.value.trim(),
       start_u: Number(f.start_u.value),
       u_size: Number(f.u_size.value),
@@ -2008,66 +2054,6 @@
 
   [rackDlg, itemDlg].forEach(dlg => {
     dlg?.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
-  });
-
-  $o("#rkQuickAddDev").onclick = () => {
-    if (typeof window.openDeviceForm !== "function") return;
-    rkLinkPendingItemId = null;
-    window.openDeviceForm("add", null, {
-      name: itemFrm?.elements.label?.value.trim() || "",
-      vendorHint: itemFrm?.elements.category?.value || "",
-    });
-  };
-
-  $("#addDlg")?.addEventListener("close", () => {
-    setTimeout(() => { rkLinkPendingItemId = null; }, 50);
-  });
-
-  document.addEventListener("vault:device-added", async e => {
-    if (!RACK_PAGES.has(PAGE)) return;
-    const detail = e.detail || {};
-    const newId = detail.id ? Number(detail.id) : null;
-    if (rkLinkPendingItemId != null && newId) {
-      const targetId = rkLinkPendingItemId;
-      rkLinkPendingItemId = null;
-      const it = findItem(targetId);
-      if (it) {
-        try {
-          await api(`/api/racks/items/${it.id}`, J("PUT", {
-            rack_id: it.rack_id,
-            device_id: newId,
-            label: it.label,
-            category: it.category,
-            model_name: it.model_name,
-            serial_number: it.serial_number,
-            start_u: it.start_u,
-            u_size: it.u_size,
-            face: it.face,
-            power_w: it.power_w,
-            port_count: it.port_count,
-            notes: it.notes,
-          }));
-          rkSelItemId = it.id;
-          toast(`${it.label} linked to Device Inventory`);
-          await loadRacks();
-          return;
-        } catch (err) {
-          toast(err.message, { type: "error" });
-        }
-      }
-    }
-    try {
-      rkState = await api("/api/racks");
-      if (itemDlg?.open && itemFrm) {
-        const linkedId = rkEditItemId ? findItem(rkEditItemId)?.device_id : null;
-        populateItemDeviceSelect(linkedId || newId);
-        if (newId) {
-          itemFrm.elements.device_id.value = String(newId);
-          itemFrm.elements.device_id.dispatchEvent(new Event("change"));
-        }
-      }
-      renderActiveView();
-    } catch (_) {}
   });
 
   window.loadRacks = loadRacks;

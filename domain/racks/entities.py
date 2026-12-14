@@ -26,7 +26,9 @@ class RackItem:
     device_id: Optional[int]
     label: str
     category: str = "switch"
+    vendor: str = ""
     model_name: str = ""
+    mgmt_ip: str = ""
     serial_number: str = ""
     start_u: int = 1
     u_size: int = 1
