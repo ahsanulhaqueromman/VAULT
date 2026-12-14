@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{# Sites & Racks (/racks/sites): multi-site data center & PoP cabinet registry and quick jump to 2D diagram. Data: pages/racks.js #}
+{% block content %}
+<section id="racks-sites">
+  <div class="title">
+    <div>{% include "components/_page_heading.html" with title=page.title subtitle="Multi-site data center &amp; PoP cabinet registry, room locations, occupancy health, and direct 2D diagram access." %}</div>
+    <div class="tacts">
+      <button class="b" id="rkSitesCsv" type="button" title="Export all filtered sites and cabinets to CSV"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>All Sites CSV</span></button>
+      <button class="b p op" id="rkAddBtn" type="button">+ Add rack</button>
+    </div>
+  </div>
+
+  <div class="kpis rk-kpis" id="rkSitesKpis">
+    <div class="kpi"><small>Total Sites / PoPs</small><strong>-</strong><span class="d">Data centers &amp; PoP facilities</span></div>
+    <div class="kpi"><small>Total Cabinets</small><strong>-</strong><span class="d">42U / 24U physical racks</span></div>
+    <div class="kpi"><small>Occupied Space</small><strong>-</strong><span class="d">Loading rack occupancy</span></div>
+    <div class="kpi"><small>High-Density Alert</small><strong>-</strong><span class="d">Sites &ge;75% U or power load</span></div>
+  </div>
+
+  <div class="bar flt rk-toolbar" id="rkSitesBar" hidden>
+    <div class="search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="rkSitesQ" autocomplete="off" spellcheck="false" placeholder="Search site, PoP, rack name, room or notes" aria-label="Search sites and cabinets">
+    </div>
+    <div class="rk-seg" id="rkSitesFlt" role="group" aria-label="Filter sites by occupancy">
+      <button type="button" class="on" data-flt="all" aria-pressed="true">All</button>
+      <button type="button" data-flt="used" aria-pressed="false">In Use</button>
+      <button type="button" data-flt="empty" aria-pressed="false">Empty</button>
+      <button type="button" data-flt="high" aria-pressed="false">75%+ Load</button>
+    </div>
+    <select id="rkSitesSort" aria-label="Sort sites or cabinets">
+      <option value="alpha">Sort: Site A&ndash;Z</option>
+      <option value="util">Sort: Highest U %</option>
+      <option value="power">Sort: Highest Power</option>
+      <option value="racks">Sort: Most Racks</option>
+    </select>
+    <span class="sp"></span>
+    <div class="rk-seg" id="rkSitesView" role="group" aria-label="Display mode">
+      <button type="button" class="on" data-view="cards" aria-pressed="true">Site Cards</button>
+      <button type="button" data-view="table" aria-pressed="false">Cabinet Table</button>
+    </div>
+  </div>
+
+  <div id="rkSitesState"><div class="loading-block" role="status"><span class="spin"></span>Loading sites &amp; racks&hellip;</div></div>
+  <div id="rkSitesBody" hidden></div>
+</section>
+
+{% include "racks/_dialogs.html" %}
+{% endblock %}

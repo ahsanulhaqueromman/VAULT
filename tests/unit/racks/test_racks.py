@@ -230,5 +230,34 @@ class RackUseCaseTests(unittest.TestCase):
             uc.rack_pdf(999)
 
 
+class RackMenuStructureTests(unittest.TestCase):
+    def _fake_user(self, role):
+        ranks = {"viewer": 0, "operator": 1, "admin": 2}
+        return type("U", (), {"has_role": staticmethod(lambda req: ranks[role] >= ranks[req])})()
+
+    def test_rack_diagram_submenu_structure_and_assets_exist(self):
+        from pathlib import Path
+        from core.pages import menu_for
+
+        root = Path(__file__).resolve().parents[3]
+        viewer_groups = {g["group"]: g["items"] for g in menu_for(self._fake_user("viewer"))}
+        net_items = viewer_groups["Network"]
+        dd = next((i for i in net_items if isinstance(i, dict) and i.get("submenu") == "Rack Diagram"), None)
+        self.assertIsNotNone(dd)
+        self.assertEqual(dd["icon"], "racks")
+        self.assertEqual([p.key for p in dd["pages"]], ["racks", "racks-sites", "racks-equipment", "racks-capacity"])
+        self.assertEqual([p.title for p in dd["pages"]], ["2D Elevation", "Sites & Racks", "Mounted Equipment", "Capacity & Power"])
+
+        admin_groups = {g["group"]: g["items"] for g in menu_for(self._fake_user("admin"))}
+        rad_dd = next((i for i in admin_groups["Access Control"] if isinstance(i, dict) and i.get("submenu") == "RADIUS / AAA"), None)
+        self.assertIsNotNone(rad_dd)
+        self.assertEqual(rad_dd["icon"], "shield")
+
+        for tpl in ("index.html", "sites.html", "equipment.html", "capacity.html", "_dialogs.html"):
+            self.assertTrue((root / "presentation" / "templates" / "racks" / tpl).is_file(), f"Missing template {tpl}")
+        for icon in ("rack-elevation.svg", "rack-sites.svg", "rack-equipment.svg", "rack-capacity.svg"):
+            self.assertTrue((root / "presentation" / "templates" / "components" / "icons" / icon).is_file(), f"Missing icon {icon}")
+
+
 if __name__ == "__main__":
     unittest.main()

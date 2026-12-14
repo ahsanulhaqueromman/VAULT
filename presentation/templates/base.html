@@ -11,13 +11,13 @@
 <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
 <meta name="referrer" content="same-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>{{ page.title }} · VAULT</title>
+<title>{% if page.submenu %}{{ page.title }} · {{ page.submenu }} · VAULT{% else %}{{ page.title }} · VAULT{% endif %}</title>
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#f1f5f9" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#090e18" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/png" href="{% static 'img/bdren-logo.png' %}">
 <link rel="preload" href="{% static 'fonts/inter-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="{% static 'css/app.css' %}?v=1319">
+<link rel="stylesheet" href="{% static 'css/app.css' %}?v=1320">
 <script src="{% static 'js/core/transition.js' %}?v=125"></script>
 </head>
 <body class="r-{{ request.user.role }}" data-user-id="{{ request.user.id }}" data-alarm-sound="{% static 'sounds/hardware-alarm.mp3' %}" data-page="{% if denied %}denied{% else %}{{ page.key }}{% endif %}" data-idle-timeout-ms="{{ session_idle_ms|default:900000 }}"{% if device_id %} data-device-id="{{ device_id }}"{% endif %}{% if denied %} data-denied="1"{% endif %}>
@@ -38,10 +38,10 @@
     {% for item in g.items %}
       {% if item.pages %}
       <div class="dd{% if page.submenu == item.submenu %} has-on{% endif %}" data-dd="{{ item.submenu|slugify }}">
-        <button title="{{ item.submenu }}" type="button" class="nav-i dd-t" aria-expanded="false" aria-controls="dd-{{ item.submenu|slugify }}">{% include "components/icons/"|add:item.icon|add:".svg" %}<span>{{ item.submenu }}</span>{% include "components/icons/chevron.svg" %}</button>
-        <div class="dd-m" id="dd-{{ item.submenu|slugify }}" hidden>
+        <button title="{{ item.submenu }}" type="button" class="nav-i dd-t" aria-expanded="{% if page.submenu == item.submenu %}true{% else %}false{% endif %}" aria-controls="dd-{{ item.submenu|slugify }}">{% include "components/icons/"|add:item.icon|add:".svg" %}<span>{{ item.submenu }}</span>{% include "components/icons/chevron.svg" %}</button>
+        <div class="dd-m" id="dd-{{ item.submenu|slugify }}"{% if page.submenu != item.submenu %} hidden{% endif %}>
           {% for p in item.pages %}
-          <a class="nav-i{% if p.key == page.key %} on{% endif %}" href="/{{ p.path }}" title="{{ p.title }}" data-tab="{{ p.key }}" data-title="{{ p.title }}" data-group="{{ p.group }}"{% if p.key == page.key %} aria-current="page"{% endif %}>{% include "components/icons/"|add:p.icon|add:".svg" %}<span>{{ p.title }}</span></a>
+          <a class="nav-i{% if p.key == page.key %} on{% endif %}" href="/{{ p.path }}" title="{{ p.title }}" data-tab="{{ p.key }}" data-title="{{ p.title }}" data-group="{% if p.submenu %}{{ p.group }} / {{ p.submenu }}{% else %}{{ p.group }}{% endif %}"{% if p.key == page.key %} aria-current="page"{% endif %}>{% include "components/icons/"|add:p.icon|add:".svg" %}<span>{{ p.title }}</span></a>
           {% endfor %}
         </div>
       </div>
@@ -56,7 +56,7 @@
 {# ===================== top bar ===================== #}
 <header class="appbar">
   <button type="button" class="burger" id="menuBtn" title="Menu" aria-label="Menu" aria-controls="side" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
-  <div class="crumbs"><span id="pageGroup">{{ page.group }}</span><span class="sep" aria-hidden="true">/</span><b class="pg" id="pageName">{{ page.title }}</b></div>
+  <div class="crumbs"><span id="pageGroup">{{ page.group }}</span>{% if page.submenu %}<span class="sep" aria-hidden="true">/</span><span class="crumb-sub">{{ page.submenu }}</span>{% endif %}<span class="sep" aria-hidden="true">/</span><b class="pg" id="pageName">{{ page.title }}</b></div>
   <button type="button" class="gsearch" id="gsBtn" aria-haspopup="dialog" aria-keyshortcuts="Control+K" title="Search devices and pages (Ctrl+K)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Search devices, IPs, pages&hellip;</span><kbd>Ctrl K</kbd></button>
   <span class="sp"></span>
   <span class="livechip" title="Data on this page refreshes automatically; only values that change are updated"><i aria-hidden="true"></i>Live</span>
@@ -94,14 +94,14 @@
 {{ vmeta|json_script:"vendors-data" }}
 {{ page_urls|json_script:"page-urls" }}
 {# core first, then one file per screen, then search / start / responsive (start.js must stay after every loader) #}
-<script src="{% static 'js/core/helpers.js' %}?v=150" defer></script>
+<script src="{% static 'js/core/helpers.js' %}?v=151" defer></script>
 <script src="{% static 'js/core/menu.js' %}?v=129" defer></script>
 <script src="{% static 'js/core/account.js' %}?v=127" defer></script>
 <script src="{% static 'js/core/alarm.js' %}?v=129" defer></script>
 <script src="{% static 'js/core/notifications.js' %}?v=133" defer></script>
 <script src="{% static 'js/pages/dashboard.js' %}?v=152" defer></script>
 <script src="{% static 'js/pages/devices.js' %}?v=147" defer></script>
-<script src="{% static 'js/pages/racks.js' %}?v=107" defer></script>
+<script src="{% static 'js/pages/racks.js' %}?v=108" defer></script>
 <script src="{% static 'js/core/backup-jobs.js' %}?v=130" defer></script>
 <script src="{% static 'js/pages/backups.js' %}?v=135" defer></script>
 <script src="{% static 'js/pages/logs.js' %}?v=128" defer></script>
@@ -112,7 +112,7 @@
 <script src="{% static 'js/pages/reports.js' %}?v=129" defer></script>
 <script src="{% static 'js/pages/jobs.js' %}?v=128" defer></script>
 <script src="{% static 'js/core/search.js' %}?v=125" defer></script>
-<script src="{% static 'js/core/start.js' %}?v=135" defer></script>
+<script src="{% static 'js/core/start.js' %}?v=136" defer></script>
 <script src="{% static 'js/core/responsive.js' %}?v=124" defer></script>
 </body>
 </html>

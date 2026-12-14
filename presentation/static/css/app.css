@@ -166,7 +166,7 @@ body.r-viewer .op{display:none!important}
 .appbar .burger{display:grid;place-items:center;width:38px;height:38px;flex:0 0 38px;border:1px solid transparent;border-radius:9px;background:none;color:var(--mute);cursor:pointer;transition:background .18s,border-color .18s,color .18s}
 .appbar .burger:hover{background:var(--soft);border-color:var(--line);color:var(--ink)}
 .crumbs{display:flex;align-items:center;gap:8px;min-width:0;font-size:var(--fs-sm);color:var(--mute)}
-.crumbs #pageGroup{white-space:nowrap}
+.crumbs #pageGroup,.crumbs .crumb-sub{white-space:nowrap}
 .crumbs .sep{color:var(--line-2)}
 .crumbs b{color:var(--ink);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .jobchip{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 13px;border:1px solid color-mix(in srgb,var(--primary) 30%,var(--line));border-radius:999px;background:var(--info-bg);color:var(--blue-d);font:inherit;font-size:12.5px;font-weight:650;cursor:pointer;white-space:nowrap;animation:fadeIn .3s var(--ease)}
@@ -912,7 +912,7 @@ main>section:not([hidden]){animation:fadeUp .2s var(--ease) both}
   .sound-test{grid-column:2/4;justify-self:start}
 
   .appbar{gap:8px}
-  .crumbs #pageGroup,.crumbs .sep{display:none}
+  .crumbs #pageGroup,.crumbs .crumb-sub,.crumbs .sep{display:none}
   .crumbs b{font-size:15px}
   .umenu .wt,.umenu summary>svg{display:none}
   .umenu summary{padding:3px}
@@ -1796,7 +1796,7 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .rk-jumps select{min-height:36px;max-width:168px;padding:6px 26px 6px 9px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel);color:var(--ink);font:500 12.5px var(--font);cursor:pointer}
 .rk-jumps select:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
 @media (min-width:1025px){.rk-toolbar:not(.show-jumps) .rk-jumps{display:none}}
-.rk-seg{display:inline-flex;gap:3px;padding:3px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--soft)}
+.rk-seg{display:inline-flex;flex-wrap:wrap;max-width:100%;gap:3px;padding:3px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--soft)}
 .rk-seg button{min-height:30px;padding:4px 10px;border:0;border-radius:6px;background:transparent;color:var(--mute);font:600 12.5px var(--font);cursor:pointer;white-space:nowrap;transition:background .15s,color .15s}
 .rk-seg button.on{background:var(--panel);color:var(--blue-d);box-shadow:var(--shadow-sm)}
 .rk-order-btn{min-height:34px;padding:5px 10px;font:600 12px var(--mono);white-space:nowrap}
@@ -2031,12 +2031,83 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .rk-sched tr.on{background:var(--info-bg)}
 .rk-sched tr.hit td:first-child{box-shadow:inset 3px 0 0 var(--warn-solid)}
 
+/* Cross-links & Submenu Shared Swiss Styles */
+.rk-cross-links{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.rk-cross-links .link{padding:3px 6px;font-size:12.5px}
+.rk-tab-cnt{display:inline-grid;place-items:center;min-width:18px;height:18px;margin-left:5px;padding:0 5px;border-radius:999px;background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink);font:700 10.5px/1 var(--mono);font-variant-numeric:tabular-nums}
+.rk-seg button.on .rk-tab-cnt{background:color-mix(in srgb,var(--primary) 16%,transparent);color:var(--blue-d)}
+
+/* Submenu 2: Sites & Racks (/racks/sites) */
+.rk-site-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px}
+.rk-site-card{display:flex;flex-direction:column;gap:12px;padding:16px 18px;margin-bottom:0;border-top:2px solid color-mix(in srgb,var(--primary) 35%,var(--line));transition:border-color .16s,box-shadow .16s}
+.rk-site-card:hover{border-color:var(--primary)}
+.rk-site-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.rk-site-card-title{min-width:0;flex:1}
+.rk-site-card-title h3{margin:0;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rk-site-card-title small{display:block;margin-top:2px;font-size:11.5px;color:var(--mute);font-variant-numeric:tabular-nums}
+.rk-meters{display:grid;gap:8px}
+.rk-meter-row{display:grid;gap:4px}
+.rk-meter-lbl{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--mute)}
+.rk-meter-lbl b{color:var(--ink);font-weight:650;font-variant-numeric:tabular-nums}
+.rk-meter-bar{display:block;height:6px;border-radius:99px;background:var(--idle-bg);overflow:hidden}
+.rk-meter-bar i{display:block;height:100%;border-radius:99px;background:var(--primary)}
+.rk-meter-bar i.warn{background:var(--warn-solid)}
+.rk-meter-bar i.bad{background:var(--bad)}
+.rk-meter-bar i.muted{background:var(--mute);opacity:.45}
+.rk-cab-chips{display:flex;flex-wrap:wrap;gap:6px}
+.rk-cab-chip{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:3px 9px;border:1px solid var(--line);border-radius:7px;background:var(--soft);color:var(--ink);font-size:12px;font-weight:600;text-decoration:none;transition:border-color .14s,background .14s,color .14s}
+.rk-cab-chip:hover,.rk-cab-chip:focus-visible{border-color:var(--primary);background:var(--info-bg);color:var(--blue-d)}
+.rk-cab-chip small{font:600 11px var(--mono);color:var(--mute)}
+.rk-cab-chip .rk-mini{width:24px;height:4px;border-radius:99px;background:var(--idle-bg);overflow:hidden}
+.rk-cab-chip .rk-mini b{display:block;height:100%;border-radius:99px;background:var(--primary)}
+.rk-cab-chip .rk-mini b.warn{background:var(--warn-solid)}
+.rk-cab-chip .rk-mini b.bad{background:var(--bad)}
+.rk-site-card-foot{margin-top:auto;padding-top:10px;border-top:1px solid var(--line);display:flex;justify-content:flex-end}
+.rk-tbl-occ{display:grid;gap:4px;min-width:128px}
+.rk-tbl-occ .m{font-size:12px;font-variant-numeric:tabular-nums}
+
+/* Submenu 3: Mounted Equipment (/racks/equipment) */
+.rk-eq-filters{row-gap:8px}
+.rk-eq-filters select{min-height:36px;max-width:190px;padding:6px 26px 6px 9px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel);color:var(--ink);font:500 12.5px var(--font);cursor:pointer}
+.rk-eq-filters select:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+.rk-rack-link{display:inline-grid;gap:1px;padding:3px 8px;border:1px solid var(--line);border-radius:6px;background:var(--soft);color:var(--ink);text-decoration:none;transition:border-color .14s,background .14s}
+.rk-rack-link:hover,.rk-rack-link:focus-visible{border-color:var(--primary);background:var(--info-bg);color:var(--blue-d)}
+.rk-rack-link b{font-size:12px;font-weight:650;line-height:1.25}
+.rk-rack-link span{font:600 11px var(--mono);color:var(--mute)}
+.rk-dev-cell{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-width:0}
+.rk-eq-unit{display:flex;align-items:center;flex-wrap:nowrap;gap:9px;min-width:0}
+.rk-eq-unit>div{min-width:0}
+.rk-tbl-compact table th,.rk-tbl-compact table td{padding:9px 10px;font-size:12.5px}
+.rk-tbl-compact .rk-rack-link b{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rk-tbl-compact .acts{white-space:nowrap}
+.rk-tbl-compact .acts .link{padding:3px 6px;font-size:12.5px}
+
+/* Submenu 4: Capacity & Power (/racks/capacity) */
+.rk-cap-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px}
+.rk-cap-grid[hidden]{display:none}
+.rk-cap-grid>.card{margin-bottom:0}
+.rk-layer-tbl th,.rk-layer-tbl td{padding:7px 8px;font-size:12.5px}
+.rk-layer-free td{color:var(--mute)}
+.rk-watch-list{display:grid;gap:8px}
+.rk-watch-item{display:grid;gap:5px;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--soft)}
+.rk-watch-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.rk-watch-head>div{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 8px;min-width:0}
+.rk-watch-head b{font-size:13px;font-weight:650;color:var(--ink)}
+.rk-watch-head span{font-size:11.5px;color:var(--mute)}
+.rk-watch-bars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
+.rk-watch-meter{display:grid;gap:3px}
+.rk-watch-meter small{font:500 11px var(--mono);color:var(--mute);display:flex;align-items:center;gap:5px}
+.rk-mini-cap{display:flex;height:7px;border-radius:99px;background:var(--idle-bg);overflow:hidden}
+.rk-mini-cap i{display:block;height:100%}
+.rk-cap-acts{display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+.rk-cap-acts .b{min-height:28px;padding:3px 9px;font-size:11.5px;font-family:var(--mono)}
+
 @media (max-width:1320px){
   .rk-layout,.rk-dcim.dir-collapsed .rk-layout{grid-template-columns:minmax(0,1fr)}
   .rk-side-col{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media (max-width:1120px){
-  .rk-cabinets.split{grid-template-columns:minmax(0,1fr)}
+  .rk-cabinets.split,.rk-cap-grid{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:1024px){
   .rk-dcim{grid-template-columns:minmax(0,1fr)}
@@ -2045,9 +2116,11 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 }
 @media (max-width:760px){
   .rk-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .rk-side-col{grid-template-columns:minmax(0,1fr)}
+  .rk-side-col,.rk-site-grid,.rk-watch-bars{grid-template-columns:minmax(0,1fr)}
+  .rk-toolbar .rk-seg{width:100%}
+  .rk-toolbar .rk-seg button{flex:1 1 auto;text-align:center}
   .rk-jumps{width:100%}
-  .rk-jumps select{flex:1;max-width:none}
+  .rk-jumps select,.rk-eq-filters select{flex:1;max-width:none}
   .rk-ports,.rk-odf-strip,.rk-bays,.rk-cbl-comb,.rk-ups-lcd,.rk-empty-act{display:none}
   .rk-unit{gap:6px;padding:0 4px}
   .rk-grid{grid-template-columns:28px minmax(0,1fr) 28px}
@@ -2062,5 +2135,5 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
   .rk-frame{box-shadow:none;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
 @media (prefers-reduced-motion:reduce){
-  .rk-unit,.rk-empty-u,.rk-empty-act,.rk-dir-rack,.rk-site-btn,.rk-chev,.rk-layer-btn,.rk-sib-btn,.rk-cap-row{transition:none!important}
+  .rk-unit,.rk-empty-u,.rk-empty-act,.rk-dir-rack,.rk-site-btn,.rk-chev,.rk-layer-btn,.rk-sib-btn,.rk-cap-row,.rk-site-card,.rk-cab-chip,.rk-rack-link{transition:none!important}
 }

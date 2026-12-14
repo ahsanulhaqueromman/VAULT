@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{# Capacity & Power (/racks/capacity): fleet-wide U utilization, layer breakdown, power budgets & PDF blueprints. Data: pages/racks.js #}
+{% block content %}
+<section id="racks-capacity">
+  <div class="title">
+    <div>{% include "components/_page_heading.html" with title=page.title subtitle="Fleet-wide U space utilization, hardware layer footprint, electrical power budgets, and A4 elevation PDF reports." %}</div>
+    <div class="tacts">
+      <button class="b" id="rkCapCsv" type="button" title="Export cabinet capacity &amp; power summary CSV"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Export Capacity CSV</span></button>
+      <button class="b op" id="rkAddBtn" type="button">+ Add rack</button>
+    </div>
+  </div>
+
+  <div class="kpis rk-kpis" id="rkCapKpis">
+    <div class="kpi"><small>Fleet U Utilization</small><strong>-</strong><span class="d">Occupied vs total rack U</span></div>
+    <div class="kpi"><small>Available Rack Space</small><strong>-</strong><span class="d">Unassigned U across cabinets</span></div>
+    <div class="kpi"><small>Total Power Load</small><strong>-</strong><span class="d">Measured draw vs budget</span></div>
+    <div class="kpi"><small>Capacity Hotspots</small><strong>-</strong><span class="d">Racks &ge;75% U or power load</span></div>
+  </div>
+
+  <div class="bar flt rk-toolbar" id="rkCapBar" hidden>
+    <div class="search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="rkCapQ" autocomplete="off" spellcheck="false" placeholder="Filter site, rack, room or notes" aria-label="Filter capacity by site or rack">
+    </div>
+    <select id="rkCapSite" aria-label="Filter by site"></select>
+    <span class="sp"></span>
+    <div class="rk-seg" id="rkCapTier" role="group" aria-label="Filter by capacity tier">
+      <button type="button" class="on" data-tier="all" aria-pressed="true">All Racks</button>
+      <button type="button" data-tier="ok" aria-pressed="false">Healthy &lt;75%</button>
+      <button type="button" data-tier="warn" aria-pressed="false">Warning 75&ndash;89%</button>
+      <button type="button" data-tier="crit" aria-pressed="false">Critical &ge;90%</button>
+      <button type="button" data-tier="nobudget" aria-pressed="false">No Power Budget</button>
+    </div>
+  </div>
+
+  <div id="rkCapState"><div class="loading-block" role="status"><span class="spin"></span>Loading capacity &amp; power analytics&hellip;</div></div>
+  <div class="rk-cap-grid" id="rkCapCharts" hidden></div>
+  <div id="rkCapTable" hidden></div>
+</section>
+
+{% include "racks/_dialogs.html" %}
+{% endblock %}

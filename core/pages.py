@@ -25,10 +25,18 @@ class Page:
     submenu: str = ""   # pages with the same submenu are shown in one drop-down (RADIUS / AAA)
 
 
+SUBMENU_ICONS = {"Rack Diagram": "racks", "RADIUS / AAA": "shield"}
+
 PAGES = [
     Page("dashboard", "dashboard", "Dashboard", "Overview", "dashboard/index.html", "dashboard"),
     Page("devices", "devices", "Device Inventory", "Network", "devices/index.html", "devices"),
-    Page("racks", "racks", "Data Center Racks", "Network", "racks/index.html", "racks"),
+    Page("racks", "racks", "2D Elevation", "Network", "racks/index.html", "rack-elevation", submenu="Rack Diagram"),
+    Page("racks-sites", "racks/sites", "Sites & Racks", "Network", "racks/sites.html", "rack-sites",
+         submenu="Rack Diagram"),
+    Page("racks-equipment", "racks/equipment", "Mounted Equipment", "Network", "racks/equipment.html",
+         "rack-equipment", submenu="Rack Diagram"),
+    Page("racks-capacity", "racks/capacity", "Capacity & Power", "Network", "racks/capacity.html", "rack-capacity",
+         submenu="Rack Diagram"),
     Page("backups", "backups", "Configuration Backups", "Network", "backups/index.html", "backups"),
     Page("reports", "reports", "Change Reports", "Network", "reports/index.html", "reports"),
     Page("jobs", "jobs", "Backup Jobs", "Operations", "jobs/index.html", "jobs"),
@@ -70,7 +78,7 @@ def menu_for(user):
         items = groups[-1]["items"]
         if page.submenu:
             if not items or not isinstance(items[-1], dict) or items[-1].get("submenu") != page.submenu:
-                items.append({"submenu": page.submenu, "icon": "shield", "pages": []})
+                items.append({"submenu": page.submenu, "icon": SUBMENU_ICONS.get(page.submenu, "shield"), "pages": []})
             items[-1]["pages"].append(page)
         else:
             items.append(page)
