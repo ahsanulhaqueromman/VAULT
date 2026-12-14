@@ -75,7 +75,6 @@
   // Modal & Drag state
   let rkEditRackId = null;
   let rkEditItemId = null;
-  let rkItemMode = "rack";
   let rkDrag = null;
   let rkMoving = false;
 
@@ -1350,38 +1349,22 @@
   function populateItemDeviceSelect(linkedId = null) {
     const sel = $("#rkItemDev");
     if (!sel || !rkState) return;
-    sel.innerHTML = '<option value="">Choose a device from Device Inventory…</option>' +
+    sel.innerHTML = '<option value="">Manual / Rack-Only (enter details below &mdash; not added to Backup Inventory)</option>' +
       rkState.devices.map(d => {
         const tag = d.mounted && d.id !== linkedId ? " (already mounted)" : "";
         return `<option value="${d.id}">${esc(d.name || d.ip)} &middot; ${esc(d.ip)}${tag}</option>`;
       }).join("");
   }
 
-  function setItemModalMode(mode) {
-    rkItemMode = mode === "inventory" ? "inventory" : "rack";
-    syncSegActive("#rkItemMode", "mode", rkItemMode);
-    const wrap = $("#rkItemDevWrap");
-    if (wrap) wrap.hidden = rkItemMode !== "inventory";
-    const hint = $("#rkItemModeHint");
-    if (hint) {
-      hint.textContent = rkItemMode === "inventory"
-        ? "Optional read-only link to an existing Backup Inventory device — Rack edits never alter Backup Inventory."
-        : "Stored only in Rack Diagram — never added to Device Inventory or Configuration Backups.";
-    }
-    if (rkItemMode === "rack" && itemFrm?.elements.device_id) {
-      itemFrm.elements.device_id.value = "";
-    }
-  }
-
-  function applyDeviceDefaultsToItemForm(devId, f) {
+  function applyDeviceDefaultsToItemForm(devId, f, { overwrite = false } = {}) {
     if (!devId || !rkState) return;
     const d = rkState.devices.find(x => x.id === devId);
     if (!d) return;
     const info = vInfo(d.device_type);
-    if (!f.label.value.trim()) f.label.value = d.name || d.ip;
-    if (f.vendor && !f.vendor.value.trim()) f.vendor.value = info.group || "";
-    if (!f.model_name.value.trim()) f.model_name.value = info.label || "";
-    if (f.mgmt_ip && !f.mgmt_ip.value.trim()) f.mgmt_ip.placeholder = d.ip ? `${d.ip} (from Backup Inventory)` : f.mgmt_ip.placeholder;
+    if (overwrite || !f.label.value.trim()) f.label.value = d.name || d.ip;
+    if (f.vendor && (overwrite || !f.vendor.value.trim())) f.vendor.value = info.group !== "Other" ? info.group : "";
+    if (overwrite || !f.model_name.value.trim()) f.model_name.value = info.label || "";
+    if (f.mgmt_ip && (overwrite || !f.mgmt_ip.value.trim())) f.mgmt_ip.value = d.ip || "";
     const low = String(d.device_type || "").toLowerCase();
     if (rkEditItemId == null) {
       if (low.includes("forti")) f.category.value = "firewall";
@@ -1412,7 +1395,6 @@
       `<option value="${k}">${esc(v.label)} (${v.default_u}U default)</option>`).join("");
     const linkedId = item ? item.device_id : (deviceId ? Number(deviceId) : null);
     populateItemDeviceSelect(linkedId);
-    setItemModalMode(linkedId ? "inventory" : "rack");
 
     const f = itemFrm.elements;
     const cat = item ? item.category : "switch";
@@ -1435,7 +1417,7 @@
     f.serial_number.value = item ? item.serial_number : "";
     f.notes.value = item ? item.notes : "";
 
-    if (linkedId) applyDeviceDefaultsToItemForm(linkedId, f);
+    if (!item && linkedId) applyDeviceDefaultsToItemForm(linkedId, f, { overwrite: true });
     f.start_u.value = item ? item.start_u : (startU || nextFreeForForm(rack, Number(f.u_size.value || meta.default_u), useFace));
     itemDlg.showModal();
     if (!item && linkedId) f.rack_id.focus();
@@ -1960,11 +1942,6 @@
   });
 
   /* ---- Dialog form listeners ---- */
-  $o("#rkItemMode").addEventListener("click", e => {
-    const b = e.target.closest("[data-mode]");
-    if (b) setItemModalMode(b.dataset.mode);
-  });
-
   itemFrm?.elements.rack_id.addEventListener("change", e => {
     if (rkEditItemId != null || !rkState) return;
     const target = rkState.racks.find(r => r.id === Number(e.target.value));
@@ -1986,7 +1963,18 @@
 
   itemFrm?.elements.device_id.addEventListener("change", e => {
     const id = Number(e.target.value);
-    if (id) applyDeviceDefaultsToItemForm(id, itemFrm.elements);
+    if (!id) return;
+    applyDeviceDefaultsToItemForm(id, itemFrm.elements, { overwrite: rkEditItemId == null });
+    if (rkEditItemId == null && rkState) {
+      const target = rkState.racks.find(r => r.id === Number(itemFrm.elements.rack_id.value));
+      if (target) {
+        itemFrm.elements.start_u.value = nextFreeForForm(
+          target,
+          Number(itemFrm.elements.u_size.value || 1),
+          itemFrm.elements.face.value
+        );
+      }
+    }
   });
 
   rackFrm?.addEventListener("submit", async e => {
@@ -2023,7 +2011,7 @@
     const rackId = Number(f.rack_id.value);
     const body = {
       rack_id: rackId,
-      device_id: rkItemMode === "inventory" && f.device_id.value ? Number(f.device_id.value) : null,
+      device_id: f.device_id.value ? Number(f.device_id.value) : null,
       label: f.label.value.trim(),
       category: f.category.value,
       vendor: f.vendor ? f.vendor.value.trim() : "",

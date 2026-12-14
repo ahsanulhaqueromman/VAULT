@@ -16,15 +16,8 @@
 <dialog id="rackItemDlg" aria-labelledby="rkItemDlgTitle">
   <div class="dh"><h2 id="rkItemDlgTitle">Mount equipment</h2><button class="x" type="button" data-close-dlg="rackItemDlg" aria-label="Close">&times;</button></div>
   <form method="dialog" id="rkItemFrm" data-validate>
-    <div class="w rk-src-box">
-      <div class="rk-seg rk-src-seg" id="rkItemMode" role="group" aria-label="Device source">
-        <button type="button" class="on" data-mode="rack" aria-pressed="true">Rack-Only Device</button>
-        <button type="button" data-mode="inventory" aria-pressed="false">Link from Backup Inventory</button>
-      </div>
-      <small class="rk-src-hint" id="rkItemModeHint">Stored only in Rack Diagram &mdash; never added to Device Inventory or Configuration Backups.</small>
-    </div>
-    <label class="w" id="rkItemDevWrap" hidden>Select existing Backup Inventory device
-      <select name="device_id" id="rkItemDev"><option value="">Choose a device from Device Inventory…</option></select>
+    <label class="w">Select existing Backup Inventory device (optional &mdash; leave blank to enter manually)
+      <select name="device_id" id="rkItemDev"><option value="">Manual / Rack-Only (enter details below &mdash; not added to Backup Inventory)</option></select>
     </label>
     <label>Target rack<select name="rack_id" id="rkItemRack" required></select></label>
     <label>Equipment category<select name="category" id="rkItemCat" required></select></label>
