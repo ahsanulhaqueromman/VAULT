@@ -37,6 +37,8 @@ Run `manage.py` and the tests from the project folder.
 | Where backup files are stored on disk | `infrastructure/backups/repositories.py` |
 | Background backup jobs (parallel, progress) | `infrastructure/backups/backup_jobs.py` |
 | Ping and the background ping monitor | `infrastructure/monitoring/services.py` |
+| SNMPv2c telemetry (PSU, CPU, physical ports, profiles, live IF-MIB) | `domain/snmp/` (`codec.py`, `mib.py`, `rules.py`), `application/snmp/use_cases.py`, `infrastructure/snmp/` (`client.py`, `services.py`), `presentation/static/js/pages/snmp.js` |
+| Rack Diagram (DCIM: sites, cabinets, elevation, space & power, PDF) | `domain/racks/rules.py`, `application/racks/use_cases.py`, `infrastructure/racks/` (`models.py`, `repositories.py`, `pdf_report.py`), `presentation/static/js/pages/racks.js` |
 | Dashboard numbers (Needs attention, recent changes, logins, health) | `application/monitoring/use_cases.py`, `domain/monitoring/rules.py`, `infrastructure/monitoring/adapters.py`, `presentation/static/js/pages/dashboard.js` |
 | Settings page, automatic backup timer | `application/scheduling/use_cases.py`, `domain/scheduling/rules.py`, `infrastructure/scheduling/services.py` (the timer) |
 | Web users, roles, sign-in lockout | `application/accounts/use_cases.py`, `domain/accounts/rules.py`, `infrastructure/accounts/models.py` |
@@ -92,15 +94,19 @@ domain/                  INNER: pure rules, no Django / database / network
   commandlog/rules.py, ports.py  Periods, allowed syslog senders, receiver state, Authentication Audit From
   scheduling/rules.py, ports.py  Settings form, when a backup is due / runs next, retention, retry back-off
   monitoring/rules.py, ports.py  Dashboard: disk warning levels, uptime chart, vendor and result counts
+  snmp/                  codec.py (BER/ASN.1 SNMPv2c), mib.py (PSU/CPU/IF-MIB parsers), entities.py, rules.py, ports.py
+  racks/                 entities.py, rules.py (U-slot overlap & power capacity), ports.py
   shared/                actor, errors, common ports
 
 application/             Use cases (domain only)
   accounts/use_cases.py  Sign in, lockout, user changes
   devices/use_cases.py   Add / edit / delete devices, saved logins
   audit/use_cases.py     Record an action; the administrative trail; sign-in history and its numbers
-  scheduling/use_cases.py  The Settings page (schedule, parallel sessions, retention)
+  scheduling/use_cases.py  The Settings page (schedule, parallel sessions, retention, SNMP polling & thresholds)
   commandlog/use_cases.py  Command History, sessions (syslog + RADIUS), receiver, senders, Audit From
   monitoring/use_cases.py  The Ping column and the Dashboard (combines the other features through ports)
+  snmp/use_cases.py      SNMPv2c profiles, device polling, live IF-MIB port cache, PSU/CPU/reboot alerts, Sync -> Rack
+  racks/use_cases.py     DCIM sites, cabinets, U-slot mounting, space & power summary, elevation PDF
   backups/use_cases.py   Back up now / Stop, jobs, Activity Logs, audit trail, notifications, versions, reports
   radius/use_cases.py    RADIUS users, NAS Clients, one shared secret, Authentication Audit (+ their audit lines)
 
@@ -117,6 +123,8 @@ infrastructure/          OUTER: one folder per app; Django apps (models.py, migr
   radius/repositories.py Sends the FreeRADIUS tables to the second database (`radius`)
   commandlog/            store.py (the Session Log ports), services.py (receiver writes, clean-up), syslog_receiver.py (manage.py syslog_receive)
   monitoring/            adapters.py (the Dashboard ports), services.py (ping), cache_keys.py
+  snmp/                  models.py, repositories.py (encrypted profiles & telemetry), client.py (UDP 161), services.py (poller)
+  racks/                 models.py, repositories.py, pdf_report.py (elevation PDF)
   scheduling/            store.py (SettingsStore), selectors.py, services.py (the backup timer, retry queue)
   shared/secret_box.py   Fernet encryption of device passwords
   shared/guarded.py      Database errors -> Unavailable (HTTP 503), lazy queries run here (used by the container)
@@ -130,7 +138,7 @@ tests/unit/              Domain rules and use cases, no database (python -m unit
     base.html            Frame of every page: side menu, top bar, shared pop-ups, scripts
     components/          _page_heading.html, dialogs.html (shared pop-ups), icons/*.svg (menu icons)
     errors/forbidden.html  "You do not have access" page (HTTP 403)
-    dashboard/ devices/ backups/ reports/ jobs/ logs/ accounts/ settings/ radius/   one folder per screen
+    dashboard/ devices/ racks/ backups/ reports/ jobs/ logs/ accounts/ settings/ radius/   one folder per screen area
   static/                Served at /static/
     css/app.css          Application styles (design tokens first, then layout, components, pages, responsive)
     css/auth.css         Sign-in page styles
@@ -165,15 +173,18 @@ checks it, and so does `tests/unit/test_architecture.py`.
 ## Scripts and their order
 
 `presentation/templates/base.html` loads, in this order: `core/helpers.js`, `core/menu.js`, `core/account.js`,
-`pages/dashboard.js`, `pages/devices.js`, `core/backup-jobs.js`, `pages/backups.js`, `pages/logs.js`,
-`pages/users.js`, `pages/settings.js`, `pages/radius.js`, `pages/commands.js`, `pages/reports.js`, `pages/jobs.js`, `core/search.js`,
+`core/alarm.js`, `core/notifications.js`, `pages/dashboard.js`, `pages/devices.js`, `pages/racks.js`,
+`core/backup-jobs.js`, `pages/backups.js`, `pages/logs.js`, `pages/users.js`, `pages/settings.js`,
+`pages/radius.js`, `pages/snmp.js`, `pages/commands.js`, `pages/reports.js`, `pages/jobs.js`, `core/search.js`,
 `core/start.js` (must come after every page loader), `core/responsive.js`.
 
 | Page script | Page | Loader in `PAGE_INIT` |
 |---|---|---|
 | `dashboard.js` | Dashboard | `loadDashboard` |
 | `devices.js` | Device Inventory (table, filters, ping, Add / Edit pop-ups, saved logins) | `loadDevices` |
-| `backups.js` | Configuration Backups, one device's page, the viewer / compare pop-up | `loadBackups`, `loadDevicePage` |
+| `racks.js` | Rack Diagram (Rack Elevation, Sites & Cabinets, Mounted Assets, Space & Power) | `loadRacks` |
+| `backups.js` | Configuration Backups, one device's page (`/devices/<id>`), the viewer / compare pop-up | `loadBackups`, `loadDevicePage` |
+| `snmp.js` | Device Detail Backup/SNMP tabs, Hardware Health & Live Ports (IF-MIB), Settings SNMPv2c profiles | integrates with `loadDevicePage` & `loadSettings` |
 | `reports.js` | Change Reports (month range, PDF / CSV) | `loadReport` |
 | `jobs.js` | Backup Jobs | `loadJobs` |
 | `logs.js` | Activity Logs and the audit trail | `loadLogs` |

@@ -6,7 +6,7 @@
 
 # BdREN VAULT
 
-### Network configuration backup and RADIUS / AAA access control, in one web portal
+### Network configuration backup, SNMPv2c hardware monitoring, DCIM racks, and RADIUS / AAA in one portal
 
 *Backup Today… Ensure Tomorrow…*
 
@@ -22,6 +22,7 @@
 [![FreeRADIUS](https://img.shields.io/badge/FreeRADIUS-3.x-D22128?style=flat-square)](#radius--aaa)
 [![nginx](https://img.shields.io/badge/nginx-HTTPS-009639?style=flat-square&logo=nginx&logoColor=white)](#ports-and-services)
 [![Netmiko](https://img.shields.io/badge/Netmiko-read--only%20SSH-334155?style=flat-square)](#configuration-backup)
+[![SNMPv2c](https://img.shields.io/badge/SNMPv2c-read--only%20UDP%20161-0284c7?style=flat-square)](#snmpv2c-hardware--port-monitoring)
 [![Ubuntu / Debian](https://img.shields.io/badge/Ubuntu%20%2F%20Debian-22.04%2B%20%2F%2012%2B-E95420?style=flat-square&logo=ubuntu&logoColor=white)](#requirements)
 
 **[Overview](#overview)** &nbsp;·&nbsp;
@@ -51,24 +52,38 @@ Scheduled and on-demand SSH backups of switches, routers, firewalls and OLTs. Ev
 </td>
 <td width="33%" valign="top">
 
-#### 🔐 RADIUS / AAA
-Who may log in to which device, at which level. FreeRADIUS answers every login, even while the portal restarts.
+#### 📡 SNMPv2c health &amp; ports
+Live Power Supply (PSU ON/DOWN), CPU utilization, and physical port Up/Down monitoring with on-demand IF-MIB port tables.
 
 </td>
 <td width="33%" valign="top">
 
-#### 📜 Session Log
-Every device login as a session: who, from where, every command and configuration change, until logout.
+#### 🗄️ Rack Diagram (DCIM)
+Interactive front/rear cabinet elevation, U-slot mounting, space &amp; power capacity planning, PDF export, and one-click SNMP sync.
 
 </td>
 </tr>
 <tr>
 <td valign="top">
 
-#### 🚨 Alarms and alerts
-Hardware alarms, changes to review, logins that bypassed RADIUS, failed backups: in the bell, by Telegram or email.
+#### 🔐 RADIUS / AAA
+Who may log in to which device, at which level. FreeRADIUS answers every login, even while the portal restarts.
 
 </td>
+<td valign="top">
+
+#### 📜 Session Log
+Every device login as a session: who, from where, every command and configuration change, until logout.
+
+</td>
+<td valign="top">
+
+#### 🚨 Alarms and alerts
+SNMP PSU Down, High CPU &amp; unexpected reboots, syslog hardware alarms, changes to review, break-glass logins, failed backups.
+
+</td>
+</tr>
+<tr>
 <td valign="top">
 
 #### 🔎 Config search
@@ -77,8 +92,14 @@ Find any text across the saved configuration of every device, with secrets maske
 </td>
 <td valign="top">
 
+#### 🎨 Responsive Light &amp; Dark UI
+Desktop, tablet and phone layouts in a cohesive enterprise console with instant Light/Dark themes and zero external CDNs.
+
+</td>
+<td valign="top">
+
 #### 🛡️ Read-only by design
-VAULT only reads device configuration. It never sends a command that changes a device.
+VAULT only reads device state. SSH backups use read-only allow-lists and SNMPv2c only uses GET/GETNEXT/GETBULK (never SET).
 
 </td>
 </tr>
@@ -113,18 +134,20 @@ Full steps in [Installation](#installation) · tested with **20,000+ devices** a
 
 ## Overview
 
-BdREN VAULT gives a network team one place for two jobs that normally need separate tools:
+BdREN VAULT gives a network team one place for four connected workflows:
 
 | | |
 |---|---|
 | **Configuration backup** | Connects to switches, routers, firewalls and OLTs over SSH, saves the running configuration on a schedule or on demand, keeps every version and shows exactly what changed. |
+| **SNMPv2c hardware &amp; port monitoring** | Polls read-only SNMPv2c for Power Supply status (ON/DOWN), CPU utilization %, physical ports Up/Down, unexpected reboots, and on-demand live IF-MIB interface tables. |
+| **Rack Diagram (DCIM)** | Tracks Sites, Cabinets, U-slot Rack Elevation (front/rear), mounted asset inventory, Space &amp; Power budgets, elevation PDFs, and SNMP hardware sync. |
 | **RADIUS / AAA access control** | Decides who may log in to those devices, at which access level and on which devices. FreeRADIUS answers every device login against these rules. |
 
 The web application **manages** the data; **FreeRADIUS** answers device logins on its own, so logins keep
 working while the web application restarts or is updated.
 
 > [!NOTE]
-> VAULT only **reads** device configuration. It never sends a command that changes a device.
+> VAULT only **reads** device configuration (read-only SSH) and telemetry (`GET`/`GETNEXT`/`GETBULK` SNMPv2c, never `SET`). It never sends a command or packet that modifies a device.
 
 Tested with **20,000+ devices** and **30,000+ RADIUS users / NAS clients** on generated data.
 
@@ -192,6 +215,22 @@ Re-take them with <a href="docs/screenshots/capture.py">docs/screenshots/capture
 | BDCOM · V-SOL | Switches and OLTs |
 | Anything else | Generic SSH |
 
+### SNMPv2c hardware & port monitoring
+- **Pure-Python read-only SNMPv2c** (`domain/snmp/codec.py`, UDP 161): implements BER/ASN.1 `GetRequest`, `GetNextRequest`, and `GetBulkRequest` in the standard library with zero third-party SNMP libraries and **never sends SNMP `SET`**
+- **Focused hardware & port telemetry:**
+  - **Power Supplies (PSU):** total sensors vs ON / DOWN counts, individual per-PSU names and state pills, and automatic **PSU Down** alerts when any installed PSU stops reporting `ON`
+  - **CPU Utilization:** multi-vendor MIB support (Cisco IOS/IOS-XE/NX-OS, Huawei VRP, Juniper Junos, MikroTik RouterOS, HOST-RESOURCES-MIB) with utilization gauge and configurable **High CPU** alert threshold (default `80%`)
+  - **Physical Ports & Live IF-MIB Table:** physical interface **Up / Down** counts on the Health Summary, plus an on-demand **Live Port Status (IF-MIB)** table on each device (`/devices/<id>#snmp`) with **All / Up / Down** chips, text filter, `Admin` / `Oper` status pills, interface speed, and `In/Out Errors & Discards`
+  - **Unexpected Reboot Detection:** compares `sysUpTime` across polls and raises an acknowledgeable alert in Dashboard **Needs attention** and Notification Bell if uptime drops
+- **Reusable encrypted credential profiles:** administrators create one or more Fernet-encrypted SNMPv2c read-only community profiles in **System Settings** (marking one as **Default** so all switches/routers with the same read-only community work immediately without per-device configuration), with optional per-device override in Device Edit / Configure. Communities are never returned to the browser or written to logs
+- **Device Detail top-level tabs:** `/devices/<id>` is organized into clean top-level tabs — **Configuration Backups** (with a compact single-line SNMP health glance strip linking straight to `#snmp`) and **Hardware & Ports (SNMP)** — plus one-click **Sync → Rack** and copy-ready Cisco, Huawei, Juniper, and MikroTik SNMPv2c CLI snippets (no ACL or optional `VAULT-SNMP-ACL`) on **Device Setup**
+
+### Rack Diagram (DCIM)
+- **Rack Elevation:** interactive cabinet view (19"/23" U-slots, front and rear mounting, drag/move placement, vendor icons, hover HUD/inspector, and live SNMP PSU/CPU/port health overlays)
+- **Sites & Cabinets:** manage data center locations, rooms/rows, rack height (U), and cabinet power capacity
+- **Mounted Assets & Sync:** track servers, switches, routers, firewalls, patch panels, UPS/PDUs, and copy SNMP-discovered `model_name`, `serial_number`, and `port_count` directly onto mounted rack items via **Sync → Rack**
+- **Space & Power + PDF Export:** monitor available rack U space and power utilization across cabinets, and export print-ready rack elevation PDFs (`/api/racks/<id>/elevation.pdf`)
+
 ### RADIUS / AAA
 - Device login accounts with three access levels: **super-admin**, **read-write**, **read-only**, mapped
   per vendor (Cisco privilege, Huawei level, Juniper class, MikroTik group, Fortinet profile)
@@ -217,18 +256,20 @@ Re-take them with <a href="docs/screenshots/capture.py">docs/screenshots/capture
 - Continuous ICMP reachability monitoring (fping for large inventories) with an uptime dashboard
 - **Dashboard:** devices online and average ping time, 24-hour uptime, last backup result and last run,
   the automatic schedule, a **Needs attention** list (devices offline now and for how long, devices whose last
-  backup failed with the error, devices changed after their last backup with who changed them), **Backup age**
+  backup failed with the error, SNMP **PSU Down**, **High CPU** and **Unexpected reboot** alerts linking directly
+  to `/devices/<id>#snmp`, devices changed after their last backup with who changed them), **Backup age**
   (how old each device's last good backup is, oldest first), **Response time** (median, 95th percentile and the
   slowest devices of the last ping check), recent configuration changes, device logins of the last 24 hours (administrators), and
   system health (disk, database, backup storage, log retention, Session Log receiver)
 - Backup Jobs page with live progress, Activity Logs and one audit trail of every administrative action (panel and RADIUS)
-- Responsive interface for desktop, tablet and phone, with light and dark themes
+- Responsive interface for desktop, tablet and phone across all screens (including Device Detail tabs, SNMP telemetry cards and port tables), with light and dark themes
 
 <details>
 <summary><b>Alarms, reviews and alerts</b> (hardware alarms, changes to review, login without RADIUS, notifications, summary report)</summary>
 
 <br>
 
+- **SNMPv2c hardware & reboot alerts** (System Settings switch, configurable poll interval and CPU % threshold): scheduled and on-demand polling detects **PSU Down**, **High CPU** (percentage at or above threshold), and **Unexpected reboots** (`sysUpTime` reset). Alerts appear in the notification bell and **Needs attention** (linking directly to the device's `#snmp` tab); PSU/CPU alerts clear automatically once sensors recover, while reboot alerts stay open until an operator or administrator acknowledges them (audited)
 - **Hardware alarms** (System Settings switch, on by default): power supply, fan, temperature and CPU alarms that
   the devices write in their own syslog (Cisco, Huawei, Juniper ...) show in the notification bell and under
   **Needs attention**. Nothing is polled: the alarm closes when the device reports the part is fine again, or an
@@ -264,19 +305,23 @@ Re-take them with <a href="docs/screenshots/capture.py">docs/screenshots/capture
 
 | Menu | Page | What it is for |
 |---|---|---|
-| Overview | **Dashboard** | Everything at a glance: reachability, backup results, what needs attention, recent changes, logins, system health |
-| Inventory | **Device Inventory** | Add, edit and delete devices; live ping; back up one, a selection or all; filter by online, offline or failed. Each device has its own page with its backups |
-| Configuration | **Configuration Backups** | Every saved version per device and date: view, compare two versions, download (one or all as zip) |
+| Overview | **Dashboard** | Everything at a glance: reachability, backup results, SNMP health &amp; reboots, what needs attention, recent changes, logins, system health |
+| Network | **Device Inventory** | Add, edit and delete devices; live ping; back up one, a selection or all; assign SNMP profile; filter by online, offline or failed. Each device's page (`/devices/<id>`) has **Configuration Backups** and **Hardware &amp; Ports (SNMP)** tabs |
+| | **Configuration Backups** | Every saved version per device and date: view, compare two versions, download (one or all as zip), Config search |
 | | **Change Reports** | What changed on each device over a period, version by version; export CSV or PDF |
+| Data Center &gt; Rack Diagram | **Rack Elevation** | Interactive front/rear cabinet U-slot elevation diagram with live SNMP health badges and PDF export |
+| | **Sites &amp; Cabinets** | Data center sites, rows/rooms, and rack cabinets with height (U) and power limits |
+| | **Mounted Assets** | Search and manage all rack-mounted devices and hardware assets across cabinets |
+| | **Space &amp; Power** | Rack U capacity and power budget utilization across all sites and cabinets |
 | Operations | **Backup Jobs** | Every backup run with live progress, result counts, duration and the devices that need attention |
 | | **Activity Logs** | Every backup attempt with its result and reason, plus the audit trail of every administrative change |
-| Access Control > RADIUS / AAA | **Users** | Device login accounts, their access level and the devices they may log in to |
+| Access Control &gt; RADIUS / AAA | **Users** | Device login accounts, their access level and the devices they may log in to |
 | | **NAS** | Devices allowed to ask FreeRADIUS to authenticate a login, with their shared secret |
 | | **Authentication Audit** | Every device login attempt: user, device, source address, accepted or rejected |
 | | **Session Log** | Each device login as a session, with every command and configuration change, from the devices' syslog |
-| | **Device Setup** | Copy-ready RADIUS, syslog and backup-account commands for each vendor |
+| | **Device Setup** | Copy-ready RADIUS, syslog, backup-account and read-only SNMPv2c CLI commands for each vendor |
 | Administration | **User Management** | Portal users, their roles, and the sign-in history of the portal |
-| | **System Settings** | Backup schedule, backup on configuration change, hardware alarms, changes to review, login without RADIUS, parallel SSH sessions, log retention, notifications |
+| | **System Settings** | Backup schedule, backup on configuration change, hardware &amp; SNMPv2c polling/thresholds, encrypted SNMPv2c profiles, changes to review, login without RADIUS, parallel SSH sessions, log retention, notifications |
 
 RADIUS / AAA, User Management and System Settings are for administrators; see [Roles](#roles).
 
@@ -349,8 +394,8 @@ More: [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) and
 |---|---|---|
 | Language and framework | Python 3.10+, Django 5.2 | Pages, JSON API, database access, sessions, CSRF protection, password hashing |
 | Web serving | nginx (HTTPS) in front of Waitress; WhiteNoise | TLS, the application server, static files |
-| Device access | Netmiko, Paramiko 4.0.0 (held for the SHA-1 SSH algorithms of older devices) | SSH login, read-only commands, host-key checking |
-| Encryption | `cryptography` (Fernet) | Saved device passwords |
+| Device access | Netmiko, Paramiko 4.0.0 (held for the SHA-1 SSH algorithms of older devices); pure-Python SNMPv2c (UDP 161) | SSH login, read-only backup commands, host-key checking; read-only SNMPv2c PSU/CPU/IF-MIB polling |
+| Encryption | `cryptography` (Fernet) | Saved device passwords and SNMPv2c community strings |
 | Databases | PostgreSQL 14+ with psycopg 3 | `dbms` (application) and `radius` (shared with FreeRADIUS) |
 | AAA | FreeRADIUS 3 with the SQL module | Device logins and accounting |
 | Reports | ReportLab; browser print to PDF | Weekly / monthly summary PDF; change and session reports |
@@ -370,8 +415,8 @@ Python packages and their version limits are in [requirements.txt](requirements.
 | Transport and browser | HTTPS, HSTS and secure cookies when served over HTTPS, strict Content Security Policy |
 | Sign-in | Hashed passwords, address blocked after 4 wrong passwords, rate limit, fail2ban, idle sign-out |
 | Authorisation | Viewer / Operator / Administrator, checked on the server for every page and API call |
-| Device access | Backup sends read-only commands only (allow-list); SSH host keys are checked |
-| Stored secrets | Device passwords encrypted (key kept outside the database and Git); RADIUS passwords (8+ characters) SHA-512-crypt plus NT hash (MS-CHAPv2) |
+| Device access | Backup sends read-only commands only (allow-list); SSH host keys are checked; SNMPv2c uses GET/GETNEXT/GETBULK only (never SET) and honours `DBMS_ALLOWED_NETWORKS` |
+| Stored secrets | Device passwords &amp; SNMPv2c communities encrypted with Fernet (key kept outside the database and Git; SNMP communities never returned to browsers); RADIUS passwords (8+ characters) SHA-512-crypt plus NT hash (MS-CHAPv2) |
 | Network | RADIUS and syslog ports open only for registered devices (NAS Clients); syslog over TCP cannot be forged |
 | Traceability | Portal audit trail, Authentication Audit, Session Log |
 
@@ -393,10 +438,11 @@ Python packages and their version limits are in [requirements.txt](requirements.
 - Role-based access; RADIUS / AAA and user management are for administrators only
 - CSRF protection on every form; every sign-in and change is recorded with time, user and IP
 
-**Device credentials and backups**
-- Device SSH passwords are encrypted with Fernet; the key (`data/secret.key`) never leaves the server and
+**Device credentials, SNMPv2c and backups**
+- Device SSH passwords and SNMPv2c community strings are encrypted with Fernet; the key (`data/secret.key`) never leaves the server and
   is never in Git
-- Saved passwords and RADIUS shared secrets are hidden until **Show** is pressed, and revealing one is logged
+- Saved passwords and RADIUS shared secrets are hidden until **Show** is pressed, and revealing one is logged; SNMPv2c community strings are write-only and are never exposed back in any API response or UI screen
+- Every SNMPv2c query pins the resolved target IP and enforces `DBMS_ALLOWED_NETWORKS` (`core/netguard.py`)
 - Every saved configuration has a SHA-256 checksum
 
 **RADIUS**
@@ -469,7 +515,7 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 | | |
 |---|---|
 | Server | Ubuntu 22.04 / Debian 12 or newer (64-bit; Python 3.10+), with internet access during installation |
-| Network | The server reaches devices on **SSH (TCP 22)** and **ICMP**; devices reach the server on **UDP 1812 / 1813** for RADIUS and **TCP or UDP 514** for Session Log (syslog) |
+| Network | The server reaches devices on **SSH (TCP 22)**, **ICMP**, and **SNMPv2c (UDP 161)**; devices reach the server on **UDP 1812 / 1813** for RADIUS and **TCP or UDP 514** for Session Log (syslog) |
 | Browser | Any current browser; users reach the server on **TCP 443** |
 
 Everything else (Python packages, PostgreSQL, FreeRADIUS, nginx, fping, fail2ban) is installed by the installer.
@@ -482,13 +528,14 @@ Everything else (Python packages, PostgreSQL, FreeRADIUS, nginx, fping, fail2ban
 |---|---|---|---|
 | TCP 443 (and 80 for the certificate) | users → server | nginx, the portal | users |
 | TCP 22 | server → devices | SSH backups (read only) | the devices |
+| UDP 161 | server → devices | SNMPv2c health &amp; IF-MIB polling (read only) | the devices |
 | ICMP | server → devices | reachability monitor | the devices |
 | UDP 1812 / 1813 | devices → server | FreeRADIUS logins and accounting | NAS Clients only (firewall) |
 | TCP 514 (preferred) and UDP 514 | devices → server | Session Log syslog receiver | NAS Clients only (firewall and receiver) |
 
 | systemd service | What it runs |
 |---|---|
-| `vault` | the web application (Waitress) and its background tasks: schedule, ping monitor, retry queue, daily clean-up |
+| `vault` | the web application (Waitress) and its background tasks: schedule, ping monitor, SNMPv2c poller, retry queue, daily clean-up |
 | `vault-syslog` | the Session Log syslog receiver |
 | `freeradius` | device logins (RADIUS), independent of the web application |
 | `nginx` | HTTPS in front of the application |
@@ -593,7 +640,8 @@ Settings live in `/opt/vault/.env`; [.env.example](.env.example) documents every
 | `DBMS_MAX_WORKERS` | `50` | Maximum parallel SSH sessions (up to 200) |
 | `DBMS_SESSION_MINUTES` | `15` | Idle sign-out time |
 | `DBMS_PING_SECONDS` | `300` (from `.env.example`) | Reachability monitor interval in seconds (`0` turns it off) |
-| `DBMS_ALLOWED_NETWORKS` | not set (any address) | SSH and ping only to these networks, e.g. `10.0.0.0/8` |
+| `DBMS_SNMP_WORKERS` | `16` | Maximum parallel SNMPv2c polling workers (1 to 64) |
+| `DBMS_ALLOWED_NETWORKS` | not set (any address) | SSH, ping and SNMPv2c only to these networks, e.g. `10.0.0.0/8` |
 | `SYSLOG_PORT` | `514` | Port (TCP and UDP) of the Session Log syslog receiver (run `deploy/maintenance/enable_syslog.sh` after a change) |
 | `DBMS_SYSLOG_UDP` | `1` | `0` stops listening on UDP, once every device sends its syslog over TCP |
 | `DBMS_FORCE_HTTPS` | set by installer with HTTPS | Redirects to HTTPS; also turns on secure cookies and HSTS |
@@ -689,20 +737,20 @@ Expired sign-in sessions are removed once a day as well.
 ## Project structure
 
 VAULT follows **Clean Architecture**: four layers, one top-level folder each, and inside each layer one folder per
-feature (`accounts`, `audit`, `devices`, `backups`, `scheduling`, `monitoring`, `radius`, `commandlog` = Session
+feature (`accounts`, `audit`, `devices`, `backups`, `scheduling`, `monitoring`, `snmp`, `racks`, `radius`, `commandlog` = Session
 Log). Dependencies point inwards only; `python manage.py check_architecture` (and the unit tests) enforce it.
 
 ```
 VAULT/  (cloned as BdREN-VAULT)
 ├── domain/                   1 INNER  Business rules. Pure Python: no Django, no database, no network
 │   └── <feature>/            entities.py, rules.py, ports.py (interfaces), vendors.py, secret_masking.py,
-│                             command_policy.py, syslog_parsers.py, radius_events.py ...
-├── application/              2 Use cases: add a device, sign in, lock a user ... (uses domain only)
+│                             command_policy.py, syslog_parsers.py, radius_events.py, snmp/{codec,mib}.py ...
+├── application/              2 Use cases: add a device, poll SNMPv2c, manage racks, sign in ... (uses domain only)
 │   └── <feature>/use_cases.py
-├── infrastructure/           3 OUTER  Talks to the world: PostgreSQL, FreeRADIUS, SSH, files, syslog, the OS
+├── infrastructure/           3 OUTER  Talks to the world: PostgreSQL, FreeRADIUS, SSH, SNMPv2c, files, syslog, the OS
 │   └── <feature>/            models.py + migrations/ (tables), selectors.py / queries.py (reads),
 │                             repositories.py / adapters.py (implement the ports), services.py (work with I/O),
-│                             ssh_client.py, backup_jobs.py, syslog_receiver.py ...
+│                             ssh_client.py, snmp/client.py, backup_jobs.py, syslog_receiver.py, pdf_report.py ...
 ├── presentation/             4 OUTER  What the user sees and the /api/ addresses
 │   ├── <feature>/            views.py (request in, JSON out), urls.py, serializers.py
 │   ├── templates/            HTML: base.html (frame of every screen), one folder per screen, components/
@@ -830,8 +878,7 @@ Not covered by the MIT License:
 Sub-Assistant Engineer (Core)<br>
 Bangladesh Research and Education Network (BdREN)
 
-<sub>Designed and developed BdREN VAULT: network configuration backup, RADIUS / AAA access control and
-Session Log.</sub>
+<sub>Designed and developed BdREN VAULT: network configuration backup, SNMPv2c hardware &amp; port monitoring, DCIM rack elevation, RADIUS / AAA access control and Session Log.</sub>
 
 </td>
 </tr>

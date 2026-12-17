@@ -29,7 +29,7 @@ How the VAULT is put together. For "which file does what", see
 ## Clean Architecture (server)
 
 The code is split into four layers, one top-level folder each, with one folder per app inside every layer
-(`accounts`, `audit`, `devices`, `backups`, `scheduling`, `monitoring`, `radius`, `commandlog`). Dependencies point
+(`accounts`, `audit`, `devices`, `backups`, `scheduling`, `monitoring`, `snmp`, `racks`, `radius`, `commandlog`). Dependencies point
 **inwards only**: an outer layer may use an inner one, never the other way round.
 
 ```
@@ -48,8 +48,8 @@ presentation/<app>/  ──>  config/container.py  ──>  application/<app>/  
 | Presentation | `presentation/<app>/` | `views.py`, `urls.py`, `serializers.py`. Receives the request, sends the answer; passwords never leave the server | `domain/`, `core/`, and the rest only through `config/container.py` |
 
 `config/container.py` is the only place that names an adapter: it builds every feature's use cases
-(`devices()`, `accounts()`, `audit()`, `backups()`, `radius()`, `scheduling()`, `session_log()`, `monitoring()`)
-with their Django / Fernet / SSH / FreeRADIUS adapters. Tests build the use cases with in-memory fakes
+(`devices()`, `accounts()`, `audit()`, `backups()`, `radius()`, `scheduling()`, `session_log()`, `monitoring()`, `snmp()`, `racks()`)
+with their Django / Fernet / SSH / SNMPv2c / FreeRADIUS adapters. Tests build the use cases with in-memory fakes
 instead (`tests/unit/devices/fakes.py`, and the fakes at the top of each `tests/unit/<app>/` test).
 
 **Where each app stands.** Every app has its pure rules in `domain/<app>/` (`rules.py`, plus
@@ -88,6 +88,8 @@ SNMP communities.
 | `devices` | `/api/devices`, `/api/credentials` | validation, saved logins, vendors, custom-command policy | inventory, saved login profiles (`repositories.py`, `queries.py`) |
 | `backups` | `/api/backup`, `/api/jobs`, `/api/logs`, `/api/backups` | secret masking, folder ownership | jobs, logs, versions, reports, alerts; `ssh_client.py`, `repositories.py`, `backup_jobs.py`, `change_reports.py`, `summary_report.py` |
 | `monitoring` | `/api/ping`, `/api/dashboard` | | ping, background monitor, Dashboard numbers, server health |
+| `snmp` | `/api/snmp/*` | ASN.1/BER codec (`codec.py`), MIB OIDs & PSU/CPU/IF-MIB parsers (`mib.py`), rules, ports | encrypted profiles, device SNMP config/status, live port cache, UDP 161 `client.py`, background `services.py` |
+| `racks` | `/api/racks*` | sites, cabinets, U-slot mounting rules, capacity rules, ports | cabinet/asset models, repositories, PDF elevation report (`pdf_report.py`) |
 | `scheduling` | `/api/settings` | | settings, the backup timer, retry queue, next run |
 | `radius` | `/api/radius/*` | | RADIUS users, levels, NAS, logins, limit violations, FreeRADIUS restart; `repositories.py` (second database) |
 | `commandlog` | `/api/radius/commands*` | syslog parsers, RADIUS login / logout matching | sessions, devices sending logs, receiver state; `syslog_receiver.py` (UDP and TCP 514) |
@@ -124,6 +126,10 @@ Every screen is its own page. The list lives in one place, **`core/pages.py`**:
 | `device` | `/devices/<id>` | `devices/detail.html` | Viewer |
 | `backups` | `/backups` | `backups/index.html` | Viewer |
 | `reports` | `/reports` | `reports/index.html` | Viewer |
+| `racks` | `/racks` | `racks/index.html` | Viewer |
+| `racks-sites` | `/racks/sites` | `racks/sites.html` | Viewer |
+| `racks-equipment` | `/racks/equipment` | `racks/equipment.html` | Viewer |
+| `racks-capacity` | `/racks/capacity` | `racks/capacity.html` | Viewer |
 | `jobs` | `/jobs` | `jobs/index.html` | Viewer |
 | `logs` | `/logs` | `logs/index.html` | Viewer |
 | `radius-users` | `/radius/users` | `radius/users.html` | Administrator |
@@ -154,15 +160,18 @@ and a function from an earlier file can be used directly.
 
 ```
 presentation/static/js/core/    shared by every page
+  transition.js     smooth page transitions
   early.js          side-menu state before the page is drawn
   helpers.js        $, $o, esc, toast, api(), dates, confirm pop-up, pager, PAGE / showTab / openDevice
   menu.js           menu button (minimise on a computer, drawer on a phone), RADIUS drop-down, account menu
   account.js        signed-in user (ME), sign out, change own password
+  alarm.js          hardware-alarm loop & mute controls
+  notifications.js  top-bar notification bell & badge
   backup-jobs.js    start / follow / stop a backup (top-bar chip on every page)
   search.js         global search (Ctrl+K)
   start.js          PAGE_INIT: runs the open page's loader; idle sign-out
   responsive.js     tables become cards on phones
-presentation/static/js/pages/   one file per screen (dashboard, devices, backups, reports, jobs, logs, users, settings, radius)
+presentation/static/js/pages/   screen & module scripts (dashboard, devices, racks, backups, snmp, reports, jobs, logs, users, settings, radius, commands)
 presentation/static/js/pages/auth.js   sign-in page only
 ```
 
@@ -243,6 +252,18 @@ panel. `deploy/radius/check_levels.sh` verifies the whole chain on a server.
   Device Setup. The part after a pipe is never sent by Cisco.
 - Authentication Audit's **From** falls back to the Session Log (`selectors.fill_login_sources`) when the
   device sends no Calling-Station-Id.
+
+## SNMPv2c Telemetry
+
+- Pure-Python BER/ASN.1 read-only SNMPv2c (`domain/snmp/codec.py`) sends only `GetRequest`, `GetNextRequest`, and `GetBulkRequest` over UDP 161 (`infrastructure/snmp/client.py`); `SET` is never implemented. Target IP addresses are resolved and checked against `DBMS_ALLOWED_NETWORKS` (`core/netguard.py`).
+- Multi-vendor MIB parsers (`domain/snmp/mib.py`) collect Power Supplies (total / ON / DOWN counts + per-PSU details), CPU utilization %, physical port counts (`ifType` physical interfaces Up/Down), live IF-MIB tables, and `sysUpTime` to detect unexpected reboots.
+- Reusable Fernet-encrypted community profiles (`SnmpProfile`, with one optional Default) and per-device state (`DeviceSnmp`) sit in `infrastructure/snmp/models.py`; plain-text communities are never returned to browsers.
+- `application/snmp/use_cases.py` drives background polling, short-lived live IF-MIB port caching, **Needs attention** health/reboot alerts (`application/monitoring/use_cases.py`), and one-click **Sync → Rack** updates.
+
+## Rack Diagram (DCIM)
+
+- `domain/racks/`, `application/racks/`, `infrastructure/racks/`, and `presentation/racks/` manage Sites, Cabinets, U-slot front/rear Rack Elevation items, Space & Power capacity rules, and print-ready PDF exports (`infrastructure/racks/pdf_report.py`).
+- Each mounted rack device links directly to Device Inventory and reflects live SNMP PSU/CPU/port status as well as **Sync → Rack** hardware fields (`model_name`, `serial_number`, `port_count`).
 
 ## Security
 
