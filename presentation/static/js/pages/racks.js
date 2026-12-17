@@ -568,7 +568,7 @@
       ${item.notes ? `<div class="rk-insp-note"><b>Rack Notes:</b> ${esc(item.notes)}</div>` : ""}
       <div class="rk-insp-acts">
         ${dev ? `<a class="b p rk-insp-primary" href="/devices/${Number(dev.id)}">Open in Backup Inventory</a>` : ""}
-        ${dev && canWrite() ? `<button type="button" class="b" data-snmp-poll="${Number(dev.id)}" title="Poll SNMPv2c inventory & uptime">Poll SNMP</button><button type="button" class="b" data-snmp-sync="${Number(dev.id)}" title="Copy SNMP model, serial and port count onto this rack item">Sync SNMP</button>` : ""}
+        ${dev && canWrite() ? `<div class="rk-insp-snmp-acts"><button type="button" class="b" data-snmp-poll="${Number(dev.id)}" title="Poll SNMPv2c inventory & uptime">Poll SNMP</button><button type="button" class="b" data-snmp-sync="${Number(dev.id)}" title="Copy SNMP model, serial and port count onto this rack item">Sync SNMP</button></div>` : ""}
         ${canWrite() ? `<div class="rk-act-grp" role="group" aria-label="Unit actions">
           <button type="button" class="b" data-nudge="${item.id}" data-du="1"${canUp ? "" : " disabled"} title="Move up 1U (Alt+Up)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg><span>U+1</span></button>
           <button type="button" class="b" data-nudge="${item.id}" data-du="-1"${canDown ? "" : " disabled"} title="Move down 1U (Alt+Down)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><span>U-1</span></button>
