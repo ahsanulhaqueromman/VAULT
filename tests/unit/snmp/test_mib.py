@@ -151,6 +151,60 @@ class MibParserTests(unittest.TestCase):
         self.assertEqual(mib.parse_cpu_percent({"1": 20, "2": 40}, mode="avg"), 30)
         self.assertIsNone(mib.parse_cpu_percent({"1": -1, "2": 105}))
 
+    def test_temperature_parsers(self):
+        self.assertEqual(
+            mib.parse_cisco_envmon_temp(
+                {"1": b"Chassis Inlet", "2": b"ASIC Hotspot", "3": b"Unused"},
+                {"1": 31, "2": 46, "3": 80},
+                {"1": 1, "2": 1, "3": 5},
+            ),
+            (46, "ASIC Hotspot: 46°C, Chassis Inlet: 31°C"),
+        )
+        # Prefers chassis sensors over warm SFP optical transceiver sensors
+        self.assertEqual(
+            mib.parse_entity_sensor_temp(
+                {"10": 8, "11": 8, "12": 10},
+                {"10": 9, "11": 9, "12": 9},
+                {"10": 1, "11": 0, "12": 0},
+                {"10": 425, "11": 54, "12": 1200},
+                {"10": 1, "11": 1, "12": 1},
+                {"10": b"Inlet Temp", "11": b"Gi0/0/1 SFP Transceiver", "12": b"Fan"},
+            ),
+            (42, "Inlet Temp: 42°C"),
+        )
+        self.assertEqual(
+            mib.parse_huawei_temp(
+                {"1": 0, "2": 255, "3": 44, "4": 39},
+                {"3": b"MPU Board", "4": b"LPU Slot 1"},
+            ),
+            (44, "MPU Board: 44°C, LPU Slot 1: 39°C"),
+        )
+        self.assertEqual(
+            mib.parse_juniper_temp({"9.1": b"Routing Engine 0", "9.2": b"FPC 0 Intake"}, {"9.1": 45, "9.2": 37}),
+            (45, "Routing Engine 0: 45°C, FPC 0 Intake: 37°C"),
+        )
+        self.assertEqual(
+            mib.parse_mikrotik_temp(380, 490),
+            (49, "CPU: 49°C, Board: 38°C"),
+        )
+        self.assertEqual(
+            mib.parse_mikrotik_temp(
+                None, None,
+                gauge_names={"1": b"cpu-temperature", "2": b"psu1-state"},
+                gauge_vals={"1": 52, "2": 1},
+                gauge_types={"1": 1, "2": 0},
+            ),
+            (52, "cpu-temperature: 52°C"),
+        )
+        self.assertEqual(
+            mib.parse_fortinet_temp({"1": b"CPU DTS", "2": b"PS1 Status"}, {"1": b"48.4 C", "2": b"0"}),
+            (48, "CPU DTS: 48°C"),
+        )
+        self.assertEqual(
+            mib.parse_hpe_temp({"1": 65535, "2": 41}, {"2": b"Slot 1 Sensor"}),
+            (41, "Slot 1 Sensor: 41°C"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

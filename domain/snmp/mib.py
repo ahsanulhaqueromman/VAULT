@@ -90,6 +90,31 @@ OID_BDCOM_CPU_5M = "1.3.6.1.4.1.3320.9.109.1.1.1.1.5"
 OID_BDCOM_CPU_1M = "1.3.6.1.4.1.3320.9.109.1.1.1.1.4"
 OID_HR_CPU_LOAD = "1.3.6.1.2.1.25.3.3.1.2"
 
+# ---------- Temperature (°C) MIBs ----------
+OID_CISCO_TEMP_DESCR = "1.3.6.1.4.1.9.9.13.1.3.1.2"
+OID_CISCO_TEMP_VAL = "1.3.6.1.4.1.9.9.13.1.3.1.3"
+OID_CISCO_TEMP_STATE = "1.3.6.1.4.1.9.9.13.1.3.1.6"
+
+OID_CISCO_SENSOR_TYPE = "1.3.6.1.4.1.9.9.91.1.1.1.1.1"
+OID_CISCO_SENSOR_SCALE = "1.3.6.1.4.1.9.9.91.1.1.1.1.2"
+OID_CISCO_SENSOR_PREC = "1.3.6.1.4.1.9.9.91.1.1.1.1.3"
+OID_CISCO_SENSOR_VAL = "1.3.6.1.4.1.9.9.91.1.1.1.1.4"
+OID_CISCO_SENSOR_STATUS = "1.3.6.1.4.1.9.9.91.1.1.1.1.5"
+
+OID_HW_ENT_TEMP = "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.11"
+OID_JNX_OP_TEMP = "1.3.6.1.4.1.2636.3.1.13.1.7"
+OID_MT_TEMP = "1.3.6.1.4.1.14988.1.1.3.10.0"
+OID_MT_CPU_TEMP = "1.3.6.1.4.1.14988.1.1.3.11.0"
+OID_MT_GAUGE_TYPE = "1.3.6.1.4.1.14988.1.1.3.100.1.4"
+OID_FG_SENSOR_VAL = "1.3.6.1.4.1.12356.101.4.3.2.1.3"
+OID_HH3C_ENT_TEMP = "1.3.6.1.4.1.25506.2.6.1.1.1.1.12"
+
+OID_ENT_SENSOR_TYPE = "1.3.6.1.2.1.99.1.1.1.1"
+OID_ENT_SENSOR_SCALE = "1.3.6.1.2.1.99.1.1.1.2"
+OID_ENT_SENSOR_PREC = "1.3.6.1.2.1.99.1.1.1.3"
+OID_ENT_SENSOR_VAL = "1.3.6.1.2.1.99.1.1.1.4"
+OID_ENT_SENSOR_STATUS = "1.3.6.1.2.1.99.1.1.1.5"
+
 IF_STATUS_MAP = {
     1: "up",
     2: "down",
@@ -593,3 +618,178 @@ def parse_cpu_percent(values, mode: str = "max"):
     if mode == "avg":
         return round(sum(nums) / len(nums))
     return max(nums)
+
+
+_TRANSCEIVER_TEMP_RE = re.compile(
+    r"\b(?:sfp|qsfp|xfp|xcvr|transceiver|dom|optical|optic)\b|subslot.*transceiver", re.I
+)
+_SENSOR_SCALE_FACTORS = {
+    1: 1e-24,   # yocto
+    2: 1e-21,   # zepto
+    3: 1e-18,   # atto
+    4: 1e-15,   # femto
+    5: 1e-12,   # pico
+    6: 1e-9,    # nano
+    7: 1e-6,    # micro
+    8: 1e-3,    # milli
+    9: 1.0,     # units
+    10: 1e3,    # kilo
+    11: 1e6,    # mega
+    12: 1e9,    # giga
+    13: 1e12,   # tera
+    14: 1e15,   # exa
+    15: 1e18,   # peta
+    16: 1e21,   # zetta
+    17: 1e24,   # yotta
+}
+
+
+def _format_temp_result(entries) -> tuple:
+    """entries: list of (label, temp_c_int) -> (peak_temp_c | None, detail_str)."""
+    valid = [(lbl, int(t)) for lbl, t in entries if -10 <= int(t) <= 125]
+    if not valid:
+        return None, ""
+    chassis = [(lbl, t) for lbl, t in valid if not _TRANSCEIVER_TEMP_RE.search(lbl)]
+    chosen = chassis if chassis else valid
+    peak = max(t for _, t in chosen)
+    hottest = sorted(chosen, key=lambda item: -item[1])[:4]
+    parts = [f"{lbl}: {t}°C" for lbl, t in hottest]
+    return peak, ", ".join(parts)[:255]
+
+
+def parse_cisco_envmon_temp(descrs: dict, values: dict, states: dict = None) -> tuple:
+    """CISCO-ENVMON-MIB ciscoEnvMonTemperatureStatusTable: state 5=notPresent, 6=notFunctioning."""
+    states = states or {}
+    entries = []
+    for idx in _sorted_idx(values):
+        raw = values.get(idx)
+        if not is_valid_val(raw):
+            continue
+        st = _int_val(states.get(idx), 1) if states else 1
+        if st in (5, 6):
+            continue
+        t = _int_val(raw, -999)
+        if t <= 0 or t > 125:
+            continue
+        label = decode_text(descrs.get(idx), 40) or f"Temp-{idx}"
+        entries.append((label, t))
+    return _format_temp_result(entries)
+
+
+def parse_entity_sensor_temp(
+    types: dict, scales: dict, precs: dict, values: dict, statuses: dict = None, ent_descrs: dict = None
+) -> tuple:
+    """RFC 3433 ENTITY-SENSOR-MIB / CISCO-ENTITY-SENSOR-MIB (type 8 = celsius, status 1 = ok)."""
+    ent_descrs = ent_descrs or {}
+    statuses = statuses or {}
+    scales = scales or {}
+    precs = precs or {}
+    entries = []
+    for idx in _sorted_idx(types):
+        if _int_val(types.get(idx), 0) != 8:
+            continue
+        if statuses and idx in statuses and _int_val(statuses.get(idx), 1) != 1:
+            continue
+        raw = values.get(idx)
+        if not is_valid_val(raw):
+            continue
+        try:
+            num = float(raw)
+        except (TypeError, ValueError):
+            continue
+        scale = _SENSOR_SCALE_FACTORS.get(_int_val(scales.get(idx), 9), 1.0)
+        prec = max(-6, min(6, _int_val(precs.get(idx), 0)))
+        temp_c = round(num * scale * (10.0 ** (-prec)))
+        if temp_c <= 0 or temp_c > 125:
+            continue
+        label = decode_text(ent_descrs.get(idx), 40) or f"Sensor-{idx}"
+        entries.append((label, temp_c))
+    return _format_temp_result(entries)
+
+
+def parse_huawei_temp(temps: dict, ent_descrs: dict = None) -> tuple:
+    """Huawei HUAWEI-ENTITY-EXTENT-MIB hwEntityTemperature (skip 0 / 255 / >= 125 sentinels)."""
+    ent_descrs = ent_descrs or {}
+    entries = []
+    for idx in _sorted_idx(temps):
+        t = _int_val(temps.get(idx), -999)
+        if t <= 0 or t >= 125:
+            continue
+        label = decode_text(ent_descrs.get(idx), 40) or f"Board-{idx}"
+        entries.append((label, t))
+    return _format_temp_result(entries)
+
+
+def parse_juniper_temp(descrs: dict, temps: dict) -> tuple:
+    """JUNIPER-MIB jnxOperatingTemp (°C)."""
+    entries = []
+    for idx in _sorted_idx(temps):
+        t = _int_val(temps.get(idx), -999)
+        if t <= 0 or t > 125:
+            continue
+        label = decode_text(descrs.get(idx), 40) or f"Sensor-{idx}"
+        entries.append((label, t))
+    return _format_temp_result(entries)
+
+
+def parse_mikrotik_temp(
+    board_temp, cpu_temp, gauge_names: dict = None, gauge_vals: dict = None, gauge_types: dict = None
+) -> tuple:
+    """MIKROTIK-MIB scalar board/CPU temperatures (tenths of °C) or RouterOS v7 health gauge table."""
+    entries = []
+    for label, raw in (("Board", board_temp), ("CPU", cpu_temp)):
+        if is_valid_val(raw):
+            v = _int_val(raw, -999)
+            if v > 0:
+                t = round(v / 10) if v > 125 else v
+                if 0 < t <= 125:
+                    entries.append((label, t))
+
+    gauge_names = gauge_names or {}
+    gauge_vals = gauge_vals or {}
+    gauge_types = gauge_types or {}
+    for idx in _sorted_idx(gauge_names):
+        name = decode_text(gauge_names.get(idx), 40)
+        g_type = _int_val(gauge_types.get(idx), 0) if idx in gauge_types else 0
+        is_temp = g_type == 1 or bool(re.search(r"temp", name, re.I))
+        if not is_temp or idx not in gauge_vals or not is_valid_val(gauge_vals.get(idx)):
+            continue
+        v = _int_val(gauge_vals.get(idx), -999)
+        if v <= 0:
+            continue
+        t = round(v / 10) if v > 125 else v
+        if 0 < t <= 125:
+            entries.append((name or f"Temp-{idx}", t))
+    return _format_temp_result(entries)
+
+
+def parse_fortinet_temp(sensor_names: dict, sensor_vals: dict) -> tuple:
+    """FORTINET-FORTIGATE-MIB fgHwSensorTable temperature entries."""
+    entries = []
+    for idx in _sorted_idx(sensor_names):
+        name = decode_text(sensor_names.get(idx), 40)
+        if not re.search(r"temp|thermal|\bdts\b", name, re.I):
+            continue
+        if idx not in sensor_vals or not is_valid_val(sensor_vals.get(idx)):
+            continue
+        txt = decode_text(sensor_vals.get(idx), 32)
+        m = re.search(r"(-?\d+(?:\.\d+)?)", txt)
+        if not m:
+            continue
+        t = round(float(m.group(1)))
+        if 0 < t <= 125:
+            entries.append((name or f"Temp-{idx}", t))
+    return _format_temp_result(entries)
+
+
+def parse_hpe_temp(temps: dict, ent_descrs: dict = None) -> tuple:
+    """HPE Comware HH3C-ENTITY-EXT-MIB hh3cEntityExtTemperature (skip 65535 / <= 0)."""
+    ent_descrs = ent_descrs or {}
+    entries = []
+    for idx in _sorted_idx(temps):
+        t = _int_val(temps.get(idx), -999)
+        if t <= 0 or t > 125:
+            continue
+        label = decode_text(ent_descrs.get(idx), 40) or f"Module-{idx}"
+        entries.append((label, t))
+    return _format_temp_result(entries)

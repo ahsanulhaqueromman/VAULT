@@ -1,6 +1,6 @@
 """SNMPv2c serializers: convert domain entities to safe JSON (never exposing community strings)."""
 from core.utils import fmt_dt
-from domain.snmp.rules import format_uptime
+from domain.snmp.rules import DEFAULT_TEMP_THRESHOLD, format_uptime
 
 
 def profile_json(profile):
@@ -57,9 +57,13 @@ def device_snmp_json(cfg, default_profile=None, cpu_threshold=80):
         "psu_down": cfg.psu_down,
         "psu_detail": cfg.psu_detail,
         "cpu_percent": cfg.cpu_percent,
+        "temperature_c": cfg.temperature_c,
+        "temperature_detail": cfg.temperature_detail,
         "psu_alert_open": cfg.psu_alert_open,
         "cpu_alert_open": cfg.cpu_alert_open,
+        "temp_alert_open": cfg.temp_alert_open,
         "cpu_threshold": cpu_threshold,
+        "temp_threshold": DEFAULT_TEMP_THRESHOLD,
         "reboot_open": cfg.reboot_open,
         "reboot_detected_at": fmt_dt(cfg.reboot_detected_at),
         "reboot_prev_uptime_text": format_uptime(cfg.reboot_prev_uptime_cs),

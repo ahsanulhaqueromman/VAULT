@@ -50,8 +50,11 @@ class DeviceSnmp:
     psu_on: int = 0
     psu_detail: str = ""
     cpu_percent: Optional[int] = None
+    temperature_c: Optional[int] = None
+    temperature_detail: str = ""
     psu_alert_open: bool = False
     cpu_alert_open: bool = False
+    temp_alert_open: bool = False
     reboot_detected_at: Optional[datetime] = None
     reboot_prev_uptime_cs: Optional[int] = None
     reboot_ack_at: Optional[datetime] = None
@@ -70,7 +73,7 @@ class DeviceSnmp:
 
     @property
     def has_health_alert(self):
-        return self.psu_alert_open or self.cpu_alert_open
+        return self.psu_alert_open or self.cpu_alert_open or self.temp_alert_open
 
     @property
     def reboot_open(self):
@@ -107,6 +110,8 @@ class SnmpSnapshot:
     psu_on: int = 0
     psu_detail: str = ""
     cpu_percent: Optional[int] = None
+    temperature_c: Optional[int] = None
+    temperature_detail: str = ""
 
 
 @dataclass(frozen=True)

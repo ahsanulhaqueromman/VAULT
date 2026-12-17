@@ -235,9 +235,13 @@ class SnmpUseCases:
                 cfg.psu_detail = snapshot.psu_detail
             if snapshot.cpu_percent is not None:
                 cfg.cpu_percent = snapshot.cpu_percent
+            if snapshot.temperature_c is not None:
+                cfg.temperature_c = snapshot.temperature_c
+                cfg.temperature_detail = snapshot.temperature_detail
             cfg.psu_alert_open, cfg.cpu_alert_open = rules.evaluate_health(
                 cfg.psu_total, cfg.psu_on, cfg.cpu_percent, self.cpu_threshold()
             )
+            cfg.temp_alert_open = rules.evaluate_temp_alert(cfg.temperature_c)
             cfg.last_poll_at = now
             cfg.last_status = "OK"
             cfg.last_error = ""
@@ -334,8 +338,11 @@ class SnmpUseCases:
                 "psu_down": c.psu_down,
                 "psu_detail": c.psu_detail,
                 "cpu_percent": c.cpu_percent,
+                "temperature_c": c.temperature_c,
+                "temperature_detail": c.temperature_detail,
                 "psu_alert_open": c.psu_alert_open,
                 "cpu_alert_open": c.cpu_alert_open,
+                "temp_alert_open": c.temp_alert_open,
                 "last_status": c.last_status,
                 "reboot_open": c.reboot_open,
             }

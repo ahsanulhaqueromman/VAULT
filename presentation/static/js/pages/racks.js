@@ -531,8 +531,10 @@
       : "";
     const snmpPsu = snmp && snmp.psu_total > 0 ? `${fmtNum(snmp.psu_on || 0)}/${fmtNum(snmp.psu_total)} ON` : "Not reported";
     const snmpCpu = snmp && snmp.cpu_percent != null ? `${snmp.cpu_percent}%` : "-";
+    const snmpTemp = snmp && snmp.temperature_c != null ? `${snmp.temperature_c}°C` : "";
+    const snmpHealthVal = `${snmpPsu} · CPU ${snmpCpu}${snmpTemp ? ` · ${snmpTemp}` : ""}`;
     const snmpTiles = snmp && snmp.last_status === "OK"
-      ? `<div class="rk-insp-kv"><small>PSU &amp; CPU (SNMP)</small><b class="m">${esc(snmpPsu)} · CPU ${esc(snmpCpu)}</b>${snmp.psu_alert_open ? '<span class="pill FAILED">PSU Down</span>' : (snmp.cpu_alert_open ? '<span class="pill FAILED">High CPU</span>' : (snmp.psu_detail ? `<span class="rk-sn" title="${esc(snmp.psu_detail)}">${esc(snmp.psu_detail)}</span>` : ""))}</div>
+      ? `<div class="rk-insp-kv"><small>PSU, CPU &amp; Temp (SNMP)</small><b class="m">${esc(snmpHealthVal)}</b>${snmp.psu_alert_open ? '<span class="pill FAILED">PSU Down</span>' : (snmp.temp_alert_open ? '<span class="pill FAILED">High Temp</span>' : (snmp.cpu_alert_open ? '<span class="pill FAILED">High CPU</span>' : (snmp.psu_detail ? `<span class="rk-sn" title="${esc(snmp.psu_detail)}">${esc(snmp.psu_detail)}</span>` : "")))}</div>
          <div class="rk-insp-kv"><small>Ports (Up / Down)</small><b class="m">${esc(snmpPorts || "-")}</b>${snmp.reboot_open ? '<span class="pill warn">Reboot detected</span>' : (snmp.uptime_text ? `<span class="rk-sn">Uptime ${esc(snmp.uptime_text)}</span>` : "")}</div>`
       : "";
 
@@ -547,6 +549,7 @@
           ${dev ? '<span class="pill rk-linked-pill">Backup Linked</span>' : '<span class="pill">Rack-Only</span>'}
           ${snmp?.psu_alert_open ? '<span class="pill FAILED">PSU Down</span>' : ""}
           ${snmp?.cpu_alert_open ? '<span class="pill FAILED">High CPU</span>' : ""}
+          ${snmp?.temp_alert_open ? '<span class="pill FAILED">High Temp</span>' : ""}
           ${snmp?.reboot_open ? '<span class="pill warn">Rebooted</span>' : ""}
           <span class="pill">${esc(item.category_label)}</span>
         </div>
@@ -810,7 +813,8 @@
     if (snmp && snmp.last_status === "OK") {
       if (snmp.psu_total > 0) statusParts.push(`PSU ${snmp.psu_on}/${snmp.psu_total} ON`);
       if (snmp.cpu_percent != null) statusParts.push(`CPU ${snmp.cpu_percent}%`);
-      if (snmp.psu_alert_open || snmp.cpu_alert_open) statusParts.push("ALERT");
+      if (snmp.temperature_c != null) statusParts.push(`${snmp.temperature_c}°C`);
+      if (snmp.psu_alert_open || snmp.cpu_alert_open || snmp.temp_alert_open) statusParts.push("ALERT");
       else if (snmp.reboot_open) statusParts.push("Rebooted");
       else if (!statusParts.length) statusParts.push(`Uptime ${snmp.uptime_text || "-"}`);
     }

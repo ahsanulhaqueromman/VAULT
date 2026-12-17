@@ -51,8 +51,11 @@ def _to_device_entity(row) -> DeviceSnmp:
         psu_on=row.psu_on,
         psu_detail=row.psu_detail,
         cpu_percent=row.cpu_percent,
+        temperature_c=row.temperature_c,
+        temperature_detail=row.temperature_detail,
         psu_alert_open=row.psu_alert_open,
         cpu_alert_open=row.cpu_alert_open,
+        temp_alert_open=row.temp_alert_open,
         reboot_detected_at=row.reboot_detected_at,
         reboot_prev_uptime_cs=row.reboot_prev_uptime_cs,
         reboot_ack_at=row.reboot_ack_at,
@@ -145,8 +148,11 @@ class DjangoSnmpRepository:
             "psu_on": max(0, min(65535, int(cfg.psu_on or 0))),
             "psu_detail": (cfg.psu_detail or "")[:255],
             "cpu_percent": max(0, min(100, int(cfg.cpu_percent))) if cfg.cpu_percent is not None else None,
+            "temperature_c": max(-40, min(150, int(cfg.temperature_c))) if cfg.temperature_c is not None else None,
+            "temperature_detail": (cfg.temperature_detail or "")[:255],
             "psu_alert_open": bool(cfg.psu_alert_open),
             "cpu_alert_open": bool(cfg.cpu_alert_open),
+            "temp_alert_open": bool(cfg.temp_alert_open),
             "reboot_detected_at": cfg.reboot_detected_at,
             "reboot_prev_uptime_cs": cfg.reboot_prev_uptime_cs,
             "reboot_ack_at": cfg.reboot_ack_at,
@@ -183,8 +189,8 @@ class DjangoSnmpRepository:
     def list_open_health_alerts(self, limit=10):
         qs = (
             DeviceSnmpRow.objects.select_related("device")
-            .filter(Q(psu_alert_open=True) | Q(cpu_alert_open=True))
-            .order_by("-psu_alert_open", "-cpu_percent", "-last_poll_at")
+            .filter(Q(psu_alert_open=True) | Q(cpu_alert_open=True) | Q(temp_alert_open=True))
+            .order_by("-psu_alert_open", "-temp_alert_open", "-cpu_percent", "-last_poll_at")
         )
         total = qs.count()
         rows = [
@@ -197,8 +203,11 @@ class DjangoSnmpRepository:
                 "psu_down": max(0, r.psu_total - r.psu_on),
                 "psu_detail": r.psu_detail,
                 "cpu_percent": r.cpu_percent,
+                "temperature_c": r.temperature_c,
+                "temperature_detail": r.temperature_detail,
                 "psu_alert_open": r.psu_alert_open,
                 "cpu_alert_open": r.cpu_alert_open,
+                "temp_alert_open": r.temp_alert_open,
                 "last_poll_at": r.last_poll_at,
             }
             for r in qs[:limit]

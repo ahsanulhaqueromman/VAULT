@@ -772,6 +772,9 @@ main>section:not([hidden]){animation:fadeUp .2s var(--ease) both}
 }
 
 /* tablets and below: the side menu becomes a slide-out drawer */
+@media (max-width:1380px){
+  .snmp-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 @media (max-width:1024px){
   .shell{display:block}
   .appbar{height:calc(var(--bar-h) + env(safe-area-inset-top));padding-top:env(safe-area-inset-top);padding-left:max(var(--gutter),env(safe-area-inset-left));padding-right:max(var(--gutter),env(safe-area-inset-right))}
@@ -1089,6 +1092,9 @@ input:disabled{background:var(--soft);color:var(--mute);cursor:not-allowed}
 .rep-note{margin:0;color:var(--mute);font-size:13px}
 .rep-note code{font:12px var(--mono);overflow-wrap:anywhere}
 
+@media (max-width:1380px){
+  .snmp-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 @media (max-width:1024px){
   .rep-card>summary{grid-template-columns:minmax(0,1fr) auto 18px;grid-template-areas:"dev badge chev" "bar bar bar" "lines last last";gap:8px 12px}
   .rep-dev{grid-area:dev}.rep-badge{grid-area:badge}.rep-chev{grid-area:chev}.rep-bar{grid-area:bar}.rep-lines{grid-area:lines}.rep-last{grid-area:last;text-align:right}
@@ -1188,6 +1194,9 @@ kbd{display:inline-block;padding:2px 6px;border:1px solid var(--line);border-bot
 .planner p{margin:10px 0 0;color:var(--mute);font-size:13px}.planner p b{color:var(--ink)}
 
 @media (max-width:1100px){.gsearch{min-width:0}.gsearch span,.gsearch kbd{display:none}.gsearch{width:42px;padding:0;justify-content:center}}
+@media (max-width:1380px){
+  .snmp-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 @media (max-width:1024px){
   .job>summary{grid-template-columns:minmax(0,1fr) auto 18px;grid-template-areas:"main st chev" "bar bar bar" "n d d";gap:8px 12px}
   .job-main{grid-area:main}.job-st{grid-area:st}.rep-chev{grid-area:chev}.job-bar{grid-area:bar}.job-n{grid-area:n}.job-d{grid-area:d}
@@ -1425,6 +1434,9 @@ button.cmd-user:focus-visible{outline:2px solid var(--blue);outline-offset:2px;b
 .cmd-one{padding:4px 0 2px}
 .cmd-links{display:flex;flex-wrap:wrap;gap:6px 18px;margin:10px 0 0;font-size:13px}
 .cmd-tl.only-chg .l.in,.cmd-tl.only-chg .l.out{opacity:.75}
+@media (max-width:1380px){
+  .snmp-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 @media (max-width:1024px){
   .cmd-card>summary{grid-template-columns:minmax(0,1fr) auto 18px;grid-template-areas:"dev badge chev" "bar bar bar" "lines last last"}
   .cmd-badges{grid-area:badge;justify-content:flex-end}
@@ -1494,6 +1506,9 @@ button.cmd-user:focus-visible{outline:2px solid var(--blue);outline-offset:2px;b
 .dl .when{font-size:12px;color:var(--mute);white-space:nowrap;text-align:right}
 .dl .nm small{display:block;margin-top:1px;font-size:12px;color:var(--mute)}
 .grid2.even{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media (max-width:1380px){
+  .snmp-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 @media (max-width:1024px){.grid2.even{grid-template-columns:minmax(0,1fr)}}
 .tagx{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}
 .tagx.bad{background:var(--bad-bg);color:var(--bad-ink)}
@@ -2189,6 +2204,9 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 @media (max-width:1120px){
   .rk-cabinets.split,.rk-cap-grid{grid-template-columns:minmax(0,1fr)}
 }
+@media (max-width:1380px){
+  .snmp-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 @media (max-width:1024px){
   .rk-dcim{grid-template-columns:minmax(0,1fr)}
   .rk-dir{position:static;max-height:240px}
@@ -2272,11 +2290,12 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .snmp-ab-tx b{font-weight:700}
 .snmp-hint-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:16px;border-radius:var(--r-sm);border:1px dashed var(--line-2);background:var(--soft);font-size:13px;color:var(--mute)}
 
-/* 3 Equal-Height Telemetry Cards (aligned with VAULT .kpi chip palette) */
-.snmp-health-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr));gap:16px;margin-bottom:18px}
+/* 4 Equal-Height Telemetry Cards (aligned with VAULT .kpi chip palette) */
+.snmp-health-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:18px}
 .snmp-health-tile{--tc:var(--c1);display:flex;flex-direction:column;gap:12px;padding:16px 18px;border-radius:var(--r);border:1px solid var(--line);background:var(--panel);box-shadow:var(--shadow-sm);min-width:0;transition:border-color .18s var(--ease),box-shadow .18s var(--ease)}
 .snmp-health-tile.is-psu{--tc:var(--c3)}
 .snmp-health-tile.is-cpu{--tc:var(--c4)}
+.snmp-health-tile.is-temp{--tc:var(--c2)}
 .snmp-health-tile.is-ports{--tc:var(--c1)}
 .snmp-health-tile:hover{border-color:color-mix(in srgb,var(--tc) 42%,var(--line));box-shadow:0 6px 18px -8px light-dark(rgba(15,23,42,.10),rgba(0,0,0,.45)),var(--shadow-sm)}
 .snmp-health-tile.tone-idle{--tc:var(--mute)}
@@ -2311,6 +2330,7 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .snmp-meter i.fill-idle{background:var(--line-2)}
 .snmp-thresh{position:absolute;top:0;bottom:0;width:2px;background:color-mix(in srgb,var(--ink) 45%,transparent);border-radius:1px}
 .snmp-ht-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:auto}
+.snmp-temp-detail{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 
 /* Single-row metadata footer strip */
 .snmp-meta-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 18px;padding:13px 16px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--soft)}
@@ -2335,6 +2355,9 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .snmp-prof-card .schedule-heading{margin-bottom:14px}
 .pill.warn{background:var(--warn-bg);color:var(--warn);border:1px solid color-mix(in srgb,var(--warn) 35%,transparent)}
 
+@media (max-width:1380px){
+  .snmp-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 @media (max-width:1024px){
   .snmp-meta-strip{grid-template-columns:repeat(2,minmax(0,1fr))}
   .snmp-if-q{flex:1 1 200px;max-width:320px}

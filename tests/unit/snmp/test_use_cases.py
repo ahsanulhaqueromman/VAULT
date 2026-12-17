@@ -117,8 +117,13 @@ class FakeSnmpRepo:
         return out, len(open_rows)
 
     def list_open_health_alerts(self, limit=10):
-        open_rows = [c for c in self.dev_snmp.values() if c.psu_alert_open or c.cpu_alert_open]
-        open_rows.sort(key=lambda c: (not c.psu_alert_open, -(c.cpu_percent or 0)))
+        open_rows = [
+            c for c in self.dev_snmp.values()
+            if c.psu_alert_open or c.cpu_alert_open or c.temp_alert_open
+        ]
+        open_rows.sort(
+            key=lambda c: (not c.psu_alert_open, not c.temp_alert_open, -(c.cpu_percent or 0))
+        )
         out = []
         for c in open_rows[:limit]:
             d = self.devices.by_id.get(c.device_id)
@@ -132,8 +137,11 @@ class FakeSnmpRepo:
                     "psu_down": c.psu_down,
                     "psu_detail": c.psu_detail,
                     "cpu_percent": c.cpu_percent,
+                    "temperature_c": c.temperature_c,
+                    "temperature_detail": c.temperature_detail,
                     "psu_alert_open": c.psu_alert_open,
                     "cpu_alert_open": c.cpu_alert_open,
+                    "temp_alert_open": c.temp_alert_open,
                     "last_poll_at": c.last_poll_at,
                 }
             )
@@ -406,6 +414,46 @@ class SnmpUseCaseTests(unittest.TestCase):
         cfg = self.uc.poll_device(1)
         self.assertFalse(cfg.psu_alert_open)
         self.assertFalse(cfg.cpu_alert_open)
+        self.assertIsNone(self.uc.health_notice())
+
+    def test_high_temperature_alert_opens_and_auto_clears(self):
+        self.uc.create_profile({"name": "Default-RO", "community": "def-comm", "is_default": True})
+        self.settings.values["snmp_health_alert"] = "1"
+
+        self.client.next_snap = SnmpSnapshot(
+            sys_name="core-sw-01",
+            uptime_cs=100000,
+            temperature_c=41,
+            temperature_detail="Inlet: 35°C, CPU: 41°C",
+        )
+        cfg = self.uc.poll_device(1)
+        self.assertEqual(cfg.temperature_c, 41)
+        self.assertFalse(cfg.temp_alert_open)
+        self.assertIsNone(self.uc.health_notice())
+
+        self.clock.advance(600)
+        self.client.next_snap = SnmpSnapshot(
+            sys_name="core-sw-01",
+            uptime_cs=160000,
+            temperature_c=74,
+            temperature_detail="ASIC: 74°C",
+        )
+        cfg = self.uc.poll_device(1)
+        self.assertTrue(cfg.temp_alert_open)
+        notice = self.uc.health_notice()
+        self.assertIsNotNone(notice)
+        self.assertEqual(notice["severity"], "critical")
+        self.assertIn("Temp 74°C", notice["detail"])
+
+        self.clock.advance(600)
+        self.client.next_snap = SnmpSnapshot(
+            sys_name="core-sw-01",
+            uptime_cs=220000,
+            temperature_c=52,
+            temperature_detail="ASIC: 52°C",
+        )
+        cfg = self.uc.poll_device(1)
+        self.assertFalse(cfg.temp_alert_open)
         self.assertIsNone(self.uc.health_notice())
 
 

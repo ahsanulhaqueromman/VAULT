@@ -135,6 +135,7 @@
     pulse: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>',
     bolt: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>',
     cpu: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>',
+    temp: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/><path d="M12 15V9"/></svg>',
     ports: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 12h.01M10 12h.01M14 12h.01M18 12h.01"/></svg>',
     alert: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>',
     sliders: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>',
@@ -220,6 +221,8 @@
         tabBadge.innerHTML = tightPill("bad", `${s.psu_down} PSU Down`);
       } else if (s.cpu_alert_open) {
         tabBadge.innerHTML = tightPill("bad", `CPU ${s.cpu_percent}%`);
+      } else if (s.temp_alert_open) {
+        tabBadge.innerHTML = tightPill("bad", `Temp ${s.temperature_c}°C`);
       } else if (s.reboot_open) {
         tabBadge.innerHTML = tightPill("warn", "Rebooted");
       } else if (s.last_status === "OK") {
@@ -232,19 +235,21 @@
     }
 
     if (!snmpStrip) return;
-    if (!s || (!s.last_status && !s.psu_alert_open && !s.cpu_alert_open && !s.reboot_open)) {
+    if (!s || (!s.last_status && !s.psu_alert_open && !s.cpu_alert_open && !s.temp_alert_open && !s.reboot_open)) {
       snmpStrip.innerHTML = "";
       return;
     }
-    const isAlert = !!(s.psu_alert_open || s.cpu_alert_open || s.last_status === "FAILED");
+    const isAlert = !!(s.psu_alert_open || s.cpu_alert_open || s.temp_alert_open || s.last_status === "FAILED");
     const isWarn = !isAlert && !!s.reboot_open;
     const pill = s.psu_alert_open
       ? tightPill("bad", "PSU Down")
       : s.cpu_alert_open
         ? tightPill("bad", "High CPU")
-        : s.reboot_open
-          ? tightPill("warn", "Rebooted")
-          : statusPill(s.last_status);
+        : s.temp_alert_open
+          ? tightPill("bad", "High Temp")
+          : s.reboot_open
+            ? tightPill("warn", "Rebooted")
+            : statusPill(s.last_status);
 
     const chips = [];
     if (s.psu_total > 0) {
@@ -252,6 +257,9 @@
     }
     if (s.cpu_percent != null) {
       chips.push(`<span><b>CPU:</b> <em class="${s.cpu_alert_open ? "is-bad" : ""}">${s.cpu_percent}%</em></span>`);
+    }
+    if (s.temperature_c != null) {
+      chips.push(`<span><b>Temp:</b> <em class="${s.temp_alert_open ? "is-bad" : ""}">${s.temperature_c}&deg;C</em></span>`);
     }
     if (s.port_count > 0) {
       const pDown = s.ports_down != null ? s.ports_down : Math.max(0, s.port_count - s.ports_up);
@@ -312,6 +320,29 @@
         <div class="snmp-ht-foot"><span>${cpu != null ? "Utilization gauge" : "Cisco / Huawei / Juniper / MikroTik / Host"}</span><span>Threshold ${thresh}%</span></div>
       </div>`;
 
+    const temp = s.temperature_c;
+    const tempThresh = Number(s.temp_threshold || 70);
+    const tempWarm = temp != null && !s.temp_alert_open && temp >= 55;
+    const tempTone = temp == null ? "idle" : (s.temp_alert_open ? "bad" : (tempWarm ? "warn" : "ok"));
+    const tempBadge = temp == null
+      ? tightPill("idle", "No sensor")
+      : (s.temp_alert_open
+        ? tightPill("bad", `High (≥${tempThresh}°C)`)
+        : (tempWarm ? tightPill("warn", "Warm") : tightPill("ok", "Normal")));
+    const tempMain = temp != null
+      ? `<div class="snmp-metric"><b>${temp}&deg;C</b><span>peak</span></div>`
+      : `<div class="snmp-metric muted"><b>—</b><span>Not reported</span></div>`;
+    const tempPct = temp != null ? Math.max(0, Math.min(100, Math.round((temp / 85) * 100))) : 0;
+    const tempTick = Math.min(98, Math.max(5, Math.round((tempThresh / 85) * 100)));
+    const tempFootTxt = s.temperature_detail || (temp != null ? "Chassis temperature sensor" : "ENVMON / ENTITY-SENSOR MIB");
+    const tempGaugeHTML = `<div class="snmp-meter-wrap">
+        <div class="snmp-meter" role="progressbar" aria-valuenow="${temp != null ? temp : 0}" aria-valuemin="0" aria-valuemax="85">
+          <i class="fill-${tempTone === "ok" ? "brand" : tempTone}" style="width:${temp != null ? Math.max(4, tempPct) : 0}%"></i>
+          <b class="snmp-thresh" style="left:${tempTick}%" title="High temp alert: ${tempThresh}°C"></b>
+        </div>
+        <div class="snmp-ht-foot"><span class="snmp-temp-detail" title="${esc(tempFootTxt)}">${esc(tempFootTxt)}</span><span>Alert ≥${tempThresh}&deg;C</span></div>
+      </div>`;
+
     const portTotal = Number(s.port_count || 0);
     const portsUp = Number(s.ports_up || 0);
     const portsDown = Number(s.ports_down != null ? s.ports_down : Math.max(0, portTotal - portsUp));
@@ -336,6 +367,11 @@
         <div class="snmp-ht-head"><span class="snmp-ht-lbl"><span class="snmp-ht-ic">${IC.cpu}</span><span>CPU Utilization</span></span>${cpuBadge}</div>
         ${cpuMain}
         ${cpuGaugeHTML}
+      </article>
+      <article class="snmp-health-tile is-temp tone-${tempTone}">
+        <div class="snmp-ht-head"><span class="snmp-ht-lbl"><span class="snmp-ht-ic">${IC.temp}</span><span>Temperature</span></span>${tempBadge}</div>
+        ${tempMain}
+        ${tempGaugeHTML}
       </article>
       <article class="snmp-health-tile is-ports tone-${portTone}">
         <div class="snmp-ht-head"><span class="snmp-ht-lbl"><span class="snmp-ht-ic">${IC.ports}</span><span>Physical Ports</span></span>${portBadge}</div>
@@ -440,12 +476,13 @@
         </div>`
       : "";
 
-    const alertBar = (s.psu_alert_open || s.cpu_alert_open)
+    const alertBar = (s.psu_alert_open || s.cpu_alert_open || s.temp_alert_open)
       ? `<div class="snmp-alert-bar sev-bad" role="alert">
           <span class="snmp-ab-ic">${IC.alert}</span>
           <div class="snmp-ab-tx"><b>Active Hardware Problem</b><span>${esc([
             s.psu_alert_open ? `Power supply down (${s.psu_on}/${s.psu_total} ON)` : "",
             s.cpu_alert_open && s.cpu_percent != null ? `High CPU (${s.cpu_percent}% ≥ ${s.cpu_threshold || 80}%)` : "",
+            s.temp_alert_open && s.temperature_c != null ? `High temperature (${s.temperature_c}°C ≥ ${s.temp_threshold || 70}°C)` : "",
           ].filter(Boolean).join(" · "))}</span></div>
         </div>`
       : "";
