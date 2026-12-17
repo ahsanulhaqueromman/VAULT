@@ -40,6 +40,18 @@ def settings_view(request):
         if saved["device_down_sound"] != before["device_down_sound"]:
             record_audit(request, "settings.device_down_sound", "device down alert sound",
                          "turned on" if saved["device_down_sound"] == "1" else "turned off")
+        if saved["snmp_poll_on"] != before.get("snmp_poll_on", "0"):
+            record_audit(request, "settings.snmp_poll", "SNMP periodic inventory poll",
+                         "turned on" if saved["snmp_poll_on"] == "1" else "turned off")
+        if saved["snmp_reboot_alert"] != before.get("snmp_reboot_alert", "1"):
+            record_audit(request, "settings.snmp_reboot_alert", "SNMP unexpected reboot alert",
+                         "turned on" if saved["snmp_reboot_alert"] == "1" else "turned off")
+        if saved["snmp_health_alert"] != before.get("snmp_health_alert", "1"):
+            record_audit(request, "settings.snmp_health_alert", "SNMP PSU & CPU health alerts",
+                         "turned on" if saved["snmp_health_alert"] == "1" else "turned off")
+        if saved["snmp_cpu_threshold"] != before.get("snmp_cpu_threshold", "80"):
+            record_audit(request, "settings.snmp_cpu_threshold", "SNMP CPU alert threshold",
+                         f"{saved['snmp_cpu_threshold']}%")
         return JsonResponse({"ok": True})
     page = scheduling.settings_page()
     last = page.pop("last_run")

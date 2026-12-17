@@ -96,6 +96,21 @@
           <div><span class="schedule-dot"></span><div><strong>Status</strong><p id="bgState">On</p></div></div>
         </div></div>
 
+      <div class="card schedule-card change-card snmp-card"><div class="schedule-heading"><div><h3>SNMPv2c health &amp; port monitoring</h3><p class="d">Read-only SNMPv2c polling for power supplies (total &amp; ON), CPU utilization, physical ports (Up / Down), and unexpected reboots.</p></div><span class="schedule-mark" aria-hidden="true">◎</span></div>
+        <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="snmpPollLbl">Enable periodic SNMPv2c health &amp; port polling</strong><small>Polls devices that have an SNMPv2c profile (or a Default profile) in the background.</small></div>
+          <label class="switch-control"><input type="checkbox" name="snmp_poll_on" aria-labelledby="snmpPollLbl"><span class="switch-slider"></span></label></div>
+        <div class="fg schedule-config-grid">
+          <label>Polling interval<select name="snmp_poll_minutes"><option value="15">Every 15 minutes</option><option value="30">Every 30 minutes</option><option value="60">Every 1 hour</option><option value="180">Every 3 hours</option><option value="360">Every 6 hours</option></select></label>
+          <label>CPU problem threshold (%)<input name="snmp_cpu_threshold" type="number" min="50" max="99" step="1" value="80" required inputmode="numeric"></label>
+        </div>
+        <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="snmpHlLbl">Alert on Power Supply down or High CPU</strong><small>Raises an alert in the notification bell and under Needs attention when any PSU is off/faulty or CPU exceeds the threshold.</small></div>
+          <label class="switch-control"><input type="checkbox" name="snmp_health_alert" aria-labelledby="snmpHlLbl"><span class="switch-slider"></span></label></div>
+        <div class="schedule-policy schedule-on"><div class="schedule-policy-copy"><strong id="snmpRbLbl">Alert on unexpected device reboots</strong><small>Shows sysUpTime drops in the notification bell and under Needs attention on the Dashboard.</small></div>
+          <label class="switch-control"><input type="checkbox" name="snmp_reboot_alert" aria-labelledby="snmpRbLbl"><span class="switch-slider"></span></label></div>
+        <div class="schedule-summary change-summary" aria-live="polite" aria-label="SNMP polling status">
+          <div><span class="schedule-dot"></span><div><strong>Status</strong><p id="snmpState">Off</p></div></div>
+        </div></div>
+
       <div class="settings-section-label"><span>02</span><div><strong>Backup performance</strong><small>Devices backed up at the same time.</small></div></div>
       <div class="card"><h3>Performance</h3><p class="d">Devices are pinged first; only those that answer get an SSH session.</p>
         <div class="fg"><label>Parallel SSH sessions (1 to {{ max_workers }})<input name="workers" type="number" min="1" max="{{ max_workers }}" step="1" required inputmode="numeric"></label></div>
@@ -119,5 +134,28 @@
 
       <div class="settings-footer"><button class="b p" type="submit">Save settings</button></div>
     </form>
+
+    <div class="settings-section-label"><span>05</span><div><strong>SNMPv2c credential profiles</strong><small>Reusable read-only communities encrypted at rest.</small></div></div>
+    <div class="card snmp-prof-card" id="snmpProfCard">
+      <div class="schedule-heading">
+        <div><h3>SNMPv2c profiles</h3><p class="d">Assign one profile as Default for all devices, or choose a specific profile per device. Communities are never shown back in the browser.</p></div>
+        <button class="b p adm" id="snmpProfAddBtn" type="button">+ Add profile</button>
+      </div>
+      <div id="snmpProfList"><div class="loading-block" role="status"><span class="spin"></span>Loading SNMP profiles…</div></div>
+    </div>
+
+    <dialog id="snmpProfDlg" aria-labelledby="snmpProfTitle">
+      <div class="dh"><h2 id="snmpProfTitle">Add SNMPv2c profile</h2><button class="x" type="button" data-close-dlg="snmpProfDlg" aria-label="Close">&times;</button></div>
+      <form method="dialog" id="snmpProfFrm" data-validate>
+        <label>Profile name<input name="name" maxlength="80" required placeholder="e.g. BdREN-Core-RO"></label>
+        <label>Read-only community<input name="community" type="password" autocomplete="new-password" maxlength="128" placeholder="Read-only community string"></label>
+        <label>UDP port<input name="port" type="number" min="1" max="65535" value="161" required></label>
+        <label>Timeout (seconds)<input name="timeout_s" type="number" min="1" max="15" value="3" required></label>
+        <label>Retries<input name="retries" type="number" min="0" max="3" value="1" required></label>
+        <label class="w ck"><input type="checkbox" name="is_default"> Set as Default SNMPv2c profile for all devices</label>
+        <label class="w">Notes<input name="notes" maxlength="250" placeholder="Optional scope or ACL note"></label>
+        <div class="act"><button class="b" type="button" data-close-dlg="snmpProfDlg">Cancel</button><button class="b p" type="submit">Save profile</button></div>
+      </form>
+    </dialog>
   </section>
 {% endblock %}

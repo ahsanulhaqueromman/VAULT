@@ -241,6 +241,7 @@ async function loadDevicePage(id){
     $("#dpTitle").textContent=d.name||d.ip;
     $("#dpSub").textContent=`${d.ip} · ${vInfo(d.device_type).label||d.device_type}`;
     { const lg=$("#dpLogo"); const grp=vInfo(d.device_type).group||d.device_type; lg.className="brand-logo v-"+slug(grp); lg.title=grp; lg.innerHTML=brandMark(d.device_type); }
+    if(typeof loadDeviceSnmp==="function")loadDeviceSnmp(id);
     const tree=await api("/api/backup-tree/"+id),folder=tree.device;
     const files=await api("/api/backups/"+E(folder));      /* newest first */
     if(devPageId!==id)return;

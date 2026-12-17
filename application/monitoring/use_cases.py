@@ -24,11 +24,12 @@ def _vendor_group(device_type):
 
 
 class DashboardUseCases:
-    def __init__(self, devices, backups, health, pings, radius, cache, scheduling, session_log, clock, ping_seconds):
+    def __init__(self, devices, backups, health, pings, radius, cache, scheduling, session_log, clock, ping_seconds,
+                 snmp=None):
         """clock() -> aware datetime in the project time zone."""
         self.devices, self.backups, self.health, self.pings, self.radius = devices, backups, health, pings, radius
         self.cache, self.scheduling, self.session_log = cache, scheduling, session_log
-        self.clock, self.ping_seconds = clock, ping_seconds
+        self.clock, self.ping_seconds, self.snmp = clock, ping_seconds, snmp
 
     # ---------- the Ping column ----------
     def ping(self, ids=()):
@@ -63,7 +64,28 @@ class DashboardUseCases:
                    "message": (why.get(d["ip"]) or "")[:160]} for d in shown]
         return {"offline": offline, "offline_count": offline_count, "failed": failed, "failed_count": len(failing),
                 "retry_count": self.backups.retry_count(), "hardware": self.hardware_alarms(),
-                "review": self.changes_to_review()}
+                "review": self.changes_to_review(), "reboots": self.snmp_reboots(),
+                "snmp_health": self.snmp_health()}
+
+    def snmp_health(self):
+        """Devices with SNMP PSU faults or high CPU utilization; None when unavailable."""
+        if self.snmp is None:
+            return None
+        try:
+            return self.snmp.open_health_alerts(rules.SHOW)
+        except Exception:
+            logger.info("Dashboard: SNMP PSU/CPU health unavailable", exc_info=True)
+            return None
+
+    def snmp_reboots(self):
+        """Devices whose SNMP sysUpTime dropped unexpectedly; None when unavailable."""
+        if self.snmp is None:
+            return None
+        try:
+            return self.snmp.open_reboots(rules.SHOW)
+        except Exception:
+            logger.info("Dashboard: SNMP reboots unavailable", exc_info=True)
+            return None
 
     def hardware_alarms(self):
         """Open power supply, fan, temperature and CPU alarms from the devices' syslog; device_id links one to its

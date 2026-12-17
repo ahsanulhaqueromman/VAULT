@@ -127,11 +127,27 @@ function changeBackupTag(b){
   const tip=b.why==="running"?"Being backed up now by backup on configuration change":b.in_s>0?`Automatic backup at ${fmtBdDateTime(b.at)}: ${CHANGE_WHY[b.why]||""}`:"Due now: starts within a minute, or after the backup job that is running";
   return `<span class="tagx warn chg-bk" title="${esc(tip)}">${when}</span>`;
 }
+/* one unexpected SNMP reboot (sysUpTime dropped since the previous poll): operators acknowledge it */
+function rbRow(r,canAck){
+  const detail=(r.prev_uptime_text?`Prev uptime ${r.prev_uptime_text}`:"Uptime reset")+(r.uptime_text?` → now ${r.uptime_text}`:"");
+  const row=devRow({id:r.device_id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.reboot_detected_at)),detail);
+  return canAck?row.replace(/<\/li>$/,`<button class="hw-x rv-ok" type="button" data-rb-ack="${r.device_id}" title="Acknowledge reboot" aria-label="Acknowledge reboot on ${esc(r.name||r.ip)}">✓</button></li>`):row;
+}
+/* one SNMP Power Supply or High CPU alert */
+function snmpHealthRow(r){
+  const tags=[];
+  if(r.psu_alert_open)tags.push(`PSU ${r.psu_on}/${r.psu_total} ON (${r.psu_down} down)`);
+  if(r.cpu_alert_open&&r.cpu_percent!=null)tags.push(`CPU ${r.cpu_percent}%`);
+  const detail=tags.join(" · ")+(r.psu_detail&&r.psu_alert_open?` · ${r.psu_detail}`:"");
+  return devRow({id:r.device_id,name:r.name,ip:r.ip},r.psu_alert_open?"bad":"warn",r.last_poll_at?esc(fmtBdDateTime(r.last_poll_at)):"",detail);
+}
 function attentionHTML(a,bg){
   if(!a)return noData("No data");
-  const parts=[],hw=a.hardware,rv=a.review;
+  const parts=[],hw=a.hardware,rv=a.review,rb=a.reboots,sh=a.snmp_health;
   if(bg&&bg.count)parts.push(`<h4><span>Logins without RADIUS</span><b class="r">${fmtNum(bg.count)}</b></h4><ul class="dl hw-l">${bg.rows.map(bgRow).join("")}</ul>${bg.count>bg.rows.length?`<p class="dl-note">+ ${fmtNum(bg.count-bg.rows.length)} more logins without RADIUS.</p>`:""}`);
   if(hw&&hw.count)parts.push(`<h4><span>Hardware alarms</span><b class="r">${fmtNum(hw.count)}</b></h4><ul class="dl hw-l">${hw.rows.map(r=>hwRow(r,hw.can_dismiss)).join("")}</ul>${hw.count>hw.rows.length?`<p class="dl-note">+ ${fmtNum(hw.count-hw.rows.length)} more hardware alarms.</p>`:""}`);
+  if(sh&&sh.count)parts.push(`<h4><span>Power Supply &amp; CPU alerts (SNMP)</span><b class="r">${fmtNum(sh.count)}</b></h4><ul class="dl">${sh.rows.map(snmpHealthRow).join("")}</ul>${sh.count>sh.rows.length?`<p class="dl-note">+ ${fmtNum(sh.count-sh.rows.length)} more PSU / CPU alerts.</p>`:""}`);
+  if(rb&&rb.count)parts.push(`<h4><span>Unexpected reboots (SNMP)</span>${rb.can_ack&&rb.count>1?`<button class="link rv-all" type="button" data-rb-all="${rb.count}">Acknowledge all</button>`:""}<b class="r w">${fmtNum(rb.count)}</b></h4><ul class="dl hw-l">${rb.rows.map(r=>rbRow(r,rb.can_ack)).join("")}</ul>${rb.count>rb.rows.length?`<p class="dl-note">+ ${fmtNum(rb.count-rb.rows.length)} more unexpected reboots.</p>`:""}`);
   if(rv&&rv.count)parts.push(`<h4><span>Changes to review</span>${rv.can_review&&rv.count>1?`<button class="link rv-all" type="button" data-rv-all="${rv.count}">Mark all reviewed</button>`:""}<b class="r w">${fmtNum(rv.count)}</b></h4><ul class="dl hw-l">${rv.rows.map(r=>rvRow(r,rv.can_review)).join("")}</ul>${rv.count>rv.rows.length?`<p class="dl-note">+ ${fmtNum(rv.count-rv.rows.length)} more changes to review.</p>`:""}`);
   if(a.offline.length)parts.push(`<h4><span>Offline now</span><b class="r">${fmtNum(a.offline_count)}</b></h4><ul class="dl">${a.offline.map(d=>devRow(d,"bad",`<span class="tagx bad">${d.down_s?"Down "+ago(d.down_s):"Offline"}</span>`)).join("")}</ul>${more(a.offline_count,a.offline.length,"/devices","offline")}`);
   if(a.failed.length)parts.push(`<h4><span>Last backup failed</span><b class="r">${fmtNum(a.failed_count)}</b></h4><ul class="dl">${a.failed.map(d=>devRow(d,"bad",d.ts?esc(fmtBdDateTime(d.ts)):"",d.message)).join("")}</ul>${more(a.failed_count,a.failed.length,"/devices","failed")}`);
@@ -184,6 +200,24 @@ document.addEventListener("click",async e=>{
   if(!ok)return;
   toast("The alarm was dismissed.",{title:"Alarm dismissed"});
   loadNotifications();
+  if(PAGE==="dashboard")loadDashboard();
+});
+/* Acknowledge unexpected SNMP reboot alerts (operators) */
+document.addEventListener("click",async e=>{
+  const one=e.target.closest("[data-rb-ack]"),all=e.target.closest("[data-rb-all]");
+  if(!one&&!all)return;
+  e.preventDefault();
+  try{
+    if(all){
+      const ok=await confirmAction({title:`Acknowledge all ${all.dataset.rbAll} SNMP reboots?`,message:"Clears the unexpected reboot alerts from Needs attention.",confirm:"Acknowledge all",danger:false,run:()=>api("/api/snmp/reboots/acknowledge-all",J("POST",{}))});
+      if(!ok)return;
+      toast("All SNMP reboot alerts acknowledged.",{title:"Acknowledged"});
+    }else{
+      await api(`/api/snmp/reboots/${encodeURIComponent(one.dataset.rbAck)}/acknowledge`,J("POST",{}));
+      toast("Unexpected reboot alert acknowledged.",{title:"Acknowledged"});
+    }
+  }catch(err){toast(err.message,{type:"error"});return}
+  loadNotifications(true);
   if(PAGE==="dashboard")loadDashboard();
 });
 function changesHTML(rows){

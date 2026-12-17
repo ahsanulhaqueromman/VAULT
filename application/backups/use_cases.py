@@ -17,12 +17,14 @@ logger = logging.getLogger("dbms")
 
 
 class BackupUseCases:
-    def __init__(self, queries, actions, jobs, reports, summary, audit, radius, clock, alarms=None, pings=None):
+    def __init__(self, queries, actions, jobs, reports, summary, audit, radius, clock, alarms=None, pings=None,
+                 snmp=None):
         """alarms: the Session Log use cases (alarm_notices()); pings: PingMonitor (offline_alerts())."""
         self.queries, self.actions, self.jobs = queries, actions, jobs
         self.reports, self.summary, self.audit, self.radius, self.clock = reports, summary, audit, radius, clock
         self.alarms = alarms
         self.pings = pings
+        self.snmp = snmp
 
     # ---------- jobs ----------
     def start(self, ids, force_ssh, started_by):
@@ -101,6 +103,16 @@ class BackupUseCases:
                 }
             except Exception:
                 logger.warning("Notifications: device ping state could not be read", exc_info=True)
+        if self.snmp is not None:
+            try:
+                h_notice = self.snmp.health_notice()
+                if h_notice:
+                    items.append(h_notice)
+                notice = self.snmp.reboot_notice()
+                if notice:
+                    items.append(notice)
+            except Exception:
+                logger.warning("Notifications: SNMP alerts could not be read", exc_info=True)
         return {"items": rules.by_severity(items), "ringing": ringing, "offline": offline}
 
     # ---------- saved versions ----------

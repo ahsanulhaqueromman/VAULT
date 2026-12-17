@@ -21,9 +21,16 @@ DEFAULTS = {"workers": None, "sched_on": "0", "sched_mode": "semimonthly", "sche
             "change_alert": "1",
             # offline devices in the bell and browser toast/sound on down/recovery
             "device_down_alert": "1",
-            "device_down_sound": "1"}
+            "device_down_sound": "1",
+            # periodic SNMPv2c inventory/uptime poll, reboot & PSU/CPU health alerts
+            "snmp_poll_on": "0",
+            "snmp_poll_minutes": "30",
+            "snmp_reboot_alert": "1",
+            "snmp_health_alert": "1",
+            "snmp_cpu_threshold": "80"}
 MODES = ("interval", "daily", "days", "semimonthly")   # every N minutes / every day at HH:MM / every N days / days 1,15
 LOG_RETENTION_CHOICES = ("0", "12", "24", "48")         # months; "0" = keep logs forever
+SNMP_POLL_CHOICES = ("15", "30", "60", "180", "360")    # minutes between periodic SNMPv2c sweeps
 # retry back-off per failure kind (docs/architecture/BACKUP_RELIABILITY.md)
 # backup on configuration change (Session Log): every change is backed up within CHANGE_DEADLINE_S
 CHANGE_SAVED_QUIET_S = 120      # 2 minutes after a save (save / write memory / commit): the engineer is done
@@ -103,6 +110,26 @@ def clean_settings(data, current, max_workers):
         "1", "true", "True", "on") else "0"
     out["device_down_sound"] = "1" if str(data.get("device_down_sound", current.get("device_down_sound", "1"))) in (
         "1", "true", "True", "on") else "0"
+    out["snmp_poll_on"] = "1" if str(data.get("snmp_poll_on", current.get("snmp_poll_on", "0"))) in (
+        "1", "true", "True", "on") else "0"
+    snmp_min = str(data.get("snmp_poll_minutes", current.get("snmp_poll_minutes", "30")))
+    if snmp_min not in SNMP_POLL_CHOICES:
+        raise ValidationError("Choose an SNMP polling interval (15, 30, 60, 180 or 360 minutes)", field="snmp_poll_minutes")
+    out["snmp_poll_minutes"] = snmp_min
+    out["snmp_reboot_alert"] = "1" if str(data.get("snmp_reboot_alert", current.get("snmp_reboot_alert", "1"))) in (
+        "1", "true", "True", "on") else "0"
+    out["snmp_health_alert"] = "1" if str(data.get("snmp_health_alert", current.get("snmp_health_alert", "1"))) in (
+        "1", "true", "True", "on") else "0"
+    raw_cpu = data.get("snmp_cpu_threshold", current.get("snmp_cpu_threshold", "80"))
+    if isinstance(raw_cpu, bool):
+        raise ValidationError("CPU problem threshold must be a whole number", field="snmp_cpu_threshold")
+    try:
+        cpu_thresh = int(raw_cpu)
+    except (TypeError, ValueError):
+        raise ValidationError("CPU problem threshold must be a whole number", field="snmp_cpu_threshold")
+    if not 50 <= cpu_thresh <= 99:
+        raise ValidationError("CPU problem threshold must be between 50% and 99%", field="snmp_cpu_threshold")
+    out["snmp_cpu_threshold"] = str(cpu_thresh)
     return out
 
 

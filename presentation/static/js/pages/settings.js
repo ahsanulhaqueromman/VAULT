@@ -58,6 +58,14 @@ async function loadSettings(){
   f.break_glass.checked=s.break_glass!=="0";
   $("#bgState").textContent=s.break_glass!=="0"?"On · checked every minute":"Off";
   $(".bg-card").classList.toggle("is-on",s.break_glass!=="0");
+  f.snmp_poll_on.checked=s.snmp_poll_on==="1";
+  f.snmp_poll_minutes.value=s.snmp_poll_minutes||"30";
+  f.snmp_cpu_threshold.value=s.snmp_cpu_threshold||"80";
+  f.snmp_health_alert.checked=s.snmp_health_alert!=="0";
+  f.snmp_reboot_alert.checked=s.snmp_reboot_alert!=="0";
+  $("#snmpState").textContent=s.snmp_poll_on==="1"?`On · every ${s.snmp_poll_minutes||"30"} minutes`:"Off · manual poll only";
+  $(".snmp-card").classList.toggle("is-on",s.snmp_poll_on==="1");
+  if(typeof loadSnmpProfiles==="function")loadSnmpProfiles();
   $("#chgLast").textContent=s.change_backup_last_text?`${fmtBdDateTime(s.change_backup_last_text,true)} · ${fmtNum(+s.change_backup_last_count||0)} device${s.change_backup_last_count==="1"?"":"s"}`:"None yet";
   $("#schedState").textContent=s.sched_on==="1"?(s.running?"Enabled · backup in progress":"Enabled · waiting for the next run"):"Disabled";
   $("#schedNextText").textContent=(s.next_run?fmtBdDateTime(s.next_run):"Off");
@@ -103,7 +111,7 @@ sfrm.onsubmit=async e=>{
       throw Object.assign(new Error("Choose at least one backup day of the month."),{field:"sched_days"});
     }
     const schedAt=needsAt?parse12hTime(f.sched_at.value):savedSchedAt;
-    const b={workers:f.workers.value,sched_on:f.sched_on.checked?"1":"0",sched_mode:mode,sched_every:f.sched_every.value,sched_at:schedAt,sched_days:f.sched_days.value,sched_catchup:f.sched_catchup.checked?"1":"0",log_retention_months:f.log_retention_months.value,change_backup:f.change_backup.checked?"1":"0",hardware_alarms:f.hardware_alarms.checked?"1":"0",alarm_sound:f.alarm_sound.checked?"1":"0",device_down_alert:f.device_down_alert.checked?"1":"0",device_down_sound:f.device_down_sound.checked?"1":"0",break_glass:f.break_glass.checked?"1":"0",change_alert:f.change_alert.checked?"1":"0"};
+    const b={workers:f.workers.value,sched_on:f.sched_on.checked?"1":"0",sched_mode:mode,sched_every:f.sched_every.value,sched_at:schedAt,sched_days:f.sched_days.value,sched_catchup:f.sched_catchup.checked?"1":"0",log_retention_months:f.log_retention_months.value,change_backup:f.change_backup.checked?"1":"0",hardware_alarms:f.hardware_alarms.checked?"1":"0",alarm_sound:f.alarm_sound.checked?"1":"0",device_down_alert:f.device_down_alert.checked?"1":"0",device_down_sound:f.device_down_sound.checked?"1":"0",break_glass:f.break_glass.checked?"1":"0",change_alert:f.change_alert.checked?"1":"0",snmp_poll_on:f.snmp_poll_on.checked?"1":"0",snmp_poll_minutes:f.snmp_poll_minutes.value,snmp_cpu_threshold:f.snmp_cpu_threshold.value,snmp_health_alert:f.snmp_health_alert.checked?"1":"0",snmp_reboot_alert:f.snmp_reboot_alert.checked?"1":"0"};
     const keep=b.log_retention_months,shorter=keep!=="0"&&(savedKeep==="0"||+keep<+savedKeep);
     if(shorter){      /* a shorter file retention deletes saved configurations: ask first */
       if(!await confirmAction({title:`Keep logs and backup files for ${keep} month${keep==="1"?"":"s"} only?`,message:`Logs and backup files older than ${keep} month${keep==="1"?"":"s"} will be deleted within 24 hours. The newest backup of each device is kept. This cannot be undone.`,confirm:"Save and delete old files",run:()=>api("/api/settings",J("PUT",b))}))return;

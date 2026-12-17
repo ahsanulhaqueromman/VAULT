@@ -4,7 +4,7 @@ from domain.racks.entities import Rack, RackItem
 from domain.shared.errors import Conflict, NotFound, ValidationError
 
 
-def _device_summary(device):
+def _device_summary(device, snmp_by_dev=None):
     return {
         "id": device.id,
         "name": device.name,
@@ -13,10 +13,11 @@ def _device_summary(device):
         "device_type": device.device_type,
         "last_status": device.last_status,
         "last_run": device.last_run,
+        "snmp": (snmp_by_dev or {}).get(device.id),
     }
 
 
-def _item_dict(item, devices_by_id):
+def _item_dict(item, devices_by_id, snmp_by_dev=None):
     dev = devices_by_id.get(item.device_id) if item.device_id is not None else None
     cat = rules.CATEGORIES.get(item.category, rules.CATEGORIES["other"])
     display_ip = item.mgmt_ip or (dev.ip if dev else "")
@@ -41,11 +42,11 @@ def _item_dict(item, devices_by_id):
         "power_w": item.power_w,
         "port_count": item.port_count,
         "notes": item.notes,
-        "device": _device_summary(dev) if dev else None,
+        "device": _device_summary(dev, snmp_by_dev) if dev else None,
     }
 
 
-def _rack_dict(rack, rack_items, devices_by_id):
+def _rack_dict(rack, rack_items, devices_by_id, snmp_by_dev=None):
     stats = rules.rack_stats(rack, rack_items)
     return {
         "id": rack.id,
@@ -58,13 +59,13 @@ def _rack_dict(rack, rack_items, devices_by_id):
         "notes": rack.notes,
         "created_at": rack.created_at,
         "stats": stats,
-        "items": [_item_dict(item, devices_by_id) for item in rack_items],
+        "items": [_item_dict(item, devices_by_id, snmp_by_dev) for item in rack_items],
     }
 
 
 class RackUseCases:
-    def __init__(self, repo, devices, pdf=None):
-        self.repo, self.devices, self.pdf = repo, devices, pdf
+    def __init__(self, repo, devices, pdf=None, snmp=None):
+        self.repo, self.devices, self.pdf, self.snmp = repo, devices, pdf, snmp
 
     def _require_rack(self, rack_id):
         rack = self.repo.get_rack(rack_id)
@@ -97,6 +98,7 @@ class RackUseCases:
         items = self.repo.list_items()
         all_devices = self.devices.devices_by_id()
         devices_by_id = {d.id: d for d in all_devices}
+        snmp_by_dev = self.snmp.summaries_for_devices([d.id for d in all_devices]) if self.snmp is not None else {}
 
         by_rack = {}
         mounted_dev_ids = set()
@@ -108,7 +110,7 @@ class RackUseCases:
         rack_rows = []
         for rack in racks:
             rack_items = sorted(by_rack.get(rack.id, []), key=lambda i: (-i.start_u, i.face))
-            rack_rows.append(_rack_dict(rack, rack_items, devices_by_id))
+            rack_rows.append(_rack_dict(rack, rack_items, devices_by_id, snmp_by_dev))
 
         return {
             "summary": rules.overview_summary(rack_rows),
@@ -123,6 +125,7 @@ class RackUseCases:
                     "device_type": d.device_type,
                     "last_status": d.last_status,
                     "mounted": d.id in mounted_dev_ids,
+                    "snmp": snmp_by_dev.get(d.id),
                 }
                 for d in all_devices
             ],
@@ -136,7 +139,8 @@ class RackUseCases:
         rack_items = sorted(self.repo.list_items(rack.id), key=lambda i: (-i.start_u, i.face))
         needed_ids = sorted({i.device_id for i in rack_items if i.device_id is not None})
         devices_by_id = {d.id: d for d in self.devices.devices_with_pks(needed_ids)} if needed_ids else {}
-        payload = _rack_dict(rack, rack_items, devices_by_id)
+        snmp_by_dev = self.snmp.summaries_for_devices(needed_ids) if (self.snmp is not None and needed_ids) else {}
+        payload = _rack_dict(rack, rack_items, devices_by_id, snmp_by_dev)
         payload["categories"] = rules.CATEGORIES
         payload["groups"] = rules.GROUP_LABELS
         payload["faces"] = rules.FACE_LABELS

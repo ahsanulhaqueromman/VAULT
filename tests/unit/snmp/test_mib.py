@@ -1,0 +1,156 @@
+"""Unit tests for SNMP MIB parsers (domain/snmp/mib.py)."""
+import unittest
+
+from domain.snmp import mib
+
+
+class MibParserTests(unittest.TestCase):
+    def test_extract_entity_chassis_prefers_class_3(self):
+        res = mib.extract_entity_chassis(
+            classes={"1": 9, "2": 3, "3": 10},
+            models={"1": b"PWR-C1-350WAC", "2": b"C9300-48P", "3": b"SFP-10G-LR"},
+            serials={"1": b"PSU123", "2": b"FCW2244L0AA", "3": b"OPT999"},
+            soft_revs={"2": b"17.9.4a"},
+            descrs={"2": b"Catalyst 9300"},
+        )
+        self.assertEqual(res["model_name"], "C9300-48P")
+        self.assertEqual(res["serial_number"], "FCW2244L0AA")
+        self.assertEqual(res["os_version"], "17.9.4a")
+
+    def test_parse_os_from_sysdescr(self):
+        samples = [
+            ("Cisco IOS Software [Bengaluru], Catalyst L3 Switch Software, Version 17.6.3, RELEASE SOFTWARE", "17.6.3"),
+            ("Huawei Versatile Routing Platform Software VRP (R) software, Version 8.210 (NE40E V800R021C00)", "8.210 (NE40E V800R021C00)"),
+            ("Juniper Networks, Inc. qfx5110-48s-4c Ethernet Switch, kernel JUNOS 21.4R3.15, Build date", "21.4R3.15"),
+            ("RouterOS CCR2116-12G-4S+", "CCR2116-12G-4S+"),
+            ("Arista Networks EOS version 4.29.2F running on an Arista Networks DCS-7050SX3", "4.29.2F"),
+        ]
+        for descr, expected in samples:
+            with self.subTest(expected=expected):
+                self.assertEqual(mib.parse_os_from_sysdescr(descr), expected)
+
+    def test_parse_interfaces_and_physical_port_summary(self):
+        cols = {
+            "descr": {"1": b"GigabitEthernet1/0/1", "2": b"TenGigabitEthernet1/1/1", "3": b"Vlan100", "4": b"Loopback0"},
+            "name": {"1": b"Gi1/0/1", "2": b"Te1/1/1", "3": b"Vl100", "4": b"Lo0"},
+            "alias": {"1": b"Uplink-Core", "2": b"10G-Spine"},
+            "type": {"1": 6, "2": 6, "3": 53, "4": 24},
+            "mtu": {"1": 1500, "2": 9216, "3": 1500},
+            "speed": {"1": 1000000000, "2": 4294967295},
+            "high_speed": {"1": 1000, "2": 10000},
+            "mac": {"1": b"\x00\x11\x22\x33\x44\x55"},
+            "admin": {"1": 1, "2": 1, "3": 1, "4": 1},
+            "oper": {"1": 1, "2": 2, "3": 1, "4": 1},
+            "in_errors": {"1": 3, "2": 0},
+            "out_errors": {"1": 1, "2": 0},
+            "in_discards": {"1": 0},
+            "out_discards": {"1": 2},
+        }
+        rows = mib.parse_interfaces(cols)
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(rows[0].name, "Gi1/0/1")
+        self.assertEqual(rows[0].alias, "Uplink-Core")
+        self.assertEqual(rows[0].mac, "00:11:22:33:44:55")
+        self.assertEqual(rows[0].speed_mbps, 1000)
+        self.assertEqual(rows[1].speed_mbps, 10000)
+        self.assertTrue(rows[0].is_physical)
+        self.assertTrue(rows[1].is_physical)
+        self.assertFalse(rows[2].is_physical)
+        self.assertFalse(rows[3].is_physical)
+
+        total, up = mib.summarize_ports(cols["type"], cols["oper"], cols["name"], cols["descr"])
+        self.assertEqual((total, up), (2, 1))
+
+    def test_parse_lldp_and_cdp_neighbors(self):
+        lldp = mib.parse_lldp_neighbors(
+            loc_port_ids={"10": b"Te1/1/1"},
+            loc_port_descs={},
+            rem_sys_names={"100.10.1": b"dist-sw-02.bdren"},
+            rem_port_ids={"100.10.1": b"Ethernet1/49"},
+            rem_port_descs={},
+            rem_sys_descs={"100.10.1": b"Arista EOS"},
+            rem_man_addrs={"100.10.1.1.4.10.252.0.12": 1},
+        )
+        self.assertEqual(len(lldp), 1)
+        self.assertEqual(lldp[0].protocol, "LLDP")
+        self.assertEqual(lldp[0].local_port, "Te1/1/1")
+        self.assertEqual(lldp[0].remote_device, "dist-sw-02.bdren")
+        self.assertEqual(lldp[0].remote_ip, "10.252.0.12")
+
+        cdp = mib.parse_cdp_neighbors(
+            device_ids={"1.7": b"core-rtr-01"},
+            device_ports={"1.7": b"GigabitEthernet0/0/1"},
+            platforms={"1.7": b"Cisco ASR1001-X"},
+            addrs={"1.7": bytes((10, 252, 0, 1))},
+            versions={"1.7": b"IOS-XE 17.3"},
+            if_names={"1": b"Gi0/1"},
+        )
+        self.assertEqual(len(cdp), 1)
+        self.assertEqual(cdp[0].protocol, "CDP")
+        self.assertEqual(cdp[0].local_port, "Gi0/1")
+        self.assertEqual(cdp[0].remote_ip, "10.252.0.1")
+
+    def test_psu_parsers_for_vendors_and_entity_state(self):
+        # Cisco EnvMon: 1=normal, 5=notPresent(skipped), 3=critical
+        self.assertEqual(
+            mib.parse_cisco_envmon_psu(
+                {"1": b"Sw1 PS1", "2": b"Sw1 PS2", "3": b"Empty Bay"},
+                {"1": 1, "2": 3, "3": 5},
+            ),
+            (2, 1, "Sw1 PS1: ON, Sw1 PS2: DOWN"),
+        )
+        # Cisco FRU: 2=on, 8=offEnvPower
+        self.assertEqual(
+            mib.parse_cisco_fru_psu({"10": 2, "11": 8}, {"10": b"PSU-A", "11": b"PSU-B"}),
+            (2, 1, "PSU-A: ON, PSU-B: DOWN"),
+        )
+        # Huawei device MIB: 1=normal, 2=fault, 3=absent
+        self.assertEqual(
+            mib.parse_huawei_psu({"1": 1, "2": 2, "3": 3}),
+            (2, 1, "PSU-1: ON, PSU-2: DOWN"),
+        )
+        # Juniper: 2/5/6=ON, 3=fault, 1=unknown(skipped)
+        self.assertEqual(
+            mib.parse_juniper_psu(
+                {"2.1.0.0": b"PEM 0", "2.2.0.0": b"PEM 1", "9.1.0.0": b"Routing Engine 0"},
+                {"2.1.0.0": 2, "2.2.0.0": 3, "9.1.0.0": 2},
+            ),
+            (2, 1, "PEM 0: ON, PEM 1: DOWN"),
+        )
+        # MikroTik scalar + RouterOS v7 gauges
+        self.assertEqual(mib.parse_mikrotik_psu(1, 0), (2, 1, "PSU-1: ON, PSU-2: DOWN"))
+        self.assertEqual(
+            mib.parse_mikrotik_psu(
+                None,
+                None,
+                {"1": b"psu1-state", "2": b"psu2-state", "3": b"cpu-temperature"},
+                {"1": 1, "2": 1, "3": 42},
+            ),
+            (2, 2, "psu1-state: ON, psu2-state: ON"),
+        )
+        # Fortinet: 0=ON, 1=alarm
+        self.assertEqual(
+            mib.parse_fortinet_psu({"1": b"PS1", "2": b"PS2", "3": b"FAN1"}, {"1": 0, "2": 1, "3": 0}),
+            (2, 1, "PS1: ON, PS2: DOWN"),
+        )
+        # HPE Comware + RFC 4268 ENTITY-STATE-MIB
+        self.assertEqual(
+            mib.parse_hpe_psu({"10": 6, "11": 6, "12": 9}, {"10": 2, "11": 41, "12": 2}),
+            (2, 1, "PSU-10: ON, PSU-11: DOWN"),
+        )
+        self.assertEqual(
+            mib.parse_entity_state_psu({"5": 6, "6": 6}, {"5": 3, "6": 2}, {"5": b"PWR1", "6": b"PWR2"}),
+            (2, 1, "PWR1: ON, PWR2: DOWN"),
+        )
+
+    def test_cpu_parser_and_vendor_detection(self):
+        self.assertEqual(mib.vendor_from_sysoid("1.3.6.1.4.1.9.1.1208"), "cisco")
+        self.assertEqual(mib.vendor_from_sysoid(".1.3.6.1.4.1.2011.2.23"), "huawei")
+        self.assertEqual(mib.vendor_from_sysoid("1.3.6.1.4.1.14988.1"), "mikrotik")
+        self.assertEqual(mib.parse_cpu_percent({"1": 14, "2": 82, "3": 999}, mode="max"), 82)
+        self.assertEqual(mib.parse_cpu_percent({"1": 20, "2": 40}, mode="avg"), 30)
+        self.assertIsNone(mib.parse_cpu_percent({"1": -1, "2": 105}))
+
+
+if __name__ == "__main__":
+    unittest.main()

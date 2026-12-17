@@ -1,0 +1,399 @@
+"""SNMPv2c use cases: credential profiles, inventory/uptime polling, live interfaces/LLDP and rack sync."""
+import threading
+import time
+
+from domain.shared.errors import Conflict, NotFound, OperationFailed, ValidationError
+from domain.snmp import rules
+from domain.snmp.entities import DeviceSnmp, SnmpProfile, SnmpTarget
+
+LIVE_CACHE_TTL_S = 30
+
+
+class SnmpUseCases:
+    def __init__(self, repo, devices, client, box, clock, cache=None, rack_sync=None, settings_store=None):
+        self.repo = repo
+        self.devices = devices
+        self.client = client
+        self.box = box
+        self.clock = clock
+        self.cache = cache
+        self.rack_sync = rack_sync
+        self.settings_store = settings_store
+        self._live_lock = threading.Lock()
+        self._live_cache = {}
+
+    # ---------- SNMPv2c profiles ----------
+    def list_profiles(self):
+        return self.repo.list_profiles()
+
+    def create_profile(self, data):
+        clean = rules.validate_profile(data, is_create=True)
+        if self.repo.profile_name_in_use(clean["name"]):
+            raise Conflict(f"SNMP profile '{clean['name']}' already exists", field="name")
+        profile = SnmpProfile(
+            id=None,
+            name=clean["name"],
+            community=self.box.encrypt(clean["community"]),
+            port=clean["port"],
+            timeout_s=clean["timeout_s"],
+            retries=clean["retries"],
+            is_default=clean["is_default"],
+            notes=clean["notes"],
+            created_at=self.clock(),
+        )
+        return self.repo.save_profile(profile)
+
+    def update_profile(self, profile_id, data):
+        existing = self.repo.get_profile(profile_id)
+        if existing is None:
+            raise NotFound("SNMP profile not found")
+        clean = rules.validate_profile(data, is_create=False)
+        if self.repo.profile_name_in_use(clean["name"], exclude_id=profile_id):
+            raise Conflict(f"SNMP profile '{clean['name']}' already exists", field="name")
+        community = self.box.encrypt(clean["community"]) if clean["community"] is not None else existing.community
+        updated = SnmpProfile(
+            id=existing.id,
+            name=clean["name"],
+            community=community,
+            port=clean["port"],
+            timeout_s=clean["timeout_s"],
+            retries=clean["retries"],
+            is_default=clean["is_default"],
+            notes=clean["notes"],
+            created_at=existing.created_at,
+            device_count=existing.device_count,
+        )
+        return self.repo.save_profile(updated)
+
+    def delete_profile(self, profile_id):
+        existing = self.repo.get_profile(profile_id)
+        if existing is None:
+            raise NotFound("SNMP profile not found")
+        self.repo.delete_profile(profile_id)
+        return existing
+
+    # ---------- per-device SNMP configuration ----------
+    def get_device_snmp(self, device_id):
+        self.devices.get_device(device_id)
+        cfg = self.repo.get_device_snmp(device_id)
+        return cfg if cfg is not None else DeviceSnmp(device_id=device_id)
+
+    def default_profile(self):
+        return self.repo.get_default_profile()
+
+    def update_device_snmp(self, device_id, data):
+        self.devices.get_device(device_id)
+        clean = rules.validate_device_snmp(data)
+        profile_name = ""
+        if clean["profile_id"] is not None:
+            prof = self.repo.get_profile(clean["profile_id"])
+            if prof is None:
+                raise ValidationError("Selected SNMP profile no longer exists", field="profile_id")
+            profile_name = prof.name
+
+        cfg = self.repo.get_device_snmp(device_id) or DeviceSnmp(device_id=device_id)
+        cfg.enabled = clean["enabled"]
+        cfg.profile_id = clean["profile_id"]
+        cfg.profile_name = profile_name
+        if clean["clear_override"]:
+            cfg.community_override = ""
+            cfg.port_override = None
+        else:
+            if clean["community_override"] is not None:
+                cfg.community_override = self.box.encrypt(clean["community_override"])
+            if "port_override" in (data or {}):
+                cfg.port_override = clean["port_override"]
+        self._invalidate_live(device_id)
+        return self.repo.save_device_snmp(cfg)
+
+    def assign_device_profile(self, device_id, profile_id):
+        """Lightweight hook for Device Add/Edit/Import forms. Empty profile_id leaves default inheritance."""
+        if profile_id in (None, "", 0, "0"):
+            existing = self.repo.get_device_snmp(device_id)
+            if existing is not None and existing.profile_id is not None:
+                existing.profile_id = None
+                existing.profile_name = ""
+                self.repo.save_device_snmp(existing)
+            return None
+        try:
+            pid = int(profile_id)
+        except (TypeError, ValueError):
+            raise ValidationError("Selected SNMP profile is invalid", field="snmp_profile_id")
+        prof = self.repo.get_profile(pid)
+        if prof is None:
+            raise ValidationError("Selected SNMP profile no longer exists", field="snmp_profile_id")
+        cfg = self.repo.get_device_snmp(device_id) or DeviceSnmp(device_id=device_id)
+        cfg.profile_id = prof.id
+        cfg.profile_name = prof.name
+        return self.repo.save_device_snmp(cfg)
+
+    # ---------- target resolution ----------
+    def _resolve_target(self, device, cfg, profile, default_profile):
+        if cfg is not None and not cfg.enabled:
+            return None
+        effective_profile = profile if (cfg is not None and cfg.profile_id and profile is not None) else default_profile
+        enc_community = (
+            cfg.community_override
+            if (cfg is not None and cfg.community_override)
+            else (effective_profile.community if effective_profile else "")
+        )
+        if not enc_community:
+            return None
+        try:
+            plain_community = self.box.decrypt(enc_community)
+        except Exception as exc:
+            raise OperationFailed("Saved SNMP community could not be decrypted") from exc
+        if not plain_community:
+            return None
+        port = (
+            cfg.port_override
+            if (cfg is not None and cfg.port_override)
+            else (effective_profile.port if effective_profile else 161)
+        )
+        timeout_s = effective_profile.timeout_s if effective_profile else 3
+        retries = effective_profile.retries if effective_profile else 1
+        return SnmpTarget(
+            ip=device.ip,
+            port=port,
+            community=plain_community,
+            timeout_s=timeout_s,
+            retries=retries,
+        )
+
+    def _target_for_device(self, device):
+        cfg = self.repo.get_device_snmp(device.id)
+        profile = self.repo.get_profile(cfg.profile_id) if (cfg and cfg.profile_id) else None
+        default_profile = self.repo.get_default_profile()
+        return cfg, self._resolve_target(device, cfg, profile, default_profile)
+
+    # ---------- polling & reboot detection ----------
+    def poll_device(self, device_id):
+        device = self.devices.get_device(device_id)
+        cfg, target = self._target_for_device(device)
+        if cfg is not None and not cfg.enabled:
+            raise ValidationError("SNMP polling is disabled on this device")
+        if target is None:
+            raise ValidationError(
+                "Configure an SNMPv2c profile (or set a default profile / device community override) first"
+            )
+        try:
+            snapshot = self.client.poll_inventory(target)
+        except Exception as exc:
+            return self.record_poll_result(device_id, error=str(exc))
+        return self.record_poll_result(device_id, snapshot=snapshot)
+
+    def due_targets(self):
+        """[(device_id, SnmpTarget)] for all enabled devices with a valid SNMPv2c community."""
+        devices = self.devices.devices_by_id()
+        cfgs = self.repo.list_device_snmp()
+        profiles = {p.id: p for p in self.repo.list_profiles()}
+        default_profile = next((p for p in profiles.values() if p.is_default), None)
+        targets = []
+        for dev in devices:
+            cfg = cfgs.get(dev.id)
+            prof = profiles.get(cfg.profile_id) if (cfg and cfg.profile_id) else None
+            try:
+                target = self._resolve_target(dev, cfg, prof, default_profile)
+            except OperationFailed:
+                continue
+            if target is not None:
+                targets.append((dev.id, target))
+        return targets
+
+    def record_poll_result(self, device_id, snapshot=None, error=""):
+        now = self.clock()
+        cfg = self.repo.get_device_snmp(device_id) or DeviceSnmp(device_id=device_id)
+        if snapshot is not None:
+            elapsed = (now - cfg.last_poll_at).total_seconds() if cfg.last_poll_at else None
+            if rules.detect_reboot(cfg.uptime_cs, snapshot.uptime_cs, elapsed_seconds=elapsed):
+                cfg.reboot_detected_at = now
+                cfg.reboot_prev_uptime_cs = cfg.uptime_cs
+            if snapshot.sys_name:
+                cfg.sys_name = snapshot.sys_name
+            if snapshot.sys_descr:
+                cfg.sys_descr = snapshot.sys_descr
+            if snapshot.sys_object_id:
+                cfg.sys_object_id = snapshot.sys_object_id
+            if snapshot.sys_location:
+                cfg.sys_location = snapshot.sys_location
+            if snapshot.sys_contact:
+                cfg.sys_contact = snapshot.sys_contact
+            if snapshot.model_name:
+                cfg.model_name = snapshot.model_name
+            if snapshot.serial_number:
+                cfg.serial_number = snapshot.serial_number
+            if snapshot.os_version:
+                cfg.os_version = snapshot.os_version
+            if snapshot.uptime_cs is not None:
+                cfg.uptime_cs = snapshot.uptime_cs
+            if snapshot.port_count > 0 or cfg.port_count == 0:
+                cfg.port_count = snapshot.port_count
+                cfg.ports_up = snapshot.ports_up
+            if snapshot.psu_total > 0:
+                cfg.psu_total = snapshot.psu_total
+                cfg.psu_on = snapshot.psu_on
+                cfg.psu_detail = snapshot.psu_detail
+            if snapshot.cpu_percent is not None:
+                cfg.cpu_percent = snapshot.cpu_percent
+            cfg.psu_alert_open, cfg.cpu_alert_open = rules.evaluate_health(
+                cfg.psu_total, cfg.psu_on, cfg.cpu_percent, self.cpu_threshold()
+            )
+            cfg.last_poll_at = now
+            cfg.last_status = "OK"
+            cfg.last_error = ""
+        else:
+            cfg.last_poll_at = now
+            cfg.last_status = "FAILED"
+            cfg.last_error = str(error or "SNMP poll failed")[:255]
+        return self.repo.save_device_snmp(cfg)
+
+    # ---------- on-demand live interfaces & LLDP/CDP neighbors ----------
+    def _invalidate_live(self, device_id):
+        with self._live_lock:
+            self._live_cache.pop(device_id, None)
+
+    def live_device(self, device_id, fresh=False):
+        device = self.devices.get_device(device_id)
+        now_mono = time.monotonic()
+        if not fresh:
+            with self._live_lock:
+                entry = self._live_cache.get(device_id)
+                if entry and (now_mono - entry["ts"]) < LIVE_CACHE_TTL_S:
+                    return {**entry["data"], "cached": True}
+
+        cfg, target = self._target_for_device(device)
+        if cfg is not None and not cfg.enabled:
+            raise ValidationError("SNMP polling is disabled on this device")
+        if target is None:
+            raise ValidationError(
+                "Configure an SNMPv2c profile (or set a default profile / device community override) first"
+            )
+        interfaces, neighbors = self.client.poll_live(target)
+        polled_at = self.clock()
+
+        phys = [r for r in interfaces if r.is_physical]
+        port_count = len(phys)
+        ports_up = sum(1 for r in phys if r.oper_status == "up")
+        if cfg is not None or port_count > 0:
+            row = cfg or DeviceSnmp(device_id=device_id)
+            if port_count > 0:
+                row.port_count = port_count
+                row.ports_up = ports_up
+            row.last_poll_at = polled_at
+            row.last_status = "OK"
+            row.last_error = ""
+            self.repo.save_device_snmp(row)
+
+        data = {
+            "interfaces": interfaces,
+            "neighbors": neighbors,
+            "polled_at": polled_at,
+            "port_count": port_count,
+            "ports_up": ports_up,
+        }
+        with self._live_lock:
+            self._live_cache[device_id] = {"ts": now_mono, "data": data}
+        return {**data, "cached": False}
+
+    # ---------- Rack Diagram sync & summaries ----------
+    def sync_device_to_rack(self, device_id):
+        self.devices.get_device(device_id)
+        cfg = self.repo.get_device_snmp(device_id)
+        if cfg is None or (not cfg.model_name and not cfg.serial_number):
+            cfg = self.poll_device(device_id)
+        if cfg.last_status == "FAILED" and not (cfg.model_name or cfg.serial_number or cfg.port_count):
+            raise OperationFailed(cfg.last_error or "SNMP poll failed")
+        updated = 0
+        if self.rack_sync is not None:
+            updated = self.rack_sync.sync_device_hardware(
+                device_id, cfg.model_name, cfg.serial_number, cfg.port_count
+            )
+        return {
+            "updated": updated,
+            "model_name": cfg.model_name,
+            "serial_number": cfg.serial_number,
+            "port_count": cfg.port_count,
+        }
+
+    def summaries_for_devices(self, device_ids):
+        if not device_ids:
+            return {}
+        cfgs = self.repo.list_device_snmp(device_ids)
+        return {
+            did: {
+                "model_name": c.model_name,
+                "serial_number": c.serial_number,
+                "os_version": c.os_version,
+                "uptime_cs": c.uptime_cs,
+                "uptime_text": rules.format_uptime(c.uptime_cs),
+                "port_count": c.port_count,
+                "ports_up": c.ports_up,
+                "ports_down": c.ports_down,
+                "psu_total": c.psu_total,
+                "psu_on": c.psu_on,
+                "psu_down": c.psu_down,
+                "psu_detail": c.psu_detail,
+                "cpu_percent": c.cpu_percent,
+                "psu_alert_open": c.psu_alert_open,
+                "cpu_alert_open": c.cpu_alert_open,
+                "last_status": c.last_status,
+                "reboot_open": c.reboot_open,
+            }
+            for did, c in cfgs.items()
+        }
+
+    # ---------- PSU & CPU health alerts ----------
+    def cpu_threshold(self):
+        if self.settings_store is None:
+            return rules.DEFAULT_CPU_THRESHOLD
+        try:
+            val = int(self.settings_store.get("snmp_cpu_threshold") or rules.DEFAULT_CPU_THRESHOLD)
+            return max(rules.MIN_CPU_THRESHOLD, min(rules.MAX_CPU_THRESHOLD, val))
+        except (TypeError, ValueError):
+            return rules.DEFAULT_CPU_THRESHOLD
+
+    def _health_alerts_enabled(self):
+        if self.settings_store is None:
+            return True
+        try:
+            return self.settings_store.get("snmp_health_alert") != "0"
+        except Exception:
+            return True
+
+    def open_health_alerts(self, limit=10):
+        if not self._health_alerts_enabled():
+            return {"count": 0, "rows": []}
+        rows, total = self.repo.list_open_health_alerts(limit)
+        return {"count": total, "rows": rows}
+
+    def health_notice(self):
+        data = self.open_health_alerts(limit=5)
+        return rules.health_notice(data["count"], data["rows"])
+
+    # ---------- reboot alerts ----------
+    def _reboot_alerts_enabled(self):
+        if self.settings_store is None:
+            return True
+        try:
+            return self.settings_store.get("snmp_reboot_alert") != "0"
+        except Exception:
+            return True
+
+    def open_reboots(self, limit=10):
+        if not self._reboot_alerts_enabled():
+            return {"count": 0, "rows": []}
+        rows, total = self.repo.list_open_reboots(limit)
+        return {"count": total, "rows": rows}
+
+    def reboot_notice(self):
+        data = self.open_reboots(limit=5)
+        return rules.reboot_notice(data["count"], data["rows"])
+
+    def acknowledge_reboot(self, device_id):
+        device = self.devices.get_device(device_id)
+        if not self.repo.acknowledge_reboot(device_id, self.clock()):
+            raise NotFound("No open SNMP reboot alert for this device")
+        return device
+
+    def acknowledge_all_reboots(self):
+        return self.repo.acknowledge_all_reboots(self.clock())

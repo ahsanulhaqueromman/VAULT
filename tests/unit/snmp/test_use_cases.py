@@ -1,0 +1,413 @@
+"""Unit tests for SNMPv2c use cases, rules and scheduling settings (no Django, no database)."""
+import copy
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from application.snmp.use_cases import SnmpUseCases
+from domain.devices.entities import Device
+from domain.scheduling import rules as sched_rules
+from domain.shared.errors import Conflict, NotFound, ValidationError
+from domain.snmp import rules
+from domain.snmp.entities import InterfaceRow, NeighborRow, SnmpSnapshot
+from tests.unit.devices.fakes import FakeBox
+
+
+class FakeClock:
+    def __init__(self, start=None):
+        self.now = start or datetime(2026, 12, 17, 10, 0, tzinfo=timezone.utc)
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now = self.now + timedelta(seconds=seconds)
+
+
+class FakeDevices:
+    def __init__(self, devices=()):
+        self.by_id = {d.id: d for d in devices}
+
+    def devices_by_id(self):
+        return [copy.deepcopy(self.by_id[k]) for k in sorted(self.by_id)]
+
+    def get_device(self, pk):
+        if pk not in self.by_id:
+            raise NotFound("Device not found")
+        return copy.deepcopy(self.by_id[pk])
+
+
+class FakeSnmpRepo:
+    def __init__(self, devices=()):
+        self.profiles = {}
+        self.next_pid = 1
+        self.dev_snmp = {}
+        self.devices = devices
+
+    def list_profiles(self):
+        return sorted(
+            [copy.deepcopy(p) for p in self.profiles.values()],
+            key=lambda p: (not p.is_default, p.name.lower(), p.id),
+        )
+
+    def get_profile(self, profile_id):
+        p = self.profiles.get(profile_id)
+        return copy.deepcopy(p) if p else None
+
+    def get_default_profile(self):
+        for p in self.profiles.values():
+            if p.is_default:
+                return copy.deepcopy(p)
+        return None
+
+    def profile_name_in_use(self, name, exclude_id=None):
+        return any(p.name.lower() == name.lower() and p.id != exclude_id for p in self.profiles.values())
+
+    def save_profile(self, profile):
+        if profile.is_default:
+            for p in self.profiles.values():
+                if p.id != profile.id:
+                    p.is_default = False
+        if profile.id is None:
+            profile.id = self.next_pid
+            self.next_pid += 1
+        self.profiles[profile.id] = copy.deepcopy(profile)
+        return copy.deepcopy(profile)
+
+    def delete_profile(self, profile_id):
+        self.profiles.pop(profile_id, None)
+        for cfg in self.dev_snmp.values():
+            if cfg.profile_id == profile_id:
+                cfg.profile_id = None
+                cfg.profile_name = ""
+
+    def get_device_snmp(self, device_id):
+        c = self.dev_snmp.get(device_id)
+        return copy.deepcopy(c) if c else None
+
+    def list_device_snmp(self, device_ids=None):
+        if device_ids is None:
+            return {k: copy.deepcopy(v) for k, v in self.dev_snmp.items()}
+        wanted = set(device_ids)
+        return {k: copy.deepcopy(v) for k, v in self.dev_snmp.items() if k in wanted}
+
+    def save_device_snmp(self, cfg):
+        if cfg.profile_id and cfg.profile_id in self.profiles:
+            cfg.profile_name = self.profiles[cfg.profile_id].name
+        else:
+            cfg.profile_name = ""
+        self.dev_snmp[cfg.device_id] = copy.deepcopy(cfg)
+        return copy.deepcopy(cfg)
+
+    def list_open_reboots(self, limit=10):
+        open_rows = [c for c in self.dev_snmp.values() if c.reboot_open]
+        open_rows.sort(key=lambda c: c.reboot_detected_at, reverse=True)
+        out = []
+        for c in open_rows[:limit]:
+            d = self.devices.by_id.get(c.device_id)
+            out.append(
+                {
+                    "device_id": c.device_id,
+                    "name": d.name if d else "",
+                    "ip": d.ip if d else "",
+                    "reboot_detected_at": c.reboot_detected_at,
+                    "reboot_prev_uptime_cs": c.reboot_prev_uptime_cs,
+                    "uptime_cs": c.uptime_cs,
+                }
+            )
+        return out, len(open_rows)
+
+    def list_open_health_alerts(self, limit=10):
+        open_rows = [c for c in self.dev_snmp.values() if c.psu_alert_open or c.cpu_alert_open]
+        open_rows.sort(key=lambda c: (not c.psu_alert_open, -(c.cpu_percent or 0)))
+        out = []
+        for c in open_rows[:limit]:
+            d = self.devices.by_id.get(c.device_id)
+            out.append(
+                {
+                    "device_id": c.device_id,
+                    "name": d.name if d else "",
+                    "ip": d.ip if d else "",
+                    "psu_total": c.psu_total,
+                    "psu_on": c.psu_on,
+                    "psu_down": c.psu_down,
+                    "psu_detail": c.psu_detail,
+                    "cpu_percent": c.cpu_percent,
+                    "psu_alert_open": c.psu_alert_open,
+                    "cpu_alert_open": c.cpu_alert_open,
+                    "last_poll_at": c.last_poll_at,
+                }
+            )
+        return out, len(open_rows)
+
+    def acknowledge_reboot(self, device_id, ack_at):
+        c = self.dev_snmp.get(device_id)
+        if not c or not c.reboot_open:
+            return False
+        c.reboot_ack_at = ack_at
+        return True
+
+    def acknowledge_all_reboots(self, ack_at):
+        n = 0
+        for c in self.dev_snmp.values():
+            if c.reboot_open:
+                c.reboot_ack_at = ack_at
+                n += 1
+        return n
+
+
+class FakeSnmpClient:
+    def __init__(self):
+        self.inv_calls = []
+        self.live_calls = []
+        self.next_snap = SnmpSnapshot(
+            sys_name="core-sw-01",
+            sys_descr="Cisco IOS Software, Version 17.6.3",
+            model_name="C9300-48P",
+            serial_number="FCW2244L0AA",
+            os_version="17.6.3",
+            uptime_cs=500000,
+            port_count=48,
+            ports_up=30,
+        )
+        self.next_live = (
+            [
+                InterfaceRow(1, "Gi1/0/1", "GigabitEthernet1/0/1", "Uplink", 6, "up", "up", 1000, 1500, "00:11:22:33:44:55", 0, 0, 0, 0, True),
+                InterfaceRow(2, "Gi1/0/2", "GigabitEthernet1/0/2", "", 6, "up", "down", 1000, 1500, "", 0, 0, 0, 0, True),
+                InterfaceRow(3, "Vl1", "Vlan1", "", 53, "up", "up", 1000, 1500, "", 0, 0, 0, 0, False),
+            ],
+            [NeighborRow("LLDP", "Gi1/0/1", "core-rtr-01", "Te0/0/1", "10.252.0.1", "Cisco IOS-XE")],
+        )
+        self.raise_err = None
+
+    def poll_inventory(self, target):
+        self.inv_calls.append(target)
+        if self.raise_err:
+            raise self.raise_err
+        return self.next_snap
+
+    def poll_live(self, target):
+        self.live_calls.append(target)
+        if self.raise_err:
+            raise self.raise_err
+        return self.next_live
+
+
+class FakeRackSync:
+    def __init__(self):
+        self.calls = []
+
+    def sync_device_hardware(self, device_id, model_name, serial_number, port_count):
+        self.calls.append((device_id, model_name, serial_number, port_count))
+        return 1
+
+
+class FakeSettingsStore:
+    def __init__(self, values=None):
+        self.values = dict(values or {})
+
+    def get(self, key):
+        return self.values.get(key, "")
+
+
+class SnmpUseCaseTests(unittest.TestCase):
+    def setUp(self):
+        self.clock = FakeClock()
+        self.devs = FakeDevices([
+            Device(id=1, ip="10.252.0.10", device_type="cisco_ios", name="core-sw-01"),
+            Device(id=2, ip="10.252.0.11", device_type="huawei", name="dist-sw-02"),
+        ])
+        self.repo = FakeSnmpRepo(self.devs)
+        self.client = FakeSnmpClient()
+        self.rack_sync = FakeRackSync()
+        self.settings = FakeSettingsStore({"snmp_reboot_alert": "1"})
+        self.uc = SnmpUseCases(
+            repo=self.repo,
+            devices=self.devs,
+            client=self.client,
+            box=FakeBox(),
+            clock=self.clock,
+            rack_sync=self.rack_sync,
+            settings_store=self.settings,
+        )
+
+    def test_profile_crud_default_exclusivity_and_encrypted_community(self):
+        p1 = self.uc.create_profile({"name": "Core-RO", "community": "bdren-sec", "is_default": True})
+        self.assertEqual(p1.community, "enc:bdren-sec")
+        self.assertTrue(p1.is_default)
+
+        with self.assertRaises(Conflict):
+            self.uc.create_profile({"name": "core-ro", "community": "other"})
+
+        p2 = self.uc.create_profile({"name": "Edge-RO", "community": "edge-sec", "port": 1161, "is_default": True})
+        self.assertTrue(p2.is_default)
+        self.assertFalse(self.repo.get_profile(p1.id).is_default)
+
+        # Updating without community preserves existing encrypted community
+        p2_up = self.uc.update_profile(p2.id, {"name": "Edge-RO-2", "port": 161, "is_default": True})
+        self.assertEqual(p2_up.community, "enc:edge-sec")
+
+    def test_target_resolution_override_and_disabled(self):
+        p_def = self.uc.create_profile({"name": "Default-RO", "community": "def-comm", "is_default": True})
+        p_alt = self.uc.create_profile({"name": "Alt-RO", "community": "alt-comm", "port": 1161})
+        self.uc.update_device_snmp(1, {"enabled": True, "profile_id": p_alt.id, "community_override": "dev-comm", "port_override": 2161})
+        self.uc.update_device_snmp(2, {"enabled": False})
+
+        targets = dict(self.uc.due_targets())
+        self.assertEqual(set(targets), {1})
+        self.assertEqual(targets[1].community, "dev-comm")
+        self.assertEqual(targets[1].port, 2161)
+
+        # Clear override -> falls back to p_alt, then disabling re-enabled device 2 inherits default
+        self.uc.update_device_snmp(1, {"enabled": True, "profile_id": p_alt.id, "clear_override": True})
+        self.uc.update_device_snmp(2, {"enabled": True})
+        targets = dict(self.uc.due_targets())
+        self.assertEqual(targets[1].community, "alt-comm")
+        self.assertEqual(targets[1].port, 1161)
+        self.assertEqual(targets[2].community, p_def.community[4:])
+
+    def test_poll_reboot_detection_acknowledge_and_wraparound_guard(self):
+        self.uc.create_profile({"name": "Default-RO", "community": "def-comm", "is_default": True})
+        # Initial poll: 100,000 cs (~16.6 min)
+        self.client.next_snap = SnmpSnapshot(sys_name="core-sw-01", model_name="C9300-48P", serial_number="SN1", uptime_cs=100000, port_count=48, ports_up=24)
+        cfg = self.uc.poll_device(1)
+        self.assertEqual(cfg.last_status, "OK")
+        self.assertFalse(cfg.reboot_open)
+
+        # Normal poll: uptime increased
+        self.clock.advance(1800)
+        self.client.next_snap = SnmpSnapshot(sys_name="core-sw-01", uptime_cs=280000, port_count=48, ports_up=25)
+        cfg = self.uc.poll_device(1)
+        self.assertFalse(cfg.reboot_open)
+
+        # Reboot: uptime dropped to 4,000 cs
+        self.clock.advance(1800)
+        self.client.next_snap = SnmpSnapshot(sys_name="core-sw-01", uptime_cs=4000, port_count=48, ports_up=20)
+        cfg = self.uc.poll_device(1)
+        self.assertTrue(cfg.reboot_open)
+        self.assertEqual(cfg.reboot_prev_uptime_cs, 280000)
+
+        notice = self.uc.reboot_notice()
+        self.assertIsNotNone(notice)
+        self.assertEqual(notice["severity"], "warning")
+        self.assertEqual(notice["count"], 1)
+
+        self.uc.acknowledge_reboot(1)
+        self.assertEqual(self.uc.open_reboots()["count"], 0)
+        self.assertIsNone(self.uc.reboot_notice())
+
+        # 32-bit TimeTicks wraparound (~497.1 days) must NOT trigger a reboot alert
+        self.assertFalse(rules.detect_reboot(rules.TIMETICKS_WRAP - 50000, 100000, elapsed_seconds=1500))
+
+    def test_live_cache_and_rack_sync(self):
+        self.uc.create_profile({"name": "Default-RO", "community": "def-comm", "is_default": True})
+        res1 = self.uc.live_device(1, fresh=False)
+        self.assertFalse(res1["cached"])
+        self.assertEqual((res1["port_count"], res1["ports_up"]), (2, 1))
+        self.assertEqual(len(self.client.live_calls), 1)
+
+        res2 = self.uc.live_device(1, fresh=False)
+        self.assertTrue(res2["cached"])
+        self.assertEqual(len(self.client.live_calls), 1)
+
+        res3 = self.uc.live_device(1, fresh=True)
+        self.assertFalse(res3["cached"])
+        self.assertEqual(len(self.client.live_calls), 2)
+
+        # Rack sync pulls SNMP inventory automatically if needed
+        sync_res = self.uc.sync_device_to_rack(1)
+        self.assertEqual(sync_res["updated"], 1)
+        self.assertEqual(sync_res["model_name"], "C9300-48P")
+        self.assertEqual(self.rack_sync.calls[0], (1, "C9300-48P", "FCW2244L0AA", 48))
+
+    def test_scheduling_snmp_settings_validation(self):
+        out = sched_rules.clean_settings(
+            {
+                "workers": 10,
+                "snmp_poll_on": True,
+                "snmp_poll_minutes": "60",
+                "snmp_reboot_alert": False,
+                "snmp_health_alert": True,
+                "snmp_cpu_threshold": 85,
+            },
+            dict(sched_rules.DEFAULTS, workers="10"),
+            max_workers=50,
+        )
+        self.assertEqual(out["snmp_poll_on"], "1")
+        self.assertEqual(out["snmp_poll_minutes"], "60")
+        self.assertEqual(out["snmp_reboot_alert"], "0")
+        self.assertEqual(out["snmp_health_alert"], "1")
+        self.assertEqual(out["snmp_cpu_threshold"], "85")
+        for bad in ({"snmp_poll_minutes": "7"}, {"snmp_cpu_threshold": 40}, {"snmp_cpu_threshold": 100}):
+            with self.subTest(bad=bad), self.assertRaises(ValidationError):
+                sched_rules.clean_settings(
+                    {"workers": 10, **bad},
+                    dict(sched_rules.DEFAULTS, workers="10"),
+                    max_workers=50,
+                )
+
+    def test_psu_and_cpu_health_alerts_open_and_auto_clear(self):
+        self.uc.create_profile({"name": "Default-RO", "community": "def-comm", "is_default": True})
+        self.settings.values["snmp_health_alert"] = "1"
+        self.settings.values["snmp_cpu_threshold"] = "80"
+
+        # Healthy poll: 2/2 PSUs ON, CPU 35%, 20/24 ports up (4 down)
+        self.client.next_snap = SnmpSnapshot(
+            sys_name="core-sw-01",
+            uptime_cs=100000,
+            port_count=24,
+            ports_up=20,
+            psu_total=2,
+            psu_on=2,
+            psu_detail="PSU-1: ON, PSU-2: ON",
+            cpu_percent=35,
+        )
+        cfg = self.uc.poll_device(1)
+        self.assertEqual(cfg.ports_down, 4)
+        self.assertEqual(cfg.psu_down, 0)
+        self.assertFalse(cfg.psu_alert_open)
+        self.assertFalse(cfg.cpu_alert_open)
+        self.assertIsNone(self.uc.health_notice())
+
+        # PSU-2 fails and CPU spikes to 92%
+        self.clock.advance(600)
+        self.client.next_snap = SnmpSnapshot(
+            sys_name="core-sw-01",
+            uptime_cs=160000,
+            port_count=24,
+            ports_up=18,
+            psu_total=2,
+            psu_on=1,
+            psu_detail="PSU-1: ON, PSU-2: DOWN",
+            cpu_percent=92,
+        )
+        cfg = self.uc.poll_device(1)
+        self.assertTrue(cfg.psu_alert_open)
+        self.assertTrue(cfg.cpu_alert_open)
+        self.assertEqual(cfg.psu_down, 1)
+        self.assertEqual(cfg.ports_down, 6)
+        notice = self.uc.health_notice()
+        self.assertIsNotNone(notice)
+        self.assertEqual(notice["severity"], "critical")
+        self.assertIn("PSU 1/2 ON", notice["detail"])
+        self.assertIn("CPU 92%", notice["detail"])
+
+        # Recovery auto-clears both alerts
+        self.clock.advance(600)
+        self.client.next_snap = SnmpSnapshot(
+            sys_name="core-sw-01",
+            uptime_cs=220000,
+            port_count=24,
+            ports_up=24,
+            psu_total=2,
+            psu_on=2,
+            psu_detail="PSU-1: ON, PSU-2: ON",
+            cpu_percent=42,
+        )
+        cfg = self.uc.poll_device(1)
+        self.assertFalse(cfg.psu_alert_open)
+        self.assertFalse(cfg.cpu_alert_open)
+        self.assertIsNone(self.uc.health_notice())
+
+
+if __name__ == "__main__":
+    unittest.main()

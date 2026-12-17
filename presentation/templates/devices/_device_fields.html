@@ -15,6 +15,7 @@
   <label>Password<div class="pwwrap"><input name="password" type="password" autocomplete="new-password" placeholder="Enter password or select a saved username"><button type="button" class="eye" aria-label="Show password" aria-pressed="false">Show</button></div></label>
   <label>Enable / super password (optional)<input name="secret" type="password" autocomplete="new-password"></label>
   <label>Custom command (optional)<input name="command" maxlength="500" spellcheck="false" placeholder="Leave empty to use the vendor default"></label>
+  <label>SNMPv2c profile (optional)<select name="snmp_profile_id"><option value="">Use default SNMP profile</option></select></label>
 
   {% if mode == "edit" %}<label class="ck w" data-group hidden><input type="checkbox"><span></span></label>{% endif %}
   <div class="act"><button class="b" type="button" data-close>Cancel</button><button class="b p" type="submit">Save</button></div>

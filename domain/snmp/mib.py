@@ -1,0 +1,595 @@
+"""Standard SNMP MIB OID constants and pure-Python parsers (SNMPv2-MIB, ENTITY-MIB, IF-MIB, LLDP, CDP)."""
+import re
+
+from domain.snmp.codec import END_OF_MIB, NO_SUCH
+from domain.snmp.entities import InterfaceRow, NeighborRow
+
+# ---------- SNMPv2-MIB system group ----------
+OID_SYS_DESCR = "1.3.6.1.2.1.1.1.0"
+OID_SYS_OBJECT_ID = "1.3.6.1.2.1.1.2.0"
+OID_SYS_UPTIME = "1.3.6.1.2.1.1.3.0"
+OID_SYS_CONTACT = "1.3.6.1.2.1.1.4.0"
+OID_SYS_NAME = "1.3.6.1.2.1.1.5.0"
+OID_SYS_LOCATION = "1.3.6.1.2.1.1.6.0"
+
+SYSTEM_OIDS = (
+    OID_SYS_DESCR,
+    OID_SYS_OBJECT_ID,
+    OID_SYS_UPTIME,
+    OID_SYS_CONTACT,
+    OID_SYS_NAME,
+    OID_SYS_LOCATION,
+)
+
+# ---------- ENTITY-MIB (RFC 6933) entPhysicalTable ----------
+OID_ENT_PHYSICAL_CLASS = "1.3.6.1.2.1.47.1.1.1.1.5"       # 3 = chassis, 5 = container, 9 = module
+OID_ENT_PHYSICAL_DESCR = "1.3.6.1.2.1.47.1.1.1.1.2"
+OID_ENT_PHYSICAL_SOFT_REV = "1.3.6.1.2.1.47.1.1.1.1.10"
+OID_ENT_PHYSICAL_SERIAL = "1.3.6.1.2.1.47.1.1.1.1.11"
+OID_ENT_PHYSICAL_MODEL = "1.3.6.1.2.1.47.1.1.1.1.13"
+
+# ---------- IF-MIB (ifTable + ifXTable) ----------
+OID_IF_DESCR = "1.3.6.1.2.1.2.2.1.2"
+OID_IF_TYPE = "1.3.6.1.2.1.2.2.1.3"
+OID_IF_MTU = "1.3.6.1.2.1.2.2.1.4"
+OID_IF_SPEED = "1.3.6.1.2.1.2.2.1.5"
+OID_IF_PHYS_ADDR = "1.3.6.1.2.1.2.2.1.6"
+OID_IF_ADMIN_STATUS = "1.3.6.1.2.1.2.2.1.7"
+OID_IF_OPER_STATUS = "1.3.6.1.2.1.2.2.1.8"
+OID_IF_IN_DISCARDS = "1.3.6.1.2.1.2.2.1.13"
+OID_IF_IN_ERRORS = "1.3.6.1.2.1.2.2.1.14"
+OID_IF_OUT_DISCARDS = "1.3.6.1.2.1.2.2.1.19"
+OID_IF_OUT_ERRORS = "1.3.6.1.2.1.2.2.1.20"
+
+OID_IF_NAME = "1.3.6.1.2.1.31.1.1.1.1"
+OID_IF_HIGH_SPEED = "1.3.6.1.2.1.31.1.1.1.15"
+OID_IF_ALIAS = "1.3.6.1.2.1.31.1.1.1.18"
+
+# ---------- LLDP-MIB (1.0.8802.1.1.2.1.4) ----------
+OID_LLDP_LOC_PORT_ID = "1.0.8802.1.1.2.1.3.7.1.3"
+OID_LLDP_LOC_PORT_DESC = "1.0.8802.1.1.2.1.3.7.1.4"
+OID_LLDP_REM_PORT_ID = "1.0.8802.1.1.2.1.4.1.1.7"
+OID_LLDP_REM_PORT_DESC = "1.0.8802.1.1.2.1.4.1.1.8"
+OID_LLDP_REM_SYS_NAME = "1.0.8802.1.1.2.1.4.1.1.9"
+OID_LLDP_REM_SYS_DESC = "1.0.8802.1.1.2.1.4.1.1.10"
+OID_LLDP_REM_MAN_ADDR_IF = "1.0.8802.1.1.2.1.4.2.1.3"
+
+# ---------- CISCO-CDP-MIB (1.3.6.1.4.1.9.9.23.1.2.1.1) ----------
+OID_CDP_CACHE_ADDR = "1.3.6.1.4.1.9.9.23.1.2.1.1.4"
+OID_CDP_CACHE_VERSION = "1.3.6.1.4.1.9.9.23.1.2.1.1.5"
+OID_CDP_CACHE_DEVICE_ID = "1.3.6.1.4.1.9.9.23.1.2.1.1.6"
+OID_CDP_CACHE_DEVICE_PORT = "1.3.6.1.4.1.9.9.23.1.2.1.1.7"
+OID_CDP_CACHE_PLATFORM = "1.3.6.1.4.1.9.9.23.1.2.1.1.8"
+
+# ---------- Power Supply (PSU) MIBs ----------
+OID_CISCO_PSU_DESCR = "1.3.6.1.4.1.9.9.13.1.5.1.2"
+OID_CISCO_PSU_STATE = "1.3.6.1.4.1.9.9.13.1.5.1.3"
+OID_CISCO_FRU_PSU_OPER = "1.3.6.1.4.1.9.9.117.1.1.2.1.2"
+OID_HW_DEV_PSU_STATUS = "1.3.6.1.4.1.2011.6.3.3.2.1.2"
+OID_HW_ENT_OPER_STATUS = "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.2"
+OID_JNX_OP_DESCR = "1.3.6.1.4.1.2636.3.1.13.1.5"
+OID_JNX_OP_STATE = "1.3.6.1.4.1.2636.3.1.13.1.6"
+OID_MT_PSU1 = "1.3.6.1.4.1.14988.1.1.3.15.0"
+OID_MT_PSU2 = "1.3.6.1.4.1.14988.1.1.3.16.0"
+OID_MT_GAUGE_NAME = "1.3.6.1.4.1.14988.1.1.3.100.1.2"
+OID_MT_GAUGE_VAL = "1.3.6.1.4.1.14988.1.1.3.100.1.3"
+OID_FG_SENSOR_NAME = "1.3.6.1.4.1.12356.101.4.3.2.1.2"
+OID_FG_SENSOR_ALARM = "1.3.6.1.4.1.12356.101.4.3.2.1.4"
+OID_HH3C_ENT_ERR = "1.3.6.1.4.1.25506.2.6.1.1.1.1.19"
+OID_ENT_STATE_OPER = "1.3.6.1.2.1.131.1.1.1.3"
+
+# ---------- CPU Utilization (%) MIBs ----------
+OID_CISCO_CPU_5M_REV = "1.3.6.1.4.1.9.9.109.1.1.1.1.8"
+OID_CISCO_CPU_1M_REV = "1.3.6.1.4.1.9.9.109.1.1.1.1.7"
+OID_CISCO_CPU_5M = "1.3.6.1.4.1.9.9.109.1.1.1.1.5"
+OID_HW_ENT_CPU = "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.5"
+OID_JNX_OP_CPU = "1.3.6.1.4.1.2636.3.1.13.1.8"
+OID_FG_CPU = "1.3.6.1.4.1.12356.101.4.1.3.0"
+OID_HH3C_ENT_CPU = "1.3.6.1.4.1.25506.2.6.1.1.1.1.6"
+OID_BDCOM_CPU_5M = "1.3.6.1.4.1.3320.9.109.1.1.1.1.5"
+OID_BDCOM_CPU_1M = "1.3.6.1.4.1.3320.9.109.1.1.1.1.4"
+OID_HR_CPU_LOAD = "1.3.6.1.2.1.25.3.3.1.2"
+
+IF_STATUS_MAP = {
+    1: "up",
+    2: "down",
+    3: "testing",
+    4: "unknown",
+    5: "dormant",
+    6: "notPresent",
+    7: "lowerLayerDown",
+}
+
+# IANAifType values for physical Ethernet / FastEthernet / GigabitEthernet / optical / PON ports.
+PHYSICAL_IF_TYPES = {6, 62, 69, 117, 161, 250}
+_VIRTUAL_NAME_PREFIXES = (
+    "lo", "null", "vlan", "vl", "irb", "bdi", "svi", "loopback", "tunnel", "tun", "mgmt",
+    "meth", "inloopback", "register", "stack", "nve", "vxlan", "br-", "bridge", "docker", "veth",
+    "port-channel", "po", "ae", "eth-trunk", "bundle", "lag", "unrouted", "cpu", "virtual", "console",
+)
+
+
+def is_valid_val(val) -> bool:
+    return val is not None and val is not NO_SUCH and val is not END_OF_MIB
+
+
+def decode_text(val, max_len: int = 255) -> str:
+    """Convert raw SNMP OCTET STRING bytes (or scalar) into clean single-line text."""
+    if not is_valid_val(val):
+        return ""
+    if isinstance(val, (bytes, bytearray)):
+        raw = bytes(val).split(b"\x00", 1)[0]
+        text = raw.decode("utf-8", errors="replace")
+    else:
+        text = str(val)
+    text = re.sub(r"[\r\n\t]+", " ", text).strip()
+    return text[:max_len]
+
+
+def format_mac(val) -> str:
+    if not is_valid_val(val):
+        return ""
+    if isinstance(val, (bytes, bytearray)):
+        b = bytes(val)
+        if len(b) == 6:
+            return ":".join(f"{x:02x}" for x in b)
+        if len(b) > 0 and all(32 <= x <= 126 for x in b):
+            return b.decode("ascii", errors="ignore").strip()
+        return ""
+    return str(val).strip()
+
+
+def oid_suffix(oid: str, prefix: str) -> str:
+    p = prefix.rstrip(".") + "."
+    return oid[len(p):] if oid.startswith(p) else ""
+
+
+def _int_val(val, default: int = 0) -> int:
+    if not is_valid_val(val):
+        return default
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def parse_os_from_sysdescr(sys_descr: str) -> str:
+    """Extract a concise OS / firmware version string from SNMP sysDescr."""
+    s = (sys_descr or "").strip()
+    if not s:
+        return ""
+    patterns = (
+        r"Cisco IOS(?:\s+XE)? Software[^,]*,\s*Version\s+([^,\s]+)",
+        r"Cisco Nexus Operating System \(NX-OS\) Software.*?version\s+([^\s,]+)",
+        r"VRP \(R\) software,\s*Version\s+([^\s,]+(?:\s*\([^)]+\))?)",
+        r"JUNOS\s+([^\s,\]]+)",
+        r"RouterOS\s+([^\s,]+)",
+        r"FortiGate[^\s]*\s+(v[^\s,]+)",
+        r"FortiSwitch[^\s]*\s+(v[^\s,]+)",
+        r"Arista Networks EOS version\s+([^\s,]+)",
+        r"Comware Software,\s*Version\s+([^,\s]+)",
+        r"Version\s+([0-9A-Za-z().\-_]+)",
+    )
+    for pat in patterns:
+        m = re.search(pat, s, re.IGNORECASE)
+        if m:
+            return m.group(1).strip()[:160]
+    first = s.split(",", 1)[0].strip()
+    return first[:160]
+
+
+def extract_entity_chassis(classes: dict, models: dict, serials: dict, soft_revs: dict, descrs: dict) -> dict:
+    """Pick the primary chassis (entPhysicalClass == 3) or first populated entity record."""
+    all_idx = sorted(
+        set(classes) | set(models) | set(serials) | set(soft_revs),
+        key=lambda x: (0 if classes.get(x) == 3 else 1, int(x) if str(x).isdigit() else 999999),
+    )
+    model, serial, os_rev = "", "", ""
+    for idx in all_idx:
+        cls = classes.get(idx)
+        m = decode_text(models.get(idx), 160)
+        sn = decode_text(serials.get(idx), 120)
+        sr = decode_text(soft_revs.get(idx), 160)
+        d = decode_text(descrs.get(idx), 160)
+        if cls == 3:
+            model = model or m or d
+            serial = serial or sn
+            os_rev = os_rev or sr
+            if model and serial:
+                break
+        else:
+            if not model and m:
+                model = m
+            if not serial and sn:
+                serial = sn
+            if not os_rev and sr:
+                os_rev = sr
+    return {"model_name": model, "serial_number": serial, "os_version": os_rev}
+
+
+def is_physical_interface(if_type: int, name: str, descr: str) -> bool:
+    if if_type not in PHYSICAL_IF_TYPES:
+        return False
+    low = (name or descr or "").strip().lower()
+    if not low:
+        return True
+    if any(low.startswith(p) for p in _VIRTUAL_NAME_PREFIXES):
+        return False
+    if "." in low and not low.startswith("eth") or ":" in low:
+        # Subinterfaces like Gi0/0.100 or Eth1/1:1? Keep Eth1/1:1 breakout, skip .vlan subinterfaces
+        if "." in low:
+            return False
+    return True
+
+
+def summarize_ports(if_types: dict, oper_statuses: dict, if_names: dict = None, if_descrs: dict = None) -> tuple:
+    """Count physical ports and active (up) physical ports -> (port_count, ports_up)."""
+    if_names = if_names or {}
+    if_descrs = if_descrs or {}
+    indices = set(if_types) | set(oper_statuses)
+    total = 0
+    up = 0
+    for idx in indices:
+        t = _int_val(if_types.get(idx), 0)
+        name = decode_text(if_names.get(idx), 80)
+        descr = decode_text(if_descrs.get(idx), 80)
+        if is_physical_interface(t, name, descr):
+            total += 1
+            if _int_val(oper_statuses.get(idx), 2) == 1:
+                up += 1
+    return total, up
+
+
+def parse_interfaces(columns: dict) -> list:
+    """Assemble sorted list[InterfaceRow] from walked IF-MIB column dicts keyed by ifIndex."""
+    descrs = columns.get("descr", {})
+    names = columns.get("name", {})
+    aliases = columns.get("alias", {})
+    types = columns.get("type", {})
+    mtus = columns.get("mtu", {})
+    speeds = columns.get("speed", {})
+    high_speeds = columns.get("high_speed", {})
+    macs = columns.get("mac", {})
+    admins = columns.get("admin", {})
+    opers = columns.get("oper", {})
+    in_errs = columns.get("in_errors", {})
+    out_errs = columns.get("out_errors", {})
+    in_discs = columns.get("in_discards", {})
+    out_discs = columns.get("out_discards", {})
+
+    indices = set(descrs) | set(names) | set(opers)
+    rows = []
+    for raw_idx in sorted(indices, key=lambda k: int(k) if str(k).isdigit() else 999999):
+        if not str(raw_idx).isdigit():
+            continue
+        idx = int(raw_idx)
+        descr = decode_text(descrs.get(raw_idx), 120)
+        name = decode_text(names.get(raw_idx), 80) or descr or f"if{idx}"
+        alias = decode_text(aliases.get(raw_idx), 160)
+        if_type = _int_val(types.get(raw_idx), 0)
+        admin = IF_STATUS_MAP.get(_int_val(admins.get(raw_idx), 0), "unknown")
+        oper = IF_STATUS_MAP.get(_int_val(opers.get(raw_idx), 0), "unknown")
+        hs = _int_val(high_speeds.get(raw_idx), 0)
+        sp = _int_val(speeds.get(raw_idx), 0)
+        speed_mbps = hs if hs > 0 else (sp // 1_000_000 if sp >= 1_000_000 else 0)
+        mtu = _int_val(mtus.get(raw_idx), 0)
+        mac = format_mac(macs.get(raw_idx))
+        rows.append(
+            InterfaceRow(
+                index=idx,
+                name=name,
+                descr=descr,
+                alias=alias,
+                if_type=if_type,
+                admin_status=admin,
+                oper_status=oper,
+                speed_mbps=speed_mbps,
+                mtu=mtu,
+                mac=mac,
+                in_errors=_int_val(in_errs.get(raw_idx), 0),
+                out_errors=_int_val(out_errs.get(raw_idx), 0),
+                in_discards=_int_val(in_discs.get(raw_idx), 0),
+                out_discards=_int_val(out_discs.get(raw_idx), 0),
+                is_physical=is_physical_interface(if_type, name, descr),
+            )
+        )
+    return rows
+
+
+def _lldp_port_key(suffix: str):
+    parts = suffix.split(".")
+    if len(parts) >= 3:
+        return parts[1], ".".join(parts[:3])  # (local_port_num, timeMark.locPort.remIdx)
+    return "", suffix
+
+
+def parse_lldp_neighbors(
+    loc_port_ids: dict,
+    loc_port_descs: dict,
+    rem_sys_names: dict,
+    rem_port_ids: dict,
+    rem_port_descs: dict,
+    rem_sys_descs: dict,
+    rem_man_addrs: dict,
+    if_names: dict = None,
+) -> list:
+    """Parse LLDP-MIB remote tables into list[NeighborRow]."""
+    if_names = if_names or {}
+    # Map (timeMark, locPort, remIdx) -> management IPv4
+    man_ips = {}
+    for suffix in rem_man_addrs:
+        parts = suffix.split(".")
+        # <timeMark>.<locPort>.<remIdx>.<addrSubtype=1>.<addrLen=4>.a.b.c.d
+        if len(parts) >= 9 and parts[3] == "1" and parts[4] == "4":
+            key = ".".join(parts[:3])
+            ip_parts = parts[5:9]
+            if all(p.isdigit() and 0 <= int(p) <= 255 for p in ip_parts):
+                man_ips.setdefault(key, ".".join(ip_parts))
+
+    all_keys = sorted(set(rem_sys_names) | set(rem_port_ids) | set(rem_port_descs))
+    rows = []
+    for key in all_keys:
+        loc_num, _ = _lldp_port_key(key)
+        local_port = (
+            decode_text(loc_port_ids.get(loc_num), 80)
+            or decode_text(loc_port_descs.get(loc_num), 80)
+            or decode_text(if_names.get(loc_num), 80)
+            or (f"Port {loc_num}" if loc_num else "")
+        )
+        remote_device = decode_text(rem_sys_names.get(key), 120)
+        remote_port = decode_text(rem_port_ids.get(key), 80) or decode_text(rem_port_descs.get(key), 80)
+        remote_descr = decode_text(rem_sys_descs.get(key), 160)
+        if not (remote_device or remote_port):
+            continue
+        rows.append(
+            NeighborRow(
+                protocol="LLDP",
+                local_port=local_port,
+                remote_device=remote_device or "Unknown",
+                remote_port=remote_port,
+                remote_ip=man_ips.get(key, ""),
+                remote_descr=remote_descr,
+            )
+        )
+    return rows
+
+
+def _decode_cdp_ip(val) -> str:
+    if not is_valid_val(val):
+        return ""
+    if isinstance(val, (bytes, bytearray)):
+        b = bytes(val)
+        if len(b) == 4:
+            return ".".join(str(x) for x in b)
+    if isinstance(val, str) and re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", val.strip()):
+        return val.strip()
+    return ""
+
+
+def parse_cdp_neighbors(
+    device_ids: dict,
+    device_ports: dict,
+    platforms: dict,
+    addrs: dict,
+    versions: dict,
+    if_names: dict = None,
+) -> list:
+    """Parse CISCO-CDP-MIB cdpCacheTable (indexed by <ifIndex>.<deviceIndex>) into list[NeighborRow]."""
+    if_names = if_names or {}
+    all_keys = sorted(set(device_ids) | set(device_ports))
+    rows = []
+    for key in all_keys:
+        if_idx = key.split(".", 1)[0]
+        local_port = decode_text(if_names.get(if_idx), 80) or f"if{if_idx}"
+        remote_device = decode_text(device_ids.get(key), 120)
+        remote_port = decode_text(device_ports.get(key), 80)
+        plat = decode_text(platforms.get(key), 80)
+        ver = decode_text(versions.get(key), 120)
+        remote_descr = f"{plat} · {ver}".strip(" ·") if (plat or ver) else ""
+        if not (remote_device or remote_port):
+            continue
+        rows.append(
+            NeighborRow(
+                protocol="CDP",
+                local_port=local_port,
+                remote_device=remote_device or "Unknown",
+                remote_port=remote_port,
+                remote_ip=_decode_cdp_ip(addrs.get(key)),
+                remote_descr=remote_descr[:160],
+            )
+        )
+    return rows
+
+
+# ---------- Vendor detection + PSU & CPU parsers ----------
+_SYSOID_VENDORS = (
+    ("1.3.6.1.4.1.9.", "cisco"),
+    ("1.3.6.1.4.1.2011.", "huawei"),
+    ("1.3.6.1.4.1.2636.", "juniper"),
+    ("1.3.6.1.4.1.14988.", "mikrotik"),
+    ("1.3.6.1.4.1.12356.", "fortinet"),
+    ("1.3.6.1.4.1.25506.", "hpe"),
+    ("1.3.6.1.4.1.3320.", "bdcom"),
+    ("1.3.6.1.4.1.30065.", "arista"),
+)
+
+
+def vendor_from_sysoid(sys_object_id: str) -> str:
+    """Identify vendor family from sysObjectID prefix -> cisco|huawei|juniper|mikrotik|fortinet|hpe|bdcom|arista|generic."""
+    s = (sys_object_id or "").strip().lstrip(".")
+    for prefix, vendor in _SYSOID_VENDORS:
+        if s.startswith(prefix):
+            return vendor
+    return "generic"
+
+
+def _sorted_idx(keys):
+    return sorted(keys, key=lambda k: tuple(int(p) if p.isdigit() else 999999 for p in str(k).split(".")))
+
+
+def _format_psu_result(entries) -> tuple:
+    """entries: list of (label, is_on) -> (psu_total, psu_on, psu_detail)."""
+    if not entries:
+        return 0, 0, ""
+    total = len(entries)
+    on_cnt = sum(1 for _, ok in entries if ok)
+    parts = [f"{lbl}: {'ON' if ok else 'DOWN'}" for lbl, ok in entries]
+    return total, on_cnt, ", ".join(parts)[:255]
+
+
+def parse_cisco_envmon_psu(descrs: dict, states: dict) -> tuple:
+    """CISCO-ENVMON-MIB ciscoEnvMonSupplyStatusTable: 1=normal(ON), 5=notPresent(skip), 2/3/4/6=fault."""
+    entries = []
+    for idx in _sorted_idx(states):
+        st = _int_val(states.get(idx), 0)
+        if st <= 0 or st == 5:
+            continue
+        label = decode_text(descrs.get(idx), 48) or f"PSU-{idx}"
+        entries.append((label, st == 1))
+    return _format_psu_result(entries)
+
+
+def parse_cisco_fru_psu(oper_states: dict, ent_descrs: dict = None) -> tuple:
+    """CISCO-ENTITY-FRU-CONTROL-MIB cefcFRUPowerStatusTable: 2=on(ON), others=fault."""
+    ent_descrs = ent_descrs or {}
+    entries = []
+    for idx in _sorted_idx(oper_states):
+        st = _int_val(oper_states.get(idx), 0)
+        if st <= 0:
+            continue
+        label = decode_text(ent_descrs.get(idx), 48) or f"PSU-{idx}"
+        entries.append((label, st == 2))
+    return _format_psu_result(entries)
+
+
+def parse_huawei_psu(dev_states: dict, ent_classes: dict = None, ent_oper: dict = None, ent_descrs: dict = None) -> tuple:
+    """Huawei PSU status from HUAWEI-DEVICE-MIB (1=normal, 3=absent, 2=fault) or HUAWEI-ENTITY-EXTENT-MIB."""
+    entries = []
+    if dev_states:
+        for idx in _sorted_idx(dev_states):
+            st = _int_val(dev_states.get(idx), 0)
+            if st <= 0 or st == 3:
+                continue
+            entries.append((f"PSU-{idx}", st == 1))
+        if entries:
+            return _format_psu_result(entries)
+
+    ent_classes = ent_classes or {}
+    ent_oper = ent_oper or {}
+    ent_descrs = ent_descrs or {}
+    for idx in _sorted_idx(ent_oper):
+        if _int_val(ent_classes.get(idx), 0) != 6:
+            continue
+        st = _int_val(ent_oper.get(idx), 0)
+        if st <= 1:
+            continue
+        label = decode_text(ent_descrs.get(idx), 48) or f"PSU-{idx}"
+        entries.append((label, st in (3, 15)))
+    return _format_psu_result(entries)
+
+
+def parse_juniper_psu(descrs: dict, states: dict) -> tuple:
+    """JUNIPER-MIB jnxOperatingTable: power supplies/PEM/PSM/PSU (2/5/6=ON, 3/4/7/8=fault, 1=skip)."""
+    entries = []
+    for idx in _sorted_idx(states):
+        descr = decode_text(descrs.get(idx), 64)
+        is_psu = idx.startswith("2.") or bool(re.search(r"\b(pem|psm|psu)\b|power\s+supply", descr, re.I))
+        if not is_psu:
+            continue
+        st = _int_val(states.get(idx), 0)
+        if st <= 1:
+            continue
+        entries.append((descr or f"PEM-{idx}", st in (2, 5, 6)))
+    return _format_psu_result(entries)
+
+
+def parse_mikrotik_psu(psu1, psu2, gauge_names: dict = None, gauge_vals: dict = None) -> tuple:
+    """MIKROTIK-MIB scalar PSU1/PSU2 (1=ON, 0=fault) or RouterOS v7 health gauge table."""
+    entries = []
+    for label, val in (("PSU-1", psu1), ("PSU-2", psu2)):
+        if is_valid_val(val):
+            v = _int_val(val, -1)
+            if v in (0, 1):
+                entries.append((label, v == 1))
+    if entries:
+        return _format_psu_result(entries)
+
+    gauge_names = gauge_names or {}
+    gauge_vals = gauge_vals or {}
+    for idx in _sorted_idx(gauge_names):
+        name = decode_text(gauge_names.get(idx), 48)
+        if not re.search(r"\bpsu\d*\b|power[\s_-]*(?:supply|state)", name, re.I):
+            continue
+        if idx not in gauge_vals or not is_valid_val(gauge_vals.get(idx)):
+            continue
+        v = _int_val(gauge_vals.get(idx), -1)
+        if v in (0, 1):
+            entries.append((name, v == 1))
+    return _format_psu_result(entries)
+
+
+def parse_fortinet_psu(sensor_names: dict, sensor_alarms: dict) -> tuple:
+    """FORTINET-FORTIGATE-MIB fgHwSensorTable: entries matching ps/psu/power (0=ON, 1=fault)."""
+    entries = []
+    for idx in _sorted_idx(sensor_names):
+        name = decode_text(sensor_names.get(idx), 48)
+        if not re.search(r"\bpsu?\d*\b|power", name, re.I):
+            continue
+        if idx not in sensor_alarms or not is_valid_val(sensor_alarms.get(idx)):
+            continue
+        alarm = _int_val(sensor_alarms.get(idx), -1)
+        if alarm >= 0:
+            entries.append((name, alarm == 0))
+    return _format_psu_result(entries)
+
+
+def parse_hpe_psu(ent_classes: dict, err_states: dict, ent_descrs: dict = None) -> tuple:
+    """HPE Comware HH3C-ENTITY-EXT-MIB hh3cEntityExtErrorStatus joined with entPhysicalClass == 6."""
+    ent_descrs = ent_descrs or {}
+    entries = []
+    for idx in _sorted_idx(err_states):
+        if _int_val(ent_classes.get(idx), 0) != 6:
+            continue
+        st = _int_val(err_states.get(idx), 0)
+        if st <= 0 or st == 81:
+            continue
+        label = decode_text(ent_descrs.get(idx), 48) or f"PSU-{idx}"
+        entries.append((label, st == 2))
+    return _format_psu_result(entries)
+
+
+def parse_entity_state_psu(ent_classes: dict, oper_states: dict, ent_descrs: dict = None) -> tuple:
+    """RFC 4268 ENTITY-STATE-MIB entStateOper joined with entPhysicalClass == 6 (3=enabled, 2=disabled, 1=unknown)."""
+    ent_descrs = ent_descrs or {}
+    entries = []
+    for idx in _sorted_idx(oper_states):
+        if _int_val(ent_classes.get(idx), 0) != 6:
+            continue
+        st = _int_val(oper_states.get(idx), 0)
+        if st <= 1:
+            continue
+        label = decode_text(ent_descrs.get(idx), 48) or f"PSU-{idx}"
+        entries.append((label, st == 3))
+    return _format_psu_result(entries)
+
+
+def parse_cpu_percent(values, mode: str = "max"):
+    """Extract CPU % (0..100) from a scalar or dict of SNMP integers. Returns None if no valid samples."""
+    if values is None:
+        return None
+    raw_list = list(values.values()) if isinstance(values, dict) else [values]
+    nums = []
+    for v in raw_list:
+        if not is_valid_val(v):
+            continue
+        try:
+            n = int(v)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= n <= 100:
+            nums.append(n)
+    if not nums:
+        return None
+    if mode == "avg":
+        return round(sum(nums) / len(nums))
+    return max(nums)

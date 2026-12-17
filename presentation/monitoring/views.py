@@ -6,6 +6,7 @@ from django.http import JsonResponse
 from config import container
 from core.api import api
 from core.utils import fmt_dt
+from domain.snmp.rules import format_uptime
 
 monitoring = container.monitoring()
 
@@ -46,6 +47,21 @@ def dashboard(request):
     if rv:
         rv["rows"] = [{**r, "at": fmt_dt(r["at"])} for r in rv["rows"]]
         rv["can_review"] = request.user.has_role("operator")
+    rb = data["attention"].get("reboots")
+    if rb:
+        rb["rows"] = [
+            {
+                **r,
+                "reboot_detected_at": fmt_dt(r["reboot_detected_at"]),
+                "prev_uptime_text": format_uptime(r.get("reboot_prev_uptime_cs")),
+                "uptime_text": format_uptime(r.get("uptime_cs")),
+            }
+            for r in rb["rows"]
+        ]
+        rb["can_ack"] = request.user.has_role("operator")
+    sh = data["attention"].get("snmp_health")
+    if sh:
+        sh["rows"] = [{**r, "last_poll_at": fmt_dt(r.get("last_poll_at"))} for r in sh["rows"]]
     if data["break_glass"]:
         data["break_glass"]["rows"] = [{**r, "at": fmt_dt(r["at"])} for r in data["break_glass"]["rows"]]
     if data["unsaved"]:

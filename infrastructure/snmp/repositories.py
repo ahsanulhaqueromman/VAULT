@@ -1,0 +1,237 @@
+"""SNMPv2c Django ORM repositories and Rack hardware sync adapter."""
+from django.db import IntegrityError, transaction
+from django.db.models import Count, F, Q
+
+from domain.shared.errors import Conflict
+from domain.snmp.entities import DeviceSnmp, SnmpProfile
+from infrastructure.racks.models import RackItem
+from infrastructure.snmp.models import DeviceSnmp as DeviceSnmpRow
+from infrastructure.snmp.models import SnmpProfile as SnmpProfileRow
+
+
+def _to_profile_entity(row, device_count=None) -> SnmpProfile:
+    cnt = getattr(row, "device_count", None) if device_count is None else device_count
+    return SnmpProfile(
+        id=row.pk,
+        name=row.name,
+        community=row.community,
+        port=row.port,
+        timeout_s=row.timeout_s,
+        retries=row.retries,
+        is_default=row.is_default,
+        notes=row.notes,
+        created_at=row.created_at,
+        device_count=int(cnt or 0),
+    )
+
+
+def _to_device_entity(row) -> DeviceSnmp:
+    return DeviceSnmp(
+        device_id=row.device_id,
+        enabled=row.enabled,
+        profile_id=row.profile_id,
+        profile_name=row.profile.name if row.profile_id and row.profile else "",
+        community_override=row.community_override,
+        port_override=row.port_override,
+        sys_name=row.sys_name,
+        sys_descr=row.sys_descr,
+        sys_object_id=row.sys_object_id,
+        sys_location=row.sys_location,
+        sys_contact=row.sys_contact,
+        model_name=row.model_name,
+        serial_number=row.serial_number,
+        os_version=row.os_version,
+        uptime_cs=row.uptime_cs,
+        last_poll_at=row.last_poll_at,
+        last_status=row.last_status,
+        last_error=row.last_error,
+        port_count=row.port_count,
+        ports_up=row.ports_up,
+        psu_total=row.psu_total,
+        psu_on=row.psu_on,
+        psu_detail=row.psu_detail,
+        cpu_percent=row.cpu_percent,
+        psu_alert_open=row.psu_alert_open,
+        cpu_alert_open=row.cpu_alert_open,
+        reboot_detected_at=row.reboot_detected_at,
+        reboot_prev_uptime_cs=row.reboot_prev_uptime_cs,
+        reboot_ack_at=row.reboot_ack_at,
+    )
+
+
+class DjangoSnmpRepository:
+    def list_profiles(self):
+        rows = SnmpProfileRow.objects.annotate(device_count=Count("devices")).order_by("-is_default", "name", "id")
+        return [_to_profile_entity(r) for r in rows]
+
+    def get_profile(self, profile_id):
+        row = SnmpProfileRow.objects.annotate(device_count=Count("devices")).filter(pk=profile_id).first()
+        return _to_profile_entity(row) if row else None
+
+    def get_default_profile(self):
+        row = SnmpProfileRow.objects.filter(is_default=True).order_by("id").first()
+        return _to_profile_entity(row, 0) if row else None
+
+    def profile_name_in_use(self, name, exclude_id=None):
+        qs = SnmpProfileRow.objects.filter(name__iexact=name)
+        if exclude_id is not None:
+            qs = qs.exclude(pk=exclude_id)
+        return qs.exists()
+
+    def save_profile(self, profile):
+        fields = {
+            "name": profile.name,
+            "community": profile.community,
+            "port": profile.port,
+            "timeout_s": profile.timeout_s,
+            "retries": profile.retries,
+            "is_default": profile.is_default,
+            "notes": profile.notes,
+        }
+        try:
+            with transaction.atomic():
+                if profile.is_default:
+                    qs = SnmpProfileRow.objects.filter(is_default=True)
+                    if profile.id is not None:
+                        qs = qs.exclude(pk=profile.id)
+                    qs.update(is_default=False)
+                if profile.id is None:
+                    row = SnmpProfileRow.objects.create(**fields)
+                    profile.id = row.pk
+                    profile.created_at = row.created_at
+                else:
+                    SnmpProfileRow.objects.filter(pk=profile.id).update(**fields)
+        except IntegrityError as exc:
+            raise Conflict(f"SNMP profile '{profile.name}' already exists", field="name") from exc
+        return profile
+
+    def delete_profile(self, profile_id):
+        SnmpProfileRow.objects.filter(pk=profile_id).delete()
+
+    def get_device_snmp(self, device_id):
+        row = DeviceSnmpRow.objects.select_related("profile").filter(device_id=device_id).first()
+        return _to_device_entity(row) if row else None
+
+    def list_device_snmp(self, device_ids=None):
+        qs = DeviceSnmpRow.objects.select_related("profile")
+        if device_ids is not None:
+            ids = list(device_ids)
+            if not ids:
+                return {}
+            qs = qs.filter(device_id__in=ids)
+        return {row.device_id: _to_device_entity(row) for row in qs}
+
+    def save_device_snmp(self, cfg):
+        defaults = {
+            "enabled": cfg.enabled,
+            "profile_id": cfg.profile_id,
+            "community_override": cfg.community_override,
+            "port_override": cfg.port_override,
+            "sys_name": cfg.sys_name[:255],
+            "sys_descr": cfg.sys_descr,
+            "sys_object_id": cfg.sys_object_id[:128],
+            "sys_location": cfg.sys_location[:255],
+            "sys_contact": cfg.sys_contact[:255],
+            "model_name": cfg.model_name[:160],
+            "serial_number": cfg.serial_number[:120],
+            "os_version": cfg.os_version[:160],
+            "uptime_cs": cfg.uptime_cs,
+            "last_poll_at": cfg.last_poll_at,
+            "last_status": cfg.last_status[:16],
+            "last_error": cfg.last_error[:255],
+            "port_count": max(0, min(65535, int(cfg.port_count or 0))),
+            "ports_up": max(0, min(65535, int(cfg.ports_up or 0))),
+            "psu_total": max(0, min(65535, int(cfg.psu_total or 0))),
+            "psu_on": max(0, min(65535, int(cfg.psu_on or 0))),
+            "psu_detail": (cfg.psu_detail or "")[:255],
+            "cpu_percent": max(0, min(100, int(cfg.cpu_percent))) if cfg.cpu_percent is not None else None,
+            "psu_alert_open": bool(cfg.psu_alert_open),
+            "cpu_alert_open": bool(cfg.cpu_alert_open),
+            "reboot_detected_at": cfg.reboot_detected_at,
+            "reboot_prev_uptime_cs": cfg.reboot_prev_uptime_cs,
+            "reboot_ack_at": cfg.reboot_ack_at,
+        }
+        row, _ = DeviceSnmpRow.objects.update_or_create(device_id=cfg.device_id, defaults=defaults)
+        if row.profile_id:
+            prof = SnmpProfileRow.objects.filter(pk=row.profile_id).values_list("name", flat=True).first()
+            cfg.profile_name = prof or ""
+        else:
+            cfg.profile_name = ""
+        return cfg
+
+    def list_open_reboots(self, limit=10):
+        qs = (
+            DeviceSnmpRow.objects.select_related("device")
+            .filter(reboot_detected_at__isnull=False)
+            .filter(Q(reboot_ack_at__isnull=True) | Q(reboot_ack_at__lt=F("reboot_detected_at")))
+            .order_by("-reboot_detected_at")
+        )
+        total = qs.count()
+        rows = [
+            {
+                "device_id": r.device_id,
+                "name": r.device.name or "",
+                "ip": r.device.ip,
+                "reboot_detected_at": r.reboot_detected_at,
+                "reboot_prev_uptime_cs": r.reboot_prev_uptime_cs,
+                "uptime_cs": r.uptime_cs,
+            }
+            for r in qs[:limit]
+        ]
+        return rows, total
+
+    def list_open_health_alerts(self, limit=10):
+        qs = (
+            DeviceSnmpRow.objects.select_related("device")
+            .filter(Q(psu_alert_open=True) | Q(cpu_alert_open=True))
+            .order_by("-psu_alert_open", "-cpu_percent", "-last_poll_at")
+        )
+        total = qs.count()
+        rows = [
+            {
+                "device_id": r.device_id,
+                "name": r.device.name or "",
+                "ip": r.device.ip,
+                "psu_total": r.psu_total,
+                "psu_on": r.psu_on,
+                "psu_down": max(0, r.psu_total - r.psu_on),
+                "psu_detail": r.psu_detail,
+                "cpu_percent": r.cpu_percent,
+                "psu_alert_open": r.psu_alert_open,
+                "cpu_alert_open": r.cpu_alert_open,
+                "last_poll_at": r.last_poll_at,
+            }
+            for r in qs[:limit]
+        ]
+        return rows, total
+
+    def acknowledge_reboot(self, device_id, ack_at):
+        updated = (
+            DeviceSnmpRow.objects.filter(device_id=device_id, reboot_detected_at__isnull=False)
+            .filter(Q(reboot_ack_at__isnull=True) | Q(reboot_ack_at__lt=F("reboot_detected_at")))
+            .update(reboot_ack_at=ack_at)
+        )
+        return updated > 0
+
+    def acknowledge_all_reboots(self, ack_at):
+        return (
+            DeviceSnmpRow.objects.filter(reboot_detected_at__isnull=False)
+            .filter(Q(reboot_ack_at__isnull=True) | Q(reboot_ack_at__lt=F("reboot_detected_at")))
+            .update(reboot_ack_at=ack_at)
+        )
+
+
+class DjangoRackSyncAdapter:
+    """Propagates SNMP chassis hardware facts onto mounted RackItem rows linked to a device."""
+
+    def sync_device_hardware(self, device_id, model_name, serial_number, port_count):
+        updates = {}
+        if model_name:
+            updates["model_name"] = str(model_name)[:120]
+        if serial_number:
+            updates["serial_number"] = str(serial_number)[:80]
+        if port_count and int(port_count) > 0:
+            updates["port_count"] = max(1, min(128, int(port_count)))
+        if not updates:
+            return 0
+        return RackItem.objects.filter(device_id=device_id).update(**updates)

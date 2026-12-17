@@ -259,17 +259,20 @@
     if (!n) return it.u_size >= 2 ? '<span class="rk-vents" aria-hidden="true"></span>' : "";
     const showPorts = Math.min(16, Math.max(6, n));
     const linked = Boolean(it.device);
+    const snmp = it.device?.snmp;
+    const upRatio = snmp && snmp.port_count > 0 ? Math.min(1, Math.max(0, (snmp.ports_up || 0) / snmp.port_count)) : null;
+    const activeDots = upRatio != null ? Math.round(showPorts * upRatio) : (linked ? Math.ceil(showPorts * 0.65) : Math.ceil(showPorts * 0.45));
     let dots = "";
     for (let i = 0; i < showPorts; i++) {
       let cls = "";
-      if (linked && i < Math.ceil(showPorts * 0.65)) cls = "p-link";
-      else if (!linked && i < Math.ceil(showPorts * 0.45)) cls = "p-std";
+      if (linked && i < activeDots) cls = "p-link";
+      else if (!linked && i < activeDots) cls = "p-std";
       dots += `<i class="${cls}"></i>`;
     }
     const cols = showPorts <= 8 ? showPorts : Math.ceil(showPorts / 2);
     const sfpCnt = it.category === "switch" || it.category === "router" || it.category === "olt" ? (n >= 24 ? 4 : 2) : 0;
     let sfpDots = "";
-    for (let s = 0; s < sfpCnt; s++) sfpDots += `<i class="${linked && s < 2 ? "sfp-on" : ""}"></i>`;
+    for (let s = 0; s < sfpCnt; s++) sfpDots += `<i class="${linked && (upRatio == null ? s < 2 : (snmp.ports_up || 0) > 0 && s < 2) ? "sfp-on" : ""}"></i>`;
     const sfpHTML = sfpCnt ? `<span class="rk-sfp" aria-hidden="true">${sfpDots}</span>` : "";
     const ventHTML = it.u_size >= 2 && (it.category === "router" || it.category === "firewall") ? '<span class="rk-vents" aria-hidden="true"></span>' : "";
     return `${ventHTML}<span class="rk-ports" aria-hidden="true"><span class="rk-pgrp" style="grid-template-columns:repeat(${cols},4px)">${dots}</span></span>${sfpHTML}`;
@@ -521,6 +524,18 @@
       ? `<span class="brand-logo v-${esc(slug(vName))}">${brandMark(dev.device_type)}</span>`
       : `<span class="brand-logo rk-cat-logo cat-${esc(item.group)}">${esc(CAT_SHORT[item.category] || "EQ")}</span>`;
 
+    const snmp = dev?.snmp;
+    const snmpModel = snmp?.model_name || "";
+    const snmpPorts = snmp && snmp.port_count > 0
+      ? `${fmtNum(snmp.ports_up || 0)} Up / ${fmtNum(snmp.ports_down != null ? snmp.ports_down : Math.max(0, snmp.port_count - (snmp.ports_up || 0)))} Down`
+      : "";
+    const snmpPsu = snmp && snmp.psu_total > 0 ? `${fmtNum(snmp.psu_on || 0)}/${fmtNum(snmp.psu_total)} ON` : "Not reported";
+    const snmpCpu = snmp && snmp.cpu_percent != null ? `${snmp.cpu_percent}%` : "-";
+    const snmpTiles = snmp && snmp.last_status === "OK"
+      ? `<div class="rk-insp-kv"><small>PSU &amp; CPU (SNMP)</small><b class="m">${esc(snmpPsu)} · CPU ${esc(snmpCpu)}</b>${snmp.psu_alert_open ? '<span class="pill FAILED">PSU Down</span>' : (snmp.cpu_alert_open ? '<span class="pill FAILED">High CPU</span>' : (snmp.psu_detail ? `<span class="rk-sn" title="${esc(snmp.psu_detail)}">${esc(snmp.psu_detail)}</span>` : ""))}</div>
+         <div class="rk-insp-kv"><small>Ports (Up / Down)</small><b class="m">${esc(snmpPorts || "-")}</b>${snmp.reboot_open ? '<span class="pill warn">Reboot detected</span>' : (snmp.uptime_text ? `<span class="rk-sn">Uptime ${esc(snmp.uptime_text)}</span>` : "")}</div>`
+      : "";
+
     return `<div class="card rk-insp" data-key="insp-item-${item.id}" style="--insp-accent:${CAT_COLOR[item.group] || "#2563eb"}">
       <div class="rk-insp-head">
         ${logo}
@@ -530,6 +545,9 @@
         </div>
         <div class="rk-insp-badges">
           ${dev ? '<span class="pill rk-linked-pill">Backup Linked</span>' : '<span class="pill">Rack-Only</span>'}
+          ${snmp?.psu_alert_open ? '<span class="pill FAILED">PSU Down</span>' : ""}
+          ${snmp?.cpu_alert_open ? '<span class="pill FAILED">High CPU</span>' : ""}
+          ${snmp?.reboot_open ? '<span class="pill warn">Rebooted</span>' : ""}
           <span class="pill">${esc(item.category_label)}</span>
         </div>
       </div>
@@ -540,12 +558,14 @@
         </div>
         ${dev ? `<div class="rk-insp-kv"><small>Platform &amp; Backups</small><b>${esc(vInfo(dev.device_type).label)}</b>${pill(dev.last_status)}</div>`
               : `<div class="rk-insp-kv"><small>Vendor &amp; Ports</small><b>${esc(vName || item.category_label)}</b>${item.port_count ? `<span class="rk-sn">${fmtNum(item.port_count)} ports</span>` : ""}</div>`}
-        <div class="rk-insp-kv"><small>Model / Chassis</small><b>${esc(item.model_name || "Not set")}</b></div>
-        <div class="rk-insp-kv"><small>Power &amp; Serial</small><b>${item.power_w ? fmtNum(item.power_w) + " W" : "0 W"}</b>${item.serial_number ? `<span class="rk-sn" title="${esc(item.serial_number)}">${esc(item.serial_number)}</span>` : ""}</div>
+        <div class="rk-insp-kv"><small>Model / Chassis</small><b>${esc(item.model_name || snmpModel || "Not set")}</b></div>
+        <div class="rk-insp-kv"><small>Power &amp; Serial</small><b>${item.power_w ? fmtNum(item.power_w) + " W" : "0 W"}</b>${item.serial_number || snmp?.serial_number ? `<span class="rk-sn" title="${esc(item.serial_number || snmp.serial_number)}">${esc(item.serial_number || snmp.serial_number)}</span>` : ""}</div>
+        ${snmpTiles}
       </div>
       ${item.notes ? `<div class="rk-insp-note"><b>Rack Notes:</b> ${esc(item.notes)}</div>` : ""}
       <div class="rk-insp-acts">
         ${dev ? `<a class="b p rk-insp-primary" href="/devices/${Number(dev.id)}">Open in Backup Inventory</a>` : ""}
+        ${dev && canWrite() ? `<button type="button" class="b" data-snmp-poll="${Number(dev.id)}" title="Poll SNMPv2c inventory & uptime">Poll SNMP</button><button type="button" class="b" data-snmp-sync="${Number(dev.id)}" title="Copy SNMP model, serial and port count onto this rack item">Sync SNMP</button>` : ""}
         ${canWrite() ? `<div class="rk-act-grp" role="group" aria-label="Unit actions">
           <button type="button" class="b" data-nudge="${item.id}" data-du="1"${canUp ? "" : " disabled"} title="Move up 1U (Alt+Up)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg><span>U+1</span></button>
           <button type="button" class="b" data-nudge="${item.id}" data-du="-1"${canDown ? "" : " disabled"} title="Move down 1U (Alt+Down)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><span>U-1</span></button>
@@ -778,11 +798,25 @@
     const hud = ensureHoverHud();
     const uSpan = it.u_size === 1 ? `U${it.start_u}` : `U${it.start_u}–U${it.end_u}`;
     const vName = itemVendorName(it) || it.category_label;
-    const modelTxt = itemModelText(it) || "-";
+    const snmp = it.device?.snmp;
+    const modelTxt = itemModelText(it) || snmp?.model_name || "-";
     const ipStr = itemDisplayIp(it) || "Not set";
     const pwrShare = rack.power_budget_w > 0 && it.power_w ? ` (${Math.round((it.power_w / rack.power_budget_w) * 100)}%)` : "";
     const pwrTxt = it.power_w ? `${fmtNum(it.power_w)} W${pwrShare}` : "0 W";
-    const statusTxt = it.device ? `Backup Linked · ${it.device.last_status || "Saved"}` : "Rack-Only Asset";
+    const portsTxt = snmp && snmp.port_count > 0
+      ? `${fmtNum(snmp.ports_up || 0)} Up / ${fmtNum(snmp.ports_down != null ? snmp.ports_down : Math.max(0, snmp.port_count - (snmp.ports_up || 0)))} Down`
+      : (it.port_count ? fmtNum(it.port_count) + "p" : "-");
+    const statusParts = [];
+    if (snmp && snmp.last_status === "OK") {
+      if (snmp.psu_total > 0) statusParts.push(`PSU ${snmp.psu_on}/${snmp.psu_total} ON`);
+      if (snmp.cpu_percent != null) statusParts.push(`CPU ${snmp.cpu_percent}%`);
+      if (snmp.psu_alert_open || snmp.cpu_alert_open) statusParts.push("ALERT");
+      else if (snmp.reboot_open) statusParts.push("Rebooted");
+      else if (!statusParts.length) statusParts.push(`Uptime ${snmp.uptime_text || "-"}`);
+    }
+    const statusTxt = statusParts.length
+      ? statusParts.join(" · ")
+      : (it.device ? `Backup Linked · ${it.device.last_status || "Saved"}` : "Rack-Only Asset");
 
     hud.style.setProperty("--hud-accent", CAT_COLOR[it.group] || "#3b82f6");
     hud.innerHTML = `
@@ -794,7 +828,7 @@
       <div class="rk-hud-grid">
         <div><small>Model</small><b>${esc(modelTxt)}</b></div>
         <div><small>Mgmt IP</small><b class="m">${esc(ipStr)}</b></div>
-        <div><small>Ports</small><b class="m">${it.port_count ? fmtNum(it.port_count) + "p" : "-"}</b></div>
+        <div><small>Ports</small><b class="m">${esc(portsTxt)}</b></div>
         <div><small>Power</small><b class="m">${esc(pwrTxt)}</b></div>
       </div>
       <div class="rk-hud-foot">
@@ -1567,7 +1601,10 @@
     const info = vInfo(d.device_type);
     if (overwrite || !f.label.value.trim()) f.label.value = d.name || d.ip;
     if (f.vendor && (overwrite || !f.vendor.value.trim())) f.vendor.value = info.group !== "Other" ? info.group : "";
-    if (overwrite || !f.model_name.value.trim()) f.model_name.value = info.label || "";
+    if (overwrite || !f.model_name.value.trim()) f.model_name.value = (d.snmp && d.snmp.model_name) || info.label || "";
+    if (f.serial_number && (overwrite || !f.serial_number.value.trim()) && d.snmp?.serial_number) {
+      f.serial_number.value = d.snmp.serial_number;
+    }
     if (f.mgmt_ip && (overwrite || !f.mgmt_ip.value.trim())) f.mgmt_ip.value = d.ip || "";
     const low = String(d.device_type || "").toLowerCase();
     if (rkEditItemId == null) {
@@ -1578,7 +1615,7 @@
       const meta = rkState.categories[f.category.value];
       if (meta) {
         f.u_size.value = meta.default_u;
-        f.port_count.value = meta.default_ports;
+        f.port_count.value = (d.snmp && d.snmp.port_count > 0) ? Math.min(128, d.snmp.port_count) : meta.default_ports;
       }
     }
   }
@@ -1850,6 +1887,37 @@
         toast(`${it.label} unmounted`);
         if (rkSelItemId === it.id) rkSelItemId = null;
         loadRacks();
+      }
+      return;
+    }
+    const snmpPollBtn = e.target.closest("[data-snmp-poll]");
+    if (snmpPollBtn) {
+      const devId = Number(snmpPollBtn.dataset.snmpPoll);
+      setBusy(snmpPollBtn, true);
+      try {
+        const res = await api(`/api/snmp/devices/${devId}/poll`, J("POST", {}));
+        if (res.ok) toast("SNMPv2c inventory & port status updated.", { title: "SNMP polled" });
+        else toast(res.error || "SNMP poll failed.", { type: "warning", title: "SNMP poll failed" });
+        await loadRacks();
+      } catch (err) {
+        toast(err.message, { type: "error" });
+      } finally {
+        setBusy(snmpPollBtn, false);
+      }
+      return;
+    }
+    const snmpSyncBtn = e.target.closest("[data-snmp-sync]");
+    if (snmpSyncBtn) {
+      const devId = Number(snmpSyncBtn.dataset.snmpSync);
+      setBusy(snmpSyncBtn, true);
+      try {
+        const res = await api(`/api/snmp/devices/${devId}/sync-rack`, J("POST", {}));
+        toast(res.updated ? `Synced model, serial & ports from SNMP.` : "No SNMP hardware facts available yet.", { title: "Rack synced" });
+        await loadRacks();
+      } catch (err) {
+        toast(err.message, { type: "error" });
+      } finally {
+        setBusy(snmpSyncBtn, false);
       }
       return;
     }

@@ -85,6 +85,7 @@ def start_background():
     from infrastructure.monitoring.services import ping_monitor_tick
     from infrastructure.radius.services import prune_old_admin_log, prune_old_logins
     from infrastructure.scheduling.services import change_backup_tick, scheduler_tick
+    from infrastructure.snmp.services import snmp_poll_tick
 
     try:
         close_stale_jobs()
@@ -106,5 +107,6 @@ def start_background():
     _run_forever("clear-sessions", _clear_expired_sessions, 24 * 3600, first_delay=360)
     from config import container
     _run_forever("break-glass", lambda: container.session_log().check_break_glass(), 60, first_delay=100)
+    _run_forever("snmp-poll", snmp_poll_tick, 60, first_delay=45)
     if settings.PING_SECONDS > 0:
         _run_forever("ping-monitor", ping_monitor_tick, max(5, settings.PING_SECONDS), first_delay=10)

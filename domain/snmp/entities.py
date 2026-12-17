@@ -1,0 +1,140 @@
+"""SNMPv2c domain entities: profiles, per-device config/snapshots, live interfaces and LLDP/CDP neighbors."""
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Optional
+
+
+@dataclass
+class SnmpProfile:
+    """Reusable SNMPv2c credential profile. `community` is Fernet-encrypted at rest."""
+    id: Optional[int]
+    name: str
+    community: str = ""                 # encrypted (SecretBox); "" = unset
+    port: int = 161
+    timeout_s: int = 3
+    retries: int = 1
+    is_default: bool = False
+    notes: str = ""
+    created_at: Optional[datetime] = None
+    device_count: int = 0
+
+    @property
+    def has_community(self):
+        return bool(self.community)
+
+
+@dataclass
+class DeviceSnmp:
+    """Per-device SNMPv2c configuration, cached inventory snapshot and reboot state."""
+    device_id: int
+    enabled: bool = True
+    profile_id: Optional[int] = None
+    profile_name: str = ""
+    community_override: str = ""        # encrypted (SecretBox); "" = inherit profile
+    port_override: Optional[int] = None
+    sys_name: str = ""
+    sys_descr: str = ""
+    sys_object_id: str = ""
+    sys_location: str = ""
+    sys_contact: str = ""
+    model_name: str = ""
+    serial_number: str = ""
+    os_version: str = ""
+    uptime_cs: Optional[int] = None
+    last_poll_at: Optional[datetime] = None
+    last_status: str = ""               # "", "OK", "FAILED", "UNCONFIGURED"
+    last_error: str = ""
+    port_count: int = 0
+    ports_up: int = 0
+    psu_total: int = 0
+    psu_on: int = 0
+    psu_detail: str = ""
+    cpu_percent: Optional[int] = None
+    psu_alert_open: bool = False
+    cpu_alert_open: bool = False
+    reboot_detected_at: Optional[datetime] = None
+    reboot_prev_uptime_cs: Optional[int] = None
+    reboot_ack_at: Optional[datetime] = None
+
+    @property
+    def has_override(self):
+        return bool(self.community_override) or self.port_override is not None
+
+    @property
+    def psu_down(self):
+        return max(0, self.psu_total - self.psu_on)
+
+    @property
+    def ports_down(self):
+        return max(0, self.port_count - self.ports_up)
+
+    @property
+    def has_health_alert(self):
+        return self.psu_alert_open or self.cpu_alert_open
+
+    @property
+    def reboot_open(self):
+        return self.reboot_detected_at is not None and (
+            self.reboot_ack_at is None or self.reboot_ack_at < self.reboot_detected_at
+        )
+
+
+@dataclass(frozen=True)
+class SnmpTarget:
+    """Resolved target handed to the UDP SNMPv2c client (never logged or returned to browsers)."""
+    ip: str
+    port: int
+    community: str                      # plaintext community for the wire packet
+    timeout_s: int = 3
+    retries: int = 1
+
+
+@dataclass(frozen=True)
+class SnmpSnapshot:
+    """Inventory facts extracted from SNMPv2-MIB, ENTITY-MIB and IF-MIB."""
+    sys_name: str = ""
+    sys_descr: str = ""
+    sys_object_id: str = ""
+    sys_location: str = ""
+    sys_contact: str = ""
+    model_name: str = ""
+    serial_number: str = ""
+    os_version: str = ""
+    uptime_cs: Optional[int] = None
+    port_count: int = 0
+    ports_up: int = 0
+    psu_total: int = 0
+    psu_on: int = 0
+    psu_detail: str = ""
+    cpu_percent: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class InterfaceRow:
+    """One network interface from IF-MIB (ifTable + ifXTable)."""
+    index: int
+    name: str
+    descr: str
+    alias: str
+    if_type: int
+    admin_status: str
+    oper_status: str
+    speed_mbps: int
+    mtu: int
+    mac: str
+    in_errors: int
+    out_errors: int
+    in_discards: int
+    out_discards: int
+    is_physical: bool
+
+
+@dataclass(frozen=True)
+class NeighborRow:
+    """One discovered LLDP or CDP neighbor."""
+    protocol: str
+    local_port: str
+    remote_device: str
+    remote_port: str
+    remote_ip: str
+    remote_descr: str

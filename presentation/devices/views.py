@@ -44,6 +44,8 @@ def devices(request):
         return JsonResponse(data)
     data, actor = parse_json(request), actor_of(request)
     device = container.devices().add(data, data.get("credential_id"), actor)
+    if data.get("snmp_profile_id") not in (None, "", 0, "0"):
+        container.snmp().assign_device_profile(device.id, data.get("snmp_profile_id"))
     job, state = container.devices().start_initial_backup([device], actor)
     record_audit(request, "device.add", device.label, "Device created; initial backup queued")
     return JsonResponse({"ok": True, "id": device.id, "device": serializers.device_json(device), "initial_backup": state, "job": job})
@@ -58,6 +60,8 @@ def device_detail(request, pk):
         return JsonResponse({"ok": True})
     data = parse_json(request)
     device = container.devices().update(pk, data, data.get("credential_id"), actor_of(request))
+    if "snmp_profile_id" in data:
+        container.snmp().assign_device_profile(device.id, data.get("snmp_profile_id"))
     record_audit(request, "device.update", device.label, "Device inventory/settings updated")
     return JsonResponse({"ok": True})
 
@@ -91,6 +95,9 @@ def import_devices(request):
     data = {k: v for k, v in data.items() if k != "ip"}           # the addresses come from "lines"
     result = container.devices().import_lines(data, raw_lines, data.get("credential_id"), actor)
     created, skipped = result.created, len(result.skipped)
+    if data.get("snmp_profile_id") not in (None, "", 0, "0"):
+        for device in created:
+            container.snmp().assign_device_profile(device.id, data.get("snmp_profile_id"))
     job, state = container.devices().start_initial_backup(created, actor)
     for device in created:
         record_audit(request, "device.add", device.label, "Device created by bulk import; initial backup queued")

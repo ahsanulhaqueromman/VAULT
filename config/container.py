@@ -40,7 +40,7 @@ def backups():
     from infrastructure.monitoring.adapters import PingMonitor
     return BackupUseCases(queries=selectors, actions=services, jobs=backup_jobs, reports=change_reports,
                           summary=summary_report, audit=audit(), radius=radius_queries(), clock=timezone.localtime,
-                          alarms=session_log(), pings=PingMonitor())
+                          alarms=session_log(), pings=PingMonitor(), snmp=snmp())
 
 
 @lru_cache(maxsize=1)
@@ -103,7 +103,7 @@ def monitoring():
                              health=adapters.ServerHealth(), pings=adapters.PingMonitor(),
                              radius=adapters.RadiusAccess(), cache=adapters.DjangoCache(), scheduling=scheduling(),
                              session_log=session_log(), clock=timezone.localtime,
-                             ping_seconds=settings.PING_SECONDS)
+                             ping_seconds=settings.PING_SECONDS, snmp=snmp())
 
 
 @lru_cache(maxsize=1)
@@ -122,4 +122,19 @@ def racks():
     from application.racks.use_cases import RackUseCases
     from infrastructure.racks import pdf_report
     from infrastructure.racks.repositories import DjangoRackRepository
-    return RackUseCases(repo=DjangoRackRepository(), devices=device_directory(), pdf=pdf_report)
+    return RackUseCases(repo=DjangoRackRepository(), devices=device_directory(), pdf=pdf_report, snmp=snmp())
+
+
+@lru_cache(maxsize=1)
+def snmp():
+    """SNMPv2c profiles, inventory/uptime polling, live interfaces & LLDP/CDP neighbors."""
+    from django.utils import timezone
+    from application.snmp.use_cases import SnmpUseCases
+    from infrastructure.monitoring.adapters import DjangoCache
+    from infrastructure.scheduling.store import DjangoSettingsStore
+    from infrastructure.shared.secret_box import FernetSecretBox
+    from infrastructure.snmp.client import UdpSnmpClient
+    from infrastructure.snmp.repositories import DjangoRackSyncAdapter, DjangoSnmpRepository
+    return SnmpUseCases(repo=DjangoSnmpRepository(), devices=device_directory(), client=UdpSnmpClient(),
+                        box=FernetSecretBox(), clock=timezone.now, cache=DjangoCache(),
+                        rack_sync=DjangoRackSyncAdapter(), settings_store=DjangoSettingsStore())

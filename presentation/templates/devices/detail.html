@@ -6,6 +6,18 @@
       <div class="dp-head"><span id="dpLogo" class="brand-logo" aria-hidden="true"></span><div><h1 id="dpTitle">Device</h1><p id="dpSub"></p></div></div></div>
       <div class="tacts"><button class="b d adm" id="dpDelAll" type="button" hidden>Delete all versions</button></div></div>
     <div class="kpis" id="dpKpis"></div>
+    <div id="dpSnmp"></div>
     <div id="dpGroup"></div>
   </section>
+  <dialog id="snmpDevDlg" aria-labelledby="snmpDevTitle">
+    <div class="dh"><h2 id="snmpDevTitle">Configure SNMPv2c</h2><button class="x" type="button" data-close-dlg="snmpDevDlg" aria-label="Close">&times;</button></div>
+    <form method="dialog" id="snmpDevFrm" data-validate>
+      <label class="w ck"><input type="checkbox" name="enabled" checked> Enable SNMPv2c polling for this device</label>
+      <label class="w">SNMPv2c profile<select name="profile_id"><option value="">Use default SNMP profile</option></select></label>
+      <label>Device community override (optional)<input name="community_override" type="password" autocomplete="new-password" maxlength="128" placeholder="Leave empty to use profile"></label>
+      <label>UDP port override (optional)<input name="port_override" type="number" min="1" max="65535" placeholder="161"></label>
+      <label class="w ck"><input type="checkbox" name="clear_override"> Clear saved device override (inherit profile only)</label>
+      <div class="act"><button class="b" type="button" data-close-dlg="snmpDevDlg">Cancel</button><button class="b p" type="submit">Save</button></div>
+    </form>
+  </dialog>
 {% endblock %}

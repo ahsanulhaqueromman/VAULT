@@ -203,7 +203,7 @@ function ipCountNote(frm){
   note.textContent=n>1?`${n} devices will be added with the same type and login. Names are read from each device's configuration.`:"";
   note.hidden=n<2;if(name){name.disabled=n>1;name.placeholder=n>1?"Read from each device":"Read from the device hostname"}
 }
-let creds=[];        /* saved credential profile metadata; passwords are fetched only on explicit selection */
+let creds=[],snmpProfs=[];        /* saved credential profile metadata + SNMPv2c profiles */
 const groupOf=k=>vInfo(k).group;
 
 /* Device type shows vendor names only. A device saved earlier with a sub-platform (NX-OS, ASA, Huawei OLT)
@@ -241,8 +241,10 @@ async function revealSavedPassword(f,e){
 }
 
 async function loadCreds(){
-  if(!document.body.classList.contains("r-admin")){creds=[];return}
-  try{creds=await api("/api/credentials")}catch(e){creds=[]}
+  if(!document.body.classList.contains("r-admin")){creds=[]}
+  else{try{creds=await api("/api/credentials")}catch(e){creds=[]}}
+  if(document.body.classList.contains("r-viewer")){snmpProfs=[]}
+  else{try{snmpProfs=await api("/api/snmp/profiles")}catch(e){snmpProfs=[]}}
 }
 
 /* wire each pop-up once: close buttons, username autofill, submit */
@@ -311,9 +313,17 @@ async function openDeviceForm(mode,d,prefill=null){
   f.frm.reset();f.origType=d?d.device_type:null;f.editId=d?d.id:null;f.autoPw="";f.groupIds=[];f.selectedCred=null;
   e.password.type="password";e.password.value="";e.credential_id.value="";e.password.placeholder="Enter password or select a saved username";f.frm.querySelector(".eye").textContent="Show";
   e.secret.placeholder=d&&d.has_secret?"Saved. Leave empty to keep it.":"";
-  await loadCreds();
+  const devSnmpReq=(d&&e.snmp_profile_id)?api("/api/snmp/devices/"+d.id).catch(()=>null):Promise.resolve(null);
+  const [,devSnmp]=await Promise.all([loadCreds(),devSnmpReq]);
+  if(e.snmp_profile_id){
+    const def=snmpProfs.find(p=>p.is_default);
+    e.snmp_profile_id.innerHTML=`<option value="">${def?`Use default (${esc(def.name)})`:"Use default SNMP profile"}</option>`+
+      snmpProfs.map(p=>`<option value="${p.id}">${esc(p.name)} (UDP ${p.port})</option>`).join("");
+    e.snmp_profile_id.value="";
+  }
   if(d){
     for(const k of["ip","name","port","username","command"])if(e[k])e[k].value=d[k]??"";
+    if(e.snmp_profile_id&&devSnmp&&devSnmp.profile_id)e.snmp_profile_id.value=String(devSnmp.profile_id);
     const first=[...e.vendor.options].find(o=>groupOf(o.value)===groupOf(d.device_type));
     if(first)e.vendor.value=first.value;
     const g=creds.find(c=>c.ids.includes(d.id));   /* the saved login this device uses */

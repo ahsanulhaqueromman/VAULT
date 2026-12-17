@@ -574,6 +574,78 @@ const SU_HW={
 `set system syslog host ${v.server} daemon error
 commit`],
 };
+const SU_SNMP_TITLE="Read-only SNMPv2c (Inventory, Uptime & LLDP)";
+const SU_SNMP={
+  cisco:v=>[SU_SNMP_TITLE,"Allows VAULT to read system inventory, uptime, physical ports and LLDP/CDP neighbors over UDP 161, restricted by ACL to VAULT only. Replace <SNMP-COMMUNITY> with your SNMPv2c profile community.",
+`ip access-list standard VAULT-SNMP-ACL
+ permit ${v.server}
+snmp-server community <SNMP-COMMUNITY> RO VAULT-SNMP-ACL
+lldp run`],
+  huawei:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c restricted to VAULT's IP, plus LLDP enabled for neighbor discovery.",
+`acl number 2050
+ rule 5 permit source ${v.server} 0
+ quit
+snmp-agent
+snmp-agent sys-info version v2c
+snmp-agent community read cipher <SNMP-COMMUNITY> acl 2050
+lldp enable`],
+  huawei_ne:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c on VRP 8 restricted to VAULT's IP, plus LLDP.",
+`acl number 2050
+ rule 5 permit source ${v.server} 0
+ quit
+snmp-agent
+snmp-agent sys-info version v2c
+snmp-agent community read cipher <SNMP-COMMUNITY> acl 2050
+lldp enable
+commit`],
+  juniper:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c restricted to VAULT's address, plus LLDP.",
+`set snmp community <SNMP-COMMUNITY> authorization read-only
+set snmp community <SNMP-COMMUNITY> clients ${v.server}/32
+set protocols lldp interface all
+commit`],
+  mikrotik:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c community restricted to VAULT's IP (with MNDP/LLDP discovery).",
+`/snmp community add name=<SNMP-COMMUNITY> addresses=${v.server}/32 read-access=yes write-access=no
+/snmp set enabled=yes`],
+  fortigate:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c community restricted to VAULT's address.",
+`config system snmp sysinfo
+    set status enable
+end
+config system snmp community
+    edit 1
+        set name "<SNMP-COMMUNITY>"
+        config hosts
+            edit 1
+                set ip ${v.server} 255.255.255.255
+            next
+        end
+        set query-v1-status disable
+        set query-v2c-status enable
+        set trap-v1-status disable
+        set trap-v2c-status disable
+    next
+end`],
+  fortiswitch:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c community restricted to VAULT's address.",
+`config system snmp sysinfo
+    set status enable
+end
+config system snmp community
+    edit 1
+        set name "<SNMP-COMMUNITY>"
+        config hosts
+            edit 1
+                set ip ${v.server} 255.255.255.255
+            next
+        end
+        set query-v2c-status enable
+    next
+end`],
+  bdcom:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c on BDCOM switches and OLTs.",
+`snmp-server community <SNMP-COMMUNITY> ro`],
+  vsol:v=>[SU_SNMP_TITLE,"Enable SNMPv2c read-only in the OLT web interface (System / SNMP).",
+`SNMP version:  v2c
+RO community:  <SNMP-COMMUNITY>
+Allowed host:  ${v.server}`],
+};
 function SU_FORTI_GROUPS(rw){
   const grp=(name,match)=>`    edit "${name}"
         set member "VAULT"
@@ -630,8 +702,8 @@ function suRender(){
     secret===SU_SECRET?`Press Insert to put ${SU.dev.name}'s shared secret into the commands, or leave ${SU_SECRET} and paste it yourself.`:"";
   SU.codes=[];
   const lang=vendor.key==="vsol"?"Values":`${vendor.label} CLI`;
-  const log=SU_LOG[vendor.key],hw=SU_HW[vendor.key];
-  const steps=[...vendor.steps({server,secret,ip}),...(log?[log({server,ip})]:[]),...(hw?[hw({server,ip})]:[])].map(([title,text,code])=>{
+  const log=SU_LOG[vendor.key],hw=SU_HW[vendor.key],snmp=SU_SNMP[vendor.key];
+  const steps=[...vendor.steps({server,secret,ip}),...(log?[log({server,ip})]:[]),...(hw?[hw({server,ip})]:[]),...(snmp?[snmp({server,ip})]:[])].map(([title,text,code])=>{
     const i=code?SU.codes.push(code)-1:-1;
     return `<li class="su-step"><div class="su-h"><h4>${esc(title)}</h4></div>
       ${text?`<p>${esc(text)}</p>`:""}
