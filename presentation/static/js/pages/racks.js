@@ -51,6 +51,8 @@
   let rkLayer = "all";
   let rkExpandedSites = new Set();
   let rkAllExpanded = false;
+  let rkVizMode = "hardware"; // "hardware" | "thermal"
+  let rkDensity = "std";      // "std" | "zoom"
 
   // /racks/sites state
   let sitesQ = "";
@@ -204,22 +206,57 @@
     return allItems().find(i => i.id === id) || null;
   }
 
-  function portStripHTML(it) {
+  function heatTier(powerW) {
+    const w = Number(powerW || 0);
+    if (w <= 0) return "idle";
+    if (w < 200) return "cool";
+    if (w < 500) return "warm";
+    return "hot";
+  }
+
+  function chassisLedsHTML(it) {
+    const linked = Boolean(it.device);
+    const activePwr = Number(it.power_w || 0) > 0 || it.group === "power";
+    const sysCls = linked || activePwr ? "on" : "dim";
+    const pwrCls = activePwr ? "pwr" : "dim";
+    const actCls = linked && (it.group === "network" || it.group === "security")
+      ? "act"
+      : Number(it.power_w || 0) >= 500
+        ? "warm"
+        : "dim";
+    return `<span class="rk-leds" aria-hidden="true"><i class="rk-led ${sysCls}"></i><i class="rk-led ${pwrCls}"></i><i class="rk-led ${actCls}"></i></span>`;
+  }
+
+  function portStripHTML(it, maxPowerW = 0, budgetW = 0) {
+    if (rkVizMode === "thermal") {
+      const w = Number(it.power_w || 0);
+      const ref = budgetW > 0 ? budgetW : Math.max(maxPowerW, 600);
+      const pct = w > 0 ? Math.min(100, Math.max(8, Math.round((w / ref) * 100))) : 0;
+      const pctLabel = budgetW > 0 && w > 0 ? `${Math.round((w / budgetW) * 100)}%` : heatTier(w).toUpperCase();
+      return `<span class="rk-heat-meter" aria-hidden="true"><span class="rk-heat-track"><i style="width:${pct}%"></i></span><b>${esc(pctLabel)}</b></span>`;
+    }
     const n = Number(it.port_count || 0);
     if (it.category === "cable") return '<span class="rk-cbl-comb" aria-hidden="true"></span>';
-    if (it.category === "ups" || it.category === "pdu") {
-      const txt = it.power_w ? `${fmtNum(it.power_w)} W` : (it.category === "ups" ? "BATTERY" : "AC FEED");
-      return `<span class="rk-ups-lcd" aria-hidden="true">${esc(txt)}</span>`;
+    if (it.category === "ups") {
+      const txt = it.power_w ? `${fmtNum(it.power_w)} W` : "ONLINE";
+      const loadW = budgetW > 0 && it.power_w ? Math.min(100, Math.max(14, Math.round((it.power_w / budgetW) * 100))) : 42;
+      return `<span class="rk-ups-lcd" aria-hidden="true"><span>${esc(txt)}</span><i class="rk-lcd-bar"><b style="width:${loadW}%"></b></i></span>`;
+    }
+    if (it.category === "pdu") {
+      return `<span class="rk-outlets" aria-hidden="true">${"<i></i>".repeat(8)}</span>`;
     }
     if (it.category === "server") {
       const bays = Math.min(8, Math.max(4, it.u_size * 4));
-      return `<span class="rk-bays" aria-hidden="true">${"<i></i>".repeat(bays)}</span>`;
+      return `<span class="rk-pwr-ring" aria-hidden="true"></span><span class="rk-bays" aria-hidden="true">${"<i></i>".repeat(bays)}</span>`;
     }
     if (it.category === "odf") {
       const couplers = Math.min(12, Math.max(6, Math.round((n || 24) / 4)));
       return `<span class="rk-odf-strip" aria-hidden="true">${"<i></i>".repeat(couplers)}</span>`;
     }
-    if (!n) return "";
+    if (it.category === "patch") {
+      return `<span class="rk-patch-ports" aria-hidden="true">${"<i></i>".repeat(12)}</span>`;
+    }
+    if (!n) return it.u_size >= 2 ? '<span class="rk-vents" aria-hidden="true"></span>' : "";
     const showPorts = Math.min(16, Math.max(6, n));
     const linked = Boolean(it.device);
     let dots = "";
@@ -230,7 +267,12 @@
       dots += `<i class="${cls}"></i>`;
     }
     const cols = showPorts <= 8 ? showPorts : Math.ceil(showPorts / 2);
-    return `<span class="rk-ports" aria-hidden="true"><span class="rk-pgrp" style="grid-template-columns:repeat(${cols},4px)">${dots}</span></span>`;
+    const sfpCnt = it.category === "switch" || it.category === "router" || it.category === "olt" ? (n >= 24 ? 4 : 2) : 0;
+    let sfpDots = "";
+    for (let s = 0; s < sfpCnt; s++) sfpDots += `<i class="${linked && s < 2 ? "sfp-on" : ""}"></i>`;
+    const sfpHTML = sfpCnt ? `<span class="rk-sfp" aria-hidden="true">${sfpDots}</span>` : "";
+    const ventHTML = it.u_size >= 2 && (it.category === "router" || it.category === "firewall") ? '<span class="rk-vents" aria-hidden="true"></span>' : "";
+    return `${ventHTML}<span class="rk-ports" aria-hidden="true"><span class="rk-pgrp" style="grid-template-columns:repeat(${cols},4px)">${dots}</span></span>${sfpHTML}`;
   }
 
   function faceplateMetaHTML(it) {
@@ -261,15 +303,78 @@
     return `${startU} / span ${uSize}`;
   }
 
+  function thermalLegendHTML() {
+    return `<div class="rk-thermal-legend" role="note" aria-label="Power heatmap tiers">
+      <span class="rk-th-title">Thermal Draw:</span>
+      <span><i class="t-idle"></i>0W Idle</span>
+      <span><i class="t-cool"></i>&lt;200W Cool</span>
+      <span><i class="t-warm"></i>200&ndash;499W Warm</span>
+      <span><i class="t-hot"></i>500W+ Hot</span>
+    </div>`;
+  }
+
+  function buildMinimapHTML(rack) {
+    if (!rack || !rack.u_height) return "";
+    const HEAT_COL = { idle: "#475569", cool: "#0ea5e9", warm: "#f59e0b", hot: "#f43f5e" };
+    const slotItem = new Map();
+    const sorted = [...rack.items].sort((a, b) => {
+      const rank = it => (it.face === "front" || it.face === "both" ? 0 : 1);
+      return rank(a) - rank(b);
+    });
+    for (const it of sorted) {
+      for (let u = it.start_u; u <= Math.min(rack.u_height, it.end_u); u++) {
+        if (!slotItem.has(u)) slotItem.set(u, it);
+      }
+    }
+    const order = [];
+    if (rkTopDown) for (let u = rack.u_height; u >= 1; u--) order.push(u);
+    else for (let u = 1; u <= rack.u_height; u++) order.push(u);
+
+    const blocks = [];
+    let i = 0;
+    while (i < order.length) {
+      const u = order[i];
+      const it = slotItem.get(u);
+      if (!it) {
+        blocks.push(`<i class="rk-mm-empty" style="flex:1" title="U${u} free"></i>`);
+        i++;
+        continue;
+      }
+      let span = 1;
+      while (i + span < order.length && slotItem.get(order[i + span]) === it) span++;
+      const col = rkVizMode === "thermal" ? HEAT_COL[heatTier(it.power_w)] : (CAT_COLOR[it.group] || "#3b82f6");
+      const on = it.id === rkSelItemId;
+      const uSpan = it.u_size === 1 ? `U${it.start_u}` : `U${it.start_u}–U${it.end_u}`;
+      blocks.push(
+        `<button type="button" class="rk-mm-seg${on ? " on" : ""}" style="flex:${span};background:${col}" data-mm-item="${it.id}" aria-label="${esc(`${it.label}, ${uSpan}`)}" aria-pressed="${on}" title="${esc(`${it.label} · ${uSpan} (${it.power_w ? fmtNum(it.power_w) + "W" : "0W"})`)}"></button>`
+      );
+      i += span;
+    }
+
+    return `<div class="rk-mm-wrap">
+      <div class="rk-mm-head">
+        <span>${rkTopDown ? `U${rack.u_height}` : "U01"} &larr; Quick U Map &rarr; ${rkTopDown ? "U01" : `U${rack.u_height}`}</span>
+        <span>${rack.stats.occupied_u}/${rack.u_height}U occupied &middot; Click block to jump</span>
+      </div>
+      <div class="rk-minimap" role="group" aria-label="Interactive rack U overview">${blocks.join("")}</div>
+    </div>`;
+  }
+
   function buildElevationHTML(rack, side) {
     const q = rkSearch.trim().toLowerCase();
     const usedU = new Set();
+    const selU = new Set();
     const visibleItems = [];
+    let maxPwr = 0;
     for (const it of rack.items) {
+      if (it.power_w > maxPwr) maxPwr = it.power_w;
       const showsOnSide = it.face === side || it.face === "both";
       if (!showsOnSide) continue;
       visibleItems.push(it);
-      for (let u = it.start_u; u <= Math.min(rack.u_height, it.start_u + it.u_size - 1); u++) usedU.add(u);
+      for (let u = it.start_u; u <= Math.min(rack.u_height, it.start_u + it.u_size - 1); u++) {
+        usedU.add(u);
+        if (it.id === rkSelItemId) selU.add(u);
+      }
     }
 
     const railOrder = [];
@@ -277,7 +382,7 @@
     else for (let u = 1; u <= rack.u_height; u++) railOrder.push(u);
 
     const railHTML = railOrder
-      .map(u => `<div class="rk-u-lbl${usedU.has(u) ? " used" : ""}">${String(u).padStart(2, "0")}</div>`)
+      .map(u => `<div class="rk-u-lbl${usedU.has(u) ? " used" : ""}${selU.has(u) ? " sel-u" : ""}" data-u="${u}">${String(u).padStart(2, "0")}</div>`)
       .join("");
 
     const emptySlots = [];
@@ -287,12 +392,12 @@
       const uLabel = `U${String(u).padStart(2, "0")}`;
       if (canWrite()) {
         emptySlots.push(
-          `<button type="button" class="rk-empty-u" style="grid-row:${gridRow}" data-mount-u="${u}" data-mount-face="${side}" aria-label="Mount hardware at U${u} (${side})">` +
+          `<button type="button" class="rk-empty-u" style="grid-row:${gridRow}" data-mount-u="${u}" data-mount-face="${side}" data-start-u="${u}" data-end-u="${u}" aria-label="Mount hardware at U${u} (${side})">` +
           `<span class="rk-empty-u-num">${uLabel}</span><span class="rk-empty-act">+ Mount at U${u}</span></button>`
         );
       } else {
         emptySlots.push(
-          `<div class="rk-empty-u readonly" style="grid-row:${gridRow}"><span class="rk-empty-u-num">${uLabel}</span></div>`
+          `<div class="rk-empty-u readonly" style="grid-row:${gridRow}" data-start-u="${u}" data-end-u="${u}"><span class="rk-empty-u-num">${uLabel}</span></div>`
         );
       }
     }
@@ -320,31 +425,37 @@
       const dragAttr = canWrite() ? ' draggable="true"' : "";
       const gripHTML = canWrite() ? '<span class="rk-grip" aria-hidden="true"></span>' : "";
       const aria = `${it.label}, ${uSpan} (${it.u_size}U ${it.face})`;
-      return `<button type="button" class="${cls}" style="grid-row:${rowSpanFor(it.start_u, it.u_size, rack.u_height)}" data-item="${it.id}"${dragAttr} aria-pressed="${isSelected}" aria-label="${esc(aria)}">
+      return `<button type="button" class="${cls}" style="grid-row:${rowSpanFor(it.start_u, it.u_size, rack.u_height)}" data-item="${it.id}" data-start-u="${it.start_u}" data-end-u="${it.end_u}" data-heat="${heatTier(it.power_w)}"${dragAttr} aria-pressed="${isSelected}" aria-label="${esc(aria)}">
         ${gripHTML}
+        ${chassisLedsHTML(it)}
         ${vendorBadgeHTML(it)}
         <span class="rk-id"><b>${esc(it.label)}</b><span>${esc(subParts.join(" · "))}</span></span>
-        ${isGhost ? '<span class="rk-rear-tag">Full depth</span>' : portStripHTML(it)}
+        ${isGhost ? '<span class="rk-rear-tag">Full depth</span>' : portStripHTML(it, maxPwr, rack.power_budget_w)}
         ${faceplateMetaHTML(it)}
       </button>`;
     }).join("");
 
+    const rowH = rkDensity === "zoom" ? 38 : 30;
     const dirLabel = rkTopDown ? `U${rack.u_height} → U01` : `U01 → U${rack.u_height}`;
     const sideTitle = side === "rear" ? "Rear Elevation" : "Front Elevation";
-    return `<div class="rk-frame">
+    const loadPct = maxRackLoad(rack);
+    const loadCls = loadPct >= 90 ? "bad" : loadPct >= 75 ? "warn" : "ok";
+    const frameCls = `rk-frame${rkVizMode === "thermal" ? " thermal" : ""}${rkDensity === "zoom" ? " zoom" : ""}`;
+    return `<div class="${frameCls}">
       <div class="rk-frame-top">
-        <span>${esc(rack.name.toUpperCase())} &middot; ${rack.u_height}U &middot; ${esc(sideTitle.toUpperCase())}</span>
+        <span class="rk-frame-id"><span class="rk-bezel-leds" aria-hidden="true"><i class="ok"></i><i class="cool"></i><i class="${loadCls}"></i></span>${esc(rack.name.toUpperCase())} &middot; ${rack.u_height}U &middot; ${esc(sideTitle.toUpperCase())}</span>
         <span>${dirLabel}</span>
       </div>
       <div class="rk-grid">
         <div class="rk-rail" aria-hidden="true">${railHTML}</div>
-        <div class="rk-bay" data-bay-rack="${rack.id}" data-bay-side="${side}" style="grid-template-rows:repeat(${rack.u_height},28px)">${emptySlots.join("")}${unitsHTML}</div>
+        <div class="rk-bay" data-bay-rack="${rack.id}" data-bay-side="${side}" style="grid-template-rows:repeat(${rack.u_height},${rowH}px)">${emptySlots.join("")}${unitsHTML}</div>
         <div class="rk-rail r" aria-hidden="true">${railHTML}</div>
       </div>
       <div class="rk-frame-foot">
-        <span>${canWrite() ? "Drag hardware up/down to move &middot; Click to inspect &middot; Click empty U to mount" : "Click hardware to inspect specs"}</span>
+        <span>${canWrite() ? "Drag hardware to move &middot; Click inspect &middot; Double-click edit" : "Click hardware to inspect specs"}</span>
         <span>19" EIA-310 &middot; ${rack.depth_mm} mm</span>
       </div>
+      <div class="rk-frame-feet" aria-hidden="true"><span></span><span></span></div>
     </div>`;
   }
 
@@ -468,9 +579,12 @@
     const capHref = `${PAGE_URL["racks-capacity"] || "/racks/capacity"}?site=${encodeURIComponent(rack.site)}`;
 
     return `<div class="card" data-key="cap-${rack.id}">
-      <div class="title">
-        <div><h3>${esc(rack.name)} Capacity</h3><p class="d">${st.occupied_u}U used &middot; ${st.free_u}U free of ${rack.u_height}U (${st.utilization_pct}%)</p></div>
-        ${canWrite() ? `<div class="tacts"><button type="button" class="link" data-edit-rack="${rack.id}">Edit rack</button>${isAdmin() ? `<button type="button" class="link d" data-del-rack="${rack.id}">Delete</button>` : ""}</div>` : ""}
+      <div class="rk-cap-head">
+        <div class="rk-cap-title">
+          <h3>${esc(rack.name)} Capacity</h3>
+          <p class="d">${st.occupied_u}U used &middot; ${st.free_u}U free of ${rack.u_height}U (${st.utilization_pct}%)</p>
+        </div>
+        ${canWrite() ? `<div class="rk-cap-head-acts"><button type="button" class="link" data-edit-rack="${rack.id}" title="Edit rack">Edit</button>${isAdmin() ? `<button type="button" class="link d" data-del-rack="${rack.id}" title="Delete rack">Delete</button>` : ""}</div>` : ""}
       </div>
       <div class="rk-cap-bar" role="img" aria-label="Rack capacity breakdown">${capSegs}</div>
       <ul class="rk-cap-list">${legend}</ul>
@@ -636,8 +750,83 @@
     if (active) rackPick.value = String(active.id);
   }
 
+  /* ---- Interactive Hover Telemetry HUD & Rail Highlighting ---- */
+  function ensureHoverHud() {
+    let el = document.getElementById("rkHoverTip");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "rkHoverTip";
+      el.className = "rk-hud";
+      el.hidden = true;
+      el.setAttribute("aria-hidden", "true");
+      document.body.appendChild(el);
+    }
+    return el;
+  }
+
+  function hideHoverHud() {
+    const el = document.getElementById("rkHoverTip");
+    if (el) el.hidden = true;
+  }
+
+  function showHoverHud(unitEl) {
+    if (!unitEl || rkDrag || document.querySelector("dialog[open]")) return;
+    if (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) return;
+    const it = findItem(Number(unitEl.dataset.item));
+    const rack = it ? rkState?.racks?.find(r => r.id === it.rack_id) : activeRack();
+    if (!it || !rack) return;
+    const hud = ensureHoverHud();
+    const uSpan = it.u_size === 1 ? `U${it.start_u}` : `U${it.start_u}–U${it.end_u}`;
+    const vName = itemVendorName(it) || it.category_label;
+    const modelTxt = itemModelText(it) || "-";
+    const ipStr = itemDisplayIp(it) || "Not set";
+    const pwrShare = rack.power_budget_w > 0 && it.power_w ? ` (${Math.round((it.power_w / rack.power_budget_w) * 100)}%)` : "";
+    const pwrTxt = it.power_w ? `${fmtNum(it.power_w)} W${pwrShare}` : "0 W";
+    const statusTxt = it.device ? `Backup Linked · ${it.device.last_status || "Saved"}` : "Rack-Only Asset";
+
+    hud.style.setProperty("--hud-accent", CAT_COLOR[it.group] || "#3b82f6");
+    hud.innerHTML = `
+      <div class="rk-hud-head">
+        <b>${esc(it.label)}</b>
+        <span class="rk-hud-slot">${uSpan} &middot; ${it.u_size}U</span>
+      </div>
+      <div class="rk-hud-sub">${esc(vName)} &middot; ${esc(it.category_label)} &middot; ${esc(rkState.faces[it.face] || it.face)}</div>
+      <div class="rk-hud-grid">
+        <div><small>Model</small><b>${esc(modelTxt)}</b></div>
+        <div><small>Mgmt IP</small><b class="m">${esc(ipStr)}</b></div>
+        <div><small>Ports</small><b class="m">${it.port_count ? fmtNum(it.port_count) + "p" : "-"}</b></div>
+        <div><small>Power</small><b class="m">${esc(pwrTxt)}</b></div>
+      </div>
+      <div class="rk-hud-foot">
+        <span class="rk-hud-badge${it.device ? " link" : ""}">${esc(statusTxt)}</span>
+        <span class="rk-hud-hint">${canWrite() ? "Click inspect · Dbl-click edit" : "Click inspect"}</span>
+      </div>`;
+    hud.hidden = false;
+
+    const br = unitEl.getBoundingClientRect();
+    const hr = hud.getBoundingClientRect();
+    const pad = 12;
+    let left = br.right + pad;
+    if (left + hr.width > window.innerWidth - 10) left = br.left - hr.width - pad;
+    if (left < 10) left = Math.max(10, Math.min(window.innerWidth - hr.width - 10, br.left + 20));
+    let top = br.top + (br.height / 2) - (hr.height / 2);
+    top = Math.max(10, Math.min(window.innerHeight - hr.height - 10, top));
+    hud.style.left = `${Math.round(left)}px`;
+    hud.style.top = `${Math.round(top)}px`;
+  }
+
+  function setRailHighlight(gridEl, startU, endU) {
+    if (!gridEl) return;
+    gridEl.querySelectorAll(".rk-u-lbl.hi").forEach(el => el.classList.remove("hi"));
+    if (!startU || !endU) return;
+    for (let u = startU; u <= endU; u++) {
+      gridEl.querySelectorAll(`.rk-u-lbl[data-u="${u}"]`).forEach(el => el.classList.add("hi"));
+    }
+  }
+
   /* ---- Submenu 1: 2D Elevation (/racks) ---- */
   function renderElevationPage() {
+    hideHoverHud();
     if (!rkState) return;
     const hasRacks = rkState.racks.length > 0;
     $("#rkBar").hidden = !hasRacks;
@@ -706,7 +895,21 @@
           <button type="button" class="b rk-copy-btn" data-copy-rack="${rack.id}" title="Copy formatted elevation table for NOC tickets or documentation"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>Copy Map</span></button>
         </div>
       </div>
-      ${layerBarHTML(rack)}
+      <div class="rk-viz-row">
+        ${layerBarHTML(rack)}
+        <div class="rk-viz-tools">
+          <div class="rk-mini-seg" role="group" aria-label="Diagram visualization mode">
+            <button type="button" class="${rkVizMode === "hardware" ? "on" : ""}" data-viz="hardware" aria-pressed="${rkVizMode === "hardware"}">Hardware</button>
+            <button type="button" class="${rkVizMode === "thermal" ? "on" : ""}" data-viz="thermal" aria-pressed="${rkVizMode === "thermal"}">Thermal</button>
+          </div>
+          <div class="rk-mini-seg" role="group" aria-label="Diagram zoom density">
+            <button type="button" class="${rkDensity === "std" ? "on" : ""}" data-zoom="std" aria-pressed="${rkDensity === "std"}">1&times;</button>
+            <button type="button" class="${rkDensity === "zoom" ? "on" : ""}" data-zoom="zoom" aria-pressed="${rkDensity === "zoom"}">Detail</button>
+          </div>
+        </div>
+      </div>
+      ${rkVizMode === "thermal" ? thermalLegendHTML() : ""}
+      ${buildMinimapHTML(rack)}
       <div class="rk-cabinets${rkFace === "both" ? " split" : ""}">
         ${rkFace === "front" ? buildElevationHTML(rack, "front")
           : rkFace === "rear" ? buildElevationHTML(rack, "rear")
@@ -1535,6 +1738,29 @@
       openRackModal(null, addInSite.dataset.addSiteRack);
       return;
     }
+    const vizBtn = e.target.closest("[data-viz]");
+    if (vizBtn && PAGE === "racks") {
+      rkVizMode = vizBtn.dataset.viz === "thermal" ? "thermal" : "hardware";
+      renderActiveView();
+      return;
+    }
+    const zoomBtn = e.target.closest("[data-zoom]");
+    if (zoomBtn && PAGE === "racks") {
+      rkDensity = zoomBtn.dataset.zoom === "zoom" ? "zoom" : "std";
+      renderActiveView();
+      return;
+    }
+    const mmBtn = e.target.closest("[data-mm-item]");
+    if (mmBtn && PAGE === "racks") {
+      const targetId = Number(mmBtn.dataset.mmItem);
+      rkSelItemId = targetId;
+      renderActiveView();
+      requestAnimationFrame(() => {
+        const el = document.querySelector(`#rkMain .rk-unit[data-item="${targetId}"]`);
+        el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+      return;
+    }
     const layerBtn = e.target.closest("[data-layer]");
     if (layerBtn && PAGE === "racks") {
       const next = layerBtn.dataset.layer;
@@ -1637,9 +1863,56 @@
     }
     const unit = e.target.closest("[data-item]");
     if (unit && PAGE === "racks") {
+      hideHoverHud();
       rkSelItemId = Number(unit.dataset.item);
       renderActiveView();
     }
+  }
+
+  /* ---- Interactive Elevation Hover, Rail Highlight, Double-Click ---- */
+  const rkMainEl = $("#rkMain");
+  if (rkMainEl) {
+    rkMainEl.addEventListener("pointerover", e => {
+      if (PAGE !== "racks" || rkDrag) return;
+      const slot = e.target.closest(".rk-unit, .rk-empty-u");
+      if (!slot) return;
+      const grid = slot.closest(".rk-grid");
+      setRailHighlight(grid, Number(slot.dataset.startU), Number(slot.dataset.endU));
+      if (slot.classList.contains("rk-unit")) showHoverHud(slot);
+      else hideHoverHud();
+    });
+    rkMainEl.addEventListener("pointerout", e => {
+      const prev = e.target.closest(".rk-unit, .rk-empty-u");
+      if (!prev) return;
+      const next = e.relatedTarget?.closest?.(".rk-unit, .rk-empty-u");
+      if (next === prev) return;
+      if (!next) {
+        setRailHighlight(prev.closest(".rk-grid"), 0, 0);
+        hideHoverHud();
+      }
+    });
+    rkMainEl.addEventListener("pointerleave", () => {
+      rkMainEl.querySelectorAll(".rk-u-lbl.hi").forEach(el => el.classList.remove("hi"));
+      hideHoverHud();
+    });
+    rkMainEl.addEventListener("focusin", e => {
+      if (PAGE !== "racks") return;
+      const slot = e.target.closest(".rk-unit, .rk-empty-u");
+      if (slot) setRailHighlight(slot.closest(".rk-grid"), Number(slot.dataset.startU), Number(slot.dataset.endU));
+    });
+    rkMainEl.addEventListener("focusout", e => {
+      const slot = e.target.closest(".rk-unit, .rk-empty-u");
+      if (slot) setRailHighlight(slot.closest(".rk-grid"), 0, 0);
+    });
+    rkMainEl.addEventListener("dblclick", e => {
+      if (PAGE !== "racks" || !canWrite()) return;
+      const unit = e.target.closest(".rk-unit[data-item]");
+      if (!unit) return;
+      hideHoverHud();
+      const it = findItem(Number(unit.dataset.item));
+      if (it) openItemModal({ item: it });
+    });
+    window.addEventListener("scroll", () => { if (PAGE === "racks") hideHoverHud(); }, true);
   }
 
   /* ---- Top-level toolbar & header controls ---- */
@@ -1818,6 +2091,7 @@
   }
 
   $o("#rkMain").addEventListener("dragstart", e => {
+    hideHoverHud();
     if (!canWrite() || rkMoving) { e.preventDefault(); return; }
     const btn = e.target.closest(".rk-unit[draggable='true']");
     if (!btn) return;
