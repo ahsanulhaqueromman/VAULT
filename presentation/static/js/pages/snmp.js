@@ -176,6 +176,22 @@
       });
   }
 
+  function parseTempItems(detail) {
+    if (!detail) return [];
+    return String(detail)
+      .split(",")
+      .map(s => s.trim())
+      .filter(Boolean)
+      .map(entry => {
+        const m = entry.match(/^(.*?):\s*(-?\d+)\s*°?C$/i);
+        if (!m) return null;
+        let label = m[1].trim().replace(/^(?:temp|temperature)\s*[:\-]\s*/i, "").trim();
+        return { label: label || "Sensor", temp: Number(m[2]) };
+      })
+      .filter(Boolean)
+      .slice(0, 4);
+  }
+
   function setDeviceTab(tab, updateHash = true) {
     const next = tab === "snmp" ? "snmp" : "backups";
     activeDpTab = next;
@@ -332,15 +348,21 @@
     const tempMain = temp != null
       ? `<div class="snmp-metric"><b>${temp}&deg;C</b><span>peak</span></div>`
       : `<div class="snmp-metric muted"><b>—</b><span>Not reported</span></div>`;
+    const tempItems = parseTempItems(s.temperature_detail);
+    const tempChipsHTML = tempItems.length
+      ? `<div class="snmp-temp-chips">${tempItems.map(item => {
+          const cCls = item.temp >= tempThresh ? " is-bad" : (item.temp >= 55 ? " is-warn" : "");
+          return `<span class="snmp-temp-chip${cCls}" title="${esc(item.label)}: ${item.temp}°C"><span>${esc(item.label)}</span><b>${item.temp}&deg;C</b></span>`;
+        }).join("")}</div>`
+      : "";
     const tempPct = temp != null ? Math.max(0, Math.min(100, Math.round((temp / 85) * 100))) : 0;
     const tempTick = Math.min(98, Math.max(5, Math.round((tempThresh / 85) * 100)));
-    const tempFootTxt = s.temperature_detail || (temp != null ? "Chassis temperature sensor" : "ENVMON / ENTITY-SENSOR MIB");
     const tempGaugeHTML = `<div class="snmp-meter-wrap">
         <div class="snmp-meter" role="progressbar" aria-valuenow="${temp != null ? temp : 0}" aria-valuemin="0" aria-valuemax="85">
           <i class="fill-${tempTone === "ok" ? "brand" : tempTone}" style="width:${temp != null ? Math.max(4, tempPct) : 0}%"></i>
           <b class="snmp-thresh" style="left:${tempTick}%" title="High temp alert: ${tempThresh}°C"></b>
         </div>
-        <div class="snmp-ht-foot"><span class="snmp-temp-detail" title="${esc(tempFootTxt)}">${esc(tempFootTxt)}</span><span>Alert ≥${tempThresh}&deg;C</span></div>
+        <div class="snmp-ht-foot"><span>${temp != null ? "Thermal gauge" : "ENVMON / ENTITY-SENSOR MIB"}</span><span>Threshold ${tempThresh}&deg;C</span></div>
       </div>`;
 
     const portTotal = Number(s.port_count || 0);
@@ -371,6 +393,7 @@
       <article class="snmp-health-tile is-temp tone-${tempTone}">
         <div class="snmp-ht-head"><span class="snmp-ht-lbl"><span class="snmp-ht-ic">${IC.temp}</span><span>Temperature</span></span>${tempBadge}</div>
         ${tempMain}
+        ${tempChipsHTML}
         ${tempGaugeHTML}
       </article>
       <article class="snmp-health-tile is-ports tone-${portTone}">
