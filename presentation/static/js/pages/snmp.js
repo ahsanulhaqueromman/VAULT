@@ -430,7 +430,7 @@
       ? s.profile_name
       : (s.default_profile ? `${s.default_profile.name} (Default)` : "None configured");
     const overrideText = s.has_override ? " · Custom override" : "";
-    const hostModel = [s.sys_name, s.model_name].filter(Boolean).join(" · ") || "-";
+    const modelLabel = s.model_name || "-";
 
     const rebootBanner = s.reboot_open
       ? `<div class="snmp-alert-bar sev-warn" role="alert">
@@ -478,7 +478,7 @@
         ${healthCardsHTML(s)}
         <div class="snmp-meta-strip">
           <div class="snmp-ms-item"><small>SNMP Profile</small><b title="${esc(cfgLabel + overrideText)}">${esc(cfgLabel)}${s.has_override ? ' <span class="tag">Override</span>' : ""}${!s.enabled ? ' <span class="tag">Disabled</span>' : ""}</b></div>
-          <div class="snmp-ms-item"><small>Hostname / Model</small><b title="${esc(hostModel)}">${esc(hostModel)}</b></div>
+          <div class="snmp-ms-item"><small>Model</small><b title="${esc(modelLabel)}">${esc(modelLabel)}</b></div>
           <div class="snmp-ms-item"><small>Uptime</small><b class="m">${esc(s.uptime_text || "-")}</b></div>
           <div class="snmp-ms-item"><small>Last Polled</small><b>${s.last_poll_at ? esc(fmtBdDateTime(s.last_poll_at)) : "Never"}</b></div>
         </div>

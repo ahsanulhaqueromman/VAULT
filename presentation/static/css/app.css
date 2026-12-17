@@ -2264,7 +2264,7 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .snmp-pill.info{background:var(--info-bg);color:var(--info)}
 
 /* Refined alert & hint banners */
-.snmp-alert-bar{display:flex;align-items:center;gap:12px;padding:11px 14px;margin-bottom:16px;border-radius:var(--r-sm);border:1px solid var(--line);border-left-width:3px}
+.snmp-alert-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px;padding:11px 14px;margin-bottom:16px;border-radius:var(--r-sm);border:1px solid var(--line);border-left-width:3px}
 .snmp-alert-bar.sev-bad{background:color-mix(in srgb,var(--bad-bg) 75%,var(--panel));border-color:color-mix(in srgb,var(--bad) 32%,var(--line));border-left-color:var(--bad);color:var(--bad-ink)}
 .snmp-alert-bar.sev-warn{background:color-mix(in srgb,var(--warn-bg) 75%,var(--panel));border-color:color-mix(in srgb,var(--warn-solid) 40%,var(--line));border-left-color:var(--warn-solid);color:var(--warn)}
 .snmp-ab-ic{flex:none;display:grid;place-items:center}
@@ -2273,7 +2273,7 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .snmp-hint-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:16px;border-radius:var(--r-sm);border:1px dashed var(--line-2);background:var(--soft);font-size:13px;color:var(--mute)}
 
 /* 3 Equal-Height Telemetry Cards (aligned with VAULT .kpi chip palette) */
-.snmp-health-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:18px}
+.snmp-health-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr));gap:16px;margin-bottom:18px}
 .snmp-health-tile{--tc:var(--c1);display:flex;flex-direction:column;gap:12px;padding:16px 18px;border-radius:var(--r);border:1px solid var(--line);background:var(--panel);box-shadow:var(--shadow-sm);min-width:0;transition:border-color .18s var(--ease),box-shadow .18s var(--ease)}
 .snmp-health-tile.is-psu{--tc:var(--c3)}
 .snmp-health-tile.is-cpu{--tc:var(--c4)}
@@ -2326,6 +2326,7 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .snmp-if-q input{width:100%}
 .snmp-live-ts{font-size:12.5px;color:var(--mute)}
 .snmp-tbl table{font-size:13px}
+.snmp-tbl td:nth-child(2){white-space:normal;min-width:140px;max-width:320px;overflow-wrap:anywhere}
 .snmp-err-num{color:var(--bad);font-weight:700}
 .snmp-empty-box{display:grid;gap:4px;padding:24px;border:1px dashed var(--line-2);border-radius:var(--r-sm);background:var(--soft);text-align:center}
 .snmp-empty-box b{font-size:14px}
@@ -2334,12 +2335,47 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .snmp-prof-card .schedule-heading{margin-bottom:14px}
 .pill.warn{background:var(--warn-bg);color:var(--warn);border:1px solid color-mix(in srgb,var(--warn) 35%,transparent)}
 
-@media (max-width:960px){
-  .snmp-health-grid{grid-template-columns:1fr}
+@media (max-width:1024px){
   .snmp-meta-strip{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .snmp-if-q{flex:1 1 200px;max-width:320px}
 }
-@media (max-width:640px){
+@media (max-width:760px){
+  #devpage .dp-head{gap:11px}
+  #devpage .dp-head .brand-logo{width:44px;height:44px;border-radius:11px}
+  .dp-tabs{gap:2px;margin:2px 0 14px;-webkit-overflow-scrolling:touch}
+  .dp-tab{padding:10px 11px;font-size:13px;gap:6px;min-height:44px}
+  .snmp-glance{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px 12px;padding:12px 14px}
+  .snmp-glance .sp,.snmp-g-sep{display:none}
+  .snmp-glance-go{grid-column:2;grid-row:1;justify-self:end}
+  .snmp-glance-items{grid-column:1/-1;grid-row:2;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;padding-top:8px;border-top:1px dashed var(--line);font-size:12.5px}
   #devpage .snmp-card-panel,#devpage .snmp-ports-card{padding:16px}
-  .snmp-meta-strip{grid-template-columns:1fr}
+  .snmp-head{flex-direction:column;align-items:stretch;gap:12px;padding-bottom:14px;margin-bottom:14px}
+  .snmp-title{gap:8px}
+  .snmp-acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
+  .snmp-acts .b{justify-content:center;width:100%;min-height:40px}
+  .snmp-acts .b.p:last-child:nth-child(odd),.snmp-acts .b:only-child{grid-column:1/-1}
+  .snmp-health-grid{grid-template-columns:minmax(0,1fr);gap:12px;margin-bottom:14px}
+  .snmp-health-tile{padding:14px 15px;gap:10px}
+  .snmp-meta-strip{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;padding:12px 14px}
+  .snmp-ms-item b{white-space:normal;overflow-wrap:anywhere}
+  .snmp-alert-bar,.snmp-hint-bar{padding:10px 12px}
+  .snmp-alert-bar .b,.snmp-hint-bar .b{width:100%;justify-content:center}
+  .snmp-live-bar{gap:8px}
+  .snmp-live-bar .sp{display:none}
+  .snmp-if-q{min-width:0;max-width:none;width:100%;flex:1 1 100%}
+  .snmp-live-ts{flex:1 1 100%;font-size:12px}
+  .snmp-tbl.stack td:nth-child(2){min-width:0;max-width:none}
+  .snmp-tbl.stack td.ctr,.snmp-prof-tbl.stack td.ctr{text-align:left}
+  .snmp-prof-card{padding:16px}
+  .snmp-prof-card .schedule-heading{flex-direction:column;align-items:stretch;gap:10px}
+  .snmp-prof-card #snmpProfAddBtn{width:100%;justify-content:center}
+}
+@media (max-width:480px){
+  #devpage .snmp-card-panel,#devpage .snmp-ports-card{padding:14px 12px}
+  .dp-tab{padding:9px;font-size:12.5px}
+  .snmp-metric b{font-size:24px}
+  .snmp-meta-strip{grid-template-columns:minmax(0,1fr)}
+  .snmp-glance-items{grid-template-columns:minmax(0,1fr);gap:4px}
+  .snmp-acts{grid-template-columns:minmax(0,1fr)}
 }
 
