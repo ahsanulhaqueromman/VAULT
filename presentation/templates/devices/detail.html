@@ -5,9 +5,26 @@
     <div class="title"><div><button class="link" id="dpBack" type="button">&larr; Back to Device Inventory</button>
       <div class="dp-head"><span id="dpLogo" class="brand-logo" aria-hidden="true"></span><div><h1 id="dpTitle">Device</h1><p id="dpSub"></p></div></div></div>
       <div class="tacts"><button class="b d adm" id="dpDelAll" type="button" hidden>Delete all versions</button></div></div>
-    <div class="kpis" id="dpKpis"></div>
-    <div id="dpSnmp"></div>
-    <div id="dpGroup"></div>
+    <nav class="dp-tabs" role="tablist" aria-label="Device sections">
+      <button type="button" class="dp-tab on" id="dpTabBtnBackups" role="tab" aria-selected="true" aria-controls="dpTabBackups" data-dp-tab="backups">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+        <span>Configuration Backups</span>
+        <small class="dp-tab-cnt" id="dpTabBackupsCnt" hidden></small>
+      </button>
+      <button type="button" class="dp-tab" id="dpTabBtnSnmp" role="tab" aria-selected="false" aria-controls="dpTabSnmp" data-dp-tab="snmp">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+        <span>Hardware &amp; Ports (SNMP)</span>
+        <span id="dpTabSnmpBadge"></span>
+      </button>
+    </nav>
+    <div id="dpTabBackups" role="tabpanel" aria-labelledby="dpTabBtnBackups">
+      <div id="dpSnmpStrip"></div>
+      <div class="kpis" id="dpKpis"></div>
+      <div id="dpGroup"></div>
+    </div>
+    <div id="dpTabSnmp" role="tabpanel" aria-labelledby="dpTabBtnSnmp" hidden>
+      <div id="dpSnmp"></div>
+    </div>
   </section>
   <dialog id="snmpDevDlg" aria-labelledby="snmpDevTitle">
     <div class="dh"><h2 id="snmpDevTitle">Configure SNMPv2c</h2><button class="x" type="button" data-close-dlg="snmpDevDlg" aria-label="Close">&times;</button></div>

@@ -2219,81 +2219,98 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
   .rk-led.on,.rk-led.act{animation:none!important}
 }
 
-/* ---------- 13. SNMPv2c telemetry & profiles ---------- */
-.snmp-card-panel{margin:18px 0;padding:20px 22px}
-.snmp-card-panel h3::before{display:none}
-.snmp-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 16px;padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid var(--line)}
-.snmp-head-left{display:flex;align-items:center;flex-wrap:wrap;gap:12px 18px;min-width:0}
-.snmp-title{display:inline-flex;align-items:center;gap:10px;min-width:0}
-.snmp-head-ic{display:grid;place-items:center;width:30px;height:30px;border-radius:var(--r-sm);background:var(--info-bg);color:var(--primary);flex:none}
-.snmp-title h3{margin:0;font-size:15.5px;font-weight:700;letter-spacing:-.01em}
+/* ---------- 13. Device Detail Tabs & SNMPv2c Telemetry ---------- */
+.dp-tabs{display:flex;align-items:center;gap:4px;margin:4px 0 18px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
+.dp-tabs::-webkit-scrollbar{display:none}
+.dp-tab{position:relative;display:inline-flex;align-items:center;gap:8px;padding:10px 14px 11px;border:0;border-bottom:2px solid transparent;border-radius:var(--r-xs) var(--r-xs) 0 0;margin-bottom:-1px;background:none;color:var(--mute);font:600 13.5px/1.2 var(--font);white-space:nowrap;cursor:pointer;transition:color .15s,border-color .15s,background .15s}
+.dp-tab svg{opacity:.72;flex:none;transition:opacity .15s,color .15s}
+.dp-tab:hover{color:var(--ink);background:color-mix(in srgb,var(--soft) 80%,transparent)}
+.dp-tab:hover svg{opacity:1}
+.dp-tab.on{color:var(--primary);border-bottom-color:var(--primary);font-weight:650}
+.dp-tab.on svg{color:var(--primary);opacity:1}
+.dp-tab-cnt{display:inline-grid;place-items:center;min-width:20px;padding:1px 7px;border-radius:999px;background:var(--soft);border:1px solid var(--line);color:var(--mute);font:700 11px/1.3 var(--mono)}
+.dp-tab.on .dp-tab-cnt{background:var(--info-bg);border-color:transparent;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 22%,transparent);color:var(--primary)}
+
+/* Compact single-line SNMP glance strip on Backups tab */
+.snmp-glance{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;padding:10px 16px;margin-bottom:16px;border-radius:var(--r-sm);border:1px solid var(--line);border-left:3px solid var(--primary);background:var(--panel);box-shadow:var(--shadow-sm);font-size:13px}
+.snmp-glance.is-alert{border-color:color-mix(in srgb,var(--bad) 38%,var(--line));border-left-color:var(--bad);background:color-mix(in srgb,var(--bad-bg) 55%,var(--panel))}
+.snmp-glance.is-warn{border-color:color-mix(in srgb,var(--warn-solid) 42%,var(--line));border-left-color:var(--warn-solid);background:color-mix(in srgb,var(--warn-bg) 55%,var(--panel))}
+.snmp-glance-items{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px 12px;color:var(--mute)}
+.snmp-glance-items b{font-weight:600;color:var(--mute)}
+.snmp-glance-items em{font-style:normal;font-weight:650;color:var(--ink)}
+.snmp-glance-items em.m{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.snmp-glance-items em.is-ok{color:var(--ink)}
+.snmp-glance-items em.is-bad,.snmp-glance-items span.is-bad{color:var(--bad-ink)}
+.snmp-g-sep{width:1px;height:13px;background:var(--line-2);display:inline-block}
+.snmp-glance-go{font-size:12.5px;font-weight:650;padding:2px 4px;min-height:0}
+
+/* Override #devpage .card{padding:14px 0 6px} specificity cleanly */
+#devpage .snmp-card-panel,#devpage .snmp-ports-card{margin:0 0 18px;padding:20px 24px}
+#devpage .snmp-card-panel h3,#devpage .snmp-ports-card h3{padding:0;margin:0;font-size:15.5px;font-weight:700;letter-spacing:-.01em}
+#devpage .snmp-card-panel h3::before,#devpage .snmp-ports-card h3::before{display:none}
+.snmp-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 16px;padding-bottom:16px;margin-bottom:18px;border-bottom:1px solid var(--line)}
+.snmp-title{display:inline-flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
+.snmp-head-ic{display:grid;place-items:center;width:32px;height:32px;border-radius:var(--r-sm);background:color-mix(in srgb,var(--primary) 11%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 22%,transparent);color:var(--primary);flex:none}
 .snmp-acts{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 .snmp-btn-ic{display:inline-flex;align-items:center;gap:6px}
 
 /* Tight Swiss status pills (no bloated 84px min-width) */
 .snmp-pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:650;line-height:1.25;white-space:nowrap;flex:none;
-  background:var(--idle-bg);color:var(--idle-ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 20%,transparent)}
+  background:var(--idle-bg);color:var(--idle-ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 18%,transparent)}
 .snmp-pill i{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
 .snmp-pill.ok{background:var(--ok-bg);color:var(--ok)}
 .snmp-pill.bad{background:var(--bad-bg);color:var(--bad-ink)}
 .snmp-pill.warn{background:var(--warn-bg);color:var(--warn)}
 .snmp-pill.info{background:var(--info-bg);color:var(--info)}
 
-/* Segmented tab switcher */
-.snmp-seg{display:inline-flex;align-items:center;padding:3px;border-radius:var(--r-sm);background:var(--soft);border:1px solid var(--line);gap:2px}
-.snmp-seg button{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:4px 12px;border:0;border-radius:6px;background:transparent;color:var(--mute);font:600 12.5px/1 var(--font);cursor:pointer;transition:background .15s,color .15s,box-shadow .15s}
-.snmp-seg button:hover{color:var(--ink)}
-.snmp-seg button.on{background:var(--panel);color:var(--ink);box-shadow:var(--shadow-sm)}
-.snmp-seg button small{padding:1px 6px;border-radius:999px;background:var(--info-bg);color:var(--blue-d);font:700 11px/1.2 var(--mono)}
-
 /* Refined alert & hint banners */
 .snmp-alert-bar{display:flex;align-items:center;gap:12px;padding:11px 14px;margin-bottom:16px;border-radius:var(--r-sm);border:1px solid var(--line);border-left-width:3px}
 .snmp-alert-bar.sev-bad{background:color-mix(in srgb,var(--bad-bg) 75%,var(--panel));border-color:color-mix(in srgb,var(--bad) 32%,var(--line));border-left-color:var(--bad);color:var(--bad-ink)}
-.snmp-alert-bar.sev-warn{background:color-mix(in srgb,var(--warn-bg) 75%,var(--panel));border-color:color-mix(in srgb,var(--warn) 38%,var(--line));border-left-color:var(--warn);color:var(--warn)}
+.snmp-alert-bar.sev-warn{background:color-mix(in srgb,var(--warn-bg) 75%,var(--panel));border-color:color-mix(in srgb,var(--warn-solid) 40%,var(--line));border-left-color:var(--warn-solid);color:var(--warn)}
 .snmp-ab-ic{flex:none;display:grid;place-items:center}
 .snmp-ab-tx{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;min-width:0;flex:1;font-size:13px}
 .snmp-ab-tx b{font-weight:700}
 .snmp-hint-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:16px;border-radius:var(--r-sm);border:1px dashed var(--line-2);background:var(--soft);font-size:13px;color:var(--mute)}
 
-/* 3 Equal-Height Telemetry Cards */
-.snmp-health-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:16px}
-.snmp-health-tile{display:flex;flex-direction:column;gap:12px;padding:16px 18px;border-radius:var(--r);border:1px solid var(--line);border-top:3px solid var(--line-2);background:var(--panel);box-shadow:var(--shadow-sm);min-width:0;transition:border-color .18s,box-shadow .18s}
-.snmp-health-tile:hover{box-shadow:var(--shadow)}
-.snmp-health-tile.tone-ok{border-top-color:var(--ok)}
-.snmp-health-tile.tone-bad{border-top-color:var(--bad);background:color-mix(in srgb,var(--bad-bg) 38%,var(--panel))}
-.snmp-health-tile.tone-warn{border-top-color:var(--warn-solid)}
+/* 3 Equal-Height Telemetry Cards (aligned with VAULT .kpi chip palette) */
+.snmp-health-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:18px}
+.snmp-health-tile{--tc:var(--c1);display:flex;flex-direction:column;gap:12px;padding:16px 18px;border-radius:var(--r);border:1px solid var(--line);background:var(--panel);box-shadow:var(--shadow-sm);min-width:0;transition:border-color .18s var(--ease),box-shadow .18s var(--ease)}
+.snmp-health-tile.is-psu{--tc:var(--c3)}
+.snmp-health-tile.is-cpu{--tc:var(--c4)}
+.snmp-health-tile.is-ports{--tc:var(--c1)}
+.snmp-health-tile:hover{border-color:color-mix(in srgb,var(--tc) 42%,var(--line));box-shadow:0 6px 18px -8px light-dark(rgba(15,23,42,.10),rgba(0,0,0,.45)),var(--shadow-sm)}
+.snmp-health-tile.tone-idle{--tc:var(--mute)}
+.snmp-health-tile.tone-warn{--tc:var(--warn-solid);border-color:color-mix(in srgb,var(--warn-solid) 45%,var(--line));background:color-mix(in srgb,var(--warn-bg) 42%,var(--panel))}
+.snmp-health-tile.tone-bad{--tc:var(--bad);border-color:color-mix(in srgb,var(--bad) 42%,var(--line));background:color-mix(in srgb,var(--bad-bg) 42%,var(--panel))}
 .snmp-ht-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.snmp-ht-lbl{display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);min-width:0}
-.snmp-ht-lbl svg{color:var(--mute);flex:none}
-.snmp-health-tile.tone-ok .snmp-ht-lbl svg{color:var(--ok)}
-.snmp-health-tile.tone-bad .snmp-ht-lbl svg{color:var(--bad)}
-.snmp-health-tile.tone-warn .snmp-ht-lbl svg{color:var(--warn)}
+.snmp-ht-lbl{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);min-width:0}
+.snmp-ht-ic{display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-sm);background:color-mix(in srgb,var(--tc) 12%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tc) 22%,transparent);color:var(--tc);flex:none;transition:background .18s var(--ease)}
+.snmp-health-tile:hover .snmp-ht-ic{background:color-mix(in srgb,var(--tc) 20%,transparent)}
 
 .snmp-metric{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
 .snmp-metric b{font-size:28px;font-weight:750;letter-spacing:-.02em;line-height:1.05;color:var(--ink)}
 .snmp-metric span{font-size:13.5px;font-weight:600;color:var(--mute)}
 .snmp-metric.muted b{color:var(--mute)}
-.snmp-metric-ports b.is-up{color:var(--ok)}
-.snmp-metric-ports b.is-down{color:var(--ink)}
+.snmp-metric-ports b.is-up,.snmp-metric-ports b.is-down{color:var(--ink)}
 .snmp-metric-ports .sep{font-style:normal;color:var(--line-2);font-weight:700;margin:0 2px}
 
 /* Individual PSU rows */
-.snmp-psu-list{list-style:none;margin:auto 0 0;padding:8px 0 0;border-top:1px solid var(--line);display:grid;gap:6px}
+.snmp-psu-list{list-style:none;margin:auto 0 0;padding:10px 0 0;border-top:1px solid var(--line);display:grid;gap:7px}
 .snmp-psu-list li{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px}
 .snmp-psu-name{color:var(--ink);font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .snmp-psu-list .snmp-pill{padding:2px 8px;font-size:11px}
 
 /* CPU & Ports horizontal gauges */
 .snmp-meter-wrap{margin-top:auto;display:grid;gap:7px}
-.snmp-meter{position:relative;height:8px;border-radius:999px;background:var(--idle-bg);overflow:hidden}
+.snmp-meter{position:relative;height:8px;border-radius:999px;background:color-mix(in srgb,var(--line) 55%,var(--soft));overflow:hidden}
 .snmp-meter i{display:block;height:100%;border-radius:999px;transition:width .35s var(--ease)}
+.snmp-meter i.fill-brand{background:var(--grad)}
 .snmp-meter i.fill-ok{background:var(--ok)}
 .snmp-meter i.fill-warn{background:var(--warn-solid)}
 .snmp-meter i.fill-bad{background:var(--bad)}
-.snmp-meter i.fill-idle{background:var(--idle)}
+.snmp-meter i.fill-idle{background:var(--line-2)}
 .snmp-thresh{position:absolute;top:0;bottom:0;width:2px;background:color-mix(in srgb,var(--ink) 45%,transparent);border-radius:1px}
 .snmp-ht-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:auto}
-.snmp-ports-jump{font-size:12px;font-weight:650;padding:0;min-height:0}
 
 /* Single-row metadata footer strip */
 .snmp-meta-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 18px;padding:13px 16px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--soft)}
@@ -2304,13 +2321,13 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .snmp-ms-item .tag{margin-left:4px;font-size:10.5px;padding:0 6px}
 
 /* Ports table & Settings profile card */
-.snmp-live-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+.snmp-live-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px}
 .snmp-if-q{min-width:210px;max-width:280px}
 .snmp-if-q input{width:100%}
 .snmp-live-ts{font-size:12.5px;color:var(--mute)}
 .snmp-tbl table{font-size:13px}
 .snmp-err-num{color:var(--bad);font-weight:700}
-.snmp-empty-box{display:grid;gap:4px;padding:22px;border:1px dashed var(--line-2);border-radius:var(--r-sm);background:var(--soft);text-align:center}
+.snmp-empty-box{display:grid;gap:4px;padding:24px;border:1px dashed var(--line-2);border-radius:var(--r-sm);background:var(--soft);text-align:center}
 .snmp-empty-box b{font-size:14px}
 .snmp-empty-box span{font-size:12.5px;color:var(--mute)}
 .snmp-prof-card{padding:20px}
@@ -2322,7 +2339,7 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
   .snmp-meta-strip{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media (max-width:640px){
-  .snmp-card-panel{padding:16px}
+  #devpage .snmp-card-panel,#devpage .snmp-ports-card{padding:16px}
   .snmp-meta-strip{grid-template-columns:1fr}
 }
 

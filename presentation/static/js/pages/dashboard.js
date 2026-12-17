@@ -130,7 +130,8 @@ function changeBackupTag(b){
 /* one unexpected SNMP reboot (sysUpTime dropped since the previous poll): operators acknowledge it */
 function rbRow(r,canAck){
   const detail=(r.prev_uptime_text?`Prev uptime ${r.prev_uptime_text}`:"Uptime reset")+(r.uptime_text?` → now ${r.uptime_text}`:"");
-  const row=devRow({id:r.device_id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.reboot_detected_at)),detail);
+  const row=devRow({id:r.device_id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.reboot_detected_at)),detail)
+    .replace(`/devices/${r.device_id}`,`/devices/${r.device_id}#snmp`);
   return canAck?row.replace(/<\/li>$/,`<button class="hw-x rv-ok" type="button" data-rb-ack="${r.device_id}" title="Acknowledge reboot" aria-label="Acknowledge reboot on ${esc(r.name||r.ip)}">✓</button></li>`):row;
 }
 /* one SNMP Power Supply or High CPU alert */
@@ -139,7 +140,8 @@ function snmpHealthRow(r){
   if(r.psu_alert_open)tags.push(`PSU ${r.psu_on}/${r.psu_total} ON (${r.psu_down} down)`);
   if(r.cpu_alert_open&&r.cpu_percent!=null)tags.push(`CPU ${r.cpu_percent}%`);
   const detail=tags.join(" · ")+(r.psu_detail&&r.psu_alert_open?` · ${r.psu_detail}`:"");
-  return devRow({id:r.device_id,name:r.name,ip:r.ip},r.psu_alert_open?"bad":"warn",r.last_poll_at?esc(fmtBdDateTime(r.last_poll_at)):"",detail);
+  return devRow({id:r.device_id,name:r.name,ip:r.ip},r.psu_alert_open?"bad":"warn",r.last_poll_at?esc(fmtBdDateTime(r.last_poll_at)):"",detail)
+    .replace(`/devices/${r.device_id}`,`/devices/${r.device_id}#snmp`);
 }
 function attentionHTML(a,bg){
   if(!a)return noData("No data");

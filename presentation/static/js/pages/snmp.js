@@ -1,6 +1,6 @@
 /* VAULT - pages/snmp.js
-   SNMPv2c Credential Profiles (System Settings), Device Detail PSU / CPU / Ports Up-Down Health Panel,
-   and per-device SNMP settings dialog.
+   SNMPv2c Credential Profiles (System Settings), Device Detail top-level tabs, Glance Strip,
+   Hardware Health (PSU / CPU / Ports Up-Down) & Live Port Status cards, and per-device SNMP dialog.
    Loaded by presentation/templates/base.html on every screen; shares the global helper scope. */
 
 (() => {
@@ -113,10 +113,10 @@
     });
   }
 
-  /* ---------- 2. Device Detail SNMP Health & Ports (/devices/<id>) ---------- */
+  /* ---------- 2. Device Detail Top-Level Tabs & SNMP Workspace (/devices/<id>) ---------- */
   let curDeviceId = null;
   let curSnmp = null;
-  let curTab = "overview";     // "overview" | "ports"
+  let activeDpTab = "backups"; // "backups" | "snmp"
   let liveState = null;        // {interfaces, polled_at, cached, port_count, ports_up}
   let liveLoading = false;
   let liveError = "";
@@ -124,8 +124,10 @@
   let ifQuery = "";
 
   const snmpBox = $("#dpSnmp");
+  const snmpStrip = $("#dpSnmpStrip");
   const devDlg = $("#snmpDevDlg");
   const devFrm = $("#snmpDevFrm");
+  const devPageEl = $("#devpage");
 
   const isOp = () => !document.body.classList.contains("r-viewer");
 
@@ -137,7 +139,7 @@
     alert: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>',
     sliders: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>',
     refresh: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>',
-    search: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+    search: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   };
 
   function tightPill(cls, text) {
@@ -173,8 +175,104 @@
       });
   }
 
+  function setDeviceTab(tab, updateHash = true) {
+    const next = tab === "snmp" ? "snmp" : "backups";
+    activeDpTab = next;
+    const btnBk = $("#dpTabBtnBackups");
+    const btnSn = $("#dpTabBtnSnmp");
+    const panBk = $("#dpTabBackups");
+    const panSn = $("#dpTabSnmp");
+    const delAll = $("#dpDelAll");
+    if (btnBk) {
+      btnBk.classList.toggle("on", next === "backups");
+      btnBk.setAttribute("aria-selected", String(next === "backups"));
+    }
+    if (btnSn) {
+      btnSn.classList.toggle("on", next === "snmp");
+      btnSn.setAttribute("aria-selected", String(next === "snmp"));
+    }
+    if (panBk) panBk.hidden = next !== "backups";
+    if (panSn) panSn.hidden = next !== "snmp";
+    if (delAll) delAll.hidden = next !== "backups" || !window._dpHasBackups;
+
+    if (updateHash && typeof history?.replaceState === "function") {
+      const wantHash = next === "snmp" ? "#snmp" : "";
+      if (location.hash !== wantHash) {
+        history.replaceState(null, "", location.pathname + location.search + wantHash);
+      }
+    }
+    if (next === "snmp" && curSnmp && curSnmp.enabled !== false && (curSnmp.effective_profile_name || curSnmp.has_override) && !liveState && !liveLoading) {
+      fetchLive(false);
+    }
+  }
+
+  function initDeviceTabs() {
+    setDeviceTab(location.hash === "#snmp" ? "snmp" : "backups", false);
+  }
+  window.initDeviceTabs = initDeviceTabs;
+
+  function renderTabBadgeAndGlance(s) {
+    const tabBadge = $("#dpTabSnmpBadge");
+    if (tabBadge) {
+      if (!s) {
+        tabBadge.innerHTML = "";
+      } else if (s.psu_alert_open) {
+        tabBadge.innerHTML = tightPill("bad", `${s.psu_down} PSU Down`);
+      } else if (s.cpu_alert_open) {
+        tabBadge.innerHTML = tightPill("bad", `CPU ${s.cpu_percent}%`);
+      } else if (s.reboot_open) {
+        tabBadge.innerHTML = tightPill("warn", "Rebooted");
+      } else if (s.last_status === "OK") {
+        tabBadge.innerHTML = tightPill("ok", "OK");
+      } else if (s.last_status === "FAILED") {
+        tabBadge.innerHTML = tightPill("bad", "Failed");
+      } else {
+        tabBadge.innerHTML = "";
+      }
+    }
+
+    if (!snmpStrip) return;
+    if (!s || (!s.last_status && !s.psu_alert_open && !s.cpu_alert_open && !s.reboot_open)) {
+      snmpStrip.innerHTML = "";
+      return;
+    }
+    const isAlert = !!(s.psu_alert_open || s.cpu_alert_open || s.last_status === "FAILED");
+    const isWarn = !isAlert && !!s.reboot_open;
+    const pill = s.psu_alert_open
+      ? tightPill("bad", "PSU Down")
+      : s.cpu_alert_open
+        ? tightPill("bad", "High CPU")
+        : s.reboot_open
+          ? tightPill("warn", "Rebooted")
+          : statusPill(s.last_status);
+
+    const chips = [];
+    if (s.psu_total > 0) {
+      chips.push(`<span><b>PSU:</b> <em class="${s.psu_alert_open ? "is-bad" : ""}">${fmtNum(s.psu_on)}/${fmtNum(s.psu_total)} ON</em></span>`);
+    }
+    if (s.cpu_percent != null) {
+      chips.push(`<span><b>CPU:</b> <em class="${s.cpu_alert_open ? "is-bad" : ""}">${s.cpu_percent}%</em></span>`);
+    }
+    if (s.port_count > 0) {
+      const pDown = s.ports_down != null ? s.ports_down : Math.max(0, s.port_count - s.ports_up);
+      chips.push(`<span><b>Ports:</b> <em>${fmtNum(s.ports_up)} Up</em> &middot; ${fmtNum(pDown)} Down</span>`);
+    }
+    if (s.uptime_text) {
+      chips.push(`<span><b>Uptime:</b> <em class="m">${esc(s.uptime_text)}</em></span>`);
+    }
+    if (!chips.length && s.last_status === "FAILED" && s.last_error) {
+      chips.push(`<span class="is-bad">${esc(s.last_error)}</span>`);
+    }
+
+    snmpStrip.innerHTML = `<div class="snmp-glance${isAlert ? " is-alert" : (isWarn ? " is-warn" : "")}">
+      ${pill}
+      <div class="snmp-glance-items">${chips.join('<i class="snmp-g-sep" aria-hidden="true"></i>')}</div>
+      <span class="sp"></span>
+      <button type="button" class="link snmp-glance-go" data-dp-tab="snmp">Hardware &amp; Ports &rarr;</button>
+    </div>`;
+  }
+
   function healthCardsHTML(s) {
-    // 1. Power Supplies (PSU)
     const psuTotal = Number(s.psu_total || 0);
     const psuOn = Number(s.psu_on || 0);
     const psuDown = Number(s.psu_down || 0);
@@ -193,7 +291,6 @@
       ? `<div class="snmp-metric"><b>${fmtNum(psuOn)}</b><span>/ ${fmtNum(psuTotal)} ON</span></div>`
       : `<div class="snmp-metric muted"><b>—</b><span>Not reported</span></div>`;
 
-    // 2. CPU Health
     const cpu = s.cpu_percent;
     const thresh = Number(s.cpu_threshold || 80);
     const cpuWarn = cpu != null && !s.cpu_alert_open && cpu >= Math.max(50, thresh - 10);
@@ -209,13 +306,12 @@
     const cpuPct = cpu != null ? Math.max(0, Math.min(100, Number(cpu))) : 0;
     const cpuGaugeHTML = `<div class="snmp-meter-wrap">
         <div class="snmp-meter" role="progressbar" aria-valuenow="${cpuPct}" aria-valuemin="0" aria-valuemax="100">
-          <i class="fill-${cpuTone}" style="width:${cpu != null ? Math.max(3, cpuPct) : 0}%"></i>
+          <i class="fill-${cpuTone === "ok" ? "brand" : cpuTone}" style="width:${cpu != null ? Math.max(3, cpuPct) : 0}%"></i>
           <b class="snmp-thresh" style="left:${Math.min(98, Math.max(2, thresh))}%" title="Alert threshold: ${thresh}%"></b>
         </div>
         <div class="snmp-ht-foot"><span>${cpu != null ? "Utilization gauge" : "Cisco / Huawei / Juniper / MikroTik / Host"}</span><span>Threshold ${thresh}%</span></div>
       </div>`;
 
-    // 3. Ports (Up / Down)
     const portTotal = Number(s.port_count || 0);
     const portsUp = Number(s.ports_up || 0);
     const portsDown = Number(s.ports_down != null ? s.ports_down : Math.max(0, portTotal - portsUp));
@@ -226,38 +322,123 @@
       : `<div class="snmp-metric muted"><b>—</b><span>Not polled</span></div>`;
     const upPct = portTotal > 0 ? Math.round((portsUp / portTotal) * 100) : 0;
     const portBarHTML = `<div class="snmp-meter-wrap">
-        <div class="snmp-meter" aria-hidden="true"><i class="fill-ok" style="width:${upPct}%"></i></div>
-        <div class="snmp-ht-foot">
-          <span>${portTotal > 0 ? `${upPct}% active physical links` : "Click Poll SNMP or Ports tab"}</span>
-          <button type="button" class="link snmp-ports-jump" data-snmp-tab="ports">View ports &rarr;</button>
-        </div>
+        <div class="snmp-meter" aria-hidden="true"><i class="fill-brand" style="width:${upPct}%"></i></div>
+        <div class="snmp-ht-foot"><span>${portTotal > 0 ? `${upPct}% active physical links` : "Click Poll SNMP to count ports"}</span></div>
       </div>`;
 
     return `<div class="snmp-health-grid">
-      <article class="snmp-health-tile tone-${psuTone}">
-        <div class="snmp-ht-head"><span class="snmp-ht-lbl">${IC.bolt}<span>Power Supplies</span></span>${psuBadge}</div>
+      <article class="snmp-health-tile is-psu tone-${psuTone}">
+        <div class="snmp-ht-head"><span class="snmp-ht-lbl"><span class="snmp-ht-ic">${IC.bolt}</span><span>Power Supplies</span></span>${psuBadge}</div>
         ${psuMain}
         ${psuListHTML}
       </article>
-      <article class="snmp-health-tile tone-${cpuTone}">
-        <div class="snmp-ht-head"><span class="snmp-ht-lbl">${IC.cpu}<span>CPU Utilization</span></span>${cpuBadge}</div>
+      <article class="snmp-health-tile is-cpu tone-${cpuTone}">
+        <div class="snmp-ht-head"><span class="snmp-ht-lbl"><span class="snmp-ht-ic">${IC.cpu}</span><span>CPU Utilization</span></span>${cpuBadge}</div>
         ${cpuMain}
         ${cpuGaugeHTML}
       </article>
-      <article class="snmp-health-tile tone-${portTone}">
-        <div class="snmp-ht-head"><span class="snmp-ht-lbl">${IC.ports}<span>Physical Ports</span></span>${portBadge}</div>
+      <article class="snmp-health-tile is-ports tone-${portTone}">
+        <div class="snmp-ht-head"><span class="snmp-ht-lbl"><span class="snmp-ht-ic">${IC.ports}</span><span>Physical Ports</span></span>${portBadge}</div>
         ${portMain}
         ${portBarHTML}
       </article>
     </div>`;
   }
 
-  function snmpOverviewHTML(s) {
+  function filteredInterfaces() {
+    if (!liveState || !liveState.interfaces) return [];
+    const q = ifQuery.trim().toLowerCase();
+    return liveState.interfaces.filter(r => {
+      if (ifFilter === "up" && r.oper_status !== "up") return false;
+      if (ifFilter === "down" && r.oper_status === "up") return false;
+      if (!q) return true;
+      return [r.name, r.descr, r.alias, r.mac].some(v => String(v || "").toLowerCase().includes(q));
+    });
+  }
+
+  function portsCardHTML(s) {
+    let inner = "";
+    let rightMeta = "";
+    if (!s.enabled && s.enabled === false) {
+      inner = '<div class="snmp-empty-box"><b>SNMP polling is disabled on this device</b><span>Enable SNMP in Configure to read live port status.</span></div>';
+    } else if (!s.effective_profile_name && !s.has_override) {
+      inner = `<div class="snmp-empty-box"><b>No SNMPv2c profile configured</b><span>Assign a Default profile in System Settings or click Configure on this device.</span></div>`;
+    } else if (liveLoading) {
+      inner = '<div class="loading-block" role="status"><span class="spin"></span>Reading live port status (IF-MIB) from device…</div>';
+    } else if (liveError) {
+      inner = `<div class="snmp-alert-bar sev-bad" role="alert"><span class="snmp-ab-ic">${IC.alert}</span><div class="snmp-ab-tx"><b>Could not read live ports</b><span>${esc(liveError)}</span></div></div>`;
+    } else if (!liveState) {
+      inner = `<div class="snmp-empty-box"><b>Live port status not loaded yet</b><span>Click Refresh live to read every interface directly from this device.</span></div>`;
+    } else {
+      const all = liveState.interfaces || [];
+      const phys = all.filter(r => r.is_physical);
+      const upCnt = all.filter(r => r.oper_status === "up").length;
+      const downCnt = all.length - upCnt;
+      const physUp = phys.filter(r => r.oper_status === "up").length;
+      const physDown = phys.length - physUp;
+      rightMeta = tightPill("info", `Physical: ${fmtNum(physUp)} Up / ${fmtNum(physDown)} Down`);
+      const rows = filteredInterfaces();
+
+      const chips = [
+        ["all", `All (${all.length})`],
+        ["up", `Up (${upCnt})`],
+        ["down", `Down (${downCnt})`],
+      ].map(([k, lbl]) => `<button type="button" class="chip${ifFilter === k ? " on" : ""}" data-if-flt="${k}">${lbl}</button>`).join("");
+
+      inner = `<div class="snmp-live-bar">
+          <div class="chips" role="group" aria-label="Filter ports">${chips}</div>
+          <div class="search snmp-if-q">${IC.search}<input id="snmpIfQ" type="search" value="${esc(ifQuery)}" placeholder="Filter port or description…" aria-label="Filter ports"></div>
+          <span class="sp"></span>
+          <span class="snmp-live-ts">${liveState.polled_at ? `Polled ${esc(fmtBdDateTime(liveState.polled_at))}${liveState.cached ? " (cached)" : ""}` : ""}</span>
+        </div>
+        ${rows.length ? `<div class="tbl stack snmp-tbl"><table>
+          <thead><tr><th>Port</th><th>Description</th><th class="ctr">Admin</th><th class="ctr">Oper</th><th>Speed</th><th class="ctr">Err / Disc</th></tr></thead>
+          <tbody>${rows.map(r => {
+            const errs = r.in_errors + r.out_errors;
+            const discs = r.in_discards + r.out_discards;
+            return `<tr>
+              <td class="m"><b>${esc(r.name)}</b>${r.is_physical ? "" : ' <span class="tag">virt</span>'}</td>
+              <td>${esc(r.alias || (r.descr !== r.name ? r.descr : "") || "-")}</td>
+              <td class="ctr">${tightPill(r.admin_status === "up" ? "ok" : "idle", r.admin_status)}</td>
+              <td class="ctr">${tightPill(r.oper_status === "up" ? "ok" : "bad", r.oper_status)}</td>
+              <td class="m">${esc(fmtSpeed(r.speed_mbps))}</td>
+              <td class="ctr m${errs > 0 ? " snmp-err-num" : ""}">${errs} / ${discs}</td>
+            </tr>`;
+          }).join("")}</tbody></table></div>` : '<div class="snmp-empty-box"><b>No ports match this filter</b></div>'}`;
+    }
+
+    return `<div class="card snmp-ports-card">
+      <div class="snmp-head">
+        <div class="snmp-title">
+          <span class="snmp-head-ic">${IC.ports}</span>
+          <h3>Live Port Status (IF-MIB)</h3>
+          ${rightMeta}
+        </div>
+        ${isOp() ? `<div class="snmp-acts"><button type="button" class="b snmp-btn-ic" data-snmp-live-fresh>${IC.refresh}<span>Refresh live</span></button></div>` : ""}
+      </div>
+      ${inner}
+    </div>`;
+  }
+
+  function renderDeviceSnmp() {
+    if (!curSnmp) return;
+    const s = curSnmp;
+    renderTabBadgeAndGlance(s);
+    if (!snmpBox) return;
+
     const cfgLabel = s.profile_name
       ? s.profile_name
       : (s.default_profile ? `${s.default_profile.name} (Default)` : "None configured");
     const overrideText = s.has_override ? " · Custom override" : "";
     const hostModel = [s.sys_name, s.model_name].filter(Boolean).join(" · ") || "-";
+
+    const rebootBanner = s.reboot_open
+      ? `<div class="snmp-alert-bar sev-warn" role="alert">
+          <span class="snmp-ab-ic">${IC.alert}</span>
+          <div class="snmp-ab-tx"><b>Unexpected reboot detected</b><span>${s.reboot_detected_at ? esc(fmtBdDateTime(s.reboot_detected_at)) : ""}${s.reboot_prev_uptime_text ? ` · Previous uptime: ${esc(s.reboot_prev_uptime_text)}` : ""}</span></div>
+          ${isOp() ? '<button type="button" class="b" data-snmp-ack>Acknowledge</button>' : ""}
+        </div>`
+      : "";
 
     const alertBar = (s.psu_alert_open || s.cpu_alert_open)
       ? `<div class="snmp-alert-bar sev-bad" role="alert">
@@ -280,106 +461,29 @@
       ? `<div class="snmp-hint-bar"><span>No SNMPv2c profile or device community is assigned yet.</span>${isOp() ? '<button type="button" class="link" data-snmp-cfg>Configure SNMPv2c</button>' : ""}</div>`
       : "";
 
-    return `${alertBar}${errorBar}${unconfigured}${healthCardsHTML(s)}
-      <div class="snmp-meta-strip">
-        <div class="snmp-ms-item"><small>SNMP Profile</small><b title="${esc(cfgLabel + overrideText)}">${esc(cfgLabel)}${s.has_override ? ' <span class="tag">Override</span>' : ""}${!s.enabled ? ' <span class="tag">Disabled</span>' : ""}</b></div>
-        <div class="snmp-ms-item"><small>Hostname / Model</small><b title="${esc(hostModel)}">${esc(hostModel)}</b></div>
-        <div class="snmp-ms-item"><small>Uptime</small><b class="m">${esc(s.uptime_text || "-")}</b></div>
-        <div class="snmp-ms-item"><small>Last Polled</small><b>${s.last_poll_at ? esc(fmtBdDateTime(s.last_poll_at)) : "Never"}</b></div>
-      </div>`;
-  }
-
-  function filteredInterfaces() {
-    if (!liveState || !liveState.interfaces) return [];
-    const q = ifQuery.trim().toLowerCase();
-    return liveState.interfaces.filter(r => {
-      if (ifFilter === "up" && r.oper_status !== "up") return false;
-      if (ifFilter === "down" && r.oper_status === "up") return false;
-      if (!q) return true;
-      return [r.name, r.descr, r.alias, r.mac].some(v => String(v || "").toLowerCase().includes(q));
-    });
-  }
-
-  function snmpPortsHTML() {
-    if (liveLoading) return '<div class="loading-block" role="status"><span class="spin"></span>Reading port status (IF-MIB) from device…</div>';
-    if (liveError) return `<div class="snmp-alert-bar sev-bad" role="alert"><span class="snmp-ab-ic">${IC.alert}</span><div class="snmp-ab-tx"><b>Could not read ports</b><span>${esc(liveError)}</span></div></div>`;
-    if (!liveState) return '<div class="snmp-empty-box"><b>Live port status not loaded</b><span>Click Refresh live to read Up / Down ports from this device.</span></div>';
-
-    const all = liveState.interfaces || [];
-    const phys = all.filter(r => r.is_physical);
-    const upCnt = all.filter(r => r.oper_status === "up").length;
-    const downCnt = all.length - upCnt;
-    const physUp = phys.filter(r => r.oper_status === "up").length;
-    const physDown = phys.length - physUp;
-    const rows = filteredInterfaces();
-
-    const chips = [
-      ["all", `All (${all.length})`],
-      ["up", `Up (${upCnt})`],
-      ["down", `Down (${downCnt})`],
-    ].map(([k, lbl]) => `<button type="button" class="chip${ifFilter === k ? " on" : ""}" data-if-flt="${k}">${lbl}</button>`).join("");
-
-    return `<div class="snmp-live-bar">
-        <div class="chips" role="group" aria-label="Filter ports">${chips}</div>
-        <div class="search snmp-if-q">${IC.search}<input id="snmpIfQ" type="search" value="${esc(ifQuery)}" placeholder="Filter port or description…" aria-label="Filter ports"></div>
-        <span class="sp"></span>
-        <span class="snmp-live-ts">Physical: <b>${fmtNum(physUp)} Up</b> / <b>${fmtNum(physDown)} Down</b>${liveState.polled_at ? ` · ${esc(fmtBdDateTime(liveState.polled_at))}` : ""}</span>
-        ${isOp() ? `<button type="button" class="b snmp-btn-ic" data-snmp-live-fresh>${IC.refresh}<span>Refresh live</span></button>` : ""}
-      </div>
-      ${rows.length ? `<div class="tbl stack snmp-tbl"><table>
-        <thead><tr><th>Port</th><th>Description</th><th class="ctr">Admin</th><th class="ctr">Oper</th><th>Speed</th><th class="ctr">Err / Disc</th></tr></thead>
-        <tbody>${rows.map(r => {
-          const errs = r.in_errors + r.out_errors;
-          const discs = r.in_discards + r.out_discards;
-          return `<tr>
-            <td class="m"><b>${esc(r.name)}</b>${r.is_physical ? "" : ' <span class="tag">virt</span>'}</td>
-            <td>${esc(r.alias || (r.descr !== r.name ? r.descr : "") || "-")}</td>
-            <td class="ctr">${tightPill(r.admin_status === "up" ? "ok" : "idle", r.admin_status)}</td>
-            <td class="ctr">${tightPill(r.oper_status === "up" ? "ok" : "bad", r.oper_status)}</td>
-            <td class="m">${esc(fmtSpeed(r.speed_mbps))}</td>
-            <td class="ctr m${errs > 0 ? " snmp-err-num" : ""}">${errs} / ${discs}</td>
-          </tr>`;
-        }).join("")}</tbody></table></div>` : '<div class="snmp-empty-box"><b>No ports match this filter</b></div>'}`;
-  }
-
-  function renderDeviceSnmp() {
-    if (!snmpBox || !curSnmp) return;
-    const s = curSnmp;
-    const rebootBanner = s.reboot_open
-      ? `<div class="snmp-alert-bar sev-warn" role="alert">
-          <span class="snmp-ab-ic">${IC.alert}</span>
-          <div class="snmp-ab-tx"><b>Unexpected reboot detected</b><span>${s.reboot_detected_at ? esc(fmtBdDateTime(s.reboot_detected_at)) : ""}${s.reboot_prev_uptime_text ? ` · Previous uptime: ${esc(s.reboot_prev_uptime_text)}` : ""}</span></div>
-          ${isOp() ? '<button type="button" class="b" data-snmp-ack>Acknowledge</button>' : ""}
-        </div>`
-      : "";
-
-    const body = curTab === "overview" ? snmpOverviewHTML(s) : snmpPortsHTML();
-    const portBadge = s.port_count > 0
-      ? `<small>${fmtNum(s.ports_up)}/${fmtNum(s.port_count)}</small>`
-      : (liveState ? `<small>${liveState.interfaces.length}</small>` : "");
-
     snmpBox.innerHTML = `<div class="card snmp-card-panel">
-      <div class="snmp-head">
-        <div class="snmp-head-left">
+        <div class="snmp-head">
           <div class="snmp-title">
             <span class="snmp-head-ic">${IC.pulse}</span>
-            <h3>SNMPv2c Health &amp; Ports</h3>
+            <h3>Hardware Health</h3>
             ${statusPill(s.last_status)}
           </div>
-          <div class="snmp-seg" role="tablist" aria-label="SNMP views">
-            <button type="button" role="tab" aria-selected="${curTab === "overview"}" class="${curTab === "overview" ? "on" : ""}" data-snmp-tab="overview">Health Summary</button>
-            <button type="button" role="tab" aria-selected="${curTab === "ports"}" class="${curTab === "ports" ? "on" : ""}" data-snmp-tab="ports">Ports (Up / Down) ${portBadge}</button>
-          </div>
+          ${isOp() ? `<div class="snmp-acts">
+            <button type="button" class="b snmp-btn-ic" data-snmp-cfg>${IC.sliders}<span>Configure</span></button>
+            <button type="button" class="b" data-snmp-sync title="Copy SNMP model, serial and port count to mounted Rack Diagram items">Sync &rarr; Rack</button>
+            <button type="button" class="b p snmp-btn-ic" data-snmp-poll>${IC.refresh}<span>Poll SNMP</span></button>
+          </div>` : ""}
         </div>
-        ${isOp() ? `<div class="snmp-acts">
-          <button type="button" class="b snmp-btn-ic" data-snmp-cfg>${IC.sliders}<span>Configure</span></button>
-          <button type="button" class="b" data-snmp-sync title="Copy SNMP model, serial and port count to mounted Rack Diagram items">Sync &rarr; Rack</button>
-          <button type="button" class="b p snmp-btn-ic" data-snmp-poll>${IC.refresh}<span>Poll SNMP</span></button>
-        </div>` : ""}
+        ${rebootBanner}${alertBar}${errorBar}${unconfigured}
+        ${healthCardsHTML(s)}
+        <div class="snmp-meta-strip">
+          <div class="snmp-ms-item"><small>SNMP Profile</small><b title="${esc(cfgLabel + overrideText)}">${esc(cfgLabel)}${s.has_override ? ' <span class="tag">Override</span>' : ""}${!s.enabled ? ' <span class="tag">Disabled</span>' : ""}</b></div>
+          <div class="snmp-ms-item"><small>Hostname / Model</small><b title="${esc(hostModel)}">${esc(hostModel)}</b></div>
+          <div class="snmp-ms-item"><small>Uptime</small><b class="m">${esc(s.uptime_text || "-")}</b></div>
+          <div class="snmp-ms-item"><small>Last Polled</small><b>${s.last_poll_at ? esc(fmtBdDateTime(s.last_poll_at)) : "Never"}</b></div>
+        </div>
       </div>
-      ${rebootBanner}
-      <div class="snmp-body">${body}</div>
-    </div>`;
+      ${portsCardHTML(s)}`;
   }
 
   async function fetchLive(fresh = false) {
@@ -426,16 +530,19 @@
     if (!snmpBox) return;
     curDeviceId = deviceId;
     curSnmp = null;
-    curTab = "overview";
     liveState = null;
     liveError = "";
     ifFilter = "all";
     ifQuery = "";
+    if (snmpStrip) snmpStrip.innerHTML = "";
     snmpBox.innerHTML = '<div class="card snmp-card-panel"><div class="loading-block" role="status"><span class="spin"></span>Loading SNMPv2c health…</div></div>';
     try {
       curSnmp = await api(`/api/snmp/devices/${deviceId}`);
       if (curDeviceId !== deviceId) return;
       renderDeviceSnmp();
+      if (activeDpTab === "snmp" && curSnmp.enabled !== false && (curSnmp.effective_profile_name || curSnmp.has_override) && !liveState && !liveLoading) {
+        fetchLive(false);
+      }
     } catch (err) {
       if (curDeviceId !== deviceId) return;
       snmpBox.innerHTML = "";
@@ -443,17 +550,17 @@
   }
   window.loadDeviceSnmp = loadDeviceSnmp;
 
+  if (devPageEl) {
+    devPageEl.addEventListener("click", e => {
+      const tabBtn = e.target.closest("[data-dp-tab]");
+      if (tabBtn) {
+        setDeviceTab(tabBtn.dataset.dpTab, true);
+      }
+    });
+  }
+
   if (snmpBox) {
     snmpBox.addEventListener("click", async e => {
-      const tab = e.target.closest("[data-snmp-tab]");
-      if (tab) {
-        curTab = tab.dataset.snmpTab;
-        renderDeviceSnmp();
-        if (curTab === "ports" && !liveState && !liveLoading) {
-          fetchLive(false);
-        }
-        return;
-      }
       const flt = e.target.closest("[data-if-flt]");
       if (flt) {
         ifFilter = flt.dataset.ifFlt;
@@ -479,6 +586,7 @@
           if (res.ok) toast("SNMPv2c PSU, CPU & ports updated.", { title: "SNMP polled" });
           else toast(res.error || "SNMP poll failed.", { type: "warning", title: "SNMP poll failed" });
           if (typeof loadNotifications === "function") loadNotifications(true);
+          if (res.ok && activeDpTab === "snmp") fetchLive(false);
         } catch (err) {
           toast(err.message, { type: "error" });
         } finally {

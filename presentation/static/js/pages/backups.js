@@ -231,8 +231,12 @@ $o("#delBk").onclick=async()=>{let r;if(await confirmAction({title:"Delete ALL b
 function dpBytes(n){const u=["B","KB","MB","GB"];let i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return (i?n.toFixed(1):n)+" "+u[i]}
 async function loadDevicePage(id){
   devPageId=id;
+  window._dpHasBackups=false;
   $("#dpTitle").textContent="Loading…";$("#dpSub").textContent="";
   $("#dpKpis").innerHTML="";$("#dpGroup").innerHTML="";
+  $("#dpDelAll").hidden=true;
+  const cntEl=$("#dpTabBackupsCnt");if(cntEl){cntEl.hidden=true;cntEl.textContent=""}
+  if(typeof initDeviceTabs==="function")initDeviceTabs();
   try{
     if(!devs.length)devs=await api("/api/devices");
     if(devPageId!==id)return;
@@ -246,6 +250,8 @@ async function loadDevicePage(id){
     const files=await api("/api/backups/"+E(folder));      /* newest first */
     if(devPageId!==id)return;
     const latest=files[0],prev=files[1];
+    window._dpHasBackups=files.length>0;
+    if(cntEl){cntEl.textContent=fmtNum(files.length);cntEl.hidden=!files.length}
     $("#dpKpis").innerHTML=
       `<div class="kpi ki-archive"><small>Saved versions</small><strong>${files.length}</strong></div>`+
       `<div class="kpi ki-clock"><small>Latest backup</small><strong class="sm2">${latest?esc(fmtBdDateTime(latest.time)):"Never"}</strong></div>`+
@@ -254,12 +260,12 @@ async function loadDevicePage(id){
 
     /* --- this device only, laid out exactly like a device card in the Backups tab:
            header, latest version, dated folder tree, then "Show older versions" --- */
-    $("#dpDelAll").hidden=!files.length;$("#dpDelAll").dataset.a="delall";$("#dpDelAll").dataset.d=folder;$("#dpDelAll").dataset.f="";
+    const onSnmpTab=document.getElementById("dpTabBackups")?.hidden;
+    $("#dpDelAll").hidden=!files.length||!!onSnmpTab;$("#dpDelAll").dataset.a="delall";$("#dpDelAll").dataset.d=folder;$("#dpDelAll").dataset.f="";
     const older=files.length-1;
     let latestRow=files.length?bkRow(folder,latest,prev?prev.file:"",true):`<div class="row"><span class="t">No configuration backup saved yet.</span></div>`;
     if(latest&&isUnread(latest.file)){latestRow=latestRow.replace('class="row"','class="row latest-blink"').replace('<span class="tag">','<span class="tag blink-tag">')}
-    $("#dpGroup").innerHTML=`<div class="group"><h3><span class="tree-open" style="font-weight:700;color:var(--blue)">📁 ${esc(folder)}</span><span>${files.length} saved version${files.length===1?"":"s"}${latest?` &middot; last backup ${esc(fmtBdDateTime(latest.time))}`:""}</span>`+
-      (files.length?`<button class="link d adm" style="margin-left:auto" ${bkAttr("delall",folder,"")}>Delete all versions</button>`:"")+`</h3>`+
+    $("#dpGroup").innerHTML=`<div class="group"><h3><span class="tree-open" style="font-weight:700;color:var(--blue)">📁 ${esc(folder)}</span><span>${files.length} saved version${files.length===1?"":"s"}${latest?` &middot; last backup ${esc(fmtBdDateTime(latest.time))}`:""}</span></h3>`+
       latestRow+`<div class="older"></div><div class="device-tree" id="dpTree"></div>`+
       (older>0?`<div class="row"><button class="link" ${bkAttr("more",folder,"")} data-n="${older}">Show older versions (${older})</button></div>`:"")+`</div>`;
     await renderDeviceTree(tree,$("#dpTree"));
