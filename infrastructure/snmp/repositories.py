@@ -1,6 +1,6 @@
 """SNMPv2c Django ORM repositories and Rack hardware sync adapter."""
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Q
+from django.db.models import Count, F, Max, Q, Sum
 
 from domain.shared.errors import Conflict
 from domain.snmp.entities import DeviceSnmp, SnmpProfile
@@ -213,6 +213,76 @@ class DjangoSnmpRepository:
             for r in qs[:limit]
         ]
         return rows, total
+
+    def fleet_summary(self, limit=5):
+        qs = DeviceSnmpRow.objects.exclude(last_status="")
+        agg = qs.aggregate(
+            polled=Count("id"),
+            ok=Count("id", filter=Q(last_status="OK")),
+            failed=Count("id", filter=Q(last_status="FAILED")),
+            psu_total=Sum("psu_total"),
+            psu_on=Sum("psu_on"),
+            ports_total=Sum("port_count"),
+            ports_up=Sum("ports_up"),
+            psu_alert_devices=Count("id", filter=Q(psu_alert_open=True)),
+            cpu_alert_devices=Count("id", filter=Q(cpu_alert_open=True)),
+            temp_alert_devices=Count("id", filter=Q(temp_alert_open=True)),
+            max_temp_c=Max("temperature_c"),
+            max_cpu_percent=Max("cpu_percent"),
+        )
+        psu_total = int(agg["psu_total"] or 0)
+        psu_on = int(agg["psu_on"] or 0)
+        ports_total = int(agg["ports_total"] or 0)
+        ports_up = int(agg["ports_up"] or 0)
+
+        hottest = [
+            {
+                "device_id": r.device_id,
+                "name": r.device.name or "",
+                "ip": r.device.ip,
+                "model_name": r.model_name,
+                "temperature_c": r.temperature_c,
+                "temp_alert_open": r.temp_alert_open,
+            }
+            for r in DeviceSnmpRow.objects.select_related("device")
+            .filter(last_status="OK", temperature_c__isnull=False)
+            .order_by("-temperature_c", "device_id")[:limit]
+        ]
+        busiest = [
+            {
+                "device_id": r.device_id,
+                "name": r.device.name or "",
+                "ip": r.device.ip,
+                "model_name": r.model_name,
+                "cpu_percent": r.cpu_percent,
+                "cpu_alert_open": r.cpu_alert_open,
+                "psu_total": r.psu_total,
+                "psu_on": r.psu_on,
+                "psu_alert_open": r.psu_alert_open,
+            }
+            for r in DeviceSnmpRow.objects.select_related("device")
+            .filter(last_status="OK")
+            .filter(Q(cpu_percent__isnull=False) | Q(psu_total__gt=0))
+            .order_by("-psu_alert_open", "-cpu_alert_open", "-cpu_percent", "device_id")[:limit]
+        ]
+        return {
+            "polled": int(agg["polled"] or 0),
+            "ok": int(agg["ok"] or 0),
+            "failed": int(agg["failed"] or 0),
+            "psu_total": psu_total,
+            "psu_on": psu_on,
+            "psu_down": max(0, psu_total - psu_on),
+            "ports_total": ports_total,
+            "ports_up": ports_up,
+            "ports_down": max(0, ports_total - ports_up),
+            "psu_alert_devices": int(agg["psu_alert_devices"] or 0),
+            "cpu_alert_devices": int(agg["cpu_alert_devices"] or 0),
+            "temp_alert_devices": int(agg["temp_alert_devices"] or 0),
+            "max_temp_c": agg["max_temp_c"],
+            "max_cpu_percent": agg["max_cpu_percent"],
+            "hottest": hottest,
+            "busiest": busiest,
+        }
 
     def acknowledge_reboot(self, device_id, ack_at):
         updated = (

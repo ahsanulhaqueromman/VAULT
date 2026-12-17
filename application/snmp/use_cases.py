@@ -373,6 +373,9 @@ class SnmpUseCases:
         rows, total = self.repo.list_open_health_alerts(limit)
         return {"count": total, "rows": rows}
 
+    def fleet_overview(self, limit=5):
+        return self.repo.fleet_summary(limit)
+
     def health_notice(self):
         data = self.open_health_alerts(limit=5)
         return rules.health_notice(data["count"], data["rows"])

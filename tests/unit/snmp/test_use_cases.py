@@ -147,6 +147,62 @@ class FakeSnmpRepo:
             )
         return out, len(open_rows)
 
+    def fleet_summary(self, limit=5):
+        polled_rows = [c for c in self.dev_snmp.values() if c.last_status]
+        ok_rows = [c for c in polled_rows if c.last_status == "OK"]
+        psu_total = sum(c.psu_total for c in polled_rows)
+        psu_on = sum(c.psu_on for c in polled_rows)
+        ports_total = sum(c.port_count for c in polled_rows)
+        ports_up = sum(c.ports_up for c in polled_rows)
+        temps = [c.temperature_c for c in polled_rows if c.temperature_c is not None]
+        cpus = [c.cpu_percent for c in polled_rows if c.cpu_percent is not None]
+
+        hot = sorted(
+            [c for c in ok_rows if c.temperature_c is not None],
+            key=lambda c: (-c.temperature_c, c.device_id),
+        )[:limit]
+        busy = sorted(
+            [c for c in ok_rows if c.cpu_percent is not None or c.psu_total > 0],
+            key=lambda c: (not c.psu_alert_open, not c.cpu_alert_open, -(c.cpu_percent or 0), c.device_id),
+        )[:limit]
+
+        def _row(c):
+            d = self.devices.by_id.get(c.device_id)
+            return {"device_id": c.device_id, "name": d.name if d else "", "ip": d.ip if d else ""}
+
+        return {
+            "polled": len(polled_rows),
+            "ok": len(ok_rows),
+            "failed": sum(1 for c in polled_rows if c.last_status == "FAILED"),
+            "psu_total": psu_total,
+            "psu_on": psu_on,
+            "psu_down": max(0, psu_total - psu_on),
+            "ports_total": ports_total,
+            "ports_up": ports_up,
+            "ports_down": max(0, ports_total - ports_up),
+            "psu_alert_devices": sum(1 for c in polled_rows if c.psu_alert_open),
+            "cpu_alert_devices": sum(1 for c in polled_rows if c.cpu_alert_open),
+            "temp_alert_devices": sum(1 for c in polled_rows if c.temp_alert_open),
+            "max_temp_c": max(temps) if temps else None,
+            "max_cpu_percent": max(cpus) if cpus else None,
+            "hottest": [
+                {**_row(c), "model_name": c.model_name, "temperature_c": c.temperature_c, "temp_alert_open": c.temp_alert_open}
+                for c in hot
+            ],
+            "busiest": [
+                {
+                    **_row(c),
+                    "model_name": c.model_name,
+                    "cpu_percent": c.cpu_percent,
+                    "cpu_alert_open": c.cpu_alert_open,
+                    "psu_total": c.psu_total,
+                    "psu_on": c.psu_on,
+                    "psu_alert_open": c.psu_alert_open,
+                }
+                for c in busy
+            ],
+        }
+
     def acknowledge_reboot(self, device_id, ack_at):
         c = self.dev_snmp.get(device_id)
         if not c or not c.reboot_open:
@@ -455,6 +511,50 @@ class SnmpUseCaseTests(unittest.TestCase):
         cfg = self.uc.poll_device(1)
         self.assertFalse(cfg.temp_alert_open)
         self.assertIsNone(self.uc.health_notice())
+
+    def test_fleet_overview_aggregates_psu_cpu_temp_and_ports(self):
+        self.uc.create_profile({"name": "Default-RO", "community": "def-comm", "is_default": True})
+        self.client.next_snap = SnmpSnapshot(
+            sys_name="core-sw-01",
+            model_name="ASR-920",
+            uptime_cs=100000,
+            port_count=24,
+            ports_up=18,
+            psu_total=2,
+            psu_on=2,
+            cpu_percent=22,
+            temperature_c=45,
+        )
+        self.uc.poll_device(1)
+        self.client.next_snap = SnmpSnapshot(
+            sys_name="agg-rtr-02",
+            model_name="S5720",
+            uptime_cs=100000,
+            port_count=48,
+            ports_up=40,
+            psu_total=2,
+            psu_on=1,
+            cpu_percent=88,
+            temperature_c=74,
+        )
+        self.uc.poll_device(2)
+
+        fleet = self.uc.fleet_overview(limit=5)
+        self.assertEqual(fleet["polled"], 2)
+        self.assertEqual(fleet["ok"], 2)
+        self.assertEqual(fleet["psu_total"], 4)
+        self.assertEqual(fleet["psu_on"], 3)
+        self.assertEqual(fleet["psu_down"], 1)
+        self.assertEqual(fleet["ports_total"], 72)
+        self.assertEqual(fleet["ports_up"], 58)
+        self.assertEqual(fleet["ports_down"], 14)
+        self.assertEqual(fleet["max_temp_c"], 74)
+        self.assertEqual(fleet["max_cpu_percent"], 88)
+        self.assertEqual(fleet["psu_alert_devices"], 1)
+        self.assertEqual(fleet["cpu_alert_devices"], 1)
+        self.assertEqual(fleet["temp_alert_devices"], 1)
+        self.assertEqual([r["device_id"] for r in fleet["hottest"]], [2, 1])
+        self.assertEqual(fleet["busiest"][0]["device_id"], 2)
 
 
 if __name__ == "__main__":

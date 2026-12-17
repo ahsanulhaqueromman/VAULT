@@ -144,6 +144,46 @@ function snmpHealthRow(r){
   return devRow({id:r.device_id,name:r.name,ip:r.ip},(r.psu_alert_open||r.temp_alert_open)?"bad":"warn",r.last_poll_at?esc(fmtBdDateTime(r.last_poll_at)):"",detail)
     .replace(`/devices/${r.device_id}`,`/devices/${r.device_id}#snmp`);
 }
+function snmpOverviewHTML(s,totalDevices){
+  if(!s||!s.polled)return "";
+  const kpi=(label,val,cls,sub)=>`<div class="kpi"><small>${label}</small><strong class="${cls}">${val}</strong><span class="d">${sub}</span></div>`;
+  const monSub=s.failed?`${fmtNum(s.failed)} poll failed`:`${fmtNum(s.polled)} polled · responding OK`;
+  const psuVal=s.psu_total?`${ofTotal(s.psu_on,s.psu_total)} ON`:"-";
+  const psuCls=s.psu_total?(s.psu_down?"r":"g"):"";
+  const psuSub=s.psu_total?(s.psu_down?`${fmtNum(s.psu_down)} PSU down`:"All PSUs normal"):"No PSU sensors reported";
+  const peakVal=`${s.max_temp_c!=null?s.max_temp_c+"°C":"-"} · ${s.max_cpu_percent!=null?s.max_cpu_percent+"%":"-"}`;
+  const alertDevs=(s.temp_alert_devices||0)+(s.cpu_alert_devices||0);
+  const peakCls=alertDevs?"r":(s.max_temp_c!=null||s.max_cpu_percent!=null?"":"");
+  const peakSub=alertDevs?`${s.temp_alert_devices?fmtNum(s.temp_alert_devices)+" high temp":""}${s.temp_alert_devices&&s.cpu_alert_devices?" · ":""}${s.cpu_alert_devices?fmtNum(s.cpu_alert_devices)+" high CPU":""}`:"Within normal range";
+  const portPct=s.ports_total?Math.round(s.ports_up/s.ports_total*100):0;
+  const portSub=s.ports_total?`${fmtNum(s.ports_down)} Down · ${portPct}% active links`:"No interface counts yet";
+
+  const hotRows=(s.hottest||[]).map(r=>{
+    const cls=r.temp_alert_open?"bad":(r.temperature_c>=55?"warn":"ok");
+    const row=devRow({id:r.device_id,name:r.name,ip:r.ip},cls,`<span class="snmp-pill ${cls}"><i></i>${r.temperature_c}&deg;C</span>`,r.model_name||"");
+    return row.replace(`/devices/${r.device_id}`,`/devices/${r.device_id}#snmp`);
+  }).join("");
+  const busyRows=(s.busiest||[]).map(r=>{
+    const cls=r.psu_alert_open?"bad":(r.cpu_alert_open?"warn":"ok");
+    const bits=[];
+    if(r.psu_total>0)bits.push(`PSU ${fmtNum(r.psu_on)}/${fmtNum(r.psu_total)}`);
+    if(r.cpu_percent!=null)bits.push(`CPU ${r.cpu_percent}%`);
+    const right=`<span class="snmp-pill ${cls}"><i></i>${esc(bits.join(" · ")||"OK")}</span>`;
+    const row=devRow({id:r.device_id,name:r.name,ip:r.ip},cls,right,r.model_name||"");
+    return row.replace(`/devices/${r.device_id}`,`/devices/${r.device_id}#snmp`);
+  }).join("");
+
+  return `<div class="kpis dash-snmp-kpis">
+    ${kpi("SNMP monitored",ofTotal(s.ok,totalDevices||s.polled),s.failed?"":"g",monSub)}
+    ${kpi("Power supplies",psuVal,psuCls,psuSub)}
+    ${kpi("Peak Temp &amp; CPU",peakVal,peakCls,peakSub)}
+    ${kpi("Physical ports",s.ports_total?`${fmtNum(s.ports_up)} Up`:"-",s.ports_total?(s.ports_up?"g":""):"",portSub)}
+  </div>
+  ${(hotRows||busyRows)?`<div class="dash-snmp-lists">
+    <div class="dash-snmp-col"><h4><span>Hottest devices</span></h4>${hotRows?`<ul class="dl">${hotRows}</ul>`:noData("No temperature sensors reported")}</div>
+    <div class="dash-snmp-col"><h4><span>CPU &amp; PSU watch</span></h4>${busyRows?`<ul class="dl">${busyRows}</ul>`:noData("No CPU or PSU telemetry yet")}</div>
+  </div>`:""}`;
+}
 function attentionHTML(a,bg){
   if(!a)return noData("No data");
   const parts=[],hw=a.hardware,rv=a.review,rb=a.reboots,sh=a.snmp_health;
@@ -345,12 +385,14 @@ function renderDashboard(d){
   setHTML("#rtt",rttHTML(d.rtt,d.ping_seconds));
   setHTML("#attention",attentionHTML(att,d.break_glass));
   const st=$("#dashStatus");
-  if(st){const issues=att?(att.offline_count||0)+(att.failed_count||0)+(d.unsaved?d.unsaved.count:0)+(att.hardware?att.hardware.count:0)+(d.break_glass?d.break_glass.count:0)+(att.review?att.review.count:0):0;
+  if(st){const issues=att?(att.offline_count||0)+(att.failed_count||0)+(d.unsaved?d.unsaved.count:0)+(att.hardware?att.hardware.count:0)+(att.snmp_health?att.snmp_health.count:0)+(att.reboots?att.reboots.count:0)+(d.break_glass?d.break_glass.count:0)+(att.review?att.review.count:0):0;
     const online=last&&last.total?` · ${fmtNum(last.up)} of ${fmtNum(last.total)} online`:"";
     st.className="dash-status "+(!d.total?"idle":issues?"bad":"ok");
     st.textContent=!d.total?"No devices yet":issues?`${fmtNum(issues)} need attention${online}`:`All systems normal${online}`;
     st.hidden=false;}
-  if(att)$("#attSub").textContent=(att.offline_count==null?"Failed backups, hardware alarms, changes to review":"Down devices, failed backups, hardware alarms, changes to review")+(d.break_glass?", logins without RADIUS":"")+(att.offline_count==null?" (ping not run yet)":"");
+  if(att)$("#attSub").textContent=(att.offline_count==null?"Failed backups, hardware & SNMP alerts, changes to review":"Down devices, failed backups, hardware & SNMP alerts, changes to review")+(d.break_glass?", logins without RADIUS":"")+(att.offline_count==null?" (ping not run yet)":"");
+  const snCard=$("#snmpCard");
+  if(snCard){const hasSnmp=!!(d.snmp&&d.snmp.polled>0);snCard.hidden=!hasSnmp;if(hasSnmp)setHTML("#dashSnmp",snmpOverviewHTML(d.snmp,d.total))}
   $("#sshCard").hidden=!d.ssh;$("#changesCard").hidden=!!d.ssh;
   if(d.ssh)renderSsh(d.ssh);else setHTML("#changes",changesHTML(d.changes));
   sshPoll(!!d.ssh);

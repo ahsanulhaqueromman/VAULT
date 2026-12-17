@@ -68,13 +68,23 @@ class DashboardUseCases:
                 "snmp_health": self.snmp_health()}
 
     def snmp_health(self):
-        """Devices with SNMP PSU faults or high CPU utilization; None when unavailable."""
+        """Devices with SNMP PSU faults, high CPU utilization or high temperature; None when unavailable."""
         if self.snmp is None:
             return None
         try:
             return self.snmp.open_health_alerts(rules.SHOW)
         except Exception:
             logger.info("Dashboard: SNMP PSU/CPU health unavailable", exc_info=True)
+            return None
+
+    def snmp_overview(self):
+        """Fleet-wide SNMPv2c PSU, CPU, temperature and physical port summary; None when unavailable."""
+        if self.snmp is None:
+            return None
+        try:
+            return self.snmp.fleet_overview(rules.SHOW)
+        except Exception:
+            logger.info("Dashboard: SNMP fleet overview unavailable", exc_info=True)
             return None
 
     def snmp_reboots(self):
@@ -261,6 +271,7 @@ class DashboardUseCases:
                 "next_run": schedule.next_run(values, self.clock()), "ping_seconds": self.ping_seconds, "slow_ms": rules.SLOW_MS,
                 "job_running": self.backups.job_is_running(), "health": health, "last_job": self.backups.last_job(),
                 "attention": self.attention(), "changes": self.recent_changes(),
+                "snmp": self.snmp_overview(),
                 "access": self.device_access() if show_internals else None,
                 "ssh": self.active_sessions() if show_internals else None,
                 "age": self.backup_age(), "rtt": self.response_times(),
