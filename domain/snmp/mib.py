@@ -203,6 +203,68 @@ def parse_os_from_sysdescr(sys_descr: str) -> str:
     return first[:160]
 
 
+_GENERIC_MODEL_NAMES = {
+    "chassis", "switch", "router", "huawei", "cisco", "juniper", "mikrotik", "fortinet",
+    "device", "frame", "backplane", "system", "unknown", "n/a", "none", "null",
+}
+
+
+def is_generic_model_name(name: str) -> bool:
+    """True when an ENTITY-MIB model string is empty or just a generic label (e.g. 'Chassis')."""
+    clean = re.sub(r"\s+", " ", (name or "").strip()).lower()
+    return not clean or clean in _GENERIC_MODEL_NAMES
+
+
+def parse_model_from_sysdescr(sys_descr: str) -> str:
+    """Fallback model extractor from SNMP sysDescr for Huawei VRP and other platforms."""
+    s = re.sub(r"[\r\n\t]+", " ", (sys_descr or "").strip())
+    if not s:
+        return ""
+
+    # 1. Huawei VRP banner prefix (e.g. "S5720-28X-LI-AC Huawei Versatile Routing Platform...")
+    m_hw_pre = re.search(r"^(.*?)\s+Huawei\s+Versatile\s+Routing\s+Platform", s, re.I)
+    if m_hw_pre:
+        cand = m_hw_pre.group(1).strip(" ,")
+        cand = re.sub(r"^(?:HUAWEI|Quidway)\s+", "", cand, flags=re.I)
+        cand = re.sub(
+            r"(?:\s+(?:Terabit\s+Routing\s+Switch|Routing\s+Switch|Switch|Router|Series))+$",
+            "",
+            cand,
+            flags=re.I,
+        ).strip(" ,")
+        if cand and any(ch.isdigit() for ch in cand) and not is_generic_model_name(cand):
+            return cand[:160]
+
+    # 2. Huawei VRP parenthesized product tag (e.g. "Version 8.210 (NE40E V800R021C00)")
+    m_hw_ver = re.search(r"VRP\s*\(R\)\s*software,\s*Version\s+[^\s(]+\s*\(([^)]+?)\s+V\d+R\d+", s, re.I)
+    if m_hw_ver:
+        cand = m_hw_ver.group(1).strip(" ,")
+        if cand and any(ch.isdigit() for ch in cand) and not is_generic_model_name(cand):
+            return cand[:160]
+
+    # 3. Huawei family token fallback anywhere inside sysDescr
+    if "huawei" in s.lower() or "quidway" in s.lower():
+        m_hw_tok = re.search(r"\b((?:S|CE|NE|AR|USG|MA|EA|ATN|PTN|OSN)\d[A-Za-z0-9\-/]*)\b", s)
+        if m_hw_tok and not is_generic_model_name(m_hw_tok.group(1)):
+            return m_hw_tok.group(1)[:160]
+
+    # 4. MikroTik / Juniper / Arista / HPE / Cisco IOS
+    patterns = (
+        r"^RouterOS\s+([A-Za-z0-9][A-Za-z0-9\-+/.]*)",
+        r"Juniper Networks,\s*Inc\.\s+([A-Za-z0-9][A-Za-z0-9\-_/]*)",
+        r"running on an?\s+Arista Networks\s+([A-Za-z0-9][A-Za-z0-9\-_/]*)",
+        r"\b(?:HPE|HP|H3C)\s+([A-Z]?\d{3,5}[A-Za-z0-9\-+]*)",
+        r"Cisco IOS(?:\s+XE)? Software[^,]*,\s*([A-Za-z0-9][A-Za-z0-9\-/]+)\s+Software\b",
+    )
+    for pat in patterns:
+        m = re.search(pat, s, re.I)
+        if m:
+            tok = m.group(1).strip(" ,")
+            if tok and any(ch.isdigit() for ch in tok) and not is_generic_model_name(tok):
+                return tok[:160]
+    return ""
+
+
 def extract_entity_chassis(classes: dict, models: dict, serials: dict, soft_revs: dict, descrs: dict) -> dict:
     """Pick the primary chassis (entPhysicalClass == 3) or first populated entity record."""
     all_idx = sorted(
@@ -217,13 +279,17 @@ def extract_entity_chassis(classes: dict, models: dict, serials: dict, soft_revs
         sr = decode_text(soft_revs.get(idx), 160)
         d = decode_text(descrs.get(idx), 160)
         if cls == 3:
-            model = model or m or d
+            cand = m if (m and not is_generic_model_name(m)) else (d if (d and not is_generic_model_name(d)) else (m or d))
+            if not model or (is_generic_model_name(model) and cand and not is_generic_model_name(cand)):
+                model = cand
             serial = serial or sn
             os_rev = os_rev or sr
-            if model and serial:
+            if model and not is_generic_model_name(model) and serial:
                 break
         else:
-            if not model and m:
+            if (not model or is_generic_model_name(model)) and m and not is_generic_model_name(m):
+                model = m
+            elif not model and m:
                 model = m
             if not serial and sn:
                 serial = sn

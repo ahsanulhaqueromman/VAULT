@@ -310,13 +310,16 @@ class UdpSnmpClient:
             )
 
             os_version = chassis["os_version"] or mib.parse_os_from_sysdescr(sys_descr)
+            model_name = chassis["model_name"]
+            if mib.is_generic_model_name(model_name):
+                model_name = mib.parse_model_from_sysdescr(sys_descr) or model_name
             return SnmpSnapshot(
                 sys_name=sys_name,
                 sys_descr=sys_descr,
                 sys_object_id=sys_object_id,
                 sys_location=sys_location,
                 sys_contact=sys_contact,
-                model_name=chassis["model_name"],
+                model_name=model_name,
                 serial_number=chassis["serial_number"],
                 os_version=os_version,
                 uptime_cs=uptime_cs,

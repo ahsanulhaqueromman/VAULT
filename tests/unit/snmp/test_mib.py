@@ -205,6 +205,23 @@ class MibParserTests(unittest.TestCase):
             (41, "Slot 1 Sensor: 41°C"),
         )
 
+    def test_parse_model_from_sysdescr(self):
+        samples = [
+            ("S5720-28X-LI-AC Huawei Versatile Routing Platform Software VRP (R) software, Version 5.170", "S5720-28X-LI-AC"),
+            ("HUAWEI S5720-52X-PWR-SI-AC Routing Switch Huawei Versatile Routing Platform Software", "S5720-52X-PWR-SI-AC"),
+            ("Huawei Versatile Routing Platform Software VRP (R) software, Version 8.210 (NE40E V800R021C00SPC600)", "NE40E"),
+            ("RouterOS CCR2004-1G-12S+2XS", "CCR2004-1G-12S+2XS"),
+            ("Juniper Networks, Inc. ex4300-48t internet router, kernel JUNOS 18.4R3", "ex4300-48t"),
+            ("Arista Networks EOS version 4.28.3M running on an Arista Networks DCS-7050SX-64", "DCS-7050SX-64"),
+            ("Cisco IOS Software, C2960X Software (C2960X-UNIVERSALK9-M), Version 15.2(7)E", "C2960X"),
+        ]
+        for descr, expected in samples:
+            with self.subTest(expected=expected):
+                self.assertEqual(mib.parse_model_from_sysdescr(descr), expected)
+        self.assertTrue(mib.is_generic_model_name("Chassis"))
+        self.assertTrue(mib.is_generic_model_name("  "))
+        self.assertFalse(mib.is_generic_model_name("ASR1002"))
+
 
 if __name__ == "__main__":
     unittest.main()
