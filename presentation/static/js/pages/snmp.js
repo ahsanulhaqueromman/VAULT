@@ -129,10 +129,25 @@
 
   const isOp = () => !document.body.classList.contains("r-viewer");
 
+  const IC = {
+    pulse: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>',
+    bolt: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>',
+    cpu: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>',
+    ports: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 12h.01M10 12h.01M14 12h.01M18 12h.01"/></svg>',
+    alert: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>',
+    sliders: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>',
+    refresh: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>',
+    search: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  };
+
+  function tightPill(cls, text) {
+    return `<span class="snmp-pill ${cls}"><i></i>${esc(text)}</span>`;
+  }
+
   function statusPill(st) {
-    if (st === "OK") return '<span class="pill UP">OK</span>';
-    if (st === "FAILED") return '<span class="pill FAILED">Failed</span>';
-    return '<span class="pill chk">Not polled</span>';
+    if (st === "OK") return tightPill("ok", "SNMP OK");
+    if (st === "FAILED") return tightPill("bad", "Poll Failed");
+    return tightPill("idle", "Not polled");
   }
 
   function fmtSpeed(mbps) {
@@ -144,50 +159,96 @@
     return mbps + " Mbps";
   }
 
+  function parsePsuItems(detail) {
+    if (!detail) return [];
+    return String(detail)
+      .split(",")
+      .map(s => s.trim())
+      .filter(Boolean)
+      .map(entry => {
+        const m = entry.match(/^(.*?):\s*(ON|DOWN|FAULT|OK)$/i);
+        if (!m) return { label: entry, on: !/down|fault/i.test(entry) };
+        const st = m[2].toUpperCase();
+        return { label: m[1].trim(), on: st === "ON" || st === "OK" };
+      });
+  }
+
   function healthCardsHTML(s) {
+    // 1. Power Supplies (PSU)
     const psuTotal = Number(s.psu_total || 0);
     const psuOn = Number(s.psu_on || 0);
     const psuDown = Number(s.psu_down || 0);
     const psuTone = psuTotal === 0 ? "idle" : (psuDown > 0 ? "bad" : "ok");
-    const psuMain = psuTotal > 0 ? `${fmtNum(psuOn)} / ${fmtNum(psuTotal)} ON` : "Not reported";
     const psuBadge = psuTotal === 0
-      ? '<span class="pill chk">No PSU MIB</span>'
-      : (psuDown > 0 ? `<span class="pill FAILED">${fmtNum(psuDown)} PSU Down</span>` : '<span class="pill UP">All ON</span>');
-    const psuSub = s.psu_detail || (psuTotal > 0 ? `${fmtNum(psuTotal)} power supplies detected` : "Poll SNMP to read power supply sensors");
+      ? tightPill("idle", "No PSU MIB")
+      : (psuDown > 0 ? tightPill("bad", `${fmtNum(psuDown)} PSU Down`) : tightPill("ok", "All ON"));
+    const psuItems = parsePsuItems(s.psu_detail);
+    const psuListHTML = psuItems.length
+      ? `<ul class="snmp-psu-list">${psuItems.map(p =>
+          `<li><span class="snmp-psu-name" title="${esc(p.label)}">${esc(p.label)}</span>${tightPill(p.on ? "ok" : "bad", p.on ? "ON" : "DOWN")}</li>`
+        ).join("")}</ul>`
+      : `<div class="snmp-ht-foot">${esc(psuTotal > 0 ? `${fmtNum(psuTotal)} power supplies detected` : "Poll SNMP to read power supply sensors")}</div>`;
 
+    const psuMain = psuTotal > 0
+      ? `<div class="snmp-metric"><b>${fmtNum(psuOn)}</b><span>/ ${fmtNum(psuTotal)} ON</span></div>`
+      : `<div class="snmp-metric muted"><b>—</b><span>Not reported</span></div>`;
+
+    // 2. CPU Health
     const cpu = s.cpu_percent;
     const thresh = Number(s.cpu_threshold || 80);
-    const cpuTone = cpu == null ? "idle" : (s.cpu_alert_open ? "bad" : "ok");
-    const cpuMain = cpu != null ? `${cpu}%` : "Not reported";
+    const cpuWarn = cpu != null && !s.cpu_alert_open && cpu >= Math.max(50, thresh - 10);
+    const cpuTone = cpu == null ? "idle" : (s.cpu_alert_open ? "bad" : (cpuWarn ? "warn" : "ok"));
     const cpuBadge = cpu == null
-      ? '<span class="pill chk">No CPU data</span>'
-      : (s.cpu_alert_open ? `<span class="pill FAILED">High CPU (&ge;${thresh}%)</span>` : '<span class="pill UP">Normal</span>');
-    const cpuSub = cpu != null ? `Alert threshold: ${thresh}%` : "Reads Cisco / Huawei / Juniper / MikroTik / Host CPU";
+      ? tightPill("idle", "No CPU data")
+      : (s.cpu_alert_open
+        ? tightPill("bad", `High CPU (≥${thresh}%)`)
+        : (cpuWarn ? tightPill("warn", "Elevated") : tightPill("ok", "Normal")));
+    const cpuMain = cpu != null
+      ? `<div class="snmp-metric"><b>${cpu}%</b><span>load</span></div>`
+      : `<div class="snmp-metric muted"><b>—</b><span>Not reported</span></div>`;
+    const cpuPct = cpu != null ? Math.max(0, Math.min(100, Number(cpu))) : 0;
+    const cpuGaugeHTML = `<div class="snmp-meter-wrap">
+        <div class="snmp-meter" role="progressbar" aria-valuenow="${cpuPct}" aria-valuemin="0" aria-valuemax="100">
+          <i class="fill-${cpuTone}" style="width:${cpu != null ? Math.max(3, cpuPct) : 0}%"></i>
+          <b class="snmp-thresh" style="left:${Math.min(98, Math.max(2, thresh))}%" title="Alert threshold: ${thresh}%"></b>
+        </div>
+        <div class="snmp-ht-foot"><span>${cpu != null ? "Utilization gauge" : "Cisco / Huawei / Juniper / MikroTik / Host"}</span><span>Threshold ${thresh}%</span></div>
+      </div>`;
 
+    // 3. Ports (Up / Down)
     const portTotal = Number(s.port_count || 0);
     const portsUp = Number(s.ports_up || 0);
     const portsDown = Number(s.ports_down != null ? s.ports_down : Math.max(0, portTotal - portsUp));
     const portTone = portTotal === 0 ? "idle" : (portsUp > 0 ? "ok" : "warn");
-    const portMain = portTotal > 0 ? `${fmtNum(portsUp)} Up · ${fmtNum(portsDown)} Down` : "Not polled";
-    const portBadge = portTotal > 0 ? `<span class="pill UP">${fmtNum(portTotal)} Total</span>` : '<span class="pill chk">No port count</span>';
-    const portSub = portTotal > 0 ? "Physical interfaces (IF-MIB)" : "Click Poll SNMP or open Ports tab";
+    const portBadge = portTotal > 0 ? tightPill("info", `${fmtNum(portTotal)} Total`) : tightPill("idle", "Not polled");
+    const portMain = portTotal > 0
+      ? `<div class="snmp-metric snmp-metric-ports"><b class="is-up">${fmtNum(portsUp)}</b><span>Up</span><em class="sep">·</em><b class="is-down">${fmtNum(portsDown)}</b><span>Down</span></div>`
+      : `<div class="snmp-metric muted"><b>—</b><span>Not polled</span></div>`;
+    const upPct = portTotal > 0 ? Math.round((portsUp / portTotal) * 100) : 0;
+    const portBarHTML = `<div class="snmp-meter-wrap">
+        <div class="snmp-meter" aria-hidden="true"><i class="fill-ok" style="width:${upPct}%"></i></div>
+        <div class="snmp-ht-foot">
+          <span>${portTotal > 0 ? `${upPct}% active physical links` : "Click Poll SNMP or Ports tab"}</span>
+          <button type="button" class="link snmp-ports-jump" data-snmp-tab="ports">View ports &rarr;</button>
+        </div>
+      </div>`;
 
     return `<div class="snmp-health-grid">
-      <div class="snmp-health-tile tone-${psuTone}">
-        <div class="snmp-ht-top"><small>Power Supplies (PSU)</small>${psuBadge}</div>
-        <strong>${esc(psuMain)}</strong>
-        <span class="snmp-ht-sub" title="${esc(psuSub)}">${esc(psuSub)}</span>
-      </div>
-      <div class="snmp-health-tile tone-${cpuTone}">
-        <div class="snmp-ht-top"><small>CPU Health</small>${cpuBadge}</div>
-        <strong>${esc(cpuMain)}</strong>
-        <span class="snmp-ht-sub">${esc(cpuSub)}</span>
-      </div>
-      <div class="snmp-health-tile tone-${portTone}">
-        <div class="snmp-ht-top"><small>Ports (Up / Down)</small>${portBadge}</div>
-        <strong>${esc(portMain)}</strong>
-        <span class="snmp-ht-sub">${esc(portSub)}</span>
-      </div>
+      <article class="snmp-health-tile tone-${psuTone}">
+        <div class="snmp-ht-head"><span class="snmp-ht-lbl">${IC.bolt}<span>Power Supplies</span></span>${psuBadge}</div>
+        ${psuMain}
+        ${psuListHTML}
+      </article>
+      <article class="snmp-health-tile tone-${cpuTone}">
+        <div class="snmp-ht-head"><span class="snmp-ht-lbl">${IC.cpu}<span>CPU Utilization</span></span>${cpuBadge}</div>
+        ${cpuMain}
+        ${cpuGaugeHTML}
+      </article>
+      <article class="snmp-health-tile tone-${portTone}">
+        <div class="snmp-ht-head"><span class="snmp-ht-lbl">${IC.ports}<span>Physical Ports</span></span>${portBadge}</div>
+        ${portMain}
+        ${portBarHTML}
+      </article>
     </div>`;
   }
 
@@ -195,21 +256,24 @@
     const cfgLabel = s.profile_name
       ? s.profile_name
       : (s.default_profile ? `${s.default_profile.name} (Default)` : "None configured");
-    const overrideLabel = s.has_override
-      ? ` · Override (${s.has_community_override ? "community" : ""}${s.has_community_override && s.port_override ? ", " : ""}${s.port_override ? "port " + s.port_override : ""})`
-      : "";
+    const overrideText = s.has_override ? " · Custom override" : "";
+    const hostModel = [s.sys_name, s.model_name].filter(Boolean).join(" · ") || "-";
 
     const alertBar = (s.psu_alert_open || s.cpu_alert_open)
-      ? `<div class="snmp-err-bar" role="alert"><b>Active Hardware Problem:</b> ${
-          [
+      ? `<div class="snmp-alert-bar sev-bad" role="alert">
+          <span class="snmp-ab-ic">${IC.alert}</span>
+          <div class="snmp-ab-tx"><b>Active Hardware Problem</b><span>${esc([
             s.psu_alert_open ? `Power supply down (${s.psu_on}/${s.psu_total} ON)` : "",
             s.cpu_alert_open && s.cpu_percent != null ? `High CPU (${s.cpu_percent}% ≥ ${s.cpu_threshold || 80}%)` : "",
-          ].filter(Boolean).join(" · ")
-        }</div>`
+          ].filter(Boolean).join(" · "))}</span></div>
+        </div>`
       : "";
 
     const errorBar = s.last_status === "FAILED" && s.last_error
-      ? `<div class="snmp-err-bar" role="alert"><b>Last poll error:</b> ${esc(s.last_error)}</div>`
+      ? `<div class="snmp-alert-bar sev-bad" role="alert">
+          <span class="snmp-ab-ic">${IC.alert}</span>
+          <div class="snmp-ab-tx"><b>Last Poll Failed</b><span>${esc(s.last_error)}</span></div>
+        </div>`
       : "";
 
     const unconfigured = !s.last_status && !s.effective_profile_name && !s.has_override
@@ -217,11 +281,11 @@
       : "";
 
     return `${alertBar}${errorBar}${unconfigured}${healthCardsHTML(s)}
-      <div class="snmp-kv-grid snmp-kv-compact">
-        <div class="snmp-kv"><small>SNMP Profile</small><b>${esc(cfgLabel)}${esc(overrideLabel)}${!s.enabled ? ' <span class="tag">Disabled</span>' : ""}</b></div>
-        <div class="snmp-kv"><small>Hostname / Model</small><b>${esc([s.sys_name, s.model_name].filter(Boolean).join(" · ") || "-")}</b></div>
-        <div class="snmp-kv"><small>Uptime</small><b class="m">${esc(s.uptime_text || "-")}</b></div>
-        <div class="snmp-kv"><small>Last Polled</small><b>${s.last_poll_at ? esc(fmtBdDateTime(s.last_poll_at)) : "Never"}</b></div>
+      <div class="snmp-meta-strip">
+        <div class="snmp-ms-item"><small>SNMP Profile</small><b title="${esc(cfgLabel + overrideText)}">${esc(cfgLabel)}${s.has_override ? ' <span class="tag">Override</span>' : ""}${!s.enabled ? ' <span class="tag">Disabled</span>' : ""}</b></div>
+        <div class="snmp-ms-item"><small>Hostname / Model</small><b title="${esc(hostModel)}">${esc(hostModel)}</b></div>
+        <div class="snmp-ms-item"><small>Uptime</small><b class="m">${esc(s.uptime_text || "-")}</b></div>
+        <div class="snmp-ms-item"><small>Last Polled</small><b>${s.last_poll_at ? esc(fmtBdDateTime(s.last_poll_at)) : "Never"}</b></div>
       </div>`;
   }
 
@@ -238,7 +302,7 @@
 
   function snmpPortsHTML() {
     if (liveLoading) return '<div class="loading-block" role="status"><span class="spin"></span>Reading port status (IF-MIB) from device…</div>';
-    if (liveError) return `<div class="snmp-err-bar" role="alert">${esc(liveError)}</div>`;
+    if (liveError) return `<div class="snmp-alert-bar sev-bad" role="alert"><span class="snmp-ab-ic">${IC.alert}</span><div class="snmp-ab-tx"><b>Could not read ports</b><span>${esc(liveError)}</span></div></div>`;
     if (!liveState) return '<div class="snmp-empty-box"><b>Live port status not loaded</b><span>Click Refresh live to read Up / Down ports from this device.</span></div>';
 
     const all = liveState.interfaces || [];
@@ -257,10 +321,10 @@
 
     return `<div class="snmp-live-bar">
         <div class="chips" role="group" aria-label="Filter ports">${chips}</div>
-        <div class="search snmp-if-q"><input id="snmpIfQ" type="search" value="${esc(ifQuery)}" placeholder="Filter port or description…" aria-label="Filter ports"></div>
+        <div class="search snmp-if-q">${IC.search}<input id="snmpIfQ" type="search" value="${esc(ifQuery)}" placeholder="Filter port or description…" aria-label="Filter ports"></div>
         <span class="sp"></span>
         <span class="snmp-live-ts">Physical: <b>${fmtNum(physUp)} Up</b> / <b>${fmtNum(physDown)} Down</b>${liveState.polled_at ? ` · ${esc(fmtBdDateTime(liveState.polled_at))}` : ""}</span>
-        ${isOp() ? '<button type="button" class="b" data-snmp-live-fresh>Refresh live</button>' : ""}
+        ${isOp() ? `<button type="button" class="b snmp-btn-ic" data-snmp-live-fresh>${IC.refresh}<span>Refresh live</span></button>` : ""}
       </div>
       ${rows.length ? `<div class="tbl stack snmp-tbl"><table>
         <thead><tr><th>Port</th><th>Description</th><th class="ctr">Admin</th><th class="ctr">Oper</th><th>Speed</th><th class="ctr">Err / Disc</th></tr></thead>
@@ -270,8 +334,8 @@
           return `<tr>
             <td class="m"><b>${esc(r.name)}</b>${r.is_physical ? "" : ' <span class="tag">virt</span>'}</td>
             <td>${esc(r.alias || (r.descr !== r.name ? r.descr : "") || "-")}</td>
-            <td class="ctr"><span class="pill ${r.admin_status === "up" ? "UP" : "chk"}">${esc(r.admin_status)}</span></td>
-            <td class="ctr"><span class="pill ${r.oper_status === "up" ? "UP" : "DOWN"}">${esc(r.oper_status)}</span></td>
+            <td class="ctr">${tightPill(r.admin_status === "up" ? "ok" : "idle", r.admin_status)}</td>
+            <td class="ctr">${tightPill(r.oper_status === "up" ? "ok" : "bad", r.oper_status)}</td>
             <td class="m">${esc(fmtSpeed(r.speed_mbps))}</td>
             <td class="ctr m${errs > 0 ? " snmp-err-num" : ""}">${errs} / ${discs}</td>
           </tr>`;
@@ -282,34 +346,38 @@
     if (!snmpBox || !curSnmp) return;
     const s = curSnmp;
     const rebootBanner = s.reboot_open
-      ? `<div class="snmp-reboot-banner" role="alert">
-          <div><b>Unexpected reboot detected</b><span>${s.reboot_detected_at ? esc(fmtBdDateTime(s.reboot_detected_at)) : ""}${s.reboot_prev_uptime_text ? ` · Previous uptime: ${esc(s.reboot_prev_uptime_text)}` : ""}</span></div>
+      ? `<div class="snmp-alert-bar sev-warn" role="alert">
+          <span class="snmp-ab-ic">${IC.alert}</span>
+          <div class="snmp-ab-tx"><b>Unexpected reboot detected</b><span>${s.reboot_detected_at ? esc(fmtBdDateTime(s.reboot_detected_at)) : ""}${s.reboot_prev_uptime_text ? ` · Previous uptime: ${esc(s.reboot_prev_uptime_text)}` : ""}</span></div>
           ${isOp() ? '<button type="button" class="b" data-snmp-ack>Acknowledge</button>' : ""}
         </div>`
       : "";
 
     const body = curTab === "overview" ? snmpOverviewHTML(s) : snmpPortsHTML();
-    const portTabLabel = s.port_count > 0
-      ? `Ports (${fmtNum(s.ports_up)} Up / ${fmtNum(s.ports_down != null ? s.ports_down : Math.max(0, s.port_count - s.ports_up))} Down)`
-      : (liveState ? `Ports (${liveState.interfaces.length})` : "Ports (Up / Down)");
+    const portBadge = s.port_count > 0
+      ? `<small>${fmtNum(s.ports_up)}/${fmtNum(s.port_count)}</small>`
+      : (liveState ? `<small>${liveState.interfaces.length}</small>` : "");
 
     snmpBox.innerHTML = `<div class="card snmp-card-panel">
       <div class="snmp-head">
-        <div class="snmp-title">
-          <h3>SNMPv2c Health &amp; Ports</h3>
-          <div class="snmp-badges">${statusPill(s.last_status)}${s.uptime_text ? `<span class="tag">Uptime ${esc(s.uptime_text)}</span>` : ""}</div>
+        <div class="snmp-head-left">
+          <div class="snmp-title">
+            <span class="snmp-head-ic">${IC.pulse}</span>
+            <h3>SNMPv2c Health &amp; Ports</h3>
+            ${statusPill(s.last_status)}
+          </div>
+          <div class="snmp-seg" role="tablist" aria-label="SNMP views">
+            <button type="button" role="tab" aria-selected="${curTab === "overview"}" class="${curTab === "overview" ? "on" : ""}" data-snmp-tab="overview">Health Summary</button>
+            <button type="button" role="tab" aria-selected="${curTab === "ports"}" class="${curTab === "ports" ? "on" : ""}" data-snmp-tab="ports">Ports (Up / Down) ${portBadge}</button>
+          </div>
         </div>
         ${isOp() ? `<div class="snmp-acts">
-          <button type="button" class="b" data-snmp-cfg>Configure</button>
+          <button type="button" class="b snmp-btn-ic" data-snmp-cfg>${IC.sliders}<span>Configure</span></button>
           <button type="button" class="b" data-snmp-sync title="Copy SNMP model, serial and port count to mounted Rack Diagram items">Sync &rarr; Rack</button>
-          <button type="button" class="b p" data-snmp-poll>Poll SNMP</button>
+          <button type="button" class="b p snmp-btn-ic" data-snmp-poll>${IC.refresh}<span>Poll SNMP</span></button>
         </div>` : ""}
       </div>
       ${rebootBanner}
-      <div class="snmp-tabs" role="tablist" aria-label="SNMP views">
-        <button type="button" role="tab" aria-selected="${curTab === "overview"}" class="chip${curTab === "overview" ? " on" : ""}" data-snmp-tab="overview">Health Summary</button>
-        <button type="button" role="tab" aria-selected="${curTab === "ports"}" class="chip${curTab === "ports" ? " on" : ""}" data-snmp-tab="ports">${esc(portTabLabel)}</button>
-      </div>
       <div class="snmp-body">${body}</div>
     </div>`;
   }
