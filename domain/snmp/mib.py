@@ -128,10 +128,24 @@ IF_STATUS_MAP = {
 # IANAifType values for physical Ethernet / FastEthernet / GigabitEthernet / optical / PON ports.
 PHYSICAL_IF_TYPES = {6, 62, 69, 117, 161, 250}
 _VIRTUAL_NAME_PREFIXES = (
-    "lo", "null", "vlan", "vl", "irb", "bdi", "svi", "loopback", "tunnel", "tun", "mgmt",
+    "lo", "null", "vlan", "vl", "vlanif", "irb", "bdi", "svi", "loopback", "tunnel", "tun", "mgmt",
     "meth", "inloopback", "register", "stack", "nve", "vxlan", "br-", "bridge", "docker", "veth",
     "port-channel", "po", "ae", "eth-trunk", "bundle", "lag", "unrouted", "cpu", "virtual", "console",
+    "efp", "serviceinstance", "voip-null", "vti", "gre", "lsi", "cpp", "eobc", "stacksub",
 )
+_VIRTUAL_SHORT_RE = re.compile(r"^(?:lo|nu|vi|tu|bd|bdi|vl|po|ae|pw)\d", re.I)
+_INTERNAL_SUBLAYER_RE = re.compile(
+    r"(?:-mpls\s+layer|-aal5\s+layer|-atm\s+subif|-sig\b|^unrouted\s+vlan|^stacksub|^eobc|^control\s*plane|^voip-null)",
+    re.I,
+)
+
+
+def is_internal_sublayer(name: str, descr: str) -> bool:
+    """Return True for internal IF-MIB protocol sub-layers that duplicate or clutter physical ports."""
+    for text in ((name or "").strip(), (descr or "").strip()):
+        if text and _INTERNAL_SUBLAYER_RE.search(text):
+            return True
+    return False
 
 
 def is_valid_val(val) -> bool:
@@ -301,14 +315,15 @@ def extract_entity_chassis(classes: dict, models: dict, serials: dict, soft_revs
 def is_physical_interface(if_type: int, name: str, descr: str) -> bool:
     if if_type not in PHYSICAL_IF_TYPES:
         return False
-    low = (name or descr or "").strip().lower()
-    if not low:
-        return True
-    if any(low.startswith(p) for p in _VIRTUAL_NAME_PREFIXES):
+    if is_internal_sublayer(name, descr):
         return False
-    if "." in low and not low.startswith("eth") or ":" in low:
-        # Subinterfaces like Gi0/0.100 or Eth1/1:1? Keep Eth1/1:1 breakout, skip .vlan subinterfaces
-        if "." in low:
+    cands = [s for s in ((name or "").strip().lower(), (descr or "").strip().lower()) if s]
+    if not cands:
+        return True
+    for cand in cands:
+        if any(cand.startswith(p) for p in _VIRTUAL_NAME_PREFIXES) or _VIRTUAL_SHORT_RE.match(cand):
+            return False
+        if "." in cand or "serviceinstance" in cand or "bridge-domain" in cand:
             return False
     return True
 
@@ -356,6 +371,8 @@ def parse_interfaces(columns: dict) -> list:
         idx = int(raw_idx)
         descr = decode_text(descrs.get(raw_idx), 120)
         name = decode_text(names.get(raw_idx), 80) or descr or f"if{idx}"
+        if is_internal_sublayer(name, descr):
+            continue
         alias = decode_text(aliases.get(raw_idx), 160)
         if_type = _int_val(types.get(raw_idx), 0)
         admin = IF_STATUS_MAP.get(_int_val(admins.get(raw_idx), 0), "unknown")

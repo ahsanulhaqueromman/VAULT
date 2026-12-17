@@ -222,6 +222,47 @@ class MibParserTests(unittest.TestCase):
         self.assertTrue(mib.is_generic_model_name("  "))
         self.assertFalse(mib.is_generic_model_name("ASR1002"))
 
+    def test_parse_interfaces_filters_mpls_sublayers_and_classifies_logical_types(self):
+        cols = {
+            "descr": {
+                "1": b"GigabitEthernet0/0/0",
+                "2": b"GigabitEthernet0/0/0-mpls layer",
+                "3": b"TenGigabitEthernet0/0/24-mpls layer",
+                "4": b"GigabitEthernet0/0/11.ServiceInstance.1",
+                "5": b"BD944",
+                "6": b"Virtual-PPP4001",
+                "7": b"Null0",
+            },
+            "name": {
+                "1": b"Gi0/0/0",
+                "2": b"Gi0/0/0",
+                "3": b"Te0/0/24",
+                "4": b"Gi0/0/11.SI.1",
+                "5": b"BD944",
+                "6": b"Vi4001",
+                "7": b"Nu0",
+            },
+            "alias": {
+                "1": b"Primary-Uplink",
+                "5": b"***Connected to GOVT-ZIA-MOHILA-CLG_Feni***",
+            },
+            "type": {"1": 6, "2": 166, "3": 166, "4": 6, "5": 6, "6": 23, "7": 1},
+            "admin": {"1": 1, "2": 1, "3": 1, "4": 1, "5": 2, "6": 1, "7": 1},
+            "oper": {"1": 1, "2": 1, "3": 1, "4": 2, "5": 2, "6": 2, "7": 1},
+        }
+        rows = mib.parse_interfaces(cols)
+        by_name = {r.name: r for r in rows}
+        self.assertEqual(len(rows), 5)
+        self.assertNotIn("Te0/0/24", by_name)
+        self.assertTrue(by_name["Gi0/0/0"].is_physical)
+        self.assertEqual(by_name["Gi0/0/0"].descr, "GigabitEthernet0/0/0")
+        for logical in ("Gi0/0/11.SI.1", "BD944", "Vi4001", "Nu0"):
+            self.assertIn(logical, by_name)
+            self.assertFalse(by_name[logical].is_physical, logical)
+
+        total, up = mib.summarize_ports(cols["type"], cols["oper"], cols["name"], cols["descr"])
+        self.assertEqual((total, up), (1, 1))
+
 
 if __name__ == "__main__":
     unittest.main()

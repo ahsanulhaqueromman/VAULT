@@ -120,7 +120,7 @@
   let liveState = null;        // {interfaces, polled_at, cached, port_count, ports_up}
   let liveLoading = false;
   let liveError = "";
-  let ifFilter = "all";        // "all" | "up" | "down"
+  let ifFilter = "physical";   // "physical" | "up" | "down" | "logical" | "all"
   let ifQuery = "";
 
   const snmpBox = $("#dpSnmp");
@@ -404,14 +404,78 @@
     </div>`;
   }
 
-  function filteredInterfaces() {
+  function formatInterface(r) {
+    const name = String(r.name || "").trim();
+    const descr = String(r.descr || "").trim();
+    const alias = String(r.alias || "").trim();
+    const title = descr && descr !== name ? descr : name;
+    let label = name;
+    let tag = "";
+    let tone = "";
+
+    if (!r.is_physical) {
+      const siMatch = /\.si\.(\d+)$/i.exec(name) || /\.serviceinstance\.(\d+)$/i.exec(descr);
+      if (siMatch) {
+        const parent = /\.si\.\d+$/i.test(name)
+          ? name.replace(/\.si\.\d+$/i, "")
+          : descr.replace(/\.serviceinstance\.\d+$/i, "");
+        label = `${parent} · SI ${siMatch[1]}`;
+        tag = "Service Inst";
+        tone = "info";
+      } else if (/^bdi\d+/i.test(name) || /^bdi\d+/i.test(descr)) {
+        tag = "BDI";
+        tone = "info";
+      } else if (/^(?:bd|bridge-domain)\s*\d+/i.test(name) || /^(?:bd|bridge-domain)\s*\d+/i.test(descr)) {
+        tag = "Bridge-Domain";
+        tone = "info";
+      } else if (/^(?:lo|loopback)\d*/i.test(name) || /^loopback/i.test(descr)) {
+        label = /^loopback/i.test(descr) ? descr : name;
+        tag = "Loopback";
+        tone = "neutral";
+      } else if (/^(?:nu|null)\d*/i.test(name) || /^null/i.test(descr)) {
+        label = /^null/i.test(descr) ? descr : name;
+        tag = "Null";
+        tone = "muted";
+      } else if (/^(?:po\d|port-channel|eth-trunk|ae\d|bundle-ether|lag)/i.test(name) || /^(?:port-channel|eth-trunk|bundle-ether|ae\d)/i.test(descr)) {
+        label = descr && !/\s/.test(descr) ? descr : name;
+        tag = "LAG";
+        tone = "info";
+      } else if (/^(?:vl\d|vlan|vlanif|irb|svi)/i.test(name) || /^(?:vlan|vlanif|irb)/i.test(descr)) {
+        label = descr && !/\s/.test(descr) ? descr : name;
+        tag = "VLAN / SVI";
+        tone = "info";
+      } else if (/^(?:tu\d|tun|tunnel|gre|vti)/i.test(name) || /^(?:tunnel|gre|vti)/i.test(descr)) {
+        label = descr && !/\s/.test(descr) ? descr : name;
+        tag = "Tunnel";
+        tone = "neutral";
+      } else if (name.includes(".") || descr.includes(".")) {
+        tag = "Sub-IF";
+        tone = "info";
+      } else if (/^(?:vi\d|virtual)/i.test(name) || /^virtual/i.test(descr)) {
+        label = /^virtual/i.test(descr) ? descr : name;
+        tag = "Virtual";
+        tone = "muted";
+      } else {
+        label = descr && !/\s/.test(descr) ? descr : name;
+        tag = "Logical";
+        tone = "muted";
+      }
+    }
+
+    return { label, tag, tone, title, desc: alias };
+  }
+
+  function filteredInterfaces(effFilter, hasPhys) {
     if (!liveState || !liveState.interfaces) return [];
     const q = ifQuery.trim().toLowerCase();
     return liveState.interfaces.filter(r => {
-      if (ifFilter === "up" && r.oper_status !== "up") return false;
-      if (ifFilter === "down" && r.oper_status === "up") return false;
+      if (effFilter === "physical" && !r.is_physical) return false;
+      if (effFilter === "logical" && r.is_physical) return false;
+      if (effFilter === "up" && ((hasPhys && !r.is_physical) || r.oper_status !== "up")) return false;
+      if (effFilter === "down" && ((hasPhys && !r.is_physical) || r.oper_status === "up")) return false;
+      const fmt = formatInterface(r);
       if (!q) return true;
-      return [r.name, r.descr, r.alias, r.mac].some(v => String(v || "").toLowerCase().includes(q));
+      return [fmt.label, fmt.tag, r.name, r.descr, r.alias, r.mac].some(v => String(v || "").toLowerCase().includes(q));
     });
   }
 
@@ -431,18 +495,27 @@
     } else {
       const all = liveState.interfaces || [];
       const phys = all.filter(r => r.is_physical);
-      const upCnt = all.filter(r => r.oper_status === "up").length;
-      const downCnt = all.length - upCnt;
+      const logical = all.filter(r => !r.is_physical);
+      const hasPhys = phys.length > 0;
+      const effFilter = (ifFilter === "physical" && !hasPhys) ? "all" : ifFilter;
       const physUp = phys.filter(r => r.oper_status === "up").length;
       const physDown = phys.length - physUp;
+      const upCnt = hasPhys ? physUp : all.filter(r => r.oper_status === "up").length;
+      const downCnt = (hasPhys ? phys.length : all.length) - upCnt;
       rightMeta = tightPill("info", `Physical: ${fmtNum(physUp)} Up / ${fmtNum(physDown)} Down`);
-      const rows = filteredInterfaces();
+      const rows = filteredInterfaces(effFilter, hasPhys);
 
       const chips = [
-        ["all", `All (${all.length})`],
+        ["physical", `Physical (${phys.length})`],
         ["up", `Up (${upCnt})`],
         ["down", `Down (${downCnt})`],
-      ].map(([k, lbl]) => `<button type="button" class="chip${ifFilter === k ? " on" : ""}" data-if-flt="${k}">${lbl}</button>`).join("");
+        ["logical", `Logical (${logical.length})`],
+        ["all", `All (${all.length})`],
+      ].map(([k, lbl]) => `<button type="button" class="chip${effFilter === k ? " on" : ""}" data-if-flt="${k}">${lbl}</button>`).join("");
+
+      const emptyMsg = !rows.length && ifQuery && effFilter !== "all"
+        ? `<div class="snmp-empty-box"><b>No interfaces match this filter</b><span>No interfaces match in this view — try switching to <b>All (${all.length})</b>.</span></div>`
+        : '<div class="snmp-empty-box"><b>No interfaces match this filter</b></div>';
 
       inner = `<div class="snmp-live-bar">
           <div class="chips" role="group" aria-label="Filter ports">${chips}</div>
@@ -451,19 +524,20 @@
           <span class="snmp-live-ts">${liveState.polled_at ? `Polled ${esc(fmtBdDateTime(liveState.polled_at))}${liveState.cached ? " (cached)" : ""}` : ""}</span>
         </div>
         ${rows.length ? `<div class="tbl stack snmp-tbl"><table>
-          <thead><tr><th>Port</th><th>Description</th><th class="ctr">Admin</th><th class="ctr">Oper</th><th>Speed</th><th class="ctr">Err / Disc</th></tr></thead>
+          <thead><tr><th>Interface</th><th>Description</th><th class="ctr">Admin</th><th class="ctr">Oper</th><th>Speed</th><th class="ctr">Err / Disc</th></tr></thead>
           <tbody>${rows.map(r => {
+            const fmt = formatInterface(r);
             const errs = r.in_errors + r.out_errors;
             const discs = r.in_discards + r.out_discards;
             return `<tr>
-              <td class="m"><b>${esc(r.name)}</b>${r.is_physical ? "" : ' <span class="tag">virt</span>'}</td>
-              <td>${esc(r.alias || (r.descr !== r.name ? r.descr : "") || "-")}</td>
+              <td class="m snmp-if-cell" title="${esc(fmt.title)}"><b>${esc(fmt.label)}</b>${fmt.tag ? ` <span class="snmp-if-tag tone-${fmt.tone}">${esc(fmt.tag)}</span>` : ""}</td>
+              <td>${fmt.desc ? esc(fmt.desc) : '<span class="snmp-if-empty">—</span>'}</td>
               <td class="ctr">${tightPill(r.admin_status === "up" ? "ok" : "idle", r.admin_status)}</td>
               <td class="ctr">${tightPill(r.oper_status === "up" ? "ok" : "bad", r.oper_status)}</td>
               <td class="m">${esc(fmtSpeed(r.speed_mbps))}</td>
               <td class="ctr m${errs > 0 ? " snmp-err-num" : ""}">${errs} / ${discs}</td>
             </tr>`;
-          }).join("")}</tbody></table></div>` : '<div class="snmp-empty-box"><b>No ports match this filter</b></div>'}`;
+          }).join("")}</tbody></table></div>` : emptyMsg}`;
     }
 
     return `<div class="card snmp-ports-card">
@@ -592,7 +666,7 @@
     curSnmp = null;
     liveState = null;
     liveError = "";
-    ifFilter = "all";
+    ifFilter = "physical";
     ifQuery = "";
     if (snmpStrip) snmpStrip.innerHTML = "";
     snmpBox.innerHTML = '<div class="card snmp-card-panel"><div class="loading-block" role="status"><span class="spin"></span>Loading SNMPv2c health…</div></div>';
