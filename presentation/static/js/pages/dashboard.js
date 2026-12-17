@@ -148,9 +148,6 @@ function snmpOverviewHTML(s,totalDevices){
   if(!s||!s.polled)return "";
   const kpi=(label,val,cls,sub)=>`<div class="kpi"><small>${label}</small><strong class="${cls}">${val}</strong><span class="d">${sub}</span></div>`;
   const monSub=s.failed?`${fmtNum(s.failed)} poll failed`:`${fmtNum(s.polled)} polled · responding OK`;
-  const psuVal=s.psu_total?`${ofTotal(s.psu_on,s.psu_total)} ON`:"-";
-  const psuCls=s.psu_total?(s.psu_down?"r":"g"):"";
-  const psuSub=s.psu_total?(s.psu_down?`${fmtNum(s.psu_down)} PSU down`:"All PSUs normal"):"No PSU sensors reported";
   const peakVal=`${s.max_temp_c!=null?s.max_temp_c+"°C":"-"} · ${s.max_cpu_percent!=null?s.max_cpu_percent+"%":"-"}`;
   const alertDevs=(s.temp_alert_devices||0)+(s.cpu_alert_devices||0);
   const peakCls=alertDevs?"r":(s.max_temp_c!=null||s.max_cpu_percent!=null?"":"");
@@ -175,7 +172,6 @@ function snmpOverviewHTML(s,totalDevices){
 
   return `<div class="kpis dash-snmp-kpis">
     ${kpi("SNMP monitored",ofTotal(s.ok,totalDevices||s.polled),s.failed?"":"g",monSub)}
-    ${kpi("Power supplies",psuVal,psuCls,psuSub)}
     ${kpi("Peak Temp &amp; CPU",peakVal,peakCls,peakSub)}
     ${kpi("Physical ports",s.ports_total?`${fmtNum(s.ports_up)} Up`:"-",s.ports_total?(s.ports_up?"g":""):"",portSub)}
   </div>
@@ -363,7 +359,10 @@ let wasRunning=null;
 function renderDashboard(d){
   if(wasRunning&&!d.job_running&&!manualJob)sfx.play("done");wasRunning=d.job_running;
   const ok=d.status.SUCCESS+d.status.UNCHANGED,last=d.ping[d.ping.length-1];
-  const up24=d.ping.length?(d.ping.reduce((a,p)=>a+(p.total?p.up/p.total:0),0)/d.ping.length*100).toFixed(1)+"%":"-";
+  const sn=d.snmp||{};
+  const psuVal=sn.psu_total?`${ofTotal(sn.psu_on,sn.psu_total)} <span class="of">ON</span>`:"-";
+  const psuCls=sn.psu_total?(sn.psu_down?"r":"g"):"";
+  const psuSub=sn.psu_total?(sn.psu_down?`${fmtNum(sn.psu_down)} PSU down`:"All PSUs normal"):"Poll SNMP to read PSUs";
   const completed=Math.min(d.total, d.status.SUCCESS+d.status.UNCHANGED);
   const failed=d.status.FAILED||0, neverRun=d.status.NONE||0;
   const j=d.last_job,jc=(j&&j.counts)||{};
@@ -373,7 +372,7 @@ function renderDashboard(d){
     :`${fmtNum((jc.SUCCESS||0)+(jc.UNCHANGED||0))} ok · ${fmtNum(jc.FAILED||0)} failed${j.duration_s!=null?" · "+dur(j.duration_s):""}`;
   setHTML("#kpis",`<button type="button" class="kpi kpi-link" data-go="devices" aria-label="View all devices"><span class="kpi-top"><small>Total devices</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong>${fmtNum(d.total)}</strong><span class="d">All configured devices</span></button>
    <div class="kpi"><small>Reachable (last ping)</small><strong class="g">${last?ofTotal(last.up,last.total):"-"}</strong><span class="d">${last&&last.avg_ms!=null?"Average ping "+last.avg_ms+" ms":"Reachable by ping"}</span></div>
-   <div class="kpi"><small>Reachability, 24 h</small><strong>${up24}</strong><span class="d">Share of pings answered</span></div>
+   <div class="kpi${sn.psu_down?" k-bad":""}"><small>Power supplies</small><strong class="${psuCls}">${psuVal}</strong><span class="d">${psuSub}</span></div>
    <button type="button" class="kpi kpi-link${failed?" k-bad":""}" data-go="backups" aria-label="View backups"><span class="kpi-top"><small>Last backup OK</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong class="${failed?"":"g"}">${ofTotal(completed,d.total)}</strong><span class="d">${failed||neverRun?`${fmtNum(failed)} failed · ${fmtNum(neverRun)} not run`:"Saved or unchanged"}</span></button>
    <button type="button" class="kpi kpi-link" data-go="jobs" aria-label="View backup jobs"><span class="kpi-top"><small>Last backup run</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong class="sm2">${lastRun}</strong><span class="d">${lastRunSub}</span></button>
    ${document.body.classList.contains("r-admin")
