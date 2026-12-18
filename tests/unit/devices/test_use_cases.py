@@ -169,6 +169,22 @@ class DeviceUseCaseTests(unittest.TestCase):
         stored = self.repo.get(d.id)
         self.assertEqual((stored.last_status, len(stored.name)), ("SUCCESS", 100))
 
+    def test_ipv6_and_huawei_smartax_enable(self):
+        from domain.devices import rules
+        from domain.devices.vendors import get_vendor
+
+        self.assertTrue(get_vendor("huawei_smartax").enable)
+        self.assertEqual(rules.parse_lines("2001:db8::20 core-v6\n"), [("2001:db8::20", "core-v6")])
+        self.assertEqual(rules.import_skip_reason("2001:db8::20", set()), "")
+        self.assertEqual(rules.import_skip_reason("::1", set()), "reserved / special-use address")
+
+        for ip in ("switch.example", "2001:db8::20", "10.0.0.10", "10.0.0.2"):
+            self.uc.add(payload(ip=ip), None, ADMIN)
+        self.assertEqual(
+            [d.ip for d in self.uc.list_by_ip()],
+            ["10.0.0.2", "10.0.0.10", "2001:db8::20", "switch.example"],
+        )
+
 
 class DeviceEntityTests(unittest.TestCase):
     def test_label(self):

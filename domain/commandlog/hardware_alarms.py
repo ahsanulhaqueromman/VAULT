@@ -37,6 +37,8 @@ RINGS = ("power", "fan", "temperature")
 # when the command says "power" or "fan" (display fan, show environment power ...).
 _USER_ACTION = re.compile(r"CMDRECORD|CFGLOG|VAULT-CLI-LOG|UI_CMDLINE|UI_CFG_AUDIT|UI_COMMIT|logged command|"
                           r"\bcmd=|\bcfgpath=|\bcfg_path=|SEC_LOGIN|CONFIG_I\b", re.I)
+# Interface link-flap messages can contain TEMP / PWR / FAN in a port description: never treat them as hardware alarms.
+_LINK_FLAP = re.compile(r"%(?:LINK|LINEPROTO|IFNET|ETHPORT|XCVR|TRANSCEIVER)-|(?:%%\d*|\b)IFNET/\d/LINK_|\bPHY_\w+_(?:UP|DOWN)\b", re.I)
 
 # What the message is about, tried in this order (a fan message that mentions the temperature is a fan alarm).
 _CPU = re.compile(r"CPU.{0,40}?(?:THRESHOLD|UTILI[SZ]ATION|USAGE|LOAD|OVERLOAD)|"
@@ -55,7 +57,8 @@ _TEMPERATURE = re.compile(r"TEMPERATURE|(?:\b|_)TEMP(?:\b|_)|THERMAL|OVERHEAT|hw
 # is a fault, because "fail" outweighs a plain "normal" / "ok".
 _NOT_FINE = re.compile(r"\bnot\s+(?:ok|present|operational|working|functioning|detected|powered|providing|"
                        r"available|installed|responding)|"
-                       r"\bfail(?:ed|ure)?\s+to\s+(?:recover|restor\w*|resum\w*|clear|start|set)\b", re.I)
+                       r"\b(?:(?:fail(?:ed|ure)?|unable)\s+to|(?:cannot|can't|could\s+not)(?:\s+to)?)\s+"
+                       r"(?:recover|restor\w*|resum\w*|clear|start|set)\b", re.I)
 _CLEAR_STRONG = re.compile(r"_clear\b|\bclear(?:ed)?\b|resum|restor|recover|PSOK|PEMOK|"
                            r"functioning properly|FALLING|back to normal|resolved|returned to", re.I)
 _RAISE_STRONG = re.compile(r"_active\b|fail|fault|remov|absent|missing|critical|exceed|rising|abnormal|"
@@ -125,7 +128,7 @@ def parse(message):
     # keep the message from its name on (%FAC-N-NAME / MODULE/n/name / CHASSISD_), without the date and host before it
     start = re.search(r"%[A-Z0-9_]+-|\b[A-Z][A-Z0-9_]+/\d/[A-Za-z]|\bCHASSISD_", text)
     body = text[start.start():] if start else text
-    if not body or _USER_ACTION.search(body):
+    if not body or _USER_ACTION.search(body) or _LINK_FLAP.search(body):
         return None
     kind = _kind(body)
     if kind is None:

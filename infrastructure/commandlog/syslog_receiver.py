@@ -26,7 +26,7 @@ from django.db import connections
 from django.utils import timezone
 
 from domain.commandlog import hardware_alarms, syslog_parsers
-from domain.commandlog.syslog_framing import FramingError, split_frames
+from domain.commandlog.syslog_framing import FramingError, is_digit_line_prefix, split_frames
 from infrastructure.commandlog import selectors
 from infrastructure.commandlog import services
 
@@ -36,11 +36,13 @@ FLUSH_SECONDS = 2
 FLUSH_EVENTS = 500
 REFRESH_SECONDS = 60
 RATE_PER_SECOND = 200
+ALARM_RATE_PER_SECOND = 20               # hardware alarms still pass a storm up to this per-IP rate
 MAX_PENDING = 20000                      # kept in memory while the database is down, then the oldest go
 SAME_MOMENT = 5                          # seconds: a second login / logout message for the same user is a repeat
 TCP_PER_DEVICE = 4                       # open TCP connections one device address may hold
 TCP_TOTAL = 4000                         # open TCP connections in all (vault-syslog.service: LimitNOFILE)
 TCP_IDLE_SECONDS = 3600                  # a silent connection is closed; the device opens a new one
+TCP_DEVICE_TTL = 86400                   # seconds before forgetting an idle TCP sender's UDP block
 
 
 def _plain(ip):
@@ -54,11 +56,11 @@ class Receiver:
         self.events, self.stats = [], {}
         self.alarms, self.alarms_on = [], True     # hardware alarms waiting to be written; the Settings switch
         self.rejected, self.rejected_ip, self.dropped = 0, "", 0
-        self.rate_second, self.rate = 0, {}
+        self.rate_second, self.rate, self.alarm_rate = 0, {}, {}
         self.recent = {}                     # (device, user, login|logout) -> (monotonic time, event)
         self.sock = None                     # UDP
         self.listener = None                 # TCP
-        self.tcp_devices = set()             # addresses that sent over TCP: UDP with their address is refused
+        self.tcp_devices = {}                # ip -> monotonic last-seen: UDP with its address is refused while fresh
         self.conns = {}                      # TCP socket -> {"ip", "buf", "seen"}
         self.poll = None
 
@@ -138,13 +140,28 @@ class Receiver:
             self.reject(ip)
             return
         if not tcp and ip in self.tcp_devices:
-            self.dropped += 1                  # a forged UDP copy of a device that sends over TCP
-            return
+            if (time.monotonic() - self.tcp_devices[ip]) <= TCP_DEVICE_TTL or any(
+                c["ip"] == ip for c in self.conns.values()
+            ):
+                self.dropped += 1              # a forged UDP copy of a device that sends over TCP
+                return
+            self.tcp_devices.pop(ip, None)
         second = int(time.monotonic())
         if second != self.rate_second:
-            self.rate_second, self.rate = second, {}
+            self.rate_second, self.rate, self.alarm_rate = second, {}, {}
         self.rate[ip] = self.rate.get(ip, 0) + 1
         if self.rate[ip] > RATE_PER_SECOND:
+            if self.alarms_on:
+                try:
+                    alarm = hardware_alarms.parse(data[:MAX_DATAGRAM])
+                except Exception:
+                    alarm = None
+                if alarm:
+                    self.alarm_rate[ip] = self.alarm_rate.get(ip, 0) + 1
+                    if self.alarm_rate[ip] <= ALARM_RATE_PER_SECOND:
+                        alarm["device_ip"], alarm["at"] = ip, timezone.now()
+                        self.alarms.append(alarm)
+                        return
             self.dropped += 1
             return
         stat = self.stats.setdefault(ip, {"received": 0, "recognized": 0, "sample": ""})
@@ -229,8 +246,8 @@ class Receiver:
             chunk = b""
         if not chunk:
             tail = state["buf"].strip(b"\r\n")
-            if tail and not tail[:1].isdigit():
-                self.tcp_devices.add(state["ip"])
+            if tail and (not tail[:1].isdigit() or is_digit_line_prefix(tail)):
+                self.tcp_devices[state["ip"]] = time.monotonic()
                 self.handle(tail, state["ip"], tcp=True)
             self.drop(conn)
             return
@@ -248,7 +265,7 @@ class Receiver:
                 self.drop(conn)
             return
         if frames:
-            self.tcp_devices.add(state["ip"])
+            self.tcp_devices[state["ip"]] = time.monotonic()
         for frame in frames:
             self.handle(frame, state["ip"], tcp=True)
 
@@ -264,6 +281,9 @@ class Receiver:
     def close_idle(self, now):
         for conn in [c for c, st in self.conns.items() if now - st["seen"] > TCP_IDLE_SECONDS]:
             self.drop(conn)
+        active_ips = {st["ip"] for st in self.conns.values()}
+        for ip in [ip for ip, ts in self.tcp_devices.items() if ip not in active_ips and now - ts > TCP_DEVICE_TTL]:
+            self.tcp_devices.pop(ip, None)
 
     # ---- UDP ---------------------------------------------------------------------------------------------------
     def read_udp(self):

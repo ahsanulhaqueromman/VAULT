@@ -528,15 +528,16 @@
   }
 
   function portsTableHTML(all, effFilter, hasPhys) {
-    const rows = filteredInterfaces(effFilter, hasPhys);
-    if (!rows.length) {
+    const allRows = filteredInterfaces(effFilter, hasPhys);
+    if (!allRows.length) {
       return ifQuery && effFilter !== "all"
         ? `<div class="snmp-empty-box"><b>No interfaces match this filter</b><span>No interfaces match in this view — try switching to <b>All (${all.length})</b>.</span></div>`
         : '<div class="snmp-empty-box"><b>No interfaces match this filter</b></div>';
     }
+    const pg = typeof paginate === "function" ? paginate("snmpPorts", allRows) : { rows: allRows, bar: "" };
     return `<div class="tbl stack snmp-tbl"><table>
       <thead><tr><th>Interface</th><th>Description</th><th class="ctr">Admin</th><th class="ctr">Oper</th><th>Speed</th><th>TX / RX Power</th></tr></thead>
-      <tbody>${rows.map(r => {
+      <tbody>${pg.rows.map(r => {
         const fmt = formatInterface(r);
         return `<tr>
           <td class="m snmp-if-cell" title="${esc(fmt.title)}"><b>${esc(fmt.label)}</b>${fmt.tag ? ` <span class="snmp-if-tag tone-${fmt.tone}">${esc(fmt.tag)}</span>` : ""}</td>
@@ -546,7 +547,7 @@
           <td class="m">${esc(fmtSpeed(r.speed_mbps))}</td>
           <td class="m snmp-opt-cell">${opticalCellHTML(r)}</td>
         </tr>`;
-      }).join("")}</tbody></table></div>`;
+      }).join("")}</tbody></table></div>${pg.bar}`;
   }
 
   function updatePortsTable() {
@@ -568,6 +569,7 @@
     }
     wrap.innerHTML = portsTableHTML(all, effFilter, hasPhys);
   }
+  window.updateSnmpPortsTable = updatePortsTable;
 
   function portsCardHTML(s) {
     let inner = "";
@@ -757,6 +759,7 @@
     liveError = "";
     ifFilter = "all";
     ifQuery = "";
+    if (typeof PAGES !== "undefined") PAGES.snmpPorts = 1;
     if (snmpStrip) snmpStrip.innerHTML = "";
     snmpBox.innerHTML = '<div class="card snmp-card-panel"><div class="loading-block" role="status"><span class="spin"></span>Loading SNMPv2c health…</div></div>';
     try {
@@ -788,6 +791,7 @@
       const flt = e.target.closest("[data-if-flt]");
       if (flt) {
         ifFilter = flt.dataset.ifFlt;
+        if (typeof PAGES !== "undefined") PAGES.snmpPorts = 1;
         updatePortsTable();
         return;
       }
@@ -849,6 +853,7 @@
     snmpBox.addEventListener("input", e => {
       if (e.target.id === "snmpIfQ") {
         ifQuery = e.target.value;
+        if (typeof PAGES !== "undefined") PAGES.snmpPorts = 1;
         updatePortsTable();
       }
     });

@@ -46,6 +46,9 @@ STYLES = {
     "plain newline, no erase": ("--More--", "\n"),
     "Cisco-style ' --More-- '": (" --More-- ", "\n          \n"),
     "ANSI-wrapped --More--": ("\x1b[7m--More--\x1b[0m", "\n"),
+    "TP-Link Omada": ("Press any key to continue (Q to quit)", "\n"),
+    "TP-Link JetStream": ("More: <space>,  Quit: q or CTRL+Z, One line: <return>", "\n"),
+    "Huawei VT100 erase": ("---- More ----", "\x1b[14D              \x1b[14D"),
 }
 
 
@@ -105,6 +108,22 @@ class FortinetDriverTests(unittest.TestCase):
     def test_fortinet_is_read_page_by_page(self):
         from domain.devices.vendors import get_vendor
         self.assertTrue(get_vendor("fortinet").paged)
+
+    def test_cisco_zero_bytes_running_config_raises(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from unittest import mock
+        from infrastructure.backups import ssh_client
+
+        @contextmanager
+        def fake_session(*_a, **_kw):
+            yield SimpleNamespace(conn=SimpleNamespace(base_prompt="R1"), vendor=ssh_client.get_vendor("cisco_ios"))
+
+        dev = SimpleNamespace(ip="10.0.0.1", device_type="cisco_ios", command="")
+        with mock.patch.object(ssh_client, "open_session", fake_session), \
+                mock.patch.object(ssh_client, "run_command", return_value="Building configuration...\nCurrent configuration : 0 bytes\nend"):
+            with self.assertRaises(ValueError):
+                ssh_client.fetch_config(dev)
 
 
 if __name__ == "__main__":

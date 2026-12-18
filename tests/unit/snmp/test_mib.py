@@ -109,13 +109,13 @@ class MibParserTests(unittest.TestCase):
             mib.parse_huawei_psu({"1": 1, "2": 2, "3": 3}),
             (2, 1, "PSU-1: ON, PSU-2: DOWN"),
         )
-        # Juniper: 2/5/6=ON, 3=fault, 1=unknown(skipped)
+        # Juniper: 2/5/7=ON (running/fullSpeed/standby), 3/6=fault (ready/down), 1=unknown(skipped)
         self.assertEqual(
             mib.parse_juniper_psu(
-                {"2.1.0.0": b"PEM 0", "2.2.0.0": b"PEM 1", "9.1.0.0": b"Routing Engine 0"},
-                {"2.1.0.0": 2, "2.2.0.0": 3, "9.1.0.0": 2},
+                {"2.1.0.0": b"PEM 0", "2.2.0.0": b"PEM 1", "2.3.0.0": b"PEM 2", "2.4.0.0": b"PEM 3", "9.1.0.0": b"Routing Engine 0"},
+                {"2.1.0.0": 2, "2.2.0.0": 6, "2.3.0.0": 7, "2.4.0.0": 1, "9.1.0.0": 2},
             ),
-            (2, 1, "PEM 0: ON, PEM 1: DOWN"),
+            (3, 2, "PEM 0: ON, PEM 1: DOWN, PEM 2: ON"),
         )
         # MikroTik scalar + RouterOS v7 gauges
         self.assertEqual(mib.parse_mikrotik_psu(1, 0), (2, 1, "PSU-1: ON, PSU-2: DOWN"))
@@ -655,6 +655,81 @@ class MibParserTests(unittest.TestCase):
         # 4) Arista / generic falls back to UCD-SNMP-MIB::ssCpuIdle (82% idle -> 18% busy)
         get_data = {mib.OID_UCD_CPU_IDLE: 82}
         self.assertEqual(client._poll_cpu(None, None, "10.0.0.1", None, "arista"), 18)
+
+    def test_group_b_mib_and_client_optimizations(self):
+        from unittest import mock
+        from domain.snmp.entities import SnmpTarget
+        from infrastructure.snmp import client as snmp_client_mod
+
+        # Cisco FRU filtered to entPhysicalClass == 6 (powerSupply), skipping modules/fans
+        self.assertEqual(
+            mib.parse_cisco_fru_psu(
+                {"10": 2, "20": 8, "30": 2},
+                {"10": b"PSU-A", "20": b"LineCard-1", "30": b"FanTray-1"},
+                {"10": 6, "20": 9, "30": 7},
+            ),
+            (1, 1, "PSU-A: ON"),
+        )
+
+        # HPE Comware: 1=notSupported (skip), 4=entityAbsent (skip), 2=normal (ON), 81=sensorError (DOWN)
+        self.assertEqual(
+            mib.parse_hpe_psu(
+                {"10": 6, "11": 6, "12": 6, "13": 6},
+                {"10": 2, "11": 81, "12": 4, "13": 1},
+            ),
+            (2, 1, "PSU-10: ON, PSU-11: DOWN"),
+        )
+
+        # Physical port classification: LAG 161 excluded; Po1/Port-channel virtual; Fortinet port1 & OLT pon physical
+        self.assertFalse(mib.is_physical_interface(161, "Po1", "Port-channel1"))
+        self.assertFalse(mib.is_physical_interface(6, "Po1", "Port-channel1"))
+        self.assertFalse(mib.is_physical_interface(6, "Port-channel12", ""))
+        self.assertTrue(mib.is_physical_interface(6, "port1", "wan1"))
+        self.assertTrue(mib.is_physical_interface(250, "pon0/1", "EPON 0/1"))
+
+        # MikroTik cold POP scalar temp 115 tenths -> 12 C (not 115 C)
+        self.assertEqual(mib.parse_mikrotik_temp(115, 285), (28, "CPU: 28°C, Board: 12°C"))
+        self.assertEqual(mib.parse_mikrotik_temp(115, None), (12, "Board: 12°C"))
+
+        # Client poll_inventory(include_static=False) skips model/serial/soft_rev/entPhysicalName walks
+        client = snmp_client_mod.UdpSnmpClient()
+        walked_oids = []
+        fake_sock = mock.MagicMock()
+
+        def fake_walk(sock, addr, ip, tgt, oid):
+            walked_oids.append(oid)
+            if oid == mib.OID_CISCO_CPU_5M_REV:
+                return {"1": 17}
+            return {}
+
+        client._resolve_pinned = lambda host: "10.0.0.5"
+        client._open_socket = lambda ip, port, timeout_s: (fake_sock, (ip, port))
+        client._get = lambda sock, addr, ip, tgt, oids: {
+            mib.OID_SYS_DESCR: b"Cisco IOS Software, Version 17.6.3",
+            mib.OID_SYS_OBJECT_ID: b"1.3.6.1.4.1.9.1.1208",
+            mib.OID_SYS_UPTIME: 12345,
+            mib.OID_SYS_NAME: b"core-01",
+        }
+        client._safe_walk = fake_walk
+        client._safe_get = lambda sock, addr, ip, tgt, oids: {}
+
+        target = SnmpTarget(ip="10.0.0.5", port=161, community="ro")
+        with snmp_client_mod._CPU_OID_LOCK:
+            snmp_client_mod._CPU_OID_CACHE.clear()
+
+        snap = client.poll_inventory(target, include_static=False)
+        self.assertEqual((snap.model_name, snap.serial_number, snap.os_version), ("", "", ""))
+        self.assertNotIn(mib.OID_ENT_PHYSICAL_MODEL, walked_oids)
+        self.assertNotIn(mib.OID_ENT_PHYSICAL_SERIAL, walked_oids)
+        self.assertNotIn(mib.OID_ENT_PHYSICAL_SOFT_REV, walked_oids)
+        self.assertNotIn(mib.OID_ENT_PHYSICAL_NAME, walked_oids)
+        self.assertEqual(snap.cpu_percent, 17)
+
+        # Second _poll_cpu hits cached OID in 1 walk (first discovery skipped none, second probes cached OID directly)
+        probed = []
+        client._safe_walk = lambda sock, addr, ip, tgt, oid: (probed.append(oid) or {"1": 23})
+        self.assertEqual(client._poll_cpu(fake_sock, ("10.0.0.5", 161), "10.0.0.5", target, "cisco"), 23)
+        self.assertEqual(probed, [mib.OID_CISCO_CPU_5M_REV])
 
 
 if __name__ == "__main__":

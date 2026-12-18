@@ -7,6 +7,7 @@ from config import container
 from core.api import api
 from core.utils import fmt_dt, parse_json
 from presentation.shared.audit import record_audit
+from presentation.shared.notifications import clear_notif_cache
 
 scheduling = container.scheduling()
 
@@ -50,8 +51,10 @@ def settings_view(request):
             record_audit(request, "settings.snmp_health_alert", "SNMP PSU & CPU health alerts",
                          "turned on" if saved["snmp_health_alert"] == "1" else "turned off")
         if saved["snmp_cpu_threshold"] != before.get("snmp_cpu_threshold", "80"):
+            container.snmp().reevaluate_cpu_alerts()
             record_audit(request, "settings.snmp_cpu_threshold", "SNMP CPU alert threshold",
                          f"{saved['snmp_cpu_threshold']}%")
+        clear_notif_cache()
         return JsonResponse({"ok": True})
     page = scheduling.settings_page()
     last = page.pop("last_run")

@@ -142,8 +142,8 @@ class DjangoSnmpRepository:
             "last_poll_at": cfg.last_poll_at,
             "last_status": cfg.last_status[:16],
             "last_error": cfg.last_error[:255],
-            "port_count": max(0, min(65535, int(cfg.port_count or 0))),
-            "ports_up": max(0, min(65535, int(cfg.ports_up or 0))),
+            "port_count": max(0, min(2147483647, int(cfg.port_count or 0))),
+            "ports_up": max(0, min(2147483647, int(cfg.ports_up or 0))),
             "psu_total": max(0, min(65535, int(cfg.psu_total or 0))),
             "psu_on": max(0, min(65535, int(cfg.psu_on or 0))),
             "psu_detail": (cfg.psu_detail or "")[:255],
@@ -168,7 +168,7 @@ class DjangoSnmpRepository:
     def list_open_reboots(self, limit=10):
         qs = (
             DeviceSnmpRow.objects.select_related("device")
-            .filter(reboot_detected_at__isnull=False)
+            .filter(enabled=True, reboot_detected_at__isnull=False)
             .filter(Q(reboot_ack_at__isnull=True) | Q(reboot_ack_at__lt=F("reboot_detected_at")))
             .order_by("-reboot_detected_at")
         )
@@ -189,6 +189,7 @@ class DjangoSnmpRepository:
     def list_open_health_alerts(self, limit=10):
         qs = (
             DeviceSnmpRow.objects.select_related("device")
+            .filter(enabled=True)
             .filter(Q(psu_alert_open=True) | Q(cpu_alert_open=True) | Q(temp_alert_open=True))
             .order_by("-psu_alert_open", "-temp_alert_open", "-cpu_percent", "-last_poll_at")
         )
@@ -215,7 +216,7 @@ class DjangoSnmpRepository:
         return rows, total
 
     def fleet_summary(self, limit=5):
-        qs = DeviceSnmpRow.objects.exclude(last_status="")
+        qs = DeviceSnmpRow.objects.filter(enabled=True).exclude(last_status="")
         agg = qs.aggregate(
             polled=Count("id"),
             ok=Count("id", filter=Q(last_status="OK")),
@@ -245,7 +246,7 @@ class DjangoSnmpRepository:
                 "temp_alert_open": r.temp_alert_open,
             }
             for r in DeviceSnmpRow.objects.select_related("device")
-            .filter(last_status="OK", temperature_c__isnull=False)
+            .filter(enabled=True, last_status="OK", temperature_c__isnull=False)
             .order_by("-temperature_c", "device_id")[:limit]
         ]
         busiest = [
@@ -261,7 +262,7 @@ class DjangoSnmpRepository:
                 "psu_alert_open": r.psu_alert_open,
             }
             for r in DeviceSnmpRow.objects.select_related("device")
-            .filter(last_status="OK")
+            .filter(enabled=True, last_status="OK")
             .filter(Q(cpu_percent__isnull=False) | Q(psu_total__gt=0))
             .order_by("-psu_alert_open", "-cpu_alert_open", "-cpu_percent", "device_id")[:limit]
         ]
@@ -294,10 +295,16 @@ class DjangoSnmpRepository:
 
     def acknowledge_all_reboots(self, ack_at):
         return (
-            DeviceSnmpRow.objects.filter(reboot_detected_at__isnull=False)
+            DeviceSnmpRow.objects.filter(enabled=True, reboot_detected_at__isnull=False)
             .filter(Q(reboot_ack_at__isnull=True) | Q(reboot_ack_at__lt=F("reboot_detected_at")))
             .update(reboot_ack_at=ack_at)
         )
+
+    def reevaluate_cpu_alerts(self, threshold: int) -> int:
+        base = DeviceSnmpRow.objects.filter(enabled=True, cpu_percent__isnull=False)
+        opened = base.filter(cpu_percent__gte=threshold, cpu_alert_open=False).update(cpu_alert_open=True)
+        cleared = base.filter(cpu_percent__lt=threshold, cpu_alert_open=True).update(cpu_alert_open=False)
+        return opened + cleared
 
 
 class DjangoRackSyncAdapter:

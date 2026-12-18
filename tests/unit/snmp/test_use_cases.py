@@ -99,7 +99,7 @@ class FakeSnmpRepo:
         return copy.deepcopy(cfg)
 
     def list_open_reboots(self, limit=10):
-        open_rows = [c for c in self.dev_snmp.values() if c.reboot_open]
+        open_rows = [c for c in self.dev_snmp.values() if c.enabled and c.reboot_open]
         open_rows.sort(key=lambda c: c.reboot_detected_at, reverse=True)
         out = []
         for c in open_rows[:limit]:
@@ -119,7 +119,7 @@ class FakeSnmpRepo:
     def list_open_health_alerts(self, limit=10):
         open_rows = [
             c for c in self.dev_snmp.values()
-            if c.psu_alert_open or c.cpu_alert_open or c.temp_alert_open
+            if c.enabled and (c.psu_alert_open or c.cpu_alert_open or c.temp_alert_open)
         ]
         open_rows.sort(
             key=lambda c: (not c.psu_alert_open, not c.temp_alert_open, -(c.cpu_percent or 0))
@@ -148,7 +148,7 @@ class FakeSnmpRepo:
         return out, len(open_rows)
 
     def fleet_summary(self, limit=5):
-        polled_rows = [c for c in self.dev_snmp.values() if c.last_status]
+        polled_rows = [c for c in self.dev_snmp.values() if c.enabled and c.last_status]
         ok_rows = [c for c in polled_rows if c.last_status == "OK"]
         psu_total = sum(c.psu_total for c in polled_rows)
         psu_on = sum(c.psu_on for c in polled_rows)
@@ -213,10 +213,20 @@ class FakeSnmpRepo:
     def acknowledge_all_reboots(self, ack_at):
         n = 0
         for c in self.dev_snmp.values():
-            if c.reboot_open:
+            if c.enabled and c.reboot_open:
                 c.reboot_ack_at = ack_at
                 n += 1
         return n
+
+    def reevaluate_cpu_alerts(self, threshold: int) -> int:
+        changed = 0
+        for c in self.dev_snmp.values():
+            if c.enabled and c.cpu_percent is not None:
+                want = c.cpu_percent >= threshold
+                if c.cpu_alert_open != want:
+                    c.cpu_alert_open = want
+                    changed += 1
+        return changed
 
 
 class FakeSnmpClient:
@@ -636,6 +646,56 @@ class SnmpUseCaseTests(unittest.TestCase):
             self.uc.live_device(2, fresh=True)
             self.uc.live_device(3, fresh=True)
             self.assertLessEqual(len(self.uc._live_cache), 2)
+
+    def test_live_cooldown_disable_cleanup_reset_and_profile_validation(self):
+        p = self.uc.create_profile({"name": "Default-RO", "community": "def-comm", "is_default": True})
+
+        # validate_profile_id
+        self.assertIsNone(self.uc.validate_profile_id(None))
+        self.assertIsNone(self.uc.validate_profile_id("0"))
+        self.assertEqual(self.uc.validate_profile_id(p.id).id, p.id)
+        for bad in (999, -1, "abc"):
+            with self.assertRaises(ValidationError):
+                self.uc.validate_profile_id(bad)
+
+        # Consecutive fresh=True calls honor LIVE_REFRESH_COOLDOWN_S
+        r1 = self.uc.live_device(1, fresh=True)
+        r2 = self.uc.live_device(1, fresh=True)
+        self.assertFalse(r1["cached"])
+        self.assertTrue(r2["cached"])
+        self.assertEqual(len(self.client.live_calls), 1)
+
+        # Alerts & reboot open, then cleared when SNMP disabled; CPU threshold re-evaluation; uptime reset
+        self.client.next_snap = SnmpSnapshot(
+            uptime_cs=500000, psu_total=2, psu_on=1, cpu_percent=75, temperature_c=74
+        )
+        self.uc.poll_device(1)
+        self.clock.advance(600)
+        self.client.next_snap = SnmpSnapshot(
+            uptime_cs=1000, psu_total=2, psu_on=1, cpu_percent=75, temperature_c=74
+        )
+        cfg = self.uc.poll_device(1)
+        self.assertTrue(cfg.reboot_open)
+        self.assertTrue(cfg.psu_alert_open)
+        self.assertTrue(cfg.temp_alert_open)
+        self.assertFalse(cfg.cpu_alert_open)
+
+        self.settings.values["snmp_cpu_threshold"] = "70"
+        self.assertEqual(self.uc.reevaluate_cpu_alerts(), 1)
+        self.assertTrue(self.repo.get_device_snmp(1).cpu_alert_open)
+
+        disabled = self.uc.update_device_snmp(1, {"enabled": False})
+        self.assertFalse(disabled.psu_alert_open)
+        self.assertFalse(disabled.cpu_alert_open)
+        self.assertFalse(disabled.temp_alert_open)
+        self.assertFalse(disabled.reboot_open)
+        self.assertEqual(self.uc.open_health_alerts()["count"], 0)
+        self.assertEqual(self.uc.open_reboots()["count"], 0)
+
+        self.uc.reset_device_uptime(1)
+        reset_cfg = self.repo.get_device_snmp(1)
+        self.assertIsNone(reset_cfg.uptime_cs)
+        self.assertIsNone(reset_cfg.reboot_detected_at)
 
 
 if __name__ == "__main__":

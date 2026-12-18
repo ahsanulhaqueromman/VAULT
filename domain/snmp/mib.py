@@ -174,11 +174,11 @@ IF_STATUS_MAP = {
 }
 
 # IANAifType values for physical Ethernet / FastEthernet / GigabitEthernet / optical / PON ports.
-PHYSICAL_IF_TYPES = {6, 62, 69, 117, 161, 250}
+PHYSICAL_IF_TYPES = {6, 62, 69, 117, 250}
 _VIRTUAL_NAME_PREFIXES = (
     "lo", "null", "vlan", "vl", "vlanif", "irb", "bdi", "svi", "loopback", "tunnel", "tun", "mgmt",
     "meth", "inloopback", "register", "stack", "nve", "vxlan", "br-", "bridge", "docker", "veth",
-    "port-channel", "po", "ae", "eth-trunk", "bundle", "lag", "unrouted", "cpu", "virtual", "console",
+    "port-channel", "ae", "eth-trunk", "bundle", "lag", "unrouted", "cpu", "virtual", "console",
     "efp", "serviceinstance", "voip-null", "vti", "gre", "lsi", "cpp", "eobc", "stacksub",
 )
 _VIRTUAL_SHORT_RE = re.compile(r"^(?:lo|nu|vi|tu|bd|bdi|vl|po|ae|pw)\d", re.I)
@@ -625,11 +625,14 @@ def parse_cisco_envmon_psu(descrs: dict, states: dict) -> tuple:
     return _format_psu_result(entries)
 
 
-def parse_cisco_fru_psu(oper_states: dict, ent_descrs: dict = None) -> tuple:
-    """CISCO-ENTITY-FRU-CONTROL-MIB cefcFRUPowerStatusTable: 2=on(ON), others=fault."""
+def parse_cisco_fru_psu(oper_states: dict, ent_descrs: dict = None, ent_classes: dict = None) -> tuple:
+    """CISCO-ENTITY-FRU-CONTROL-MIB cefcFRUPowerStatusTable: 2=on(ON), others=fault (filtered to class 6 PSUs when known)."""
     ent_descrs = ent_descrs or {}
+    filter_class6 = bool(ent_classes and any(_int_val(v, 0) == 6 for v in ent_classes.values()))
     entries = []
     for idx in _sorted_idx(oper_states):
+        if filter_class6 and _int_val(ent_classes.get(idx), 0) != 6:
+            continue
         st = _int_val(oper_states.get(idx), 0)
         if st <= 0:
             continue
@@ -715,7 +718,7 @@ def parse_huawei_psu(
 
 
 def parse_juniper_psu(descrs: dict, states: dict) -> tuple:
-    """JUNIPER-MIB jnxOperatingTable: power supplies/PEM/PSM/PSU (2/5/6=ON, 3/4/7/8=fault, 1=skip)."""
+    """JUNIPER-MIB jnxOperatingTable: power supplies/PEM/PSM/PSU (2=running/5=fullSpeed/7=standby=ON, 3/4/6=fault, 1=unknown skip)."""
     entries = []
     for idx in _sorted_idx(states):
         descr = decode_text(descrs.get(idx), 64)
@@ -725,7 +728,7 @@ def parse_juniper_psu(descrs: dict, states: dict) -> tuple:
         st = _int_val(states.get(idx), 0)
         if st <= 1:
             continue
-        entries.append((descr or f"PEM-{idx}", st in (2, 5, 6)))
+        entries.append((descr or f"PEM-{idx}", st in (2, 5, 7)))
     return _format_psu_result(entries)
 
 
@@ -778,7 +781,7 @@ def parse_hpe_psu(ent_classes: dict, err_states: dict, ent_descrs: dict = None, 
         if _int_val(ent_classes.get(idx), 0) != 6:
             continue
         st = _int_val(err_states.get(idx), 0)
-        if st <= 0 or st == 81:
+        if st <= 1 or st == 4:
             continue
         rows.append((idx, st, decode_text(ent_names.get(idx), 48), decode_text(ent_descrs.get(idx), 48)))
     if not rows:
@@ -1176,7 +1179,7 @@ def parse_mikrotik_temp(
         if is_valid_val(raw):
             v = _int_val(raw, -999)
             if v > 0:
-                t = round(v / 10) if v > 125 else v
+                t = round(v / 10)
                 if 0 < t <= 125:
                     entries.append((label, t))
 

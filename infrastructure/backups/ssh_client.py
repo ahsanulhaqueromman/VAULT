@@ -47,12 +47,20 @@ BAD_OUTPUT = re.compile(
     r"(?im)^\s*(?:%\s*(?:invalid|incomplete|ambiguous|unrecognized|authorization failed|access denied|bad)\b"
     r"|syntax error|error:|unknown command|unrecognized command|invalid (?:input|command)"
     r"|command (?:authorization )?fail|bad command name|expected end of command)")
-MORE = re.compile(r"<?-{2,}\s*more\b[^\r\n]*?-{2,}>?", re.I)          # --More--, ---- More ( Press 'Q' ) ----
+MORE = re.compile(
+    r"<?-{2,}\s*more\b[^\r\n]*?-{2,}>?|press\s+any\s+key\s+to\s+continue[^\r\n]*|more:\s*<space>[^\r\n]*",
+    re.I,
+)
+# Strip Huawei/VT100 cursor-left erase sequences paired with a More marker BEFORE stripping ANSI codes,
+# so `---- More ----\x1b[16D                \x1b[16D` does not leave stray spaces on the next line.
+_ANSI_MORE_CLEAN = re.compile(
+    r"[ \t]*(?:" + MORE.pattern + r") *(?:\x1b\[\d+D[ ]+\x1b\[\d+D|\x1b\[2?K)",
+    re.I,
+)
 # The marker plus exactly ONE erase the device sends after the space key, never the next line's indentation:
 # backspaces-spaces-backspaces, or CR-spaces-CR (which Netmiko's read_channel has already turned into LF-spaces-LF),
-# or just a line break. The old "[\x08 \r]*" left an empty line and a line of spaces at every page break (CR had
-# become LF) and swallowed the indentation of a line after a backspace erase.
-MORE_CLEAN = re.compile(r"[ \t]*" + MORE.pattern + r" *(?:\x08+ *\x08+|[\r\n] *[\r\n]|\r\n|[\r\n])?", re.I)
+# or just a line break.
+MORE_CLEAN = re.compile(r"[ \t]*(?:" + MORE.pattern + r") *(?:\x08+ *\x08+|[\r\n] *[\r\n]|\r\n|[\r\n])?", re.I)
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -196,7 +204,8 @@ def read_paged(conn, cmd, timeout=120, idle=None):
         last = clean_tail.replace("\r", "").split("\n")[-1].strip()
         if prompt and last.startswith(prompt) and last.endswith(("#", ">", "$")):
             buf = "".join(chunks)
-            lines = MORE_CLEAN.sub("", ANSI.sub("", buf)).replace("\r\n", "\n").replace("\r", "").split("\n")
+            stripped = _ANSI_MORE_CLEAN.sub("", buf)
+            lines = MORE_CLEAN.sub("", ANSI.sub("", stripped)).replace("\r\n", "\n").replace("\r", "").split("\n")
             return "\n".join(lines[1:-1]).strip("\n")                  # drop echoed command and final prompt
 
 
@@ -583,6 +592,8 @@ def fetch_config(device, approved_ip=None, login_guard=None):
         config = run_command(session, cmd)
         if bad := cli_error(config):
             raise ValueError(f"Device rejected the backup command '{cmd}': {bad}")
+        if vendor.group == "Cisco" and re.search(r"Current configuration\s*:\s*0\s+bytes", config, re.I):
+            raise ValueError("Device returned an empty 0-byte running-config (check privilege level 15)")
         hostname = None
         if vendor.name and (m := re.search(vendor.name, config)):
             hostname = m.group(1)

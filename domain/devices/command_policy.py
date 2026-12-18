@@ -18,7 +18,7 @@ SAFE_PIPE_FILTERS = {"display", "include", "exclude", "begin", "section", "grep"
 SAFE_DISPLAY = {"set", "inheritance", "omit", "detail", "changed", "unhide", "relative"}
 UNSAFE_COMMAND = re.compile(            # second line of defence behind SAFE_START
     r"(?i)(?:^|[\s|])(?:configure|system-view|reload|reboot|erase|delete|shutdown|poweroff|tftp|ftp|scp|sftp|"
-    r"ssh|telnet|ping|traceroute|undo|redirect|tee|show-sensitive|"
+    r"ssh|telnet|ping|traceroute|undo|redirect|tee|show-s(?:e(?:n(?:s(?:i(?:t(?:i(?:v(?:e)?)?)?)?)?)?)?)?|"
     r"-(?:exec|execdir|ok|okdir|delete|fls|fprint\w*))\b")
 # MikroTik: "/<menu path> print|export". SAFE_START accepted any words in the menu path, so an action verb could
 # sit in front of the read-only one ("/user remove admin print", "/system reset-configuration print"). The words
@@ -29,8 +29,9 @@ MIKROTIK_ACTIONS = {"add", "remove", "set", "unset", "edit", "enable", "disable"
                     "downgrade", "uninstall", "release", "renew", "flush", "make-static", "clear", "send", "fetch",
                     "generate-key", "check-for-updates", "remove-all", "cancel", "save", "load", "backup",
                     "reboot", "shutdown", "format", "execute"}
-# "export file=name" / "print file=name" write a file to the device's own storage: not a read
+# "export file=name" / "print file=name" (or MikroTik abbreviated f= / fi= / fil=) write a file to device storage: not a read
 WRITES_FILE = re.compile(r"(?i)(?:^|\s)(?:to-)?file\s*=")
+_MIKROTIK_ABBREV_FILE = re.compile(r"(?i)(?:^|\s)(?:to-)?f(?:i(?:l(?:e)?)?)?\s*=")
 _PEM_FILTER_WORDS = re.compile(r"(?i)(?:\b(?:begin|end|private)\b|-----)")
 
 
@@ -50,7 +51,10 @@ def command_problem(cmd):
     path = MIKROTIK_PATH.match(cmd)
     if path and any(w in MIKROTIK_ACTIONS for w in re.split(r"[\s/]+", path.group(1).lower())):
         return "may only name a menu before print / export, not an action such as add, set or remove"
-    if WRITES_FILE.search(cmd):
+    if WRITES_FILE.search(cmd) or (
+        (cmd.lstrip().startswith("/") or re.search(r"(?i)\b(?:export|print)\b", cmd))
+        and _MIKROTIK_ABBREV_FILE.search(cmd)
+    ):
         return "may not write a file on the device (file=)"
     parts = [p.strip() for p in cmd.split("|")]
     for extra in parts[1:]:

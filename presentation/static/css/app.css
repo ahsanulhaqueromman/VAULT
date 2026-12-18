@@ -2432,6 +2432,7 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .snmp-live-ts{font-size:12.5px;color:var(--mute)}
 .snmp-tbl table{font-size:13px}
 .snmp-tbl td:nth-child(2){white-space:normal;min-width:140px;max-width:320px;overflow-wrap:anywhere}
+.snmp-ports-card .pager{padding:14px 2px 0}
 .snmp-if-cell{white-space:nowrap}
 .snmp-if-tag{display:inline-flex;align-items:center;margin-left:6px;padding:1px 7px;border-radius:999px;font:600 11px var(--font);letter-spacing:.01em;vertical-align:middle;border:1px solid var(--line);background:var(--soft);color:var(--mute)}
 .snmp-if-tag.tone-info{background:var(--info-bg);border-color:color-mix(in srgb,var(--blue) 28%,var(--line));color:var(--blue-d)}

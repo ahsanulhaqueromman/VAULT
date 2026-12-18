@@ -88,6 +88,12 @@ class NotAnAlarmTests(unittest.TestCase):
         self.assertEqual(p("<185>Nov 24 11:19:00 SW-PSU1 %C6KPWR-SP-4-PSFAIL: power supply 2 output failed."),
                          ("power", "2", "raise"))
 
+    def test_link_flaps_and_negated_recovery(self):
+        self.assertIsNone(hw.parse("<189>Dec 18 10:00:00 rtr %LINEPROTO-5-UPDOWN: Line protocol on Interface Gi0/1 (PSU-FEED-TEMP), changed state to down"))
+        self.assertIsNone(hw.parse("<189>Dec 18 10:00:00 sw %%01IFNET/4/LINK_STATE(l): Interface GE0/0/1 (FAN_UPLINK) turned DOWN"))
+        self.assertEqual(p("Power supply 1: unable to recover from voltage fault"), ("power", "1", "raise"))
+        self.assertEqual(p("System temperature sensor: cannot clear alarm"), ("temperature", "", "raise"))
+
 
 class RingingTests(unittest.TestCase):
     def test_only_unsilenced_power_fan_temperature(self):

@@ -7,6 +7,7 @@ from domain.snmp import rules
 from domain.snmp.entities import DeviceSnmp, SnmpProfile, SnmpTarget
 
 LIVE_CACHE_TTL_S = 30
+LIVE_REFRESH_COOLDOWN_S = 10
 LIVE_CACHE_MAX_ENTRIES = 512
 
 
@@ -105,6 +106,46 @@ class SnmpUseCases:
                 cfg.community_override = self.box.encrypt(clean["community_override"])
             if "port_override" in (data or {}):
                 cfg.port_override = clean["port_override"]
+        if not cfg.enabled:
+            cfg.psu_alert_open = False
+            cfg.cpu_alert_open = False
+            cfg.temp_alert_open = False
+            if cfg.reboot_open:
+                cfg.reboot_ack_at = self.clock()
+        self._invalidate_live(device_id)
+        return self.repo.save_device_snmp(cfg)
+
+    def validate_profile_id(self, profile_id):
+        """Validate an optional SNMP profile ID before creating/updating a device."""
+        if profile_id in (None, "", 0, "0"):
+            return None
+        try:
+            pid = int(profile_id)
+        except (TypeError, ValueError):
+            raise ValidationError("Selected SNMP profile is invalid", field="snmp_profile_id")
+        if pid <= 0:
+            raise ValidationError("Selected SNMP profile is invalid", field="snmp_profile_id")
+        prof = self.repo.get_profile(pid)
+        if prof is None:
+            raise ValidationError("Selected SNMP profile no longer exists", field="snmp_profile_id")
+        return prof
+
+    def reevaluate_cpu_alerts(self) -> int:
+        fn = getattr(self.repo, "reevaluate_cpu_alerts", None)
+        if fn is None:
+            return 0
+        return fn(self.cpu_threshold())
+
+    def reset_device_uptime(self, device_id):
+        """Clear saved uptime/reboot baseline (e.g., when a device's IP changes to a replacement host)."""
+        cfg = self.repo.get_device_snmp(device_id)
+        if cfg is None:
+            self._invalidate_live(device_id)
+            return None
+        cfg.uptime_cs = None
+        cfg.reboot_detected_at = None
+        cfg.reboot_prev_uptime_cs = None
+        cfg.reboot_ack_at = None
         self._invalidate_live(device_id)
         return self.repo.save_device_snmp(cfg)
 
@@ -277,19 +318,21 @@ class SnmpUseCases:
     def live_device(self, device_id, fresh=False):
         device = self.devices.get_device(device_id)
         now_mono = time.monotonic()
-        if not fresh:
-            with self._live_lock:
-                entry = self._live_cache.get(device_id)
-                if entry and (now_mono - entry["ts"]) < LIVE_CACHE_TTL_S:
-                    return {**entry["data"], "cached": True}
+        with self._live_lock:
+            entry = self._live_cache.get(device_id)
+            if not fresh and entry and (now_mono - entry["ts"]) < LIVE_CACHE_TTL_S:
+                return {**entry["data"], "cached": True}
+            if fresh and entry and entry.get("fresh_ts") and (now_mono - entry["fresh_ts"]) < LIVE_REFRESH_COOLDOWN_S:
+                return {**entry["data"], "cached": True}
 
         with self._lock_for_live(device_id):
             now_mono = time.monotonic()
-            if not fresh:
-                with self._live_lock:
-                    entry = self._live_cache.get(device_id)
-                    if entry and (now_mono - entry["ts"]) < LIVE_CACHE_TTL_S:
-                        return {**entry["data"], "cached": True}
+            with self._live_lock:
+                entry = self._live_cache.get(device_id)
+                if not fresh and entry and (now_mono - entry["ts"]) < LIVE_CACHE_TTL_S:
+                    return {**entry["data"], "cached": True}
+                if fresh and entry and entry.get("fresh_ts") and (now_mono - entry["fresh_ts"]) < LIVE_REFRESH_COOLDOWN_S:
+                    return {**entry["data"], "cached": True}
 
             cfg, target = self._target_for_device(device)
             if cfg is not None and not cfg.enabled:
@@ -324,7 +367,11 @@ class SnmpUseCases:
                 while len(self._live_cache) >= LIVE_CACHE_MAX_ENTRIES and device_id not in self._live_cache:
                     oldest_key = min(self._live_cache, key=lambda k: self._live_cache[k]["ts"])
                     self._live_cache.pop(oldest_key, None)
-                self._live_cache[device_id] = {"ts": now_store, "data": data}
+                self._live_cache[device_id] = {
+                    "ts": now_store,
+                    "fresh_ts": now_store if fresh else None,
+                    "data": data,
+                }
             return {**data, "cached": False}
 
     # ---------- Rack Diagram sync & summaries ----------

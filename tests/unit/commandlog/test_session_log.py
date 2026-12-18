@@ -179,9 +179,15 @@ class UseCaseTests(unittest.TestCase):
         held = MemoryRadius(logins=logins, stops=stops,
                             open_rows=[("alice", "10.0.0.1", login_t, NOW - timedelta(minutes=2), "192.0.2.7")])
         self.assertEqual(make(store, held).sessions(hours=24)["sessions"][0]["status"], "active")
-        # a device that never sends a Stop: its open rows are not trusted (they never close)
+        # a device that never sends a Stop and has no Interim-Update interval: its open rows are not trusted
         no_stops = MemoryRadius(logins=logins, open_rows=held.open_rows)
         self.assertEqual(make(store, no_stops).sessions(hours=24)["sessions"][0]["status"], "no-logout")
+        # a device that sends RADIUS Interim-Updates (6-tuple with interval > 0) stays Active even with no Stops
+        interim_only = MemoryRadius(
+            logins=logins,
+            open_rows=[("alice", "10.0.0.1", login_t, NOW - timedelta(minutes=2), "192.0.2.7", 300)],
+        )
+        self.assertEqual(make(store, interim_only).sessions(hours=24)["sessions"][0]["status"], "active")
 
     def test_saved_badge_only_for_devices_that_report_their_saves(self):
         store = MemoryStore([ev(20, "change", command="hostname R1")])

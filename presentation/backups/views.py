@@ -5,19 +5,22 @@ records who did what (presentation/shared/audit.py), turns datetimes into text a
 """
 import csv
 import logging
+import threading
 
 from django.core.cache import cache
 from django.http import FileResponse, HttpResponse, JsonResponse
 from django.utils import timezone
 
 from config import container
-from core.api import api
+from core.api import ApiError, api
 from core.utils import csv_safe, fmt_dt, fmt_dt_ampm, parse_json
 from domain.backups import rules
 from presentation.shared.audit import record_audit
 from presentation.shared.notifications import NOTIF_KEYS, clear_notif_cache
 
 backups_uc = container.backups()
+_ZIP_SEM = threading.BoundedSemaphore(2)
+_SEARCH_SEM = threading.BoundedSemaphore(3)
 
 
 def _masked(request):
@@ -201,7 +204,12 @@ def review_all_changes(request):
 def config_search(request):
     """Config search: devices whose newest saved configuration has a line with the typed text. Operators search
     the masked text, so a password or key cannot be found by guessing it."""
-    data = backups_uc.search_configs(request.GET.get("q", ""), _masked(request))
+    if not _SEARCH_SEM.acquire(timeout=1.0):
+        raise ApiError(503, "Too many config searches are running. Please try again in a moment.")
+    try:
+        data = backups_uc.search_configs(request.GET.get("q", ""), _masked(request))
+    finally:
+        _SEARCH_SEM.release()
     record_audit(request, "backup.config_search",
                  f"{data['matched']} device(s), {data['matched'] - data['in_newest']} only in an older version",
                  data["query"][:200])
@@ -237,7 +245,12 @@ def download_selected(request):
     """Zip of the chosen devices' backups: newest file of each, or every version when {"all": true}."""
     data = parse_json(request)
     every, names = bool(data.get("all")), rules.names(data.get("names"))
-    buf, count = backups_uc.zip_selected(names, every, _masked(request))
+    if not _ZIP_SEM.acquire(timeout=1.0):
+        raise ApiError(503, "Another backup archive is being prepared. Please try again in a few seconds.")
+    try:
+        buf, count = backups_uc.zip_selected(names, every, _masked(request))
+    finally:
+        _ZIP_SEM.release()
     record_audit(request, "backup.download_zip", f"{len(names)} device(s)", f"files={count}; all_versions={every}")
     filename = "Selected_All_Backups.zip" if every else "Selected_Latest_Backups.zip"
     return FileResponse(buf, as_attachment=True, filename=filename, content_type="application/zip")
@@ -246,7 +259,12 @@ def download_selected(request):
 @api(GET="operator")
 def download_all(request):
     """Zip with the newest backup of every device."""
-    buf, count = backups_uc.zip_all(_masked(request))
+    if not _ZIP_SEM.acquire(timeout=1.0):
+        raise ApiError(503, "Another backup archive is being prepared. Please try again in a few seconds.")
+    try:
+        buf, count = backups_uc.zip_all(_masked(request))
+    finally:
+        _ZIP_SEM.release()
     record_audit(request, "backup.download_all", "all devices", f"files={count}")
     return FileResponse(buf, as_attachment=True, filename="All_Latest_Backups.zip", content_type="application/zip")
 

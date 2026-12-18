@@ -6,6 +6,8 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
+from core.alerts import send_alert
+from domain.commandlog import hardware_alarms
 from infrastructure.radius import services as radius
 from infrastructure.scheduling.selectors import get_setting, retention_cutoff
 
@@ -72,6 +74,7 @@ def record_alarms(alarms):
     alarms: [{"device_ip", "kind", "part", "state" ("raise" | "clear"), "text", "at"}]. A raise of an alarm that is
     open already only counts again; a "fine again" for a part closes that part (and an open one with no part),
     without a part it closes every open alarm of that kind on the device."""
+    created = []
     with transaction.atomic():
         for a in alarms:
             open_ = HardwareAlarm.objects.filter(device_ip=a["device_ip"], kind=a["kind"], cleared_at__isnull=True)
@@ -86,6 +89,12 @@ def record_alarms(alarms):
             else:
                 HardwareAlarm.objects.create(device_ip=a["device_ip"], kind=a["kind"], part=a["part"], text=a["text"],
                                              first_at=a["at"], last_at=a["at"])
+                created.append(a)
+    for a in created:
+        lbl = hardware_alarms.label(a["kind"], a["part"])
+        title = f"VAULT Hardware Alarm: {lbl} ({a['device_ip']})"
+        body = f"{title}\n{a['text']}"
+        send_alert(title, body, dedup_key=f"hwalarm:{a['device_ip']}:{a['kind']}:{a['part']}")
 
 
 def dismiss_alarm(alarm_id, username, now=None):

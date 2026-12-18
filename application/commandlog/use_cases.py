@@ -75,15 +75,33 @@ class SessionLogUseCases:
                                "command": "", "source_ip": "", "result": "", "radius": True, "started": started})
         except Unavailable:
             logger.debug("Session Log: no RADIUS accounting (radacct) to read logouts from")
-        if until is None and stopping:
-            try:   # sessions accounting still holds open: Active while the user is idle (devices that send Stops)
+        if until is None:
+            def _has_interim(row):
+                if len(row) <= 5 or row[5] is None:
+                    return False
+                try:
+                    return int(row[5]) > 0
+                except (TypeError, ValueError):
+                    return False
+
+            try:   # sessions accounting still holds open: Active while the user is idle (devices that send Stops or Interim-Updates)
                 rows = self.radius.accounting_open(now - radius_events.OPEN_FRESH, devices, user,
                                                    {u for u, *_ in logins})
-                # a device that sends Interim-Updates and went quiet lost its Stop: not Active for 12 hours
-                rows = [r[:5] for r in rows
-                        if radius_events.still_open(r[3], r[5] if len(r) > 5 else None, now)]
-                online = [(u, ip, started) for u, ip, _seen, started in radius_events.place_stops(rows, logins, devices)
-                          if ip in stopping]
+                # a device that sends Interim-Updates and went quiet lost its Stop: not Active for 12 hours;
+                # a device that never sent a Stop and has no Interim-Update interval is not trusted.
+                open_rows = [r for r in rows if radius_events.still_open(r[3], r[5] if len(r) > 5 else None, now)]
+                interim_rows = [r[:5] for r in open_rows if _has_interim(r)]
+                stop_only_rows = [r[:5] for r in open_rows if not _has_interim(r)]
+                online = [
+                    (u, ip, started)
+                    for u, ip, _seen, started in radius_events.place_stops(interim_rows, logins, devices)
+                ]
+                if stopping and stop_only_rows:
+                    online.extend(
+                        (u, ip, started)
+                        for u, ip, _seen, started in radius_events.place_stops(stop_only_rows, logins, devices)
+                        if ip in stopping
+                    )
             except Unavailable:
                 logger.debug("Session Log: open RADIUS accounting sessions could not be read")
         events.sort(key=lambda e: (e["ts"], e["id"]))
@@ -98,7 +116,8 @@ class SessionLogUseCases:
 
     def active_sessions(self):
         """Sessions with no logout and recent activity (the Dashboard's Active Sessions card)."""
-        return [s for s in self.sessions(hours=24)["sessions"] if s["status"] == "active"]
+        since = self.clock() - timedelta(hours=12)
+        return [s for s in self.sessions(hours=24, since=since, limit=200)["sessions"] if s["status"] == "active"]
 
     def last_changes(self, hours=24 * 7):
         """{device ip: (time, username)} of each device's newest configuration change in the last `hours`."""

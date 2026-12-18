@@ -8,6 +8,7 @@ processes can safely share it.
 import logging
 import sys
 import threading
+import time
 
 from django.conf import settings
 from django.db import connections
@@ -21,6 +22,29 @@ _started = False
 def stop_background():
     """Signal all background loops to exit cleanly."""
     _STOP_EVENT.set()
+
+
+def graceful_shutdown(timeout_s=8.0):
+    """Stop periodic loops and signal any active backup job to flush & exit before process teardown."""
+    stop_background()
+    try:
+        from infrastructure.backups.backup_jobs import cancel_job
+        from infrastructure.backups.models import BackupJob
+
+        job_id = cancel_job()
+        if job_id:
+            deadline = time.monotonic() + max(0.5, float(timeout_s))
+            while time.monotonic() < deadline:
+                if not BackupJob.objects.filter(pk=job_id, finished=False).exists():
+                    break
+                time.sleep(0.5)
+    except Exception:
+        logger.warning("Graceful backup-job shutdown encountered an error", exc_info=True)
+    finally:
+        try:
+            connections.close_all()
+        except Exception:
+            pass
 
 
 def _run_forever(name, func, interval, first_delay):

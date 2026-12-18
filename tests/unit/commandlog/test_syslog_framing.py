@@ -35,3 +35,62 @@ class FramingTests(unittest.TestCase):
         self.assertEqual(split_frames(b"\x00" * 65536), ([], b""))
         frames, rest = split_frames(b"\n\x005 <13>a\r\n<13>b\x006 <13>cd")
         self.assertEqual((frames, rest), ([b"<13>a", b"<13>b", b"<13>cd"], b""))
+
+    def test_digit_prefixed_iso_and_cisco_sequence_lines(self):
+        iso_t = b"2026-12-18T10:00:00Z core-01 msg one\n"
+        iso_sp = b"2026-12-18 10:00:00 core-01 msg two\n"
+        seq = b"001234: *Dec 18 10:00:00: %SYS-5-CONFIG_I: Configured from console\n"
+        frames, rest = split_frames(iso_t + iso_sp + seq + b"2026-12-18T10:00:01Z partial")
+        self.assertEqual(
+            frames,
+            [
+                b"2026-12-18T10:00:00Z core-01 msg one",
+                b"2026-12-18 10:00:00 core-01 msg two",
+                b"001234: *Dec 18 10:00:00: %SYS-5-CONFIG_I: Configured from console",
+            ],
+        )
+        self.assertEqual(rest, b"2026-12-18T10:00:01Z partial")
+
+    def test_receiver_storm_alarm_bypass_tcp_ttl_and_alert_dedup(self):
+        import os
+        import sys
+        import time
+        from datetime import datetime, timezone
+        from unittest import mock
+        from core import alerts
+
+        django_tz = mock.MagicMock()
+        django_tz.now.side_effect = lambda: datetime.now(timezone.utc)
+        fake_mods = {
+            "django": mock.MagicMock(),
+            "django.db": mock.MagicMock(Error=Exception),
+            "django.utils": mock.MagicMock(timezone=django_tz),
+            "infrastructure.commandlog.selectors": mock.MagicMock(),
+            "infrastructure.commandlog.services": mock.MagicMock(),
+        }
+        sys.modules.pop("infrastructure.commandlog.syslog_receiver", None)
+        with mock.patch.dict(sys.modules, fake_mods):
+            try:
+                from infrastructure.commandlog import syslog_receiver
+
+                r = syslog_receiver.Receiver(udp=False)
+                r.exact = {"10.0.0.5": "cisco"}
+                r.rate_second = int(time.monotonic())
+                r.rate["10.0.0.5"] = syslog_receiver.RATE_PER_SECOND + 5
+                r.handle(b"<185>Dec 18 10:00:00 rtr %IOSXE_PEM-3-PEMFAIL: The PEM in slot P0 failed", "10.0.0.5", tcp=True)
+                self.assertEqual(len(r.alarms), 1)
+                self.assertEqual(r.alarms[0]["kind"], "power")
+
+                r.tcp_devices["10.0.0.9"] = time.monotonic() - (syslog_receiver.TCP_DEVICE_TTL + 10)
+                r.close_idle(time.monotonic())
+                self.assertNotIn("10.0.0.9", r.tcp_devices)
+            finally:
+                sys.modules.pop("infrastructure.commandlog.syslog_receiver", None)
+
+        with alerts._DEDUP_LOCK:
+            alerts._DEDUP_SENT.clear()
+        with mock.patch.dict(os.environ, {"DBMS_ALERT_EMAILS": "noc@example.org"}), \
+                mock.patch("threading.Thread") as thread_cls:
+            alerts.send_alert("T1", "B1", dedup_key="k:1", cooldown_s=300)
+            alerts.send_alert("T1", "B1", dedup_key="k:1", cooldown_s=300)
+            self.assertEqual(thread_cls.call_count, 1)

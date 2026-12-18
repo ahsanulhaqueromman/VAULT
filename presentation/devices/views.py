@@ -44,6 +44,7 @@ def devices(request):
         data["rows"] = [serializers.device_json(d) for d in data["rows"]]
         return JsonResponse(data)
     data, actor = parse_json(request), actor_of(request)
+    container.snmp().validate_profile_id(data.get("snmp_profile_id"))
     device = container.devices().add(data, data.get("credential_id"), actor)
     if data.get("snmp_profile_id") not in (None, "", 0, "0"):
         container.snmp().assign_device_profile(device.id, data.get("snmp_profile_id"))
@@ -61,9 +62,15 @@ def device_detail(request, pk):
         clear_notif_cache()
         return JsonResponse({"ok": True})
     data = parse_json(request)
+    if "snmp_profile_id" in data:
+        container.snmp().validate_profile_id(data.get("snmp_profile_id"))
+    old_device = container.devices().get(pk)
     device = container.devices().update(pk, data, data.get("credential_id"), actor_of(request))
     if "snmp_profile_id" in data:
         container.snmp().assign_device_profile(device.id, data.get("snmp_profile_id"))
+    if device.ip != old_device.ip:
+        container.snmp().reset_device_uptime(device.id)
+        clear_notif_cache()
     record_audit(request, "device.update", device.label, "Device inventory/settings updated")
     return JsonResponse({"ok": True})
 
@@ -92,6 +99,7 @@ def bulk_delete(request):
 def import_devices(request):
     """Paste one IP per line (optionally 'ip name') and apply shared settings."""
     data, actor = parse_json(request), actor_of(request)
+    container.snmp().validate_profile_id(data.get("snmp_profile_id"))
     raw_lines = data.get("lines", "")
     if not isinstance(raw_lines, str):
         raise ApiError(400, "lines must be text")

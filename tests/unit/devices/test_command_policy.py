@@ -79,6 +79,14 @@ class CommandPolicyTests(unittest.TestCase):
             "show run | except -----",
         ):
             self.assertNotEqual(command_problem(cmd), "", cmd)
+        for cmd in (
+            "/export f=pwn",
+            "/export fi=x",
+            "/ip address print to-f=out",
+            "/export show-s",
+            "/export show-sens",
+        ):
+            self.assertNotEqual(command_problem(cmd), "", cmd)
         self.assertEqual(command_problem("display current-configuration | exclude backend"), "")
         self.assertEqual(command_problem("display current-configuration | exclude ntp"), "")
 

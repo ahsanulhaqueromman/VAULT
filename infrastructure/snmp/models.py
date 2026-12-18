@@ -6,7 +6,7 @@ class SnmpProfile(models.Model):
     """Reusable SNMPv2c credential profile. `community` holds Fernet-encrypted text."""
     name = models.CharField(max_length=80, unique=True)
     community = models.TextField(help_text="Fernet-encrypted")
-    port = models.PositiveSmallIntegerField(default=161)
+    port = models.PositiveIntegerField(default=161)
     timeout_s = models.PositiveSmallIntegerField(default=3)
     retries = models.PositiveSmallIntegerField(default=1)
     is_default = models.BooleanField(default=False)
@@ -28,7 +28,7 @@ class DeviceSnmp(models.Model):
         SnmpProfile, null=True, blank=True, on_delete=models.SET_NULL, related_name="devices"
     )
     community_override = models.TextField(blank=True, default="", help_text="Fernet-encrypted")
-    port_override = models.PositiveSmallIntegerField(null=True, blank=True)
+    port_override = models.PositiveIntegerField(null=True, blank=True)
     sys_name = models.CharField(max_length=255, blank=True, default="")
     sys_descr = models.TextField(blank=True, default="")
     sys_object_id = models.CharField(max_length=128, blank=True, default="")
@@ -41,8 +41,8 @@ class DeviceSnmp(models.Model):
     last_poll_at = models.DateTimeField(null=True, blank=True)
     last_status = models.CharField(max_length=16, blank=True, default="")
     last_error = models.CharField(max_length=255, blank=True, default="")
-    port_count = models.PositiveSmallIntegerField(default=0)
-    ports_up = models.PositiveSmallIntegerField(default=0)
+    port_count = models.PositiveIntegerField(default=0)
+    ports_up = models.PositiveIntegerField(default=0)
     psu_total = models.PositiveSmallIntegerField(default=0)
     psu_on = models.PositiveSmallIntegerField(default=0)
     psu_detail = models.CharField(max_length=255, blank=True, default="")

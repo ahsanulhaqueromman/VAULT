@@ -159,6 +159,23 @@ class AssembleTests(unittest.TestCase):
         out, totals = assemble([radius_login(0), radius_stop(60, 0)], since=at(3600), now=at(4000))
         self.assertEqual((out, totals["sessions"]), ([], 0))
 
+    def test_parser_edge_cases_group_b(self):
+        from domain.commandlog.syslog_parsers import is_change, parse, saves_config
+
+        # Bare Cisco "sh" is shutdown (change), whereas "sh run" / "sho ver" are read-only
+        self.assertTrue(is_change("sh"))
+        self.assertFalse(is_change("sh run"))
+        self.assertFalse(is_change("sho ver"))
+
+        # Juniper UI_COMMIT_CONFIRMED is never treated as finalized save
+        ev_conf = parse("<189>Dec 9 15:30:26 mx1 mgd[1]: UI_COMMIT_CONFIRMED: User 'shamim' requested 'commit confirmed' operation", "juniper")
+        self.assertIsNotNone(ev_conf)
+        self.assertFalse(saves_config("juniper", ev_conf["command"]))
+
+        # Fortinet end-user VPN tunnel logs are ignored
+        vpn_log = '<189>date=2026-12-09 time=15:30:26 devname="FGT-01" logid="0101039947" type="event" subtype="vpn" user="vpnuser" action="tunnel-up"'
+        self.assertIsNone(parse(vpn_log, "fortinet"))
+
 
 if __name__ == "__main__":
     unittest.main()

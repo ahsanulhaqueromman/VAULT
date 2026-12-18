@@ -17,7 +17,7 @@ MAX_COMMAND = 1000
 
 # Commands that only look or move between modes; everything else is counted as a change.
 READ_ONLY = re.compile(
-    r"^(?:\?(?:\s|$)|(?:dis(?:p(?:l(?:a(?:y)?)?)?)?|sh(?:o(?:w)?)?|ping|tracert|traceroute|trace|screen-length|terminal|"
+    r"^(?:\?(?:\s|$)|(?:dis(?:p(?:l(?:a(?:y)?)?)?)?|(?:sho(?:w)?|sh(?=\s+\S))|ping|tracert|traceroute|trace|screen-length|terminal|"
     r"quit|q|return|exit|end|"
     r"undo\s+terminal|monitor(?!\s+session\b)|top|clock\s+show|dir|more|less|cd|pwd|help|history|"
     r"/\s*(?:print|export|monitor)|print|export(?:\s+(?:terse|compact|verbose|hide-sensitive|show-sensitive))*$|"
@@ -363,7 +363,11 @@ def juniper(text):
         return _event("juniper", "change" if is_change(command) else "command", user, command)
     if tag in ("UI_COMMIT", "UI_COMMIT_CONFIRMED"):
         c = re.search(r"requested '([^']*)' operation(.*)$", rest)
-        return _event("juniper", "change", user, (c.group(1) + c.group(2)).strip() if c else "commit")
+        default_cmd = "commit confirmed" if tag == "UI_COMMIT_CONFIRMED" else "commit"
+        cmd_text = (c.group(1) + c.group(2)).strip() if c else default_cmd
+        if tag == "UI_COMMIT_CONFIRMED" and not cmd_text.lower().startswith("commit confirmed"):
+            cmd_text = f"commit confirmed {cmd_text}".strip()
+        return _event("juniper", "change", user, cmd_text)
     if tag.startswith("UI_CFG_AUDIT"):
         return _event("juniper", "change", user, rest.lstrip(" ,:"))
     if tag == "UI_LOGIN_EVENT":
@@ -464,7 +468,12 @@ def fortinet(text):
         return None
     f = {k.replace("_", ""): v.strip('"') for k, v in _FORTI_KV.findall(text)}
     user, action = f.get("user", ""), f.get("action", "").lower()
+    subtype = f.get("subtype", "").lower()
     ui = f.get("ui", "")
+    if subtype == "vpn" or action in ("tunnel-up", "tunnel-down", "negotiate"):
+        return None
+    if subtype and subtype != "system" and not ui and not f.get("cfgpath"):
+        return None
     ip_m = re.search(r"\(([^)]*)\)", ui)
     ip = ip_m.group(1) if ip_m else f.get("srcip", "")
     how = ui.split("(")[0]

@@ -10,6 +10,7 @@ from django.db import connections
 from django.utils import timezone
 
 from application.snmp.use_cases import SnmpUseCases
+from core.alerts import send_alert
 from infrastructure.devices import queries as device_queries
 from infrastructure.scheduling.selectors import get_setting
 from infrastructure.scheduling.services import put_settings
@@ -59,24 +60,61 @@ def snmp_poll_tick():
         put_settings({"snmp_poll_last": str(int(now_ts))})
         if not targets:
             return
+        cfgs = uc.repo.list_device_snmp([d_id for d_id, _ in targets])
         client = UdpSnmpClient()
         workers = max(1, min(int(getattr(settings, "SNMP_WORKERS", 16)), len(targets)))
 
         def _poll_one(pair):
             device_id, target = pair
+            prev = cfgs.get(device_id)
+            need_static = not (
+                prev and prev.last_status == "OK" and (prev.model_name or prev.os_version) and not prev.reboot_open
+            )
             try:
-                return device_id, client.poll_inventory(target), ""
+                return device_id, client.poll_inventory(target, include_static=need_static), ""
             except Exception as exc:
                 return device_id, None, str(exc)
 
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="dbms-snmp") as pool:
             results = list(pool.map(_poll_one, targets))
 
+        targets_by_id = {d_id: target for d_id, target in targets}
+        health_on = get_setting("snmp_health_alert") != "0"
+        reboot_on = get_setting("snmp_reboot_alert") != "0"
         for device_id, snap, err in results:
             if sys.is_finalizing():
                 break
             try:
-                uc.record_poll_result(device_id, snapshot=snap, error=err)
+                prev = cfgs.get(device_id)
+                saved = uc.record_poll_result(device_id, snapshot=snap, error=err)
+                target = targets_by_id.get(device_id)
+                label = saved.sys_name or (target.ip if target else f"device-{device_id}")
+                ip = target.ip if target else ""
+                if health_on:
+                    if saved.psu_alert_open and not (prev and prev.psu_alert_open):
+                        send_alert(
+                            f"VAULT SNMP PSU Fault: {label} ({ip})",
+                            f"Power supply down on {label} ({ip}): {saved.psu_on}/{saved.psu_total} ON ({saved.psu_detail})",
+                            dedup_key=f"snmp:psu:{device_id}",
+                        )
+                    if saved.temp_alert_open and not (prev and prev.temp_alert_open):
+                        send_alert(
+                            f"VAULT SNMP Temperature High: {label} ({ip})",
+                            f"Temperature threshold exceeded on {label} ({ip}): {saved.temperature_c}°C ({saved.temperature_detail})",
+                            dedup_key=f"snmp:temp:{device_id}",
+                        )
+                    if saved.cpu_alert_open and not (prev and prev.cpu_alert_open):
+                        send_alert(
+                            f"VAULT SNMP High CPU: {label} ({ip})",
+                            f"High CPU utilization on {label} ({ip}): {saved.cpu_percent}%",
+                            dedup_key=f"snmp:cpu:{device_id}",
+                        )
+                if reboot_on and saved.reboot_open and not (prev and prev.reboot_open):
+                    send_alert(
+                        f"VAULT SNMP Reboot Detected: {label} ({ip})",
+                        f"Unexpected SNMP uptime reset detected on {label} ({ip})",
+                        dedup_key=f"snmp:reboot:{device_id}",
+                    )
             except Exception:
                 logger.warning("Failed to save SNMP snapshot for device %s", device_id, exc_info=True)
     finally:

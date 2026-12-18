@@ -16,6 +16,19 @@ NEW_ADDRESS_NEEDS_PASSWORD = ("To change the address or SSH port, type the devic
                               "(or ask an administrator). The saved one is only sent to the address it was saved for.")
 
 
+def _is_ip_literal(value):
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
+def is_valid_host(value):
+    """True for a valid IPv4/IPv6 literal or DNS hostname."""
+    return bool(value) and (_is_ip_literal(value) or bool(HOSTRX.match(value)))
+
+
 def is_special_use(value):
     """True for literal loopback, link-local, multicast, unspecified or reserved IP addresses."""
     try:
@@ -37,7 +50,7 @@ def validate(data):
     ip, command = _text(data, "ip"), _text(data, "command")
     name, username = _text(data, "name"), _text(data, "username")
     device_type = _text(data, "device_type")
-    if ip and not HOSTRX.match(ip):
+    if ip and not is_valid_host(ip):
         raise ValidationError("IP address or hostname is not valid", field="ip")
     if ip and is_special_use(ip):
         raise ValidationError("This is a loopback or special-use address and cannot be backed up", field="ip")
@@ -102,7 +115,7 @@ def parse_lines(text):
     out = []
     for line in (text or "").splitlines():
         tokens = [x for x in re.split(r"[,;\s]+", line.strip()) if x]
-        if len(tokens) == 2 and IPLIKE.match(tokens[0]) and not IPLIKE.match(tokens[1]):
+        if len(tokens) == 2 and _is_ip_literal(tokens[0]) and not _is_ip_literal(tokens[1]):
             out.append((tokens[0], tokens[1]))
         else:
             out += [(x, "") for x in tokens]
@@ -111,7 +124,7 @@ def parse_lines(text):
 
 def import_skip_reason(ip, existing):
     """Why a pasted address cannot be added, or "" when it can."""
-    if not HOSTRX.match(ip):
+    if not is_valid_host(ip):
         return "not a valid IP address or hostname"
     if ip in existing:
         return "already in the device list"
@@ -121,9 +134,12 @@ def import_skip_reason(ip, existing):
 
 
 def ip_sort_key(device):
-    """10.1.0.2 sorts before 10.1.0.10 (numeric order, not text order)."""
-    parts = device.ip.split(".")
-    return (0, [int(x) for x in parts]) if len(parts) == 4 and all(x.isdigit() for x in parts) else (1, device.ip)
+    """IPv4 (numeric) < IPv6 (binary) < hostname (case-insensitive)."""
+    try:
+        addr = ipaddress.ip_address(device.ip)
+        return (0 if addr.version == 4 else 1, addr.packed)
+    except ValueError:
+        return (2, device.ip.lower().encode("utf-8", errors="replace"))
 
 
 # ---------- Device Inventory table: search, filter chips, sort and paging on the server ----------

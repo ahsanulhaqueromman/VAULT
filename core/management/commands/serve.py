@@ -1,12 +1,13 @@
 """Production-style server: `python manage.py serve` (waitress + background scheduler)."""
 import os
 import signal
+import threading
 
 from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.core.wsgi import get_wsgi_application
 
-from config.background import start_background, stop_background
+from config.background import graceful_shutdown, start_background
 
 
 class Command(BaseCommand):
@@ -24,9 +25,13 @@ class Command(BaseCommand):
         from waitress import serve
         if not opts["no_background"]:
             start_background()
+            shutting_down = threading.Event()
 
             def _on_signal(signum, _frame):
-                stop_background()
+                if shutting_down.is_set():
+                    return
+                shutting_down.set()
+                graceful_shutdown()
                 raise SystemExit(0)
 
             for sig in (signal.SIGTERM, signal.SIGINT):

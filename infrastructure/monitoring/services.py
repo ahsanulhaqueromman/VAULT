@@ -253,6 +253,19 @@ def _record_transitions_locked(cache, previous, current, keep):
         stored.append(ev)
     cache.set(EVENT_SEQ_KEY, seq, max(86400, keep * 20))
     cache.set(EVENTS_KEY, stored[-50:], max(600, keep * 2))
+    try:
+        from core.alerts import send_alert
+        for ev in events:
+            label = f"{ev['name']} ({ev['ip']})" if ev.get("name") and ev.get("ip") else (ev.get("ip") or ev.get("name") or ev["id"])
+            if ev["kind"] == "down":
+                send_alert(f"VAULT Device Down: {label}", f"Device unreachable by ICMP ping: {label}",
+                           dedup_key=f"ping:down:{ev['id']}")
+            elif ev["kind"] == "up":
+                dur = f" after {ev['down_s']}s" if ev.get("down_s") is not None else ""
+                send_alert(f"VAULT Device Recovered: {label}", f"Device is reachable again{dur}: {label}",
+                           dedup_key=f"ping:up:{ev['id']}", cooldown_s=60)
+    except Exception:
+        pass
 
 
 def offline_notification_state():

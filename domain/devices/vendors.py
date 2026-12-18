@@ -45,7 +45,7 @@ VENDORS = {
     "cisco_asa": Vendor("Cisco ASA", "Cisco", "show running-config", enable=True),
     "huawei": Vendor("Huawei VRP (S / AR / CloudEngine)", "Huawei", "display current-configuration", SYSN),
     "huawei_smartax": Vendor("Huawei OLT (MA56xx / MA58xx)", "Huawei", "display current-configuration", SYSN,
-                             paged=True, hint="Large OLT configs can take a minute to read."),
+                             enable=True, paged=True, hint="Large OLT configs can take a minute to read."),
     "juniper_junos": Vendor("Juniper Junos", "Juniper", "show configuration | display set", JUNOS,
                             hint="The user needs permission to run 'show configuration'."),
     "bdcom": Vendor("BDCOM Switch / OLT", "BDCOM", "show running-config", driver="cisco_ios", enable=True,

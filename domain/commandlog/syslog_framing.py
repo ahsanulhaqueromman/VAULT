@@ -3,11 +3,20 @@
 Two framings exist and devices choose one:
   * octet counting:  "<length> <message>"  (the message may contain line breaks), e.g. b"23 <13>Oct 1 ..."
   * line based:      messages end with LF (or NUL; CR before it is dropped)
-A stream that starts with a digit is octet-counted, anything else is line based (a syslog message itself
-starts with "<").
+A stream that starts with a digit is octet-counted unless it begins with a recognized digit-prefixed
+line-based syslog header (ISO-8601 timestamp or Cisco sequence number), in which case it is framed by line.
 """
+import re
+
 MAX_MESSAGE = 8192                      # longer messages are cut, like the UDP receiver's datagram limit
 MAX_FRAME = 4 * MAX_MESSAGE             # bytes one connection may hold back while a message arrives
+_ISO_LINE_RE = re.compile(rb"\d{4}-\d{2}-\d{2}(?:[T ]\S|\Z)")
+_SEQ_LINE_RE = re.compile(rb"\d{1,10}:(?:\s|\Z)")
+
+
+def is_digit_line_prefix(data, pos=0):
+    """True when bytes at `pos` start with an ISO-8601 date or Cisco sequence header rather than an octet length."""
+    return bool(_ISO_LINE_RE.match(data, pos) or _SEQ_LINE_RE.match(data, pos))
 
 
 class FramingError(ValueError):
@@ -20,7 +29,7 @@ def split_frames(buffer):
     pos, n = 0, len(buffer)
     next_nl = next_nul = -2
     while pos < n:
-        if 48 <= buffer[pos] <= 57:
+        if 48 <= buffer[pos] <= 57 and not is_digit_line_prefix(buffer, pos):
             space = buffer.find(b" ", pos, min(n, pos + 11))
             if space < 0:
                 if n - pos > 10:
