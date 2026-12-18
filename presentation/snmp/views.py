@@ -92,10 +92,8 @@ def device_poll(request, device_id):
 
 @api(GET="viewer")
 def device_live(request, device_id):
-    """On-demand IF-MIB interfaces + LLDP/CDP neighbors. `?fresh=1` bypasses 30s cache (Operator+)."""
+    """On-demand IF-MIB interfaces + LLDP/CDP neighbors. `?fresh=1` bypasses 30s cache (10s per-device cooldown)."""
     fresh = request.GET.get("fresh") == "1"
-    if fresh and not request.user.has_role("operator"):
-        raise ApiError(403, "Refreshing live SNMP interfaces requires the Operator role")
     uc = container.snmp()
     res = uc.live_device(device_id, fresh=fresh)
     if fresh:

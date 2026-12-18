@@ -625,7 +625,7 @@
           <h3>Live Port Status (IF-MIB)</h3>
           ${rightMeta}
         </div>
-        ${isOp() ? `<div class="snmp-acts"><button type="button" class="b snmp-btn-ic" data-snmp-live-fresh>${IC.refresh}<span>Refresh live</span></button></div>` : ""}
+        <div class="snmp-acts"><button type="button" class="b snmp-btn-ic" data-snmp-live-fresh>${IC.refresh}<span>Refresh live</span></button></div>
       </div>
       ${inner}
     </div>`;

@@ -8,8 +8,8 @@ const bkAttr=(a,d,f)=>`data-a="${a}" data-d="${esc(d)}" data-f="${esc(f)}"`;
 const FOLDER_IC='<svg class="bk-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
 function bkRow(d,f,prev,latest){
   return `<div class="row"><span class="n">${esc(f.name||f.file)}${latest?' <span class="tag">Latest</span>':""}</span><span class="t">${esc(fmtBdDateTime(f.time))} &middot; ${(f.size/1024).toFixed(1)} KB</span>
-    <span class="op"><button class="link" ${bkAttr("view",d,f.file)}>View</button>
-    <a class="link" href="/api/backups/${encodeURIComponent(d)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a>
+    <span><button class="link" ${bkAttr("view",d,f.file)}>View</button>
+    <a class="link op" href="/api/backups/${encodeURIComponent(d)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a>
     ${prev?`<button class="link" ${bkAttr("diff",d,f.file)} data-p="${esc(prev)}">Compare with previous</button>`:""}
     <button class="link d adm" ${bkAttr("del",d,f.file)}>Delete</button></span></div>`;
 }
@@ -73,7 +73,7 @@ async function renderDeviceTree(tree, box){
                 ? `<span class="t">Configuration changed: ${esc(meta.last_change_date)}</span>`
                 : '<span class="t">Configuration saved on this date</span>');
           return `<div class="tree-day"><div class="tree-day-title">${FOLDER_IC}${esc(d.day)} ${isLatest?'<span class="tag latest-tag">Latest</span>':""}${changeLabel}</div>`+
-            (sortedFiles.length?sortedFiles.map(f=>`<div class="row tree-file${String(f.file||"")===latestFilePath?' latest-jump-target':""}"${String(f.file||"")===latestFilePath?' data-latest-file="1"':""}><span class="n">${esc(f.name)}${String(f.file||"")===latestFilePath?' <span class="tag latest-tag">Latest</span>':""}</span><span class="t">${(f.size/1024).toFixed(1)} KB · ${esc(fmtBdDateTime(f.time))}</span><span><button class="link" ${bkAttr("view",tree.device,f.file)}>View</button><a class="link" data-seen="${esc(f.file)}" href="/api/backups/${encodeURIComponent(tree.device)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a><button class="link d adm" ${bkAttr("del",tree.device,f.file)}>Delete</button></span></div>`).join(""):`<div class="row tree-file"><span class="t">Configuration checked. No changes found. ${meta.last_change_file ? `Last saved: ${esc(meta.last_change_file)}` : 'No configuration has been saved yet.'}</span></div>`)+`</div>`;
+            (sortedFiles.length?sortedFiles.map(f=>`<div class="row tree-file${String(f.file||"")===latestFilePath?' latest-jump-target':""}"${String(f.file||"")===latestFilePath?' data-latest-file="1"':""}><span class="n">${esc(f.name)}${String(f.file||"")===latestFilePath?' <span class="tag latest-tag">Latest</span>':""}</span><span class="t">${(f.size/1024).toFixed(1)} KB · ${esc(fmtBdDateTime(f.time))}</span><span><button class="link" ${bkAttr("view",tree.device,f.file)}>View</button><a class="link op" data-seen="${esc(f.file)}" href="/api/backups/${encodeURIComponent(tree.device)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a><button class="link d adm" ${bkAttr("del",tree.device,f.file)}>Delete</button></span></div>`).join(""):`<div class="row tree-file"><span class="t">Configuration checked. No changes found. ${meta.last_change_file ? `Last saved: ${esc(meta.last_change_file)}` : 'No configuration has been saved yet.'}</span></div>`)+`</div>`;
         }).join("")+`</details>`).join("")+`</details>`).join("");
   }catch(err){box.innerHTML=errorState("Could not load the backup folders",err)}
 }
@@ -85,10 +85,9 @@ function renderBackups(){
   const focusBar=bkFocus?`<div class="row" style="background:var(--soft);border:1px solid var(--line);border-radius:8px;margin-bottom:12px;padding:10px 16px;gap:10px;align-items:center"><span>Showing backups of only <b>${esc(bkFocus)}</b></span><span class="sp"></span><button type="button" class="b" data-a="unfocus">Show all devices</button></div>`:"";
   $("#bkList").innerHTML=focusBar+(filtered.length?g.map(d=>{
     const older=Math.max(0,(d.count||0)-1);      /* a folder with no saved file has no older versions (never "-1") */
-    const canOp=!document.body.classList.contains("r-viewer");
-    return `<div class="group"><h3><input type="checkbox" class="bksel op" value="${esc(d.name)}"${selBk.has(d.name)?" checked":""} aria-label="Select ${esc(d.name)}">${canOp?`<button class="link tree-open" ${bkAttr("tree",d.name,"")}>${FOLDER_IC}${esc(d.name)}</button>`:`<span>${FOLDER_IC}${esc(d.name)}</span>`}<span>${d.count} saved version${d.count===1?"":"s"} &middot; last backup ${esc(fmtBdDateTime(d.latest.time))}</span>${d.count?`<button class="link d adm" style="margin-left:auto" ${bkAttr("delall",d.name,"")}>Delete all versions</button>`:""}</h3>`
+    return `<div class="group"><h3><input type="checkbox" class="bksel op" value="${esc(d.name)}"${selBk.has(d.name)?" checked":""} aria-label="Select ${esc(d.name)}"><button class="link tree-open" ${bkAttr("tree",d.name,"")}>${FOLDER_IC}${esc(d.name)}</button><span>${d.count} saved version${d.count===1?"":"s"} &middot; last backup ${esc(fmtBdDateTime(d.latest.time))}</span>${d.count?`<button class="link d adm" style="margin-left:auto" ${bkAttr("delall",d.name,"")}>Delete all versions</button>`:""}</h3>`
       +(d.count?bkRow(d.name,d.latest,d.previous,true):`<div class="row"><span class="t">No configuration backup saved yet.</span></div>`)+`<div class="older"></div><div class="device-tree" data-tree="${esc(d.name)}" hidden></div>`
-      +(older?`<div class="row op"><button class="link" ${bkAttr("more",d.name,"")} data-n="${older}">Show older versions (${older})</button></div>`:"")+`</div>`;
+      +(older?`<div class="row"><button class="link" ${bkAttr("more",d.name,"")} data-n="${older}">Show older versions (${older})</button></div>`:"")+`</div>`;
   }).join("")+bar
   :(bkData.length?`<div class="empty"><b>No matching backups</b>Try another device name or backup date.</div>`:`<div class="empty"><b>No devices yet</b>Add a device first, then its dated backup folders will appear here.<div class="empty-act"><a class="b p" href="/devices">Go to Device Inventory</a></div></div>`));
   updBk();
@@ -312,7 +311,7 @@ $("#vCopy").onclick=async()=>{
   try{await navigator.clipboard.writeText(vRaw);ok=true}catch(e){   /* the clipboard API needs HTTPS; plain http://server-ip needs this fallback */
     const t=document.createElement("textarea");t.value=vRaw;t.style.cssText="position:fixed;opacity:0";vdlg.append(t);t.select();try{ok=document.execCommand("copy")}catch(x){}t.remove()}
   toast(ok?"Copied to clipboard":"Copy failed. Select the text and press Ctrl+C.")};
-$("#vDl").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([vRaw],{type:"text/plain"}));a.download=vName.endsWith(".txt")?vName:vName.replace(/[\\/:*?"<>|]+/g,"_")+".txt";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)};
+$("#vDl").onclick=()=>{if(document.body.classList.contains("r-viewer"))return;const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([vRaw],{type:"text/plain"}));a.download=vName.endsWith(".txt")?vName:vName.replace(/[\\/:*?"<>|]+/g,"_")+".txt";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)};
 window.viewFile=async(d,f)=>{
   const seq=openViewer(f,d);
   try{const t=await api(`/api/backups/${E(d)}/${f.split("/").map(E).join("/")}`);if(seq===vSeq)fillViewer(t)}catch(e){if(seq===vSeq)viewerError(e.message)}

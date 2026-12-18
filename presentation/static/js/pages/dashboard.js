@@ -113,7 +113,7 @@ function bgRow(r){
 /* one saved configuration change nobody has reviewed: when, what changed and who (Session Log);
    operators open the diff and mark it reviewed */
 function rvRow(r,can){
-  const extra=can?`<span class="rv-acts"><button class="link" type="button" data-rv-diff data-d="${esc(r.name)}" data-a="${esc(r.previous)}" data-b="${esc(r.file)}">Diff</button><button class="hw-x rv-ok" type="button" data-rv-ok="${r.id}" title="Mark reviewed" aria-label="Mark the change on ${esc(r.name||r.ip)} reviewed">✓</button></span>`:"";
+  const extra=`<span class="rv-acts"><button class="link" type="button" data-rv-diff data-d="${esc(r.name)}" data-a="${esc(r.previous)}" data-b="${esc(r.file)}">Diff</button>${can?`<button class="hw-x rv-ok" type="button" data-rv-ok="${r.id}" title="Mark reviewed" aria-label="Mark the change on ${esc(r.name||r.ip)} reviewed">✓</button>`:""}</span>`;
   return devRow({id:r.device_id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.at)),
     r.what+(r.changed_by?` · by ${r.changed_by}`:""),extra);
 }

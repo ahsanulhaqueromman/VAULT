@@ -267,6 +267,98 @@ class UseCaseTests(unittest.TestCase):
         uc.summary_pdf("weekly", show_users=False)
         self.assertFalse(uc.summary.show_users)
 
+    def test_viewer_can_view_config_and_refresh_live_but_cannot_download(self):
+        import json
+        import sys
+        from types import SimpleNamespace
+        from unittest import mock
+
+        class FakeResponse:
+            def __init__(self, body=b"", status=200, **kw):
+                self.body = body
+                self.status_code = status
+                self.headers = dict(kw)
+
+            def __setitem__(self, k, v):
+                self.headers[k] = v
+
+        class ViewerUser:
+            pk = 7
+            username = "viewer1"
+            is_authenticated = True
+            is_active = True
+            is_superuser = False
+
+            def has_role(self, role):
+                return role == "viewer"
+
+        fake_bk = mock.MagicMock()
+        fake_bk.text.return_value = "masked-config"
+        fake_snmp = mock.MagicMock()
+        fake_snmp.live_device.return_value = {
+            "polled_at": datetime(2026, 12, 18, 13, 0, tzinfo=timezone.utc),
+            "cached": False,
+            "port_count": 2,
+            "ports_up": 1,
+            "interfaces": [],
+            "neighbors": [],
+        }
+        container_mod = mock.MagicMock()
+        container_mod.container.backups.return_value = fake_bk
+        container_mod.container.snmp.return_value = fake_snmp
+
+        def _json_resp(data, status=200, safe=True):
+            return FakeResponse(json.dumps(data).encode(), status=status)
+
+        django_http = SimpleNamespace(
+            FileResponse=FakeResponse,
+            HttpResponse=FakeResponse,
+            Http404=type("Http404", (Exception,), {}),
+            JsonResponse=_json_resp,
+        )
+        fake_mods = {
+            "django": mock.MagicMock(),
+            "django.core": mock.MagicMock(),
+            "django.core.cache": mock.MagicMock(),
+            "django.http": django_http,
+            "django.utils": mock.MagicMock(),
+            "config": container_mod,
+            "core.utils": mock.MagicMock(fmt_dt=lambda x: str(x)),
+            "presentation.shared": mock.MagicMock(),
+            "presentation.shared.audit": mock.MagicMock(),
+            "presentation.shared.notifications": mock.MagicMock(),
+            "presentation.snmp.serializers": mock.MagicMock(),
+        }
+        for mod in ("core.api", "presentation.backups.views", "presentation.snmp.views"):
+            sys.modules.pop(mod, None)
+        with mock.patch.dict(sys.modules, fake_mods):
+            try:
+                from presentation.backups import views as bk_views
+                from presentation.snmp import views as snmp_views
+
+                user = ViewerUser()
+                req_view = SimpleNamespace(method="GET", path="/api/backups/sw1/a.txt", GET={}, user=user)
+                resp_view = bk_views.backup_file(req_view, "sw1", "a.txt")
+                self.assertEqual(resp_view.status_code, 200)
+                self.assertEqual(resp_view.body, "masked-config")
+                fake_bk.text.assert_called_once_with("sw1", "a.txt", True)
+
+                req_dl = SimpleNamespace(method="GET", path="/api/backups/sw1/a.txt", GET={"download": "1"}, user=user)
+                resp_dl = bk_views.backup_file(req_dl, "sw1", "a.txt")
+                self.assertEqual(resp_dl.status_code, 403)
+                fake_bk.download.assert_not_called()
+
+                req_dl_all = SimpleNamespace(method="GET", path="/api/download-all", GET={}, user=user)
+                self.assertEqual(bk_views.download_all(req_dl_all).status_code, 403)
+
+                req_live = SimpleNamespace(method="GET", path="/api/snmp/devices/15/live", GET={"fresh": "1"}, user=user)
+                resp_live = snmp_views.device_live(req_live, 15)
+                self.assertEqual(resp_live.status_code, 200)
+                fake_snmp.live_device.assert_called_once_with(15, fresh=True)
+            finally:
+                for mod in ("core.api", "presentation.backups.views", "presentation.snmp.views"):
+                    sys.modules.pop(mod, None)
+
 
 if __name__ == "__main__":
     unittest.main()

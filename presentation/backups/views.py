@@ -142,7 +142,7 @@ def backups(request):
     return JsonResponse(backups_uc.overview(), safe=False)
 
 
-@api(GET="operator", DELETE="admin")
+@api(GET="viewer", DELETE="admin")
 def device_backups(request, device):
     """GET: versions of a backup folder / device ([] for a device without backups). DELETE: remove them all."""
     if request.method == "DELETE":
@@ -153,21 +153,23 @@ def device_backups(request, device):
     return JsonResponse(backups_uc.versions(device), safe=False)
 
 
-@api(GET="operator")
+@api(GET="viewer")
 def device_backup_tree(request, device_id):
     """The year/month/day backup folder tree of a configured device."""
     return JsonResponse(backups_uc.tree(device_id))
 
 
-@api(GET="operator", DELETE="admin")
+@api(GET="viewer", DELETE="admin")
 def backup_file(request, device, filename):
-    """GET: show a backup as text (or download it with ?download=1). DELETE: remove that version."""
+    """GET: show a backup as text (or download it with ?download=1 for Operator+). DELETE: remove that version."""
     if request.method == "DELETE":
         backups_uc.delete_version(device, filename)
         record_audit(request, "backup.delete_file", f"{device}/{filename}", "Backup version deleted")
         clear_notif_cache()
         return JsonResponse({"ok": True})
     if request.GET.get("download"):
+        if not request.user.has_role("operator"):
+            raise ApiError(403, "Downloading backups requires the Operator role")
         kind, *rest = backups_uc.download(device, filename, _masked(request))
         record_audit(request, "backup.download", f"{device}/{filename}")
         if kind == "text":
@@ -200,10 +202,10 @@ def review_all_changes(request):
     return JsonResponse({"reviewed": count})
 
 
-@api(GET="operator")
+@api(GET="viewer")
 def config_search(request):
-    """Config search: devices whose newest saved configuration has a line with the typed text. Operators search
-    the masked text, so a password or key cannot be found by guessing it."""
+    """Config search: devices whose newest saved configuration has a line with the typed text. Operators and
+    viewers search the masked text, so a password or key cannot be found by guessing it."""
     if not _SEARCH_SEM.acquire(timeout=1.0):
         raise ApiError(503, "Too many config searches are running. Please try again in a moment.")
     try:
@@ -216,7 +218,7 @@ def config_search(request):
     return JsonResponse(data)
 
 
-@api(GET="operator")
+@api(GET="viewer")
 def diff(request, device):
     """Line-by-line comparison of two version paths supplied as ?a= and ?b=."""
     return _text(backups_uc.diff(device, request.GET.get("a", ""), request.GET.get("b", ""), _masked(request)))
@@ -274,7 +276,7 @@ def download_all(request):
 def change_report(request):
     """What changed on every device in the last ?months=1|3|6|12, or ?from=YYYY-MM&to=YYYY-MM."""
     return JsonResponse(backups_uc.change_report(request.GET.get("months"), request.GET.get("from"),
-                                                 request.GET.get("to"), can_read=request.user.has_role("operator"),
+                                                 request.GET.get("to"), can_read=True,
                                                  masked=_masked(request)))
 
 
