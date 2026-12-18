@@ -30,7 +30,7 @@ function renderAudit(){
   if(!auditRows.length){host.innerHTML=`<div class="empty">No audit events recorded yet.</div>`;return}
   const {rows,bar}=paginate("audit",auditRows);
   host.innerHTML=`<div class="tbl"><table><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Device / target</th><th>Details</th><th class="ctr">Source IP</th></tr></thead><tbody>`+
-    rows.map(r=>`<tr><td class="when">${esc(r.ts||"-")}</td><td><strong>${esc(r.username||"System")}</strong></td><td>${r.area==="RADIUS"?'<span class="pill area-tag area-radius">RADIUS</span>':'<span class="pill area-tag area-panel">VAULT</span>'}${esc((r.action||"-").replace(/^radius\./,""))}</td><td>${esc(r.target||"-")}</td><td class="log-message">${esc(r.detail||"-")}</td><td class="m ctr">${esc(r.remote_addr||"-")}</td></tr>`).join("")+
+    rows.map(r=>`<tr><td class="when m">${esc(r.ts?fmtBdDateTime(r.ts,true):"-")}</td><td><strong>${esc(r.username||"System")}</strong></td><td>${r.area==="RADIUS"?'<span class="pill area-tag area-radius">RADIUS</span>':'<span class="pill area-tag area-panel">VAULT</span>'}${esc((r.action||"-").replace(/^radius\./,""))}</td><td>${esc(r.target||"-")}</td><td class="log-message">${esc(r.detail||"-")}</td><td class="m ctr">${esc(r.remote_addr||"-")}</td></tr>`).join("")+
     `</tbody></table></div>`+bar;
 }
 $("#auditRefresh")?.addEventListener("click",loadAudit);
@@ -59,5 +59,5 @@ document.getElementById("logRefresh")?.addEventListener("click",fetchLogs);
 document.getElementById("logExport")?.addEventListener("click",()=>{
   const rows=logFiltered(),cols=["ts","name","ip","status","message"];
   const csv=[cols.join(","),...rows.map(r=>cols.map(k=>csvCell(k==="ts"?fmtBdDateTime(r[k],true):r[k])).join(","))].join("\r\n");
-  const url=URL.createObjectURL(new Blob(["\ufeff",csv],{type:"text/csv;charset=utf-8;"})),a=document.createElement("a");a.href=url;a.download=`dbms-logs-${new Date().toISOString().slice(0,10)}.csv`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
+  const url=URL.createObjectURL(new Blob(["\ufeff",csv],{type:"text/csv;charset=utf-8;"})),a=document.createElement("a");a.href=url;a.download=`dbms-logs-${bdDateKey(new Date())}.csv`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
 });

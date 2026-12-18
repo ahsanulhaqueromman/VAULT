@@ -13,8 +13,20 @@ async function trackJob(job){
   $o("#jobTx").textContent="Backup running";$o("#jobStop").disabled=false;jb.hidden=false;
   $("#jobChipTx").textContent="Backup running";$("#jobChip").hidden=false;      /* visible in the top bar on every page */
   try{
+    let pollFails=0;
     while(true){
-      const j=await api("/api/jobs/"+job);fill.style.width=Math.max(2,j.done/j.total*100)+"%";
+      let j;
+      try{
+        j=await api("/api/jobs/"+job);
+        pollFails=0;
+      }catch(pollErr){
+        if(pollErr.status===404||++pollFails>=5)throw pollErr;
+        $o("#jobTx").textContent="Reconnecting to backup status…";
+        await new Promise(r=>setTimeout(r,2000));
+        continue;
+      }
+      const pct=j.total>0?Math.min(100,Math.max(2,(j.done/j.total)*100)):2;
+      fill.style.width=pct+"%";
       /* j.phase: e.g. "Retrying 3 devices that failed" during the job's automatic second pass */
       $o("#jobTx").textContent=jobStopping?"Stopping the backup…":j.phase?`${j.phase} (first pass: ${j.done} of ${j.total} done)`:`Backup running: ${j.done} of ${j.total} devices done`;
       $("#jobChipTx").textContent=jobStopping?"Stopping backup":j.phase?j.phase.replace(/ that failed.*/,""):`Backup ${j.done} / ${j.total}`;

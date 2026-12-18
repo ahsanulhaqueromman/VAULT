@@ -67,8 +67,8 @@ function lineChart(ping,monitorOn){
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Devices online over 24 hours: latest ${latest.up} of ${latest.total} online" style="width:100%;height:auto">${g}</svg>`;
 }
 /* one device row: coloured dot, name + IP (and the reason), time on the right; opens the device page */
-const devRow=(d,kind,right,why)=>{const label=esc(d.name||d.ip),href=d.id?`/devices/${d.id}`:"/devices";
-  return `<li><a href="${href}"><i class="dot ${kind}" aria-hidden="true"></i><span class="nm"><b>${label}</b><span>${d.name?esc(d.ip):""}${why?`${d.name?" · ":""}<em title="${esc(why)}">${esc(why)}</em>`:""}</span></span><span class="when">${right}</span></a></li>`};
+const devRow=(d,kind,right,why,extra="",hash="")=>{const label=esc(d.name||d.ip),href=d.id?`/devices/${Number(d.id)}${hash}`:"/devices";
+  return `<li><a href="${href}"><i class="dot ${kind}" aria-hidden="true"></i><span class="nm"><b>${label}</b><span>${d.name?esc(d.ip):""}${why?`${d.name?" · ":""}<em title="${esc(why)}">${esc(why)}</em>`:""}</span></span><span class="when">${right}</span></a>${extra}</li>`};
 const more=(n,shown,href,what)=>n>shown?`<a class="dl-more" href="${href}">+ ${fmtNum(n-shown)} more ${what}</a>`:"";
 /* 3700 -> "1 h 1 m"; seconds as a short duration */
 const ago=s=>s<90?"1 min":s<3600?Math.round(s/60)+" min":s<86400?Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" m":Math.floor(s/86400)+" d "+Math.floor(s%86400/3600)+" h";
@@ -99,24 +99,23 @@ function rttHTML(r,monitorOn){
    device's own message; administrators can close one the device will not clear itself */
 function hwRow(r,canDismiss){
   const why=r.label+(r.count>1?` · ${fmtNum(r.count)} times`:"")+(r.silenced?` · silenced${r.silenced_by?` by ${r.silenced_by}`:""}`:"")+(r.text?` · ${r.text}`:"");
-  const row=devRow({id:r.device_id,name:r.name,ip:r.device_ip},r.severity==="critical"?"bad":"warn",
-    `<span title="Since ${esc(fmtBdDateTime(r.first_at))}, last ${esc(fmtBdDateTime(r.last_at))}">${esc(fmtBdDateTime(r.first_at))}</span>`,why);
-  return canDismiss?row.replace(/<\/li>$/,`<button class="hw-x" type="button" data-hw-dismiss="${r.id}" data-hw-what="${esc(r.label)} on ${esc(r.name||r.device_ip)}" title="Dismiss: use when the device will not say it is fine again" aria-label="Dismiss the ${esc(r.label)} alarm on ${esc(r.name||r.device_ip)}">×</button></li>`):row;
+  const extra=canDismiss?`<button class="hw-x" type="button" data-hw-dismiss="${r.id}" data-hw-what="${esc(r.label)} on ${esc(r.name||r.device_ip)}" title="Dismiss: use when the device will not say it is fine again" aria-label="Dismiss the ${esc(r.label)} alarm on ${esc(r.name||r.device_ip)}">×</button>`:"";
+  return devRow({id:r.device_id,name:r.name,ip:r.device_ip},r.severity==="critical"?"bad":"warn",
+    `<span title="Since ${esc(fmtBdDateTime(r.first_at))}, last ${esc(fmtBdDateTime(r.last_at))}">${esc(fmtBdDateTime(r.first_at))}</span>`,why,extra);
 }
 /* one login that did not go through RADIUS (a local account on the device): who, from where, when;
    administrators acknowledge it once they know why */
 function bgRow(r){
-  const row=devRow({id:r.device_id,name:r.name,ip:r.device_ip},"bad",esc(fmtBdDateTime(r.at)),
-    `Local account ${r.username}`+(r.source_ip?` from ${r.source_ip}`:""));
-  return row.replace(/<\/li>$/,`<button class="hw-x" type="button" data-bg-ack="${r.id}" data-bg-what="${esc(r.username)} on ${esc(r.name||r.device_ip)}" title="Acknowledge: you know why this login happened" aria-label="Acknowledge the login of ${esc(r.username)} on ${esc(r.name||r.device_ip)}">×</button></li>`);
+  const extra=`<button class="hw-x" type="button" data-bg-ack="${r.id}" data-bg-what="${esc(r.username)} on ${esc(r.name||r.device_ip)}" title="Acknowledge: you know why this login happened" aria-label="Acknowledge the login of ${esc(r.username)} on ${esc(r.name||r.device_ip)}">×</button>`;
+  return devRow({id:r.device_id,name:r.name,ip:r.device_ip},"bad",esc(fmtBdDateTime(r.at)),
+    `Local account ${r.username}`+(r.source_ip?` from ${r.source_ip}`:""),extra);
 }
 /* one saved configuration change nobody has reviewed: when, what changed and who (Session Log);
    operators open the diff and mark it reviewed */
 function rvRow(r,can){
-  const row=devRow({id:r.device_id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.at)),
-    r.what+(r.changed_by?` · by ${r.changed_by}`:""));
-  if(!can)return row;
-  return row.replace(/<\/li>$/,`<span class="rv-acts"><button class="link" type="button" data-rv-diff data-d="${esc(r.name)}" data-a="${esc(r.previous)}" data-b="${esc(r.file)}">Diff</button><button class="hw-x rv-ok" type="button" data-rv-ok="${r.id}" title="Mark reviewed" aria-label="Mark the change on ${esc(r.name||r.ip)} reviewed">✓</button></span></li>`);
+  const extra=can?`<span class="rv-acts"><button class="link" type="button" data-rv-diff data-d="${esc(r.name)}" data-a="${esc(r.previous)}" data-b="${esc(r.file)}">Diff</button><button class="hw-x rv-ok" type="button" data-rv-ok="${r.id}" title="Mark reviewed" aria-label="Mark the change on ${esc(r.name||r.ip)} reviewed">✓</button></span>`:"";
+  return devRow({id:r.device_id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.at)),
+    r.what+(r.changed_by?` · by ${r.changed_by}`:""),extra);
 }
 /* backup on configuration change: when this changed device is backed up, and why then (domain/scheduling/rules.py) */
 const CHANGE_WHY={saved:"2 minutes after the save",quiet:"10 minutes after the last change",
@@ -130,9 +129,8 @@ function changeBackupTag(b){
 /* one unexpected SNMP reboot (sysUpTime dropped since the previous poll): operators acknowledge it */
 function rbRow(r,canAck){
   const detail=(r.prev_uptime_text?`Prev uptime ${r.prev_uptime_text}`:"Uptime reset")+(r.uptime_text?` → now ${r.uptime_text}`:"");
-  const row=devRow({id:r.device_id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.reboot_detected_at)),detail)
-    .replace(`/devices/${r.device_id}`,`/devices/${r.device_id}#snmp`);
-  return canAck?row.replace(/<\/li>$/,`<button class="hw-x rv-ok" type="button" data-rb-ack="${r.device_id}" title="Acknowledge reboot" aria-label="Acknowledge reboot on ${esc(r.name||r.ip)}">✓</button></li>`):row;
+  const extra=canAck?`<button class="hw-x rv-ok" type="button" data-rb-ack="${r.device_id}" title="Acknowledge reboot" aria-label="Acknowledge reboot on ${esc(r.name||r.ip)}">✓</button>`:"";
+  return devRow({id:r.device_id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.reboot_detected_at)),detail,extra,"#snmp");
 }
 /* one SNMP Power Supply, CPU, or High Temperature alert */
 function snmpHealthRow(r){
@@ -141,8 +139,7 @@ function snmpHealthRow(r){
   if(r.cpu_alert_open&&r.cpu_percent!=null)tags.push(`CPU ${r.cpu_percent}%`);
   if(r.temp_alert_open&&r.temperature_c!=null)tags.push(`Temp ${r.temperature_c}°C`);
   const detail=tags.join(" · ")+(r.psu_detail&&r.psu_alert_open?` · ${r.psu_detail}`:(r.temperature_detail&&r.temp_alert_open?` · ${r.temperature_detail}`:""));
-  return devRow({id:r.device_id,name:r.name,ip:r.ip},(r.psu_alert_open||r.temp_alert_open)?"bad":"warn",r.last_poll_at?esc(fmtBdDateTime(r.last_poll_at)):"",detail)
-    .replace(`/devices/${r.device_id}`,`/devices/${r.device_id}#snmp`);
+  return devRow({id:r.device_id,name:r.name,ip:r.ip},(r.psu_alert_open||r.temp_alert_open)?"bad":"warn",r.last_poll_at?esc(fmtBdDateTime(r.last_poll_at)):"",detail,"","#snmp");
 }
 function snmpOverviewHTML(s,totalDevices){
   if(!s||!s.polled)return "";
@@ -157,8 +154,7 @@ function snmpOverviewHTML(s,totalDevices){
 
   const hotRows=(s.hottest||[]).map(r=>{
     const cls=r.temp_alert_open?"bad":(r.temperature_c>=55?"warn":"ok");
-    const row=devRow({id:r.device_id,name:r.name,ip:r.ip},cls,`<span class="snmp-pill ${cls}"><i></i>${r.temperature_c}&deg;C</span>`,r.model_name||"");
-    return row.replace(`/devices/${r.device_id}`,`/devices/${r.device_id}#snmp`);
+    return devRow({id:r.device_id,name:r.name,ip:r.ip},cls,`<span class="snmp-pill ${cls}"><i></i>${r.temperature_c}&deg;C</span>`,r.model_name||"","","#snmp");
   }).join("");
   const busyRows=(s.busiest||[]).map(r=>{
     const cls=r.psu_alert_open?"bad":(r.cpu_alert_open?"warn":"ok");
@@ -166,8 +162,7 @@ function snmpOverviewHTML(s,totalDevices){
     if(r.psu_total>0)bits.push(`PSU ${fmtNum(r.psu_on)}/${fmtNum(r.psu_total)}`);
     if(r.cpu_percent!=null)bits.push(`CPU ${r.cpu_percent}%`);
     const right=`<span class="snmp-pill ${cls}"><i></i>${esc(bits.join(" · ")||"OK")}</span>`;
-    const row=devRow({id:r.device_id,name:r.name,ip:r.ip},cls,right,r.model_name||"");
-    return row.replace(`/devices/${r.device_id}`,`/devices/${r.device_id}#snmp`);
+    return devRow({id:r.device_id,name:r.name,ip:r.ip},cls,right,r.model_name||"","","#snmp");
   }).join("");
 
   return `<div class="kpis dash-snmp-kpis">

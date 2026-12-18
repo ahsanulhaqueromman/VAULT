@@ -355,10 +355,16 @@ function cmdScrollTo(el){requestAnimationFrame(()=>setTimeout(()=>{
   setTimeout(()=>{if(Math.abs(el.getBoundingClientRect().top)>40)el.scrollIntoView({behavior:"instant",block:"start"})},900);   /* smooth scroll was interrupted */
 },250))}
 function cmdOpen(kind,key){
+  cmdJumped="";
   history.pushState(null,"",`#${kind}=${encodeURIComponent(key)}`);
   PAGES.cmdSess=1;loadCommands();
 }
-addEventListener("popstate",()=>{if(PAGE==="radius-commands")loadCommands()});
+addEventListener("popstate",()=>{
+  if(PAGE!=="radius-commands")return;
+  cmdJumped="";
+  if(!location.hash){cmdTab="session";cmdJump=null}
+  loadCommands();
+});
 
 /* ---- devices that send logs ---- */
 function renderCmdSources(){
@@ -382,7 +388,7 @@ periodPicker("#cmdHours",()=>{PAGES.cmdSess=1;loadCommands()});
 $o("#cmdRefresh").addEventListener("click",()=>loadCommands());
 $o("#cmdTabs").addEventListener("click",e=>{
   const b=e.target.closest("[data-cmd-tab]");if(!b||b.dataset.cmdTab===cmdTab)return;
-  cmdSeq++;cmdBusy=false;cmdTab=b.dataset.cmdTab;PAGES.cmdSess=1;
+  cmdSeq++;cmdBusy=false;cmdTab=b.dataset.cmdTab;cmdJumped="";cmdJump=null;PAGES.cmdSess=1;
   if(location.hash)history.pushState(null,"",location.pathname+location.search);
   renderCmdView();renderCmdSessions();
 });

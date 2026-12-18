@@ -61,7 +61,7 @@ function drawDevices(){
    <td class="usr ctr" data-l="User">${esc(d.username||"-")}</td>
    <td class="added-by ctr" data-l="Added by" title="${esc(d.created_at||"")}">${esc(d.created_by||"Unknown")}</td>
    <td class="st ctr">${pill(d.last_status)}</td><td class="when ctr" data-l="Last backup" title="${esc(d.last_run||"")}">${fmtWhen(d.last_run)}</td>
-   <td class="acts"><button type="button" class="menu-btn op" data-id="${d.id}" aria-haspopup="menu" aria-label="Actions for ${esc(d.ip)}">Action <i aria-hidden="true">&#9662;</i></button></td></tr>`).join("")+`</tbody></table></div>`+bar
+   <td class="acts"><button type="button" class="menu-btn op" data-id="${d.id}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${esc(d.ip)}">Action <i aria-hidden="true">&#9662;</i></button></td></tr>`).join("")+`</tbody></table></div>`+bar
   :`<div class="empty"><b>${any?"No matching devices":"No devices yet"}</b>${any?"Try a different search or filter.":"Add a device: one IP adds one device, several IPs separated by commas add them all."}${any?"":emptyAct("Add device","#addBtn")}</div>`);
   updSel();
   paintPing();
@@ -386,35 +386,62 @@ const rowMenu=document.createElement("div");
 rowMenu.id="rowMenu";rowMenu.hidden=true;rowMenu.setAttribute("role","menu");
 rowMenu.innerHTML='<button type="button" role="menuitem" class="op" data-do="edit">Edit</button><button type="button" role="menuitem" class="d adm" data-do="del">Delete</button>';
 document.body.append(rowMenu);
-let menuId=null,menuAt=0;
-const closeMenu=()=>{rowMenu.hidden=true;menuId=null};
+const visibleMenuItems=m=>[...m.querySelectorAll('[role="menuitem"]')].filter(el=>el.offsetParent!==null&&!el.disabled);
+let menuId=null,menuAt=0,menuBtn=null;
+const closeMenu=(restoreFocus=false)=>{
+  rowMenu.hidden=true;
+  if(menuBtn){
+    menuBtn.setAttribute("aria-expanded","false");
+    if(restoreFocus)menuBtn.focus();
+  }
+  menuId=null;menuBtn=null;
+};
 function openMenu(btn){
   const id=+btn.dataset.id;
-  if(menuId===id)return closeMenu();               /* clicking the same button again closes it */
-  menuId=id;menuAt=Date.now();rowMenu.hidden=false;
+  if(menuId===id)return closeMenu(true);           /* clicking the same button again closes it */
+  closeMenu(false);
+  menuId=id;menuAt=Date.now();menuBtn=btn;btn.setAttribute("aria-expanded","true");rowMenu.hidden=false;
   const r=btn.getBoundingClientRect(),w=rowMenu.offsetWidth,hgt=rowMenu.offsetHeight;
   const below=r.bottom+4+hgt<=innerHeight;          /* open upwards when there is no room underneath */
   rowMenu.style.left=Math.max(8,Math.min(r.right-w,innerWidth-w-8))+"px";
   rowMenu.style.top=(below?r.bottom+4:r.top-hgt-4)+"px";
+  visibleMenuItems(rowMenu)[0]?.focus({preventScroll:true});
 }
 /* the whole checkbox cell toggles the box (bigger touch target on phones) */
 $o("#devList").addEventListener("click",e=>{const td=e.target.closest("td.c");if(td&&e.target.tagName!=="INPUT")td.querySelector("input")?.click()});
 $o("#devList").addEventListener("click",e=>{const b=e.target.closest(".menu-btn");if(b){e.stopPropagation();openMenu(b)}});
 rowMenu.addEventListener("click",e=>{
   const a=e.target.closest("[data-do]");if(!a)return;
-  const id=menuId;closeMenu();
+  const id=menuId;closeMenu(false);
   a.dataset.do==="edit"?editDev(id):delDev(id);
 });
-document.addEventListener("click",e=>{if(!e.target.closest("#rowMenu"))closeMenu()});
-document.addEventListener("keydown",e=>{if(e.key==="Escape")closeMenu()});
-addEventListener("resize",closeMenu);
-addEventListener("scroll",()=>{if(Date.now()-menuAt>250)closeMenu()},true);   /* a scroll right after opening (button scrolled into view) is ignored */
+rowMenu.addEventListener("keydown",e=>{
+  const items=visibleMenuItems(rowMenu);if(!items.length)return;
+  const i=items.indexOf(document.activeElement);
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();items[(Math.max(0,i)+(e.key==="ArrowDown"?1:items.length-1))%items.length]?.focus()}
+  else if(e.key==="Home"){e.preventDefault();items[0]?.focus()}
+  else if(e.key==="End"){e.preventDefault();items[items.length-1]?.focus()}
+  else if(e.key==="Tab")closeMenu(false);
+});
+document.addEventListener("click",e=>{if(!e.target.closest("#rowMenu"))closeMenu(false)});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&menuId!=null)closeMenu(true)});
+addEventListener("resize",()=>closeMenu(false));
+addEventListener("scroll",()=>{if(Date.now()-menuAt>250)closeMenu(false)},true);   /* a scroll right after opening (button scrolled into view) is ignored */
 
 /* ---- "More" menu in the page header: Export CSV and Delete all (and, on phones, Add device / Retry failed devices). ---- */
 const moreBtn=$o("#moreBtn"),moreMenu=$o("#moreMenu");
-const setMore=open=>{moreMenu.hidden=!open;moreBtn.setAttribute("aria-expanded",open)};
-moreBtn.addEventListener("click",e=>{e.stopPropagation();setMore(moreMenu.hidden)});
+const setMore=(open,focusFirst=false)=>{moreMenu.hidden=!open;moreBtn.setAttribute("aria-expanded",String(open));if(open&&focusFirst)visibleMenuItems(moreMenu)[0]?.focus({preventScroll:true})};
+moreBtn.addEventListener("click",e=>{e.stopPropagation();setMore(moreMenu.hidden,true)});
+moreBtn.addEventListener("keydown",e=>{if(e.key==="ArrowDown"){e.preventDefault();setMore(true,true)}});
 moreMenu.addEventListener("click",e=>{const it=e.target.closest("[role=menuitem]");if(!it)return;setMore(false);if(it.dataset.proxy)$o("#"+it.dataset.proxy).click()});
+moreMenu.addEventListener("keydown",e=>{
+  const items=visibleMenuItems(moreMenu);if(!items.length)return;
+  const i=items.indexOf(document.activeElement);
+  if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();items[(Math.max(0,i)+(e.key==="ArrowDown"?1:items.length-1))%items.length]?.focus()}
+  else if(e.key==="Home"){e.preventDefault();items[0]?.focus()}
+  else if(e.key==="End"){e.preventDefault();items[items.length-1]?.focus()}
+  else if(e.key==="Tab")setMore(false);
+});
 document.addEventListener("click",e=>{if(!e.target.closest(".more"))setMore(false)});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!moreMenu.hidden){setMore(false);moreBtn.focus()}});
 

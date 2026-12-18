@@ -36,10 +36,29 @@ function schedUi(){
     input.value="60";help.textContent="";
   }
 }
-if($("#sfrm")){buildSchedDatePicker();sfrm.elements.sched_mode.onchange=schedUi}
+let settingsLoaded=false;
+function setSettingsReady(ready){
+  settingsLoaded=!!ready;
+  document.querySelectorAll('#sfrm button[type="submit"], button[type="submit"][form="sfrm"]').forEach(b=>b.disabled=!ready);
+}
+if($("#sfrm")){buildSchedDatePicker();sfrm.elements.sched_mode.onchange=schedUi;setSettingsReady(false)}
 /* ---- settings tab (admin only): performance and schedule ---- */
 async function loadSettings(){
-  const s=await api("/api/settings"),f=sfrm.elements;
+  let s;
+  try{
+    s=await api("/api/settings");
+  }catch(err){
+    setSettingsReady(false);
+    sfrm.hidden=true;
+    let box=$("#settingsLoadErr");
+    if(!box){box=document.createElement("div");box.id="settingsLoadErr";sfrm.before(box)}
+    box.innerHTML=errorState("Could not load system settings",err);
+    return;
+  }
+  $("#settingsLoadErr")?.remove();
+  sfrm.hidden=false;
+  setSettingsReady(true);
+  const f=sfrm.elements;
   f.workers.value=s.workers;f.sched_on.checked=s.sched_on==="1";f.sched_mode.value=s.sched_mode;f.sched_every.value=s.sched_every;savedSchedAt=s.sched_at||"02:00";f.sched_at.value=format12hTime(savedSchedAt);f.sched_days.value=s.sched_days||"1,15";f.sched_catchup.checked=s.sched_catchup!=="0";f.log_retention_months.value=s.log_retention_months||"0";savedKeep=f.log_retention_months.value;updateSchedDays();
   f.change_backup.checked=s.change_backup==="1";
   $("#chgState").textContent=s.change_backup==="1"?"On · watching the Session Log":"Off";
@@ -104,7 +123,9 @@ if($("#sfrm"))sfrm.elements.workers.addEventListener("input",paintCapacity);
 
 let savedKeep="0",savedSchedAt="02:00";   /* stored retention & run-time values */
 sfrm.onsubmit=async e=>{
-  e.preventDefault();const f=sfrm.elements;
+  e.preventDefault();
+  if(!settingsLoaded){toast("System settings have not loaded yet. Reload and try again.",{type:"error"});return}
+  const f=sfrm.elements;
   try{
     const mode=f.sched_mode.value,needsAt=mode==="daily"||mode==="semimonthly";
     if(mode==="semimonthly"&&!selectedSchedDays().length){

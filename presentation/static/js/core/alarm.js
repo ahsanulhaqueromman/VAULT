@@ -11,13 +11,19 @@ const alarmUpdate=(()=>{
   const MUTE_KEY="vault.alarm.muted";
   const muted=()=>{try{return new Set(JSON.parse(localStorage.getItem(MUTE_KEY)||"[]"))}catch(e){return new Set()}};
   const saveMuted=s=>{try{localStorage.setItem(MUTE_KEY,JSON.stringify([...s].slice(-200)))}catch(e){}};
-  let rows=[],canSilence=false,soundOn=false,titleTimer=null,folded=new Set(),busy=false;
+  let rows=[],canSilence=false,soundOn=false,titleTimer=null,folded=new Set(),busy=false,lastRenderKey="";
   const baseTitle=document.title;
 
   const box=document.createElement("section");
   box.className="alarm";box.hidden=true;
   box.setAttribute("role","alert");box.setAttribute("aria-labelledby","alarmTitle");
   document.body.append(box);
+  const mountBox=()=>{
+    const host=rows.length?(document.querySelector("dialog[open]")||document.body):document.body;
+    if(box.parentElement!==host)host.append(box);
+  };
+  document.addEventListener("close",e=>{if(e.target instanceof HTMLDialogElement&&box.parentElement===e.target)mountBox()},true);
+  new MutationObserver(()=>{if(rows.length)mountBox()}).observe(document.body,{subtree:true,attributes:true,attributeFilter:["open"]});
 
   /* ---- sound: presentation/static/sounds/hardware-alarm.mp3 (digital alarm clock), looped while ringing ----
      The file's address is on <body data-alarm-sound> (base.html, {% static %}). preload="none": the browser fetches
@@ -53,35 +59,42 @@ const alarmUpdate=(()=>{
   /* ---- panel ---- */
   const ICON='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>';
   function render(){
-    if(!rows.length){box.hidden=true;box.innerHTML="";return}
+    if(!rows.length){lastRenderKey="";box.hidden=true;box.innerHTML="";mountBox();return}
+    mountBox();
     box.hidden=false;
     const ids=rows.map(r=>r.id),isFolded=ids.every(id=>folded.has(id));
     const m=muted(),quiet=loud().length===0;
     box.classList.toggle("folded",isFolded);
+    const renderKey=JSON.stringify({rows:rows.map(r=>[r.id,r.label,r.name,r.device_ip,r.first_at,r.text]),canSilence,soundOn,isFolded,blocked,muted:ids.filter(id=>m.has(id)),busy});
+    if(renderKey===lastRenderKey&&box.firstChild)return;
+    lastRenderKey=renderKey;
+    let html="";
     if(isFolded){
-      box.innerHTML=`<button class="alarm-pill" type="button" data-alarm-open>${ICON}<span><b>${rows.length} hardware alarm${rows.length===1?"":"s"}</b> ${quiet?"muted here":"ringing"}</span></button>`;
-      return;
+      html=`<button class="alarm-pill" type="button" data-alarm-open${busy?" disabled":""}>${ICON}<span><b>${rows.length} hardware alarm${rows.length===1?"":"s"}</b> ${quiet?"muted here":"ringing"}</span></button>`;
+    }else{
+      const hint=soundOn&&!quiet&&!canPlay()?`<p class="alarm-hint">Click anywhere on the page to turn the alarm sound on.</p>`:"";
+      const dis=busy?" disabled":"";
+      html=`<div class="alarm-head">${ICON}<div><h2 id="alarmTitle">Hardware alarm${rows.length===1?"":"s"}</h2>
+          <p>${rows.length===1?"A device reports a hardware fault.":`${rows.length} devices report a hardware fault.`} It rings on every open VAULT screen until someone silences it.</p></div>
+          <button class="alarm-fold" type="button" data-alarm-fold title="Make this panel small" aria-label="Make the alarm panel small"${dis}>–</button></div>
+        <ul class="alarm-list">${rows.map(r=>`<li data-key="${esc(r.id)}">
+          <span class="alarm-what"><b>${esc(r.label)}</b> on <b>${esc(r.name||r.device_ip)}</b>${r.name?` <span class="t">${esc(r.device_ip)}</span>`:""}
+            <small>Since ${esc(fmtBdDateTime(r.first_at))}${m.has(r.id)?" · muted here":""}${r.text?` · ${esc(r.text)}`:""}</small></span>
+          ${canSilence?`<button class="b alarm-silence" type="button" data-alarm-silence="${r.id}"${dis}>Silence</button>`:""}</li>`).join("")}</ul>
+        ${hint}
+        <div class="alarm-acts">
+          ${canSilence&&rows.length>1?`<button class="b p" type="button" data-alarm-silence-all${dis}>Silence all</button>`:""}
+          ${quiet?"":`<button class="b" type="button" data-alarm-mute${dis}>Mute here</button>`}
+          <button class="b" type="button" data-alarm-go${dis}>Open Dashboard</button>
+          ${canSilence?"":`<span class="t">Only an operator or administrator can silence it for everyone.</span>`}
+        </div>`;
     }
-    const hint=soundOn&&!quiet&&!canPlay()?`<p class="alarm-hint">Click anywhere on the page to turn the alarm sound on.</p>`:"";
-    box.innerHTML=`<div class="alarm-head">${ICON}<div><h2 id="alarmTitle">Hardware alarm${rows.length===1?"":"s"}</h2>
-        <p>${rows.length===1?"A device reports a hardware fault.":`${rows.length} devices report a hardware fault.`} It rings on every open VAULT screen until someone silences it.</p></div>
-        <button class="alarm-fold" type="button" data-alarm-fold title="Make this panel small" aria-label="Make the alarm panel small">–</button></div>
-      <ul class="alarm-list">${rows.map(r=>`<li>
-        <span class="alarm-what"><b>${esc(r.label)}</b> on <b>${esc(r.name||r.device_ip)}</b>${r.name?` <span class="t">${esc(r.device_ip)}</span>`:""}
-          <small>Since ${esc(fmtBdDateTime(r.first_at))}${m.has(r.id)?" · muted here":""}${r.text?` · ${esc(r.text)}`:""}</small></span>
-        ${canSilence?`<button class="b alarm-silence" type="button" data-alarm-silence="${r.id}">Silence</button>`:""}</li>`).join("")}</ul>
-      ${hint}
-      <div class="alarm-acts">
-        ${canSilence&&rows.length>1?`<button class="b p" type="button" data-alarm-silence-all>Silence all</button>`:""}
-        ${quiet?"":`<button class="b" type="button" data-alarm-mute>Mute here</button>`}
-        <button class="b" type="button" data-alarm-go>Open Dashboard</button>
-        ${canSilence?"":`<span class="t">Only an operator or administrator can silence it for everyone.</span>`}
-      </div>`;
+    morph(box,html,true);
   }
 
   async function silence(url){
     if(busy)return;busy=true;
-    box.querySelectorAll("button").forEach(b=>b.disabled=true);
+    render();
     try{await api(url,J("POST",{}))}
     catch(e){if(e.status!==404)toast("Could not silence the alarm: "+(e.message||"try again"),{type:"error"})}
     finally{

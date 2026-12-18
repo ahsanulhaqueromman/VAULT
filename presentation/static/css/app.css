@@ -50,6 +50,7 @@
   --info:light-dark(#1d4ed8,#7cb0ff); --info-bg:light-dark(#eff6ff,#132242);
   --ok:light-dark(#047857,#34d399);   --ok-bg:light-dark(#ecfdf5,#0c2b21);
   --bad:light-dark(#be123c,#fb7185);  --bad-bg:light-dark(#fff1f2,#351520);
+  --bad-solid:light-dark(#be123c,#c81e3a); --bad-solid-h:light-dark(#9f1239,#a81630);
   --warn:light-dark(#92400e,#fbbf24); --warn-bg:light-dark(#fffbeb,#31230b);
   --warn-solid:light-dark(#f59e0b,#fbbf24); --warn-solid-h:light-dark(#d97706,#fcd34d); --warn-on:light-dark(#271700,#1f1300);   /* filled amber button and its text */
   --idle:light-dark(#475569,#94a3b8); --idle-bg:light-dark(#f1f5f9,#1b2436);
@@ -178,7 +179,7 @@ body.r-viewer .op{display:none!important}
 .notif summary::-webkit-details-marker{display:none}
 .notif summary:hover,.notif[open] summary{background:var(--soft);border-color:var(--line);color:var(--ink)}
 .notif.has summary{color:var(--ink)}
-.notif-badge{position:absolute;top:3px;right:3px;min-width:17px;height:17px;padding:0 4px;display:grid;place-items:center;border-radius:999px;background:var(--bad);color:#fff;font:700 10.5px/1 var(--font);box-shadow:0 0 0 2px var(--bg)}
+.notif-badge{position:absolute;top:3px;right:3px;min-width:17px;height:17px;padding:0 4px;display:grid;place-items:center;border-radius:999px;background:var(--bad-solid);color:#fff;font:700 10.5px/1 var(--font);box-shadow:0 0 0 2px var(--bg)}
 .notif-pop{position:absolute;right:0;top:calc(100% + 8px);z-index:var(--z-pop);width:min(360px,calc(100vw - 24px));padding:6px;background:var(--panel);border:1px solid var(--line-2);border-radius:var(--r);box-shadow:var(--shadow-lg);animation:pop .18s var(--ease);transform-origin:top right}
 .notif-head{display:flex;align-items:center;justify-content:space-between;padding:8px 10px 10px;border-bottom:1px solid var(--line);margin-bottom:4px}
 .notif-head b{font-size:14px;font-weight:700}
@@ -249,8 +250,8 @@ main>section{min-width:0}
 .b.p:hover{background:var(--primary-h);border-color:var(--primary-h);color:#fff;box-shadow:0 2px 4px rgba(15,23,42,.14),0 6px 16px -4px color-mix(in srgb,var(--primary) 65%,transparent),inset 0 1px 0 rgba(255,255,255,.22)}
 .b.d{color:var(--bad)}
 .b.d:hover{border-color:var(--bad);color:var(--bad);background:var(--bad-bg)}
-.b.dg{background:var(--bad);border-color:var(--bad);color:#fff}
-.b.dg:hover{filter:brightness(.94);color:#fff;background:var(--bad)}
+.b.dg{background:var(--bad-solid);border-color:var(--bad-solid);color:#fff}
+.b.dg:hover{background:var(--bad-solid-h);border-color:var(--bad-solid-h);color:#fff}
 /* amber: a step back that can be undone (Deactivate) */
 .b.wn{background:var(--warn-solid);border-color:var(--warn-solid);color:var(--warn-on);box-shadow:var(--shadow-sm),inset 0 1px 0 rgba(255,255,255,.12)}
 .b.wn:hover{background:var(--warn-solid-h);border-color:var(--warn-solid-h);color:var(--warn-on)}
@@ -1818,7 +1819,7 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .alarm-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
 .alarm-acts .t{color:var(--mute);font-size:12px}
 .alarm.folded{top:auto;bottom:16px;left:auto;right:16px;transform:none;width:auto;padding:0;border:0;background:none;box-shadow:none;overflow:visible}
-.alarm-pill{display:flex;gap:8px;align-items:center;padding:10px 16px;border:0;border-radius:999px;background:var(--bad);color:#fff;
+.alarm-pill{display:flex;gap:8px;align-items:center;padding:10px 16px;border:0;border-radius:999px;background:var(--bad-solid);color:#fff;
   font-size:13px;cursor:pointer;box-shadow:var(--shadow-lg);animation:alarm-glow 1.4s ease-in-out infinite}
 .alarm-pill svg{width:18px;height:18px}
 @keyframes alarm-pulse{50%{opacity:.35}}

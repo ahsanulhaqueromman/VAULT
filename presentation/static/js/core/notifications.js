@@ -16,7 +16,7 @@ const NOTIF_IC={
 };
 const NOTIF_CHEV='<svg class="notif-go" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
 
-let lastNotifCount=null;
+let lastNotifCount=null,lastNotifSig="";
 function renderNotifications(items){
   const badge=$("#notifBadge"),list=$("#notifList"),menu=$("#notifMenu");
   const n=items.length;
@@ -31,13 +31,16 @@ function renderNotifications(items){
   }
   lastNotifCount=n;
   if(!list)return;
+  const sig=JSON.stringify(items);
+  if(sig===lastNotifSig&&list.childElementCount>0)return;
+  lastNotifSig=sig;
   if(!items.length){
-    list.innerHTML=`<div class="notif-empty"><span class="notif-ok"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><b>All clear</b><span>No problems need your attention right now.</span></div>`;
+    morph(list,`<div class="notif-empty"><span class="notif-ok"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><b>All clear</b><span>No problems need your attention right now.</span></div>`,true);
     return;
   }
-  list.innerHTML=items.map(it=>`<button class="notif-it sev-${esc(it.severity)}" type="button" data-notif-go="${esc(it.page)}">
+  morph(list,items.map(it=>`<button class="notif-it sev-${esc(it.severity)}" type="button" data-key="${esc((it.page||"")+"|"+(it.title||""))}" data-notif-go="${esc(it.page)}">
     <span class="notif-ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NOTIF_IC[it.icon]||NOTIF_IC.backup}</svg></span>
-    <span class="notif-tx"><b>${esc(it.title)}</b>${it.detail?`<small>${esc(it.detail)}</small>`:""}</span>${NOTIF_CHEV}</button>`).join("");
+    <span class="notif-tx"><b>${esc(it.title)}</b>${it.detail?`<small>${esc(it.detail)}</small>`:""}</span>${NOTIF_CHEV}</button>`).join(""),true);
 }
 
 const OFFLINE_SEQ_KEY="vault.offline.seq";
@@ -94,5 +97,6 @@ $o("#notifRefresh").addEventListener("click",e=>{e.preventDefault();loadNotifica
    alerts must ring promptly on any open VAULT screen. */
 $o("#notifMenu").addEventListener("toggle",e=>{if(e.target.open)loadNotifications()});
 document.addEventListener("click",e=>{const m=$("#notifMenu");if(m&&m.open&&!m.contains(e.target))m.removeAttribute("open")});
+document.addEventListener("keydown",e=>{const m=$("#notifMenu");if(e.key==="Escape"&&m&&m.open){m.removeAttribute("open");m.querySelector("summary")?.focus()}});
 setInterval(loadNotifications,15000);
 loadNotifications();

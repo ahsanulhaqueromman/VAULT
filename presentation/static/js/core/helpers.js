@@ -17,7 +17,7 @@ const $o=s=>document.querySelector(s)||document.createElement("div");
 /* ---- pages: which screen is open, and how to open another one ---- */
 const PAGE=document.body.dataset.page||"";
 const PAGE_URL=JSON.parse(document.getElementById("page-urls")?.textContent||"{}");
-function showTab(key){location.href=PAGE_URL[key]||PAGE_URL.dashboard||"/"}      /* open a screen by its key, e.g. showTab("devices") */
+function showTab(key){location.href=(Object.prototype.hasOwnProperty.call(PAGE_URL,key)&&typeof PAGE_URL[key]==="string")?PAGE_URL[key]:(PAGE_URL.dashboard||"/")}      /* open a screen by its key, e.g. showTab("devices") */
 function openDevice(id){location.href="/devices/"+Number(id)}                   /* one device's own backup page */
 /* ---- live updates without redrawing: morph(el, html) changes ONLY the parts of `el` that differ from `html`.
    Unchanged rows, charts and inputs stay untouched (no flicker, no lost hover / focus / scroll), and a value that
@@ -54,7 +54,7 @@ function morphNode(x,y,quiet){
     return;
   }
   for(const {name,value} of [...y.attributes])if(x.getAttribute(name)!==value)x.setAttribute(name,value);
-  for(const {name} of [...x.attributes])if(!y.hasAttribute(name))x.removeAttribute(name);
+  for(const {name} of [...x.attributes])if(!y.hasAttribute(name)&&!(name==="data-l"&&x.tagName==="TD"))x.removeAttribute(name);
   if(x.tagName==="INPUT"){if(x.type==="checkbox"||x.type==="radio")x.checked=y.hasAttribute("checked");else if(x!==document.activeElement)x.value=y.getAttribute("value")??""}
   if(x.hasAttribute("data-morph-skip"))return;
   morphKids(x,y,quiet);
@@ -476,7 +476,7 @@ const pill=s=>`<span class="pill ${esc(s||"")}">${LABEL[s]||"Not run"}</span>`;
 /* Period picker of the log pages (Authentication Audit, Session Log): a <select> of recent windows plus
    "Custom dates…", which shows a From and a To date. periodQuery() gives the query for the API
    (?hours= or ?from=&to=, core/period.py). */
-const isoDay=d=>{const z=n=>String(n).padStart(2,"0");return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}`};
+const isoDay=d=>bdDateKey(d);
 function periodQuery(sel){
   const s=$(sel);if(!s||s.value!=="custom")return {hours:(s&&s.value)||"24"};
   const w=s.parentElement.querySelector(".period-dates"),f=w.querySelector("[data-from]").value,t=w.querySelector("[data-to]").value;
@@ -490,7 +490,7 @@ function periodPicker(sel,onChange){
   const from=w.querySelector("[data-from]"),to=w.querySelector("[data-to]");
   s.addEventListener("change",()=>{
     const custom=s.value==="custom";w.hidden=!custom;
-    if(custom){const today=new Date(),start=new Date();start.setDate(today.getDate()-30);
+    if(custom){const today=new Date(),start=new Date(today.getTime()-30*864e5);
       from.max=to.max=isoDay(today);if(!to.value)to.value=isoDay(today);if(!from.value)from.value=isoDay(start);from.focus()}
     onChange();
   });

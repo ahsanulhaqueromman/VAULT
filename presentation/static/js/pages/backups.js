@@ -19,7 +19,15 @@ let bkData=[],selBk=new Set(),targetBackupDevice=null;
 let bkFocus=null;
 const bkVisible=()=>{const q=($("#bkSearch")?.value||"").trim().toLocaleLowerCase();
   return bkData.filter(d=>(!bkFocus||d.name===bkFocus)&&(!q||String(d.name||"").toLocaleLowerCase().includes(q)||String(d.latest?.time||"").toLocaleLowerCase().includes(q)))};
-async function loadBackups(){bkData=await api("/api/backups");[...selBk].forEach(n=>{if(!bkData.some(d=>d.name===n))selBk.delete(n)});renderBackups()}
+async function loadBackups(){
+  try{
+    bkData=await api("/api/backups");
+    [...selBk].forEach(n=>{if(!bkData.some(d=>d.name===n))selBk.delete(n)});
+    renderBackups();
+  }catch(err){
+    $("#bkList").innerHTML=errorState("Could not load the backups",err);
+  }
+}
 async function renderDeviceTree(tree, box){
   box.innerHTML='<div class="row">Loading dated folders…</div>';
   try{
@@ -281,7 +289,7 @@ $o("#dpBack").onclick=()=>showTab("devices");
 $o("#devpage").addEventListener("click",e=>{if(e.target.closest("button[data-a]"))bkClick(e)});
 
 /* ---- backup viewer pop-up (#vdlg): shows a config or a comparison, with Copy, Download and line wrap ---- */
-const vdlg=$("#vdlg");let vRaw="",vName="backup.txt",vMetaSuffix="";
+const vdlg=$("#vdlg");let vRaw="",vName="backup.txt",vMetaSuffix="",vSeq=0;
 function shortBackupLabel(path){
   const file=String(path||"").split("/").pop();
   const m=file.match(/(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/);
@@ -291,11 +299,12 @@ function shortBackupLabel(path){
   const h=+m[4],ampm=h>=12?"PM":"AM",h12=h%12||12;
   return `${day}, ${String(h12).padStart(2,"0")}:${m[5]} ${ampm}`;
 }
-function openViewer(title,meta,fullTitle=""){vRaw="";vName=fullTitle||title;vMetaSuffix="";$("#vTitle").textContent=title;$("#vTitle").title=fullTitle||title;$("#vMeta").textContent=meta||"";$("#vBody").textContent="Loading…";["#vCopy","#vDl"].forEach(i=>$(i).disabled=true);if(!vdlg.open)vdlg.showModal();$("#vBody").scrollTop=0}
+function openViewer(title,meta,fullTitle=""){const seq=++vSeq;vRaw="";vName=fullTitle||title;vMetaSuffix="";$("#vTitle").textContent=title;$("#vTitle").title=fullTitle||title;$("#vMeta").textContent=meta||"";$("#vBody").textContent="Loading…";["#vCopy","#vDl"].forEach(i=>$(i).disabled=true);if(!vdlg.open)vdlg.showModal();$("#vBody").scrollTop=0;return seq}
 function fillViewer(text,html){vRaw=text;const pre=$("#vBody");if(html)pre.innerHTML=html;else pre.textContent=text;pre.scrollTop=0;
   const n=text?text.split("\n").length:0;$("#vMeta").textContent=`${n.toLocaleString()} lines - ${(new Blob([text]).size/1024).toFixed(1)} KB${vMetaSuffix?" · "+vMetaSuffix:""}`;["#vCopy","#vDl"].forEach(i=>$(i).disabled=!text)}
 function viewerError(m){const pre=$("#vBody");pre.textContent=m;$("#vMeta").textContent="Could not load the backup"}
 $("#vClose").onclick=()=>vdlg.close();
+vdlg.addEventListener("close",()=>{vSeq++});
 vdlg.addEventListener("click",e=>{if(e.target===vdlg)vdlg.close()});   /* click on the dark area */
 $("#vWrap").onclick=e=>{const on=$("#vBody").classList.toggle("wrap");e.currentTarget.setAttribute("aria-pressed",on)};
 $("#vCopy").onclick=async()=>{
@@ -305,15 +314,16 @@ $("#vCopy").onclick=async()=>{
   toast(ok?"Copied to clipboard":"Copy failed. Select the text and press Ctrl+C.")};
 $("#vDl").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([vRaw],{type:"text/plain"}));a.download=vName.endsWith(".txt")?vName:vName.replace(/[\\/:*?"<>|]+/g,"_")+".txt";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)};
 window.viewFile=async(d,f)=>{
-  openViewer(f,d);
-  try{fillViewer(await api(`/api/backups/${E(d)}/${f.split("/").map(E).join("/")}`))}catch(e){viewerError(e.message)}
+  const seq=openViewer(f,d);
+  try{const t=await api(`/api/backups/${E(d)}/${f.split("/").map(E).join("/")}`);if(seq===vSeq)fillViewer(t)}catch(e){if(seq===vSeq)viewerError(e.message)}
 };
 window.diffFile=async(d,a,b)=>{
-  openViewer(`${d} · ${shortBackupLabel(a)} → ${shortBackupLabel(b)}`,d,`${a}  to  ${b}`);
+  const seq=openViewer(`${d} · ${shortBackupLabel(a)} → ${shortBackupLabel(b)}`,d,`${a}  to  ${b}`);
   vMetaSuffix=`${a.split("/").pop()} → ${b.split("/").pop()}`;
   try{
     const t=await api(`/api/diff/${E(d)}?a=${E(a)}&b=${E(b)}`),L=t.split("\n");
+    if(seq!==vSeq)return;
     /* the first two lines are the file headers; after that "+" = added, "-" = removed (so a removed line that starts with "--" is still shown correctly) */
     fillViewer(t,L.map((l,i)=>`<span class="l ${i<2&&L[0].startsWith("---")?"h":l.startsWith("@@")?"k":l[0]==="+"?"a":l[0]==="-"?"r":""}">${esc(l)||" "}</span>`).join(""));
-  }catch(e){viewerError(e.message)}
+  }catch(e){if(seq===vSeq)viewerError(e.message)}
 };

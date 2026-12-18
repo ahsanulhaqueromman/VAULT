@@ -6,8 +6,14 @@
 let users=[];
 const currentUserId=()=>Number(document.body.dataset.userId)||ME.id;
 /* ---- users tab (admin only): add, edit, disable, delete users ---- */
-async function loadUsers(){
-  users=await api("/api/users");
+async function loadUsers(silent=false){
+  try{
+    users=await api("/api/users");
+  }catch(err){
+    if(!users.length){$("#userList").innerHTML=errorState("Could not load the users",err)}
+    else if(!silent&&PAGE==="users"){toast(err.message,{type:"error"})}
+    return;
+  }
   const myId=currentUserId();
   $("#userList").innerHTML=`<div class="tbl"><table><thead><tr><th>User</th><th class="ctr">Role</th><th class="ctr">Status</th><th class="ctr">Last sign-in</th><th class="ctr">Created</th><th class="acts">Action</th></tr></thead><tbody>`+
   users.map(u=>`<tr><td><span class="dn">${esc(u.username)}</span>${u.id===myId?' <span class="none">(you)</span>':""}${u.first?' <span class="u-main" title="The first account: it cannot be deleted, demoted or disabled">Main</span>':""}</td>
@@ -25,7 +31,7 @@ async function loadUsers(){
 
 /* who is signed in changes by itself: refresh the list every 30 s (not while a pop-up or an Action menu is open:
    the menu's items point at the rows, and a redraw would leave them pointing at rows that are gone) */
-setInterval(()=>{if(PAGE==="users"&&!document.hidden&&!document.querySelector("dialog[open]")&&!(actBox&&!actBox.hidden))loadUsers().catch(()=>{})},30000);
+setInterval(()=>{if(PAGE==="users"&&!document.hidden&&!document.querySelector("dialog[open]")&&!(actBox&&!actBox.hidden))loadUsers(true)},30000);
 
 /* ---- Sign-in history (User Management): who signed in, from which IP and browser; failed attempts too ---- */
 let signinData=null,signinT=0,signinSeq=0;

@@ -6,7 +6,7 @@
 
 let repData=null;
 /* month range "YYYY-MM": defaults to the last three months (two months ago -> this month), remembered in this browser */
-const ym=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;
+const ym=d=>bdDateKey(d).slice(0,7);
 const MONTHS=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 /* repStartRange: begin */
 /* The range to open with. `saved` is the remembered {from,to,at} ("at" = the month it was saved in).

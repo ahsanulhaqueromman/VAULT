@@ -120,6 +120,7 @@
   let liveState = null;        // {interfaces, polled_at, cached, port_count, ports_up}
   let liveLoading = false;
   let liveError = "";
+  let liveSeq = 0;
   let ifFilter = "all";        // "all" | "physical" | "up" | "down" | "logical"
   let ifQuery = "";
 
@@ -516,6 +517,48 @@
     });
   }
 
+  function portsTableHTML(all, effFilter, hasPhys) {
+    const rows = filteredInterfaces(effFilter, hasPhys);
+    if (!rows.length) {
+      return ifQuery && effFilter !== "all"
+        ? `<div class="snmp-empty-box"><b>No interfaces match this filter</b><span>No interfaces match in this view — try switching to <b>All (${all.length})</b>.</span></div>`
+        : '<div class="snmp-empty-box"><b>No interfaces match this filter</b></div>';
+    }
+    return `<div class="tbl stack snmp-tbl"><table>
+      <thead><tr><th>Interface</th><th>Description</th><th class="ctr">Admin</th><th class="ctr">Oper</th><th>Speed</th><th>TX / RX Power</th></tr></thead>
+      <tbody>${rows.map(r => {
+        const fmt = formatInterface(r);
+        return `<tr>
+          <td class="m snmp-if-cell" title="${esc(fmt.title)}"><b>${esc(fmt.label)}</b>${fmt.tag ? ` <span class="snmp-if-tag tone-${fmt.tone}">${esc(fmt.tag)}</span>` : ""}</td>
+          <td>${fmt.desc ? esc(fmt.desc) : '<span class="snmp-if-empty">—</span>'}</td>
+          <td class="ctr">${tightPill(r.admin_status === "up" ? "ok" : "idle", r.admin_status)}</td>
+          <td class="ctr">${tightPill(r.oper_status === "up" ? "ok" : "bad", r.oper_status)}</td>
+          <td class="m">${esc(fmtSpeed(r.speed_mbps))}</td>
+          <td class="m snmp-opt-cell">${opticalCellHTML(r)}</td>
+        </tr>`;
+      }).join("")}</tbody></table></div>`;
+  }
+
+  function updatePortsTable() {
+    const wrap = $("#snmpIfTableWrap");
+    if (!wrap || !liveState) {
+      renderDeviceSnmp();
+      return;
+    }
+    const all = liveState.interfaces || [];
+    const phys = all.filter(r => r.is_physical);
+    const optCnt = all.filter(r => r.tx_power_dbm != null || r.rx_power_dbm != null).length;
+    const hasPhys = phys.length > 0;
+    const effFilter = ((ifFilter === "physical" && !hasPhys) || (ifFilter === "optical" && optCnt === 0)) ? "all" : ifFilter;
+    const chipsBox = $("#snmpLiveChips");
+    if (chipsBox) {
+      chipsBox.querySelectorAll("[data-if-flt]").forEach(btn => {
+        btn.classList.toggle("on", btn.dataset.ifFlt === effFilter);
+      });
+    }
+    wrap.innerHTML = portsTableHTML(all, effFilter, hasPhys);
+  }
+
   function portsCardHTML(s) {
     let inner = "";
     let rightMeta = "";
@@ -541,7 +584,6 @@
       const upCnt = hasPhys ? physUp : all.filter(r => r.oper_status === "up").length;
       const downCnt = (hasPhys ? phys.length : all.length) - upCnt;
       rightMeta = tightPill("info", `Physical: ${fmtNum(physUp)} Up / ${fmtNum(physDown)} Down`);
-      const rows = filteredInterfaces(effFilter, hasPhys);
 
       const chipList = [
         ["all", `All (${all.length})`],
@@ -555,29 +597,13 @@
         .map(([k, lbl]) => `<button type="button" class="chip${effFilter === k ? " on" : ""}" data-if-flt="${k}">${lbl}</button>`)
         .join("");
 
-      const emptyMsg = !rows.length && ifQuery && effFilter !== "all"
-        ? `<div class="snmp-empty-box"><b>No interfaces match this filter</b><span>No interfaces match in this view — try switching to <b>All (${all.length})</b>.</span></div>`
-        : '<div class="snmp-empty-box"><b>No interfaces match this filter</b></div>';
-
       inner = `<div class="snmp-live-bar">
-          <div class="chips" role="group" aria-label="Filter ports">${chips}</div>
+          <div class="chips" id="snmpLiveChips" role="group" aria-label="Filter ports">${chips}</div>
           <div class="search snmp-if-q">${IC.search}<input id="snmpIfQ" type="search" value="${esc(ifQuery)}" placeholder="Filter port or description…" aria-label="Filter ports"></div>
           <span class="sp"></span>
           <span class="snmp-live-ts">${liveState.polled_at ? `Polled ${esc(fmtBdDateTime(liveState.polled_at))}${liveState.cached ? " (cached)" : ""}` : ""}</span>
         </div>
-        ${rows.length ? `<div class="tbl stack snmp-tbl"><table>
-          <thead><tr><th>Interface</th><th>Description</th><th class="ctr">Admin</th><th class="ctr">Oper</th><th>Speed</th><th>TX / RX Power</th></tr></thead>
-          <tbody>${rows.map(r => {
-            const fmt = formatInterface(r);
-            return `<tr>
-              <td class="m snmp-if-cell" title="${esc(fmt.title)}"><b>${esc(fmt.label)}</b>${fmt.tag ? ` <span class="snmp-if-tag tone-${fmt.tone}">${esc(fmt.tag)}</span>` : ""}</td>
-              <td>${fmt.desc ? esc(fmt.desc) : '<span class="snmp-if-empty">—</span>'}</td>
-              <td class="ctr">${tightPill(r.admin_status === "up" ? "ok" : "idle", r.admin_status)}</td>
-              <td class="ctr">${tightPill(r.oper_status === "up" ? "ok" : "bad", r.oper_status)}</td>
-              <td class="m">${esc(fmtSpeed(r.speed_mbps))}</td>
-              <td class="m snmp-opt-cell">${opticalCellHTML(r)}</td>
-            </tr>`;
-          }).join("")}</tbody></table></div>` : emptyMsg}`;
+        <div id="snmpIfTableWrap">${portsTableHTML(all, effFilter, hasPhys)}</div>`;
     }
 
     return `<div class="card snmp-ports-card">
@@ -665,22 +691,29 @@
   }
 
   async function fetchLive(fresh = false) {
-    if (!curDeviceId || liveLoading) return;
+    if (!curDeviceId || (liveLoading && !fresh)) return;
+    const seq = ++liveSeq;
+    const devId = curDeviceId;
     liveLoading = true;
     liveError = "";
     renderDeviceSnmp();
     try {
-      liveState = await api(`/api/snmp/devices/${curDeviceId}/live${fresh ? "?fresh=1" : ""}`);
+      const next = await api(`/api/snmp/devices/${devId}/live${fresh ? "?fresh=1" : ""}`);
+      if (seq !== liveSeq || devId !== curDeviceId) return;
+      liveState = next;
       if (curSnmp && liveState.port_count > 0) {
         curSnmp.port_count = liveState.port_count;
         curSnmp.ports_up = liveState.ports_up;
         curSnmp.ports_down = Math.max(0, liveState.port_count - liveState.ports_up);
       }
     } catch (err) {
+      if (seq !== liveSeq || devId !== curDeviceId) return;
       liveError = err.message || "Could not read SNMP port status";
     } finally {
-      liveLoading = false;
-      renderDeviceSnmp();
+      if (seq === liveSeq && devId === curDeviceId) {
+        liveLoading = false;
+        renderDeviceSnmp();
+      }
     }
   }
 
@@ -708,6 +741,8 @@
     if (!snmpBox) return;
     curDeviceId = deviceId;
     curSnmp = null;
+    liveSeq++;
+    liveLoading = false;
     liveState = null;
     liveError = "";
     ifFilter = "all";
@@ -715,15 +750,16 @@
     if (snmpStrip) snmpStrip.innerHTML = "";
     snmpBox.innerHTML = '<div class="card snmp-card-panel"><div class="loading-block" role="status"><span class="spin"></span>Loading SNMPv2c health…</div></div>';
     try {
-      curSnmp = await api(`/api/snmp/devices/${deviceId}`);
+      const data = await api(`/api/snmp/devices/${deviceId}`);
       if (curDeviceId !== deviceId) return;
+      curSnmp = data;
       renderDeviceSnmp();
       if (activeDpTab === "snmp" && curSnmp.enabled !== false && (curSnmp.effective_profile_name || curSnmp.has_override) && !liveState && !liveLoading) {
         fetchLive(false);
       }
     } catch (err) {
       if (curDeviceId !== deviceId) return;
-      snmpBox.innerHTML = "";
+      snmpBox.innerHTML = `<div class="card snmp-card-panel">${errorState("Could not load SNMPv2c health", err)}</div>`;
     }
   }
   window.loadDeviceSnmp = loadDeviceSnmp;
@@ -742,7 +778,7 @@
       const flt = e.target.closest("[data-if-flt]");
       if (flt) {
         ifFilter = flt.dataset.ifFlt;
-        renderDeviceSnmp();
+        updatePortsTable();
         return;
       }
       if (e.target.closest("[data-snmp-live-fresh]")) {
@@ -803,13 +839,7 @@
     snmpBox.addEventListener("input", e => {
       if (e.target.id === "snmpIfQ") {
         ifQuery = e.target.value;
-        const pos = e.target.selectionStart;
-        renderDeviceSnmp();
-        const next = $("#snmpIfQ");
-        if (next) {
-          next.focus();
-          try { next.setSelectionRange(pos, pos); } catch (_) {}
-        }
+        updatePortsTable();
       }
     });
   }
