@@ -27,7 +27,7 @@ def build_summary(period):
     backup_counts = backups.backup_counts_between(start, end)
     try:
         logins = login_summary(since=start, until=end)
-        login_rows, _ = recent_logins(since=start, until=end, limit=2000)
+        login_rows, _ = recent_logins(since=start, until=end, limit=20000)
     except DatabaseError:
         # RADIUS is a separate database: when it is down the backup part of the report is still worth having.
         logger.exception("RADIUS database not reachable while building the summary report")
@@ -181,12 +181,12 @@ def build_pdf(period, show_users=True):
                  ("Failed", f"{s['backups_failed']:,}", _BAD, _BAD_BG if s["backups_failed"] else _NEUTRAL_BG)]),
              *(section("RADIUS logins", [
                  ("Accepted", f"{s['logins_accepted']:,}", _OK, _OK_BG),
-                 ("Rejected (last 24 h)", f"{s['logins_rejected']:,}", _BAD, _BAD_BG if s["logins_rejected"] else _NEUTRAL_BG),
+                 ("Rejected", f"{s['logins_rejected']:,}", _BAD, _BAD_BG if s["logins_rejected"] else _NEUTRAL_BG),
                  ("Different users", f"{s['login_users_count']:,}", _BLUE_D, _NEUTRAL_BG)])
                if s["logins_total"] is not None else
                section("RADIUS logins (database not reachable)", [
                    ("Accepted", "-", _MUTE, _NEUTRAL_BG),
-                   ("Rejected (last 24 h)", "-", _MUTE, _NEUTRAL_BG),
+                   ("Rejected", "-", _MUTE, _NEUTRAL_BG),
                    ("Different users", "-", _MUTE, _NEUTRAL_BG)]))]
 
     if s["top_changed"]:
@@ -196,7 +196,9 @@ def build_pdf(period, show_users=True):
                                 [PAGE_W - 30 * mm, 30 * mm])]
     if s["login_users"] and show_users:
         # Paragraph reads mini-markup: a name is text, never a tag
-        names = escape(", ".join(s["login_users"][:100])) + (" ..." if len(s["login_users"]) > 100 else "")
+        shown = s["login_users"][:100]
+        extra = s["login_users_count"] - len(shown)
+        names = escape(", ".join(shown)) + (f" (+{extra:,} more)" if extra > 0 else "")
         box = Table([[Paragraph(names, normal)]], colWidths=[PAGE_W])
         box.setStyle(TableStyle([("BACKGROUND", (0, 0), (0, 0), c(_NEUTRAL_BG)),
                                  ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),

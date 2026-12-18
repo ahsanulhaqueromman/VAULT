@@ -16,21 +16,29 @@ ONLINE_SECONDS = 5 * 60      # a signed-in browser asks the server more often th
 def online_user_ids():
     """Ids of the users who are signed in right now: they have a session that has not been signed out or
     expired AND was used in the last few minutes. (A closed browser stops asking, so its user drops out
-    after ONLINE_SECONDS although the session itself lives until the idle time-out.)"""
+    after ONLINE_SECONDS although the session itself lives until the idle time-out or remember window.)"""
     from datetime import timedelta
 
     from django.conf import settings
     from django.contrib.sessions.models import Session
     from django.utils import timezone
     now, online = timezone.now(), set()
-    # every request moves expire_date to "now + session age", so it tells when the session was last used
-    used_after = now + timedelta(seconds=settings.SESSION_COOKIE_AGE - ONLINE_SECONDS)
-    for session in Session.objects.filter(expire_date__gt=used_after):
+    now_ts = now.timestamp()
+    for session in Session.objects.filter(expire_date__gt=now):
         try:
-            user_id = session.get_decoded().get("_auth_user_id")
+            data = session.get_decoded()
         except Exception:
             continue
-        if user_id:
+        user_id = data.get("_auth_user_id")
+        if not user_id:
+            continue
+        last_seen = data.get("_last_seen")
+        if isinstance(last_seen, (int, float)):
+            is_online = (now_ts - float(last_seen)) <= ONLINE_SECONDS
+        else:
+            age = settings.SESSION_REMEMBER_SECONDS if data.get("_remember") else settings.SESSION_COOKIE_AGE
+            is_online = session.expire_date > now + timedelta(seconds=age - ONLINE_SECONDS)
+        if is_online:
             online.add(str(user_id))
     return online
 

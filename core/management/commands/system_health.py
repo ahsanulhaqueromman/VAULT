@@ -55,3 +55,5 @@ class Command(BaseCommand):
         report("worker limit", 1 <= settings.WORKERS <= settings.MAX_WORKERS,
                f"WORKERS={settings.WORKERS}; recommended starting value 10; hard cap {settings.MAX_WORKERS}")
         self.stdout.write(f"Health check completed at {timezone.localtime():%Y-%m-%d %H:%M:%S}; checks needing attention: {issues}")
+        if issues:
+            raise SystemExit(1)

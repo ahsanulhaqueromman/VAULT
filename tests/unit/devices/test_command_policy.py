@@ -72,6 +72,16 @@ class CommandPolicyTests(unittest.TestCase):
             self.assertNotEqual(command_problem(cmd), "", cmd)
         self.assertEqual(command_problem("show configuration | find bgp"), "")
 
+    def test_pem_exclusion_filters_rejected_but_normal_exclude_allowed(self):
+        for cmd in (
+            "display current-configuration | exclude BEGIN",
+            "show run | grep -v PRIVATE",
+            "show run | except -----",
+        ):
+            self.assertNotEqual(command_problem(cmd), "", cmd)
+        self.assertEqual(command_problem("display current-configuration | exclude backend"), "")
+        self.assertEqual(command_problem("display current-configuration | exclude ntp"), "")
+
 
 if __name__ == "__main__":
     unittest.main()

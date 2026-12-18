@@ -1,6 +1,8 @@
 """Scheduling - changes: stored settings, the retry queue and the automatic-backup timer (scheduler_tick).
 The rules are in domain/scheduling/rules.py; the Settings page goes through application/scheduling."""
+from contextlib import contextmanager
 import json
+import threading
 import time
 from datetime import datetime
 from datetime import timezone as dt_timezone
@@ -12,6 +14,16 @@ from domain.scheduling import rules
 from infrastructure.scheduling.models import AppSetting
 from infrastructure.scheduling.selectors import (RETRY_INFO_KEY, all_settings, get_id_list, get_json_dict,
                                                  get_json_list, get_setting, retry_info)
+from infrastructure.shared.db_locks import advisory_xact_lock
+
+_RETRY_LOCK = threading.Lock()
+_RETRY_ADVISORY_KEY = 0x5641554C54525459   # "VAULTRTY" in hex
+
+
+@contextmanager
+def _retry_guard():
+    with _RETRY_LOCK, advisory_xact_lock(_RETRY_ADVISORY_KEY):
+        yield
 
 
 # ---------- retry queue (docs/architecture/BACKUP_RELIABILITY.md); reading it: selectors.retry_info ----------
@@ -20,12 +32,13 @@ from infrastructure.scheduling.selectors import (RETRY_INFO_KEY, all_settings, g
 def update_retry_queue(results, intended=(), cancelled=False):
     """Apply one job's results to the retry queue and store it. Returns the ids that now wait for a retry."""
     now = time.time()
-    pending, info = rules.apply_job_results(get_id_list("pending_backup_device_ids"), retry_info(), results,
-                                            intended, cancelled, now, settings.RECONNECT_RETRY_SECONDS,
-                                            settings.RETRY_MAX_DAYS)
-    put_settings({"pending_backup_device_ids": json.dumps(sorted(pending)), RETRY_INFO_KEY: json.dumps(info),
-                  "pending_retry_after": str(now + settings.RECONNECT_RETRY_SECONDS) if pending else "0"})
-    return pending
+    with _retry_guard():
+        pending, info = rules.apply_job_results(get_id_list("pending_backup_device_ids"), retry_info(), results,
+                                                intended, cancelled, now, settings.RECONNECT_RETRY_SECONDS,
+                                                settings.RETRY_MAX_DAYS)
+        put_settings({"pending_backup_device_ids": json.dumps(sorted(pending)), RETRY_INFO_KEY: json.dumps(info),
+                      "pending_retry_after": str(now + settings.RECONNECT_RETRY_SECONDS) if pending else "0"})
+        return pending
 
 
 def put_settings(values):
@@ -47,13 +60,14 @@ def scheduler_tick():
     from infrastructure.backups.services import trim_log_table
     from infrastructure.devices import queries as devices
 
-    # keep the log table from growing forever, but never below ~6 weeks of nightly runs: with 20,000 devices
-    # a fixed 20,000 rows held less than one night (the Dashboard chart and Activity Logs lost their history)
-    trim_log_table(max(20000, devices.device_count() * 45))
+    values = all_settings()
+    if rules.retention_months(values.get("log_retention_months")) > 0:
+        # keep the log table from growing forever, but never below ~6 weeks of nightly runs: with 20,000 devices
+        # a fixed 20,000 rows held less than one night (the Dashboard chart and Activity Logs lost their history)
+        trim_log_table(max(20000, devices.device_count() * 45))
     # Recover database state from a prior process crash before deciding what to run.
     from infrastructure.backups.backup_jobs import close_stale_jobs
     close_stale_jobs()
-    values = all_settings()
     if job_running():
         return
 
@@ -67,20 +81,22 @@ def scheduler_tick():
         retry_after = 0
     if pending_ids and time.time() >= retry_after:
         from infrastructure.monitoring.services import ping_many
-        candidates = devices.devices_with_pks(pending_ids)
-        info, now = retry_info(), time.time()
-        existing_ids = {int(d.id) for d in candidates}
-        gone = {int(i) for i in pending_ids if str(i).isdigit()} - existing_ids
-        if gone:
-            info = {k: v for k, v in info.items() if not (str(k).isdigit() and int(k) in gone)}
-        kept_ids, info, expired = rules.prune_expired_offline(existing_ids, info, now, settings.RETRY_MAX_DAYS)
-        if gone or expired:
-            candidates = [d for d in candidates if int(d.id) in kept_ids]
-            updates = {"pending_backup_device_ids": json.dumps(sorted(kept_ids)),
-                       RETRY_INFO_KEY: json.dumps(info)}
-            if not kept_ids:
-                updates["pending_retry_after"] = "0"
-            put_settings(updates)
+        with _retry_guard():
+            pending_ids = get_json_list("pending_backup_device_ids")
+            candidates = devices.devices_with_pks(pending_ids)
+            info, now = retry_info(), time.time()
+            existing_ids = {int(d.id) for d in candidates}
+            gone = {int(i) for i in pending_ids if str(i).isdigit()} - existing_ids
+            if gone:
+                info = {k: v for k, v in info.items() if not (str(k).isdigit() and int(k) in gone)}
+            kept_ids, info, expired = rules.prune_expired_offline(existing_ids, info, now, settings.RETRY_MAX_DAYS)
+            if gone or expired:
+                candidates = [d for d in candidates if int(d.id) in kept_ids]
+                updates = {"pending_backup_device_ids": json.dumps(sorted(kept_ids)),
+                           RETRY_INFO_KEY: json.dumps(info)}
+                if not kept_ids:
+                    updates["pending_retry_after"] = "0"
+                put_settings(updates)
         # Only devices whose back-off has passed (offline ones: every RECONNECT_RETRY_SECONDS).
         candidates = [d for d in candidates if float((info.get(str(d.id)) or {}).get("next", 0)) <= now]
         # Recheck only the due devices concurrently (default every 60 seconds).

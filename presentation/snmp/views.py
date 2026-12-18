@@ -5,6 +5,7 @@ from config import container
 from core.api import ApiError, api
 from core.utils import fmt_dt, parse_json
 from presentation.shared.audit import record_audit
+from presentation.shared.notifications import clear_notif_cache
 from presentation.snmp import serializers
 
 
@@ -63,6 +64,7 @@ def device_snmp(request, device_id):
         f"device #{device_id}",
         f"enabled={cfg.enabled}; profile={cfg.profile_name or 'default'}; override={cfg.has_override}",
     )
+    clear_notif_cache()
     return JsonResponse({"ok": True, "snmp": serializers.device_snmp_json(cfg, default_prof, uc.cpu_threshold())})
 
 
@@ -78,6 +80,7 @@ def device_poll(request, device_id):
         f"device #{device_id}",
         f"status={cfg.last_status}" + (f"; model={cfg.model_name}" if cfg.model_name else ""),
     )
+    clear_notif_cache()
     return JsonResponse(
         {
             "ok": cfg.last_status == "OK",
@@ -133,6 +136,7 @@ def acknowledge_reboot(request, device_id):
     """Acknowledge an open SNMP unexpected-reboot alert for one device."""
     dev = container.snmp().acknowledge_reboot(device_id)
     record_audit(request, "snmp.reboot.acknowledge", dev.label, "Unexpected reboot alert acknowledged")
+    clear_notif_cache()
     return JsonResponse({"ok": True})
 
 
@@ -141,4 +145,5 @@ def acknowledge_all_reboots(request):
     """Acknowledge every open SNMP unexpected-reboot alert."""
     count = container.snmp().acknowledge_all_reboots()
     record_audit(request, "snmp.reboot.acknowledge_all", "SNMP reboots", f"acknowledged={count}")
+    clear_notif_cache()
     return JsonResponse({"ok": True, "acknowledged": count})

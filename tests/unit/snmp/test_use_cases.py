@@ -605,6 +605,38 @@ class SnmpUseCaseTests(unittest.TestCase):
         self.assertEqual([r["device_id"] for r in fleet["hottest"]], [2, 1])
         self.assertEqual(fleet["busiest"][0]["device_id"], 2)
 
+    def test_live_poll_preserves_inventory_status_and_evicts_live_cache(self):
+        from unittest import mock
+        import application.snmp.use_cases as snmp_uc_mod
+
+        self.uc.create_profile({"name": "Default-RO", "community": "def-comm", "is_default": True})
+        self.client.raise_err = RuntimeError("timeout")
+        failed = self.uc.poll_device(1)
+        self.assertEqual(failed.last_status, "FAILED")
+        self.assertEqual(failed.last_error, "timeout")
+
+        self.client.raise_err = None
+        live = self.uc.live_device(1, fresh=False)
+        self.assertEqual(live["port_count"], 2)
+        after_cached = self.repo.get_device_snmp(1)
+        self.assertEqual(after_cached.last_status, "FAILED")
+        self.assertEqual(after_cached.last_error, "timeout")
+        self.assertEqual((after_cached.port_count, after_cached.ports_up), (0, 0))
+
+        self.uc.live_device(1, fresh=True)
+        after_fresh = self.repo.get_device_snmp(1)
+        self.assertEqual(after_fresh.last_status, "FAILED")
+        self.assertEqual(after_fresh.last_error, "timeout")
+        self.assertEqual((after_fresh.port_count, after_fresh.ports_up), (2, 1))
+
+        # Third device forces eviction when LIVE_CACHE_MAX_ENTRIES is capped at 2
+        self.devs.by_id[3] = Device(id=3, ip="10.252.0.12", device_type="cisco_ios", name="edge-sw-03")
+        with mock.patch.object(snmp_uc_mod, "LIVE_CACHE_MAX_ENTRIES", 2):
+            self.uc.live_device(1, fresh=True)
+            self.uc.live_device(2, fresh=True)
+            self.uc.live_device(3, fresh=True)
+            self.assertLessEqual(len(self.uc._live_cache), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

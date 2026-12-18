@@ -71,8 +71,11 @@ OID_CDP_CACHE_PLATFORM = "1.3.6.1.4.1.9.9.23.1.2.1.1.8"
 OID_CISCO_PSU_DESCR = "1.3.6.1.4.1.9.9.13.1.5.1.2"
 OID_CISCO_PSU_STATE = "1.3.6.1.4.1.9.9.13.1.5.1.3"
 OID_CISCO_FRU_PSU_OPER = "1.3.6.1.4.1.9.9.117.1.1.2.1.2"
-OID_HW_DEV_PSU_STATUS = "1.3.6.1.4.1.2011.6.3.3.2.1.2"
-OID_HW_ENT_OPER_STATUS = "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.2"
+OID_HW_PWR_PRESENT = "1.3.6.1.4.1.2011.5.25.31.1.1.18.1.5"     # HUAWEI-ENTITY-EXTENT-MIB hwEntityPwrPresent (1=present, 2=absent)
+OID_HW_PWR_STATE = "1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6"       # HUAWEI-ENTITY-EXTENT-MIB hwEntityPwrState (1=supply, 2=notSupply, 3=sleep, 4=unknown)
+OID_HW_PWR_DESC = "1.3.6.1.4.1.2011.5.25.31.1.1.18.1.9"        # HUAWEI-ENTITY-EXTENT-MIB hwEntityPwrDesc
+OID_HW_DEV_PSU_STATUS = "1.3.6.1.4.1.2011.2.23.1.9.1.2.1.2"    # HUAWEI-LswDEVM-MIB hwdevMPowerStatus (1=active, 2=deactive, 3=not-install, 4=unsupport)
+OID_HW_ENT_OPER_STATUS = "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.2"  # HUAWEI-ENTITY-EXTENT-MIB hwEntityOperStatus
 OID_JNX_OP_DESCR = "1.3.6.1.4.1.2636.3.1.13.1.5"
 OID_JNX_OP_STATE = "1.3.6.1.4.1.2636.3.1.13.1.6"
 OID_MT_PSU1 = "1.3.6.1.4.1.14988.1.1.3.15.0"
@@ -82,19 +85,38 @@ OID_MT_GAUGE_VAL = "1.3.6.1.4.1.14988.1.1.3.100.1.3"
 OID_FG_SENSOR_NAME = "1.3.6.1.4.1.12356.101.4.3.2.1.2"
 OID_FG_SENSOR_ALARM = "1.3.6.1.4.1.12356.101.4.3.2.1.4"
 OID_HH3C_ENT_ERR = "1.3.6.1.4.1.25506.2.6.1.1.1.1.19"
+OID_HP_PSU_STATE = "1.3.6.1.4.1.11.2.14.11.5.1.55.1.1.1.2"    # HP POWERSUPPLY-MIB::hpicfPsState
+OID_BDCOM_PSU_STATUS = "1.3.6.1.4.1.3320.9.189.1.0"            # NMS-POWER-MIB::powerStatus
 OID_ENT_STATE_OPER = "1.3.6.1.2.1.131.1.1.1.3"
 
 # ---------- CPU Utilization (%) MIBs ----------
 OID_CISCO_CPU_5M_REV = "1.3.6.1.4.1.9.9.109.1.1.1.1.8"
 OID_CISCO_CPU_1M_REV = "1.3.6.1.4.1.9.9.109.1.1.1.1.7"
+OID_CISCO_CPU_5S_REV = "1.3.6.1.4.1.9.9.109.1.1.1.1.6"
 OID_CISCO_CPU_5M = "1.3.6.1.4.1.9.9.109.1.1.1.1.5"
+OID_CISCO_CPU_1M = "1.3.6.1.4.1.9.9.109.1.1.1.1.4"
+OID_CISCO_NXOS_CPU = "1.3.6.1.4.1.9.9.305.1.1.1.0"             # CISCO-SYSTEM-EXT-MIB::cseSysCPUUtilization
+OID_CISCO_SMB_CPU_5M = "1.3.6.1.4.1.9.6.1.101.1.9.0"           # CISCOSB-rndMng::rlCpuUtilDuringLast5Minutes
+OID_CISCO_SMB_CPU_1M = "1.3.6.1.4.1.9.6.1.101.1.8.0"           # CISCOSB-rndMng::rlCpuUtilDuringLastMinute
 OID_HW_ENT_CPU = "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.5"
+OID_HW_CPU_5M = "1.3.6.1.4.1.2011.6.3.4.1.4"
+OID_HW_CPU_1M = "1.3.6.1.4.1.2011.6.3.4.1.3"
+OID_HW_CPU_5S = "1.3.6.1.4.1.2011.6.3.4.1.2"
+OID_HW_CPU_MULTI = "1.3.6.1.4.1.2011.6.3.33.1.2"               # HUAWEI-CPU-MIB::hwMultiCpuDuty
+OID_HW_LSW_CPU = "1.3.6.1.4.1.2011.2.23.1.18.1.3"              # HUAWEI-LSW-DEV-ADM-MIB::hwLswSysCpuRatio
 OID_JNX_OP_CPU = "1.3.6.1.4.1.2636.3.1.13.1.8"
 OID_FG_CPU = "1.3.6.1.4.1.12356.101.4.1.3.0"
+OID_FG_PROC_CPU = "1.3.6.1.4.1.12356.101.4.4.2.1.2"            # FORTINET-FORTIGATE-MIB::fgProcessorUsage
 OID_HH3C_ENT_CPU = "1.3.6.1.4.1.25506.2.6.1.1.1.1.6"
+OID_HP_SWITCH_CPU = "1.3.6.1.4.1.11.2.14.11.5.1.9.6.1.0"       # HP-ICF-CHASSIS::hpSwitchCpuStat
 OID_BDCOM_CPU_5M = "1.3.6.1.4.1.3320.9.109.1.1.1.1.5"
 OID_BDCOM_CPU_1M = "1.3.6.1.4.1.3320.9.109.1.1.1.1.4"
+OID_BDCOM_CPU_5S = "1.3.6.1.4.1.3320.9.109.1.1.1.1.3"
+OID_TPLINK_CPU_5M = "1.3.6.1.4.1.11863.6.4.1.1.1.1.4"          # TPLINK-SYSMONITOR-MIB
+OID_TPLINK_CPU_1M = "1.3.6.1.4.1.11863.6.4.1.1.1.1.3"
+OID_TPLINK_CPU_5S = "1.3.6.1.4.1.11863.6.4.1.1.1.1.2"
 OID_HR_CPU_LOAD = "1.3.6.1.2.1.25.3.3.1.2"
+OID_UCD_CPU_IDLE = "1.3.6.1.4.1.2021.11.11.0"                  # UCD-SNMP-MIB::ssCpuIdle
 
 # ---------- Temperature (°C) MIBs ----------
 OID_CISCO_TEMP_DESCR = "1.3.6.1.4.1.9.9.13.1.3.1.2"
@@ -120,6 +142,9 @@ OID_MT_CPU_TEMP = "1.3.6.1.4.1.14988.1.1.3.11.0"
 OID_MT_GAUGE_TYPE = "1.3.6.1.4.1.14988.1.1.3.100.1.4"
 OID_FG_SENSOR_VAL = "1.3.6.1.4.1.12356.101.4.3.2.1.3"
 OID_HH3C_ENT_TEMP = "1.3.6.1.4.1.25506.2.6.1.1.1.1.12"
+OID_BDCOM_CARD_TEMP = "1.3.6.1.4.1.3320.3.6.10.1.13"           # nmscardTemperature
+OID_BDCOM_BOX_TEMP = "1.3.6.1.4.1.3320.3.6.14.0"               # nmsBoxTemp
+OID_BDCOM_SYS_TEMP = "1.3.6.1.4.1.3320.9.181.1.1.7"
 
 OID_ENT_SENSOR_TYPE = "1.3.6.1.2.1.99.1.1.1.1"
 OID_ENT_SENSOR_SCALE = "1.3.6.1.2.1.99.1.1.1.2"
@@ -540,9 +565,29 @@ _SYSOID_VENDORS = (
     ("1.3.6.1.4.1.14988.", "mikrotik"),
     ("1.3.6.1.4.1.12356.", "fortinet"),
     ("1.3.6.1.4.1.25506.", "hpe"),
+    ("1.3.6.1.4.1.11.", "hpe"),
+    ("1.3.6.1.4.1.47196.", "hpe"),
     ("1.3.6.1.4.1.3320.", "bdcom"),
     ("1.3.6.1.4.1.30065.", "arista"),
+    ("1.3.6.1.4.1.11863.", "tplink"),
+    ("1.3.6.1.4.1.37950.", "vsol"),
 )
+
+
+def _descr_counts(descrs) -> dict:
+    counts = {}
+    for d in descrs:
+        if d:
+            k = d.lower()
+            counts[k] = counts.get(k, 0) + 1
+    return counts
+
+
+def _pick_entity_label(name: str, descr: str, descr_counts: dict, fallback: str, max_descr: int = 36) -> str:
+    """Prefer concise entPhysicalName when entPhysicalDescr is empty, duplicated, long, or contains commas."""
+    if name and (not descr or descr_counts.get(descr.lower(), 0) > 1 or len(descr) > max_descr or "," in descr):
+        return name
+    return descr or name or fallback
 
 
 def vendor_from_sysoid(sys_object_id: str) -> str:
@@ -564,7 +609,7 @@ def _format_psu_result(entries) -> tuple:
         return 0, 0, ""
     total = len(entries)
     on_cnt = sum(1 for _, ok in entries if ok)
-    parts = [f"{lbl}: {'ON' if ok else 'DOWN'}" for lbl, ok in entries]
+    parts = [f"{re.sub(r'\s*,\s*', ' · ', str(lbl).strip())}: {'ON' if ok else 'DOWN'}" for lbl, ok in entries]
     return total, on_cnt, ", ".join(parts)[:255]
 
 
@@ -593,30 +638,80 @@ def parse_cisco_fru_psu(oper_states: dict, ent_descrs: dict = None) -> tuple:
     return _format_psu_result(entries)
 
 
-def parse_huawei_psu(dev_states: dict, ent_classes: dict = None, ent_oper: dict = None, ent_descrs: dict = None) -> tuple:
-    """Huawei PSU status from HUAWEI-DEVICE-MIB (1=normal, 3=absent, 2=fault) or HUAWEI-ENTITY-EXTENT-MIB."""
-    entries = []
+def parse_huawei_psu(
+    dev_states: dict = None,
+    ent_classes: dict = None,
+    ent_oper: dict = None,
+    ent_descrs: dict = None,
+    ent_names: dict = None,
+    pwr_states: dict = None,
+    pwr_present: dict = None,
+    pwr_descrs: dict = None,
+) -> tuple:
+    """Huawei PSU status from hwPwrStatusTable, hwEntityOperStatus (class 6), or hwdevMPowerStatus."""
+    if pwr_states:
+        pwr_present = pwr_present or {}
+        pwr_descrs = pwr_descrs or {}
+        raw_rows = []
+        for idx in _sorted_idx(pwr_states):
+            if idx in pwr_present and _int_val(pwr_present.get(idx), 1) == 2:
+                continue
+            st = _int_val(pwr_states.get(idx), 0)
+            if st <= 0 or st == 4:
+                continue
+            raw_desc = pwr_descrs.get(idx)
+            desc = decode_text(raw_desc, 48) if isinstance(raw_desc, (bytes, bytearray)) else ""
+            raw_rows.append((idx, st, desc))
+        if raw_rows:
+            desc_counts = {}
+            for _, _, d in raw_rows:
+                if d:
+                    desc_counts[d.lower()] = desc_counts.get(d.lower(), 0) + 1
+            entries = []
+            for idx, st, desc in raw_rows:
+                slot_lbl = str(idx).replace(".", "/") if "." in str(idx) else str(idx)
+                if desc and desc_counts.get(desc.lower(), 0) == 1:
+                    label = desc
+                elif desc:
+                    label = f"PSU {slot_lbl} ({desc})"[:48]
+                else:
+                    label = f"PSU {slot_lbl}"
+                entries.append((label, st in (1, 3)))
+            return _format_psu_result(entries)
+
+    if ent_oper:
+        ent_classes = ent_classes or {}
+        ent_descrs = ent_descrs or {}
+        ent_names = ent_names or {}
+        ent_rows = []
+        for idx in _sorted_idx(ent_oper):
+            if _int_val(ent_classes.get(idx), 0) != 6:
+                continue
+            st = _int_val(ent_oper.get(idx), 0)
+            if st <= 1 or st == 19:
+                continue
+            name = decode_text(ent_names.get(idx), 48)
+            descr = decode_text(ent_descrs.get(idx), 48)
+            ent_rows.append((idx, st, name, descr))
+        if ent_rows:
+            descr_counts = _descr_counts(r[3] for r in ent_rows)
+            entries = [
+                (_pick_entity_label(name, descr, descr_counts, f"PSU-{idx}"), st in (3, 11, 15, 16))
+                for idx, st, name, descr in ent_rows
+            ]
+            return _format_psu_result(entries)
+
     if dev_states:
+        entries = []
         for idx in _sorted_idx(dev_states):
             st = _int_val(dev_states.get(idx), 0)
-            if st <= 0 or st == 3:
+            if st <= 0 or st in (3, 4):
                 continue
             entries.append((f"PSU-{idx}", st == 1))
         if entries:
             return _format_psu_result(entries)
 
-    ent_classes = ent_classes or {}
-    ent_oper = ent_oper or {}
-    ent_descrs = ent_descrs or {}
-    for idx in _sorted_idx(ent_oper):
-        if _int_val(ent_classes.get(idx), 0) != 6:
-            continue
-        st = _int_val(ent_oper.get(idx), 0)
-        if st <= 1:
-            continue
-        label = decode_text(ent_descrs.get(idx), 48) or f"PSU-{idx}"
-        entries.append((label, st in (3, 15)))
-    return _format_psu_result(entries)
+    return 0, 0, ""
 
 
 def parse_juniper_psu(descrs: dict, states: dict) -> tuple:
@@ -674,56 +769,104 @@ def parse_fortinet_psu(sensor_names: dict, sensor_alarms: dict) -> tuple:
     return _format_psu_result(entries)
 
 
-def parse_hpe_psu(ent_classes: dict, err_states: dict, ent_descrs: dict = None) -> tuple:
+def parse_hpe_psu(ent_classes: dict, err_states: dict, ent_descrs: dict = None, ent_names: dict = None) -> tuple:
     """HPE Comware HH3C-ENTITY-EXT-MIB hh3cEntityExtErrorStatus joined with entPhysicalClass == 6."""
     ent_descrs = ent_descrs or {}
-    entries = []
+    ent_names = ent_names or {}
+    rows = []
     for idx in _sorted_idx(err_states):
         if _int_val(ent_classes.get(idx), 0) != 6:
             continue
         st = _int_val(err_states.get(idx), 0)
         if st <= 0 or st == 81:
             continue
-        label = decode_text(ent_descrs.get(idx), 48) or f"PSU-{idx}"
-        entries.append((label, st == 2))
+        rows.append((idx, st, decode_text(ent_names.get(idx), 48), decode_text(ent_descrs.get(idx), 48)))
+    if not rows:
+        return 0, 0, ""
+    descr_counts = _descr_counts(r[3] for r in rows)
+    entries = [(_pick_entity_label(name, descr, descr_counts, f"PSU-{idx}"), st == 2) for idx, st, name, descr in rows]
     return _format_psu_result(entries)
 
 
-def parse_entity_state_psu(ent_classes: dict, oper_states: dict, ent_descrs: dict = None) -> tuple:
+def parse_hp_procurve_psu(states: dict) -> tuple:
+    """HP ProCurve / Aruba AOS-S POWERSUPPLY-MIB::hpicfPsState (3=psPowered, 1=psNotPresent, 6=psMax)."""
+    entries = []
+    for idx in _sorted_idx(states or {}):
+        st = _int_val(states.get(idx), 0)
+        if st <= 0 or st in (1, 6):
+            continue
+        entries.append((f"PSU-{idx}", st == 3))
+    return _format_psu_result(entries)
+
+
+def parse_bdcom_psu(status_val) -> tuple:
+    """BDCOM NMS-POWER-MIB::powerStatus (1=A normal, 2=B normal, 3=A+B normal, 4=other/down)."""
+    if not is_valid_val(status_val):
+        return 0, 0, ""
+    st = _int_val(status_val, 0)
+    if st == 3:
+        return _format_psu_result([("PSU-A", True), ("PSU-B", True)])
+    if st == 1:
+        return _format_psu_result([("PSU-A", True)])
+    if st == 2:
+        return _format_psu_result([("PSU-B", True)])
+    if st == 4:
+        return _format_psu_result([("PSU", False)])
+    return 0, 0, ""
+
+
+def parse_entity_state_psu(ent_classes: dict, oper_states: dict, ent_descrs: dict = None, ent_names: dict = None) -> tuple:
     """RFC 4268 ENTITY-STATE-MIB entStateOper joined with entPhysicalClass == 6 (3=enabled, 2=disabled, 1=unknown)."""
     ent_descrs = ent_descrs or {}
-    entries = []
+    ent_names = ent_names or {}
+    rows = []
     for idx in _sorted_idx(oper_states):
         if _int_val(ent_classes.get(idx), 0) != 6:
             continue
         st = _int_val(oper_states.get(idx), 0)
         if st <= 1:
             continue
-        label = decode_text(ent_descrs.get(idx), 48) or f"PSU-{idx}"
-        entries.append((label, st == 3))
+        rows.append((idx, st, decode_text(ent_names.get(idx), 48), decode_text(ent_descrs.get(idx), 48)))
+    if not rows:
+        return 0, 0, ""
+    descr_counts = _descr_counts(r[3] for r in rows)
+    entries = [(_pick_entity_label(name, descr, descr_counts, f"PSU-{idx}"), st == 3) for idx, st, name, descr in rows]
     return _format_psu_result(entries)
 
 
+def _parse_pct_sample(v):
+    if not is_valid_val(v):
+        return None
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        n = round(float(v))
+    else:
+        txt = decode_text(v, 32).rstrip("%").strip()
+        if not txt:
+            return None
+        try:
+            n = round(float(txt))
+        except (TypeError, ValueError):
+            return None
+    return n if 0 <= n <= 100 else None
+
+
 def parse_cpu_percent(values, mode: str = "max"):
-    """Extract CPU % (0..100) from a scalar or dict of SNMP integers. Returns None if no valid samples."""
+    """Extract CPU % (0..100) from a scalar or dict of SNMP integers/strings. Returns None if no valid samples."""
     if values is None:
         return None
     raw_list = list(values.values()) if isinstance(values, dict) else [values]
-    nums = []
-    for v in raw_list:
-        if not is_valid_val(v):
-            continue
-        try:
-            n = int(v)
-        except (TypeError, ValueError):
-            continue
-        if 0 <= n <= 100:
-            nums.append(n)
+    nums = [n for n in (_parse_pct_sample(v) for v in raw_list) if n is not None]
     if not nums:
         return None
     if mode == "avg":
         return round(sum(nums) / len(nums))
     return max(nums)
+
+
+def parse_cpu_idle(val):
+    """Extract busy CPU % from UCD-SNMP-MIB::ssCpuIdle scalar (0..100 idle -> 100 - idle)."""
+    idle = _parse_pct_sample(val)
+    return (100 - idle) if idle is not None else None
 
 
 _TRANSCEIVER_TEMP_RE = re.compile(
@@ -814,7 +957,7 @@ def _evaluate_temp_sensors(entries, default_threshold: int = DEFAULT_TEMP_THRESH
     peak = max(s.temp_c for s in (alarmed if alarmed else chosen))
 
     dedup = {}
-    for s in chosen:
+    for s in (alarmed + chosen if alarmed else chosen):
         key = s.label.strip().lower()
         prio = (0 if _sensor_alarmed(s, default_threshold) else 1, -s.temp_c)
         if key not in dedup or prio < dedup[key][0]:
@@ -828,7 +971,7 @@ def _evaluate_temp_sensors(entries, default_threshold: int = DEFAULT_TEMP_THRESH
             0 if _PRIMARY_TEMP_RE.search(s.label) else 1,
         ),
     )[:4]
-    parts = [f"{s.label}: {s.temp_c}°C" for s in hottest]
+    parts = [f"{re.sub(r'\s*,\s*', ' · ', str(s.label).strip())}: {s.temp_c}°C" for s in hottest]
 
     if alarmed:
         temp_alert = True
@@ -984,12 +1127,13 @@ def parse_entity_sensor_temp(
 
 
 def parse_huawei_temp(
-    temps: dict, ent_descrs: dict = None, thresholds: dict = None, include_alert: bool = False
+    temps: dict, ent_descrs: dict = None, thresholds: dict = None, include_alert: bool = False, ent_names: dict = None
 ) -> tuple:
     """Huawei HUAWEI-ENTITY-EXTENT-MIB hwEntityTemperature (skip 0 / 255 / >= 125 sentinels)."""
     ent_descrs = ent_descrs or {}
+    ent_names = ent_names or {}
     thresholds = thresholds or {}
-    entries = []
+    raw_rows = []
     for idx in _sorted_idx(temps):
         t = _int_val(temps.get(idx), -999)
         if t <= 0 or t >= 125:
@@ -997,8 +1141,12 @@ def parse_huawei_temp(
         th_c = _int_val(thresholds.get(idx), -999) if thresholds and idx in thresholds else -999
         high_th = th_c if 30 <= th_c <= 145 else None
         dev_state = ("critical" if t >= high_th else "normal") if high_th is not None else None
-        label = decode_text(ent_descrs.get(idx), 40) or f"Board-{idx}"
-        entries.append(_TempSensor(label, t, dev_state, high_th))
+        raw_rows.append((idx, t, dev_state, high_th, decode_text(ent_names.get(idx), 40), decode_text(ent_descrs.get(idx), 40)))
+    descr_counts = _descr_counts(r[5] for r in raw_rows)
+    entries = [
+        _TempSensor(_pick_entity_label(name, descr, descr_counts, f"Board-{idx}", max_descr=32), t, dev_state, high_th)
+        for idx, t, dev_state, high_th, name, descr in raw_rows
+    ]
     return _format_temp_result(entries, include_alert=include_alert)
 
 
@@ -1079,16 +1227,40 @@ def parse_fortinet_temp(
     return _format_temp_result(entries, include_alert=include_alert)
 
 
-def parse_hpe_temp(temps: dict, ent_descrs: dict = None, include_alert: bool = False) -> tuple:
+def parse_hpe_temp(
+    temps: dict, ent_descrs: dict = None, include_alert: bool = False, ent_names: dict = None
+) -> tuple:
     """HPE Comware HH3C-ENTITY-EXT-MIB hh3cEntityExtTemperature (skip 65535 / <= 0)."""
     ent_descrs = ent_descrs or {}
-    entries = []
+    ent_names = ent_names or {}
+    raw_rows = []
     for idx in _sorted_idx(temps):
         t = _int_val(temps.get(idx), -999)
         if t <= 0 or t > 125:
             continue
-        label = decode_text(ent_descrs.get(idx), 40) or f"Module-{idx}"
-        entries.append((label, t))
+        raw_rows.append((idx, t, decode_text(ent_names.get(idx), 40), decode_text(ent_descrs.get(idx), 40)))
+    descr_counts = _descr_counts(r[3] for r in raw_rows)
+    entries = [
+        (_pick_entity_label(name, descr, descr_counts, f"Module-{idx}", max_descr=32), t)
+        for idx, t, name, descr in raw_rows
+    ]
+    return _format_temp_result(entries, include_alert=include_alert)
+
+
+def parse_bdcom_temp(
+    card_temps: dict = None, sys_temps: dict = None, box_temp=None, include_alert: bool = False
+) -> tuple:
+    """BDCOM card/system/chassis temperature OIDs."""
+    entries = []
+    for prefix, table in (("Card", card_temps), ("System", sys_temps)):
+        for idx in _sorted_idx(table or {}):
+            t = _int_val((table or {}).get(idx), -999)
+            if 0 < t <= 125:
+                entries.append((f"{prefix}-{idx}", t))
+    if not entries and is_valid_val(box_temp):
+        t = _int_val(box_temp, -999)
+        if 0 < t <= 125:
+            entries.append(("Chassis", t))
     return _format_temp_result(entries, include_alert=include_alert)
 
 
@@ -1096,7 +1268,7 @@ def parse_hpe_temp(temps: dict, ent_descrs: dict = None, include_alert: bool = F
 _OPTICAL_TX_RE = re.compile(r"\b(?:tx|transmit|output)\b|transmitting", re.I)
 _OPTICAL_RX_RE = re.compile(r"\b(?:rx|receive|input)\b|receiving", re.I)
 _NON_OPTICAL_PWR_RE = re.compile(
-    r"\b(?:pem|psu|power\s+supply|poe|chassis|fan|board|cpu|vadm|inlet|outlet|module)\b", re.I
+    r"\b(?:pem|psu|power\s+supply|poe|chassis|fan|board|cpu|vadm|inlet|outlet)\b", re.I
 )
 _ALIAS_IFINDEX_RE = re.compile(r"(?:^|\.)1\.3\.6\.1\.2\.1\.(?:2\.2\.1\.\d+|31\.1\.1\.1\.\d+)\.(\d+)$")
 _EMBEDDED_IF_RE = re.compile(
@@ -1306,7 +1478,7 @@ def parse_entity_sensor_optical(
         if not is_valid_val(raw):
             continue
         label_bits = f"{decode_text(ent_names.get(idx), 128)} {decode_text(ent_descrs.get(idx), 128)}".strip()
-        if _NON_OPTICAL_PWR_RE.search(label_bits):
+        if s_type == 6 and _NON_OPTICAL_PWR_RE.search(label_bits):
             continue
         if _OPTICAL_TX_RE.search(label_bits):
             side = "tx"
@@ -1377,8 +1549,6 @@ def parse_huawei_optical(
         if_idx = _resolve_entity_ifindex(
             idx, ent_names, ent_descrs, ent_contained_in, alias_map, valid_indices, by_name, by_slot_port
         )
-        if if_idx is None and str(idx).isdigit() and int(idx) in valid_indices:
-            if_idx = int(idx)
         _merge_optical(result, if_idx, "tx", tx_dbm)
         _merge_optical(result, if_idx, "rx", rx_dbm)
     return result

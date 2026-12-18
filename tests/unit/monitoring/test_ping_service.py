@@ -16,6 +16,10 @@ class FakeCache:
     def set(self, key, value, timeout=None):
         self.data[key] = value
 
+    def delete(self, *keys):
+        for k in keys:
+            self.data.pop(k, None)
+
 
 def _clear_services_module():
     sys.modules.pop("infrastructure.monitoring.services", None)
@@ -225,6 +229,40 @@ class PingServiceTests(unittest.TestCase):
             self.assertEqual(pm3.call_count, 1)
             self.assertEqual(cache_obj.data[FAILS_KEY]["1"], 2)
             self.assertFalse(cache_obj.data[LATEST_KEY]["1"]["up"])
+
+    def test_group_a_ping_edge_cases_ipv6_caps_deleted_and_empty(self):
+        from infrastructure.monitoring.cache_keys import DOWN_SINCE_KEY, FAILS_KEY, LATEST_KEY
+        cache_obj = FakeCache({
+            LATEST_KEY: {"1": {"up": True, "ms": 2.0}, "999": {"up": False, "ms": None}},
+            FAILS_KEY: {"1": 2},
+            DOWN_SINCE_KEY: {"1": 100.0, "999": 90.0},
+        })
+        with _with_services(cache_obj, pairs=[(1, "10.0.0.1")]) as services, \
+                mock.patch.object(services, "LIVE_PING_TTL", 0):
+            # Deleted device PK 999 omitted from offline_notification_state
+            services.devices.device_names.return_value = [{"id": 1, "name": "core-sw", "ip": "10.0.0.1"}]
+            with mock.patch.object(services, "_setting_on", return_value=True):
+                state = services.offline_notification_state()
+            self.assertIsNone(state["notice"])
+
+            # Live failures cap FAILS_KEY at 2 instead of inflating unboundedly
+            with mock.patch.object(services, "ping_many", return_value=[{"up": False, "ms": None}]):
+                services.ping_devices({1})
+            self.assertEqual(cache_obj.data[FAILS_KEY]["1"], 2)
+
+            # _fping_many matches uppercase IPv6 against lowercase fping stdout
+            proc = SimpleNamespace(stdout="2001:db8::1 is alive (1.20 ms)\n", stderr="", returncode=0)
+            with mock.patch.object(services, "IS_WIN", False), \
+                    mock.patch.object(services.shutil, "which", return_value="/usr/bin/fping"), \
+                    mock.patch.object(services.subprocess, "run", return_value=proc):
+                fping_out = services._fping_many(["2001:0DB8::1"], timeout_ms=1000, attempts=1)
+            self.assertEqual(fping_out, [{"up": True, "ms": 1.2}])
+
+            # ping_monitor_tick clears stale cache keys when device inventory is empty
+            services.devices.id_ip_pairs.return_value = []
+            services.ping_monitor_tick()
+            for key in (LATEST_KEY, FAILS_KEY, DOWN_SINCE_KEY):
+                self.assertNotIn(key, cache_obj.data)
 
 
 if __name__ == "__main__":

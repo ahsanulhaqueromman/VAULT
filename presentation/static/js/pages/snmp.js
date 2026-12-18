@@ -199,32 +199,42 @@
 
   function parsePsuItems(detail) {
     if (!detail) return [];
-    return String(detail)
+    const s = String(detail).trim();
+    if (!s) return [];
+    const re = /:\s*(ON|DOWN|FAULT|OK)(?=\s*,|\s*$)/gi;
+    const items = [];
+    let lastIdx = 0;
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      const label = s.slice(lastIdx, m.index).replace(/^,\s*/, "").trim();
+      const st = m[1].toUpperCase();
+      if (label) items.push({ label, on: st === "ON" || st === "OK" });
+      lastIdx = re.lastIndex;
+    }
+    if (items.length) return items;
+    return s
       .split(",")
-      .map(s => s.trim())
+      .map(x => x.trim())
       .filter(Boolean)
-      .map(entry => {
-        const m = entry.match(/^(.*?):\s*(ON|DOWN|FAULT|OK)$/i);
-        if (!m) return { label: entry, on: !/down|fault/i.test(entry) };
-        const st = m[2].toUpperCase();
-        return { label: m[1].trim(), on: st === "ON" || st === "OK" };
-      });
+      .map(entry => ({ label: entry, on: !/down|fault/i.test(entry) }));
   }
 
   function parseTempItems(detail) {
     if (!detail) return [];
-    return String(detail)
-      .split(",")
-      .map(s => s.trim())
-      .filter(Boolean)
-      .map(entry => {
-        const m = entry.match(/^(.*?):\s*(-?\d+)\s*°?C$/i);
-        if (!m) return null;
-        let label = m[1].trim().replace(/^(?:temp|temperature)\s*[:\-]\s*/i, "").trim();
-        return { label: label || "Sensor", temp: Number(m[2]) };
-      })
-      .filter(Boolean)
-      .slice(0, 4);
+    const s = String(detail).trim();
+    if (!s) return [];
+    const re = /:\s*(-?\d+)\s*°?C(?=\s*,|\s*$)/gi;
+    const items = [];
+    let lastIdx = 0;
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      let label = s.slice(lastIdx, m.index).replace(/^,\s*/, "").trim();
+      label = label.replace(/^(?:temp|temperature)\s*[:\-]\s*/i, "").trim();
+      items.push({ label: label || "Sensor", temp: Number(m[1]) });
+      lastIdx = re.lastIndex;
+      if (items.length >= 4) break;
+    }
+    return items;
   }
 
   function setDeviceTab(tab, updateHash = true) {
@@ -368,7 +378,7 @@
           <i class="fill-${cpuTone === "ok" ? "brand" : cpuTone}" style="width:${cpu != null ? Math.max(3, cpuPct) : 0}%"></i>
           <b class="snmp-thresh" style="left:${Math.min(98, Math.max(2, thresh))}%" title="Alert threshold: ${thresh}%"></b>
         </div>
-        <div class="snmp-ht-foot"><span>${cpu != null ? "Utilization gauge" : "Cisco / Huawei / Juniper / MikroTik / Host"}</span><span>Threshold ${thresh}%</span></div>
+        <div class="snmp-ht-foot"><span>${cpu != null ? "Utilization gauge" : "SNMP CPU utilization MIB"}</span><span>Threshold ${thresh}%</span></div>
       </div>`;
 
     const temp = s.temperature_c;

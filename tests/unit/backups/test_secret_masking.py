@@ -104,6 +104,43 @@ class SecretMaskingTests(unittest.TestCase):
                      "set community MYCOMM members 65000:100"):
             self.kept(line)
 
+    def test_vendor_keys_forti_huawei_mikrotik_juniper_and_orphan_pem(self):
+        # Orphan PEM tail (no BEGIN header seen because search/diff started mid-block)
+        pem_out = mask_lines(["  base64KeyBodyLine==", "-----END PRIVATE KEY-----"])
+        self.assertNotIn("base64KeyBodyLine==", pem_out[0])
+        self.assertIn(MASK, pem_out[0])
+
+        # FortiOS multiline SNMP community block
+        forti = mask_lines([
+            "config system snmp community",
+            "    edit 1",
+            "        set name MyFortiComm",
+            "    next",
+            "end",
+        ])
+        self.assertNotIn("MyFortiComm", "\n".join(forti))
+
+        # MikroTik compact /snmp community block + private/preshared keys
+        mt = mask_lines([
+            "/snmp community",
+            "add addresses=10.0.0.0/8 name=CompactRO",
+            "add name=v3u private-key=PrivKey99 preshared-key=PskKey99",
+        ])
+        joined_mt = "\n".join(mt)
+        for sec in ("CompactRO", "PrivKey99", "PskKey99"):
+            self.assertNotIn(sec, joined_mt)
+
+        # Huawei, Comware, Juniper, Cisco variants
+        self.hidden("snmp-agent usm-user v3 u authentication-mode sha256 cipher HwAuth1", "HwAuth1")
+        self.hidden("snmp-agent usm-user v3 u privacy-mode aes128 cipher HwPriv1", "HwPriv1")
+        self.hidden("radius-server shared-key-cipher HwShared1", "HwShared1")
+        self.hidden("super password level 3 cipher CwSuper1", "CwSuper1")
+        self.hidden("password hash CwHash1", "CwHash1")
+        self.hidden("set snmp v3 usm local-engine user u privacy-key JnpPriv1", "JnpPriv1")
+        self.hidden("enable password level 15 7 094F471A1A0A", "094F471A1A0A")
+        self.hidden("ntp authentication-key 1 hmac-sha2-256 NtpHmac1", "NtpHmac1")
+        self.hidden("snmp-server host 10.1.1.1 version 2c udp-port 162 PortComm1", "PortComm1")
+
 
 if __name__ == "__main__":
     unittest.main()

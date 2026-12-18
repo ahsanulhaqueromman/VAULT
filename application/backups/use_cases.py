@@ -150,7 +150,9 @@ class BackupUseCases:
         count and the first matching lines [{n, text}]; devices that match in the newest configuration come
         first. Stops after `seconds` (partial=True) so a very large inventory never ties up the server."""
         pieces = config_search.terms(query)
-        rows, seen, found, versions, matched, in_newest, lines, partial = [], set(), set(), 0, 0, 0, 0, False
+        newest_rows, older_rows, seen, found, versions, matched, in_newest, lines, partial = (
+            [], [], set(), set(), 0, 0, 0, 0, False
+        )
         end = time.monotonic() + seconds
         for device, info, text in self.queries.all_configs(masked, skip=found):
             if time.monotonic() > end:
@@ -163,13 +165,16 @@ class BackupUseCases:
                 continue
             found.add(device)                          # its older versions are not read
             matched += 1
-            in_newest += bool(info.get("newest"))
+            is_newest = bool(info.get("newest"))
+            in_newest += is_newest
             lines += count
-            if len(rows) < config_search.MAX_DEVICES:
-                rows.append({"device": device, "file": info["file"], "time": info["time"],
-                             "newest": bool(info.get("newest")), "count": count,
-                             "lines": [{"n": n, "text": t} for n, t in shown]})
-        rows.sort(key=lambda r: not r["newest"])
+            entry = {"device": device, "file": info["file"], "time": info["time"],
+                     "newest": is_newest, "count": count,
+                     "lines": [{"n": n, "text": t} for n, t in shown]}
+            bucket = newest_rows if is_newest else older_rows
+            if len(bucket) < config_search.MAX_DEVICES:
+                bucket.append(entry)
+        rows = (newest_rows + older_rows)[:config_search.MAX_DEVICES]
         return {"query": " ".join(str(query).split()), "terms": pieces, "searched": len(seen), "versions": versions,
                 "matched": matched, "in_newest": in_newest, "lines": lines, "rows": rows,
                 "more": matched - len(rows), "partial": partial}

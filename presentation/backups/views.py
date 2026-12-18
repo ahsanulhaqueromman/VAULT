@@ -15,6 +15,7 @@ from core.api import api
 from core.utils import csv_safe, fmt_dt, fmt_dt_ampm, parse_json
 from domain.backups import rules
 from presentation.shared.audit import record_audit
+from presentation.shared.notifications import NOTIF_KEYS, clear_notif_cache
 
 backups_uc = container.backups()
 
@@ -103,11 +104,10 @@ def alerts(request):
 
 
 _NOTIF_TTL = 5
-_NOTIF_KEYS = ("vault:notif:0", "vault:notif:1")
 
 
 def _clear_notif_cache():
-    cache.delete_many(_NOTIF_KEYS)
+    clear_notif_cache()
 
 
 @api(GET="viewer")
@@ -115,7 +115,7 @@ def notifications(request):
     """Top-bar notifications centre: a short list of problems that need attention, grouped by kind with a
     count each. Backup / device problems for everyone; RADIUS problems for administrators."""
     show_radius = request.user.has_role("admin")
-    key = _NOTIF_KEYS[1 if show_radius else 0]
+    key = NOTIF_KEYS[1 if show_radius else 0]
     base = None if request.GET.get("fresh") == "1" else cache.get(key)
     if base is None:
         raw = backups_uc.notifications(show_radius=show_radius)
@@ -145,6 +145,7 @@ def device_backups(request, device):
     if request.method == "DELETE":
         name, count = backups_uc.delete_device(device)
         record_audit(request, "backup.delete_device", name, f"files={count}")
+        clear_notif_cache()
         return JsonResponse({"ok": True})
     return JsonResponse(backups_uc.versions(device), safe=False)
 
@@ -161,6 +162,7 @@ def backup_file(request, device, filename):
     if request.method == "DELETE":
         backups_uc.delete_version(device, filename)
         record_audit(request, "backup.delete_file", f"{device}/{filename}", "Backup version deleted")
+        clear_notif_cache()
         return JsonResponse({"ok": True})
     if request.GET.get("download"):
         kind, *rest = backups_uc.download(device, filename, _masked(request))
@@ -217,6 +219,7 @@ def delete_all_backups(request):
     """Delete every backup of every device."""
     deleted = backups_uc.delete_all()
     record_audit(request, "backup.delete_all", "all devices", f"files={deleted}")
+    clear_notif_cache()
     return JsonResponse({"deleted": deleted})
 
 
@@ -225,6 +228,7 @@ def delete_selected(request):
     """Delete every saved version of the chosen devices."""
     folders, deleted = backups_uc.delete_selected(parse_json(request).get("names"))
     record_audit(request, "backup.delete_selected", f"{folders} device(s)", f"files={deleted}")
+    clear_notif_cache()
     return JsonResponse({"deleted": deleted})
 
 

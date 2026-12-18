@@ -31,6 +31,7 @@ MIKROTIK_ACTIONS = {"add", "remove", "set", "unset", "edit", "enable", "disable"
                     "reboot", "shutdown", "format", "execute"}
 # "export file=name" / "print file=name" write a file to the device's own storage: not a read
 WRITES_FILE = re.compile(r"(?i)(?:^|\s)(?:to-)?file\s*=")
+_PEM_FILTER_WORDS = re.compile(r"(?i)(?:\b(?:begin|end|private)\b|-----)")
 
 
 def command_problem(cmd):
@@ -60,6 +61,13 @@ def command_problem(cmd):
             return "may only use text display options (display set, display inheritance ...), not xml or json"
         if words[0] == "find" and any(w.startswith("-") for w in words[1:]):
             return "may not pass options to find"
+        rest_text = " ".join(words[1:])
+        if words[0] in ("exclude", "except") and _PEM_FILTER_WORDS.search(rest_text):
+            return "may not filter out PEM key markers"
+        if words[0] in ("grep", "egrep") and any(
+            w == "-v" or w.startswith("-v") or w == "--invert-match" for w in words[1:]
+        ) and _PEM_FILTER_WORDS.search(rest_text):
+            return "may not filter out PEM key markers"
     for segment in parts:
         if UNSAFE_COMMAND.search(segment):
             return "contains a command word that can change or disrupt the device"

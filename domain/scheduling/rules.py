@@ -223,6 +223,22 @@ def last_run(values):
 SAME_DAY_GRACE = timedelta(minutes=15)
 
 
+def _parse_at(values):
+    raw = str(values.get("sched_at") or "").strip()
+    try:
+        return datetime.strptime(raw, "%H:%M").time()
+    except ValueError:
+        return datetime.strptime("02:00", "%H:%M").time()
+
+
+def _parse_every(values, mode):
+    try:
+        val = int(values.get("sched_every"))
+    except (TypeError, ValueError):
+        val = 1 if mode == "days" else 60
+    return max(1, val) if mode == "days" else max(5, val)
+
+
 def next_run(values, now):
     """Next automatic backup as 'YYYY-MM-DD HH:MM' in now's time zone, or '' when the schedule is off.
     `now` is an aware datetime in the project time zone."""
@@ -232,7 +248,7 @@ def next_run(values, now):
     if values["sched_mode"] in ("semimonthly", "daily") and is_due(values, now):
         return now.strftime("%Y-%m-%d %H:%M")
     if values["sched_mode"] == "semimonthly":
-        at = datetime.strptime(values["sched_at"], "%H:%M").time()
+        at = _parse_at(values)
         days = schedule_days(values)
         candidates = []
         for offset in range(0, 14):
@@ -249,12 +265,12 @@ def next_run(values, now):
                           for day in days_in_month(days, year, month)]
         return min(candidates).strftime("%Y-%m-%d %H:%M")
     if values["sched_mode"] == "daily":
-        at = datetime.strptime(values["sched_at"], "%H:%M").time()
+        at = _parse_at(values)
         candidate = datetime.combine(now.date(), at, tzinfo=now.tzinfo)
         if candidate <= now:
             candidate = candidate + timedelta(days=1)
         return candidate.strftime("%Y-%m-%d %H:%M")
-    seconds = int(values["sched_every"]) * (86400 if values["sched_mode"] == "days" else 60)
+    seconds = _parse_every(values, values["sched_mode"]) * (86400 if values["sched_mode"] == "days" else 60)
     due = max(now.timestamp(), last + seconds)
     return datetime.fromtimestamp(due, now.tzinfo).strftime("%Y-%m-%d %H:%M")
 
@@ -267,7 +283,7 @@ def is_due(values, now):
     mode = values["sched_mode"]
     if mode in ("semimonthly", "daily"):
         configured = schedule_days(values) if mode == "semimonthly" else list(range(1, 32))
-        at = datetime.strptime(values["sched_at"], "%H:%M").time()
+        at = _parse_at(values)
         catchup = values.get("sched_catchup", "1") == "1"
         if now.day in days_in_month(configured, now.year, now.month):
             occurrence_today = datetime.combine(now.date(), at, tzinfo=now.tzinfo)
@@ -283,7 +299,7 @@ def is_due(values, now):
                 return (now >= occurrence and now - occurrence <= timedelta(hours=24)
                         and (last <= 0 or last < occurrence.timestamp()))
         return False
-    seconds = int(values["sched_every"]) * (86400 if mode == "days" else 60)
+    seconds = _parse_every(values, mode) * (86400 if mode == "days" else 60)
     return now.timestamp() - last >= seconds
 
 
@@ -355,7 +371,7 @@ def apply_job_results(pending, info, results, intended, cancelled, now, reconnec
             info[str(dev)] = {"kind": prev.get("kind", "offline"), "n": int(prev.get("n", 0)),
                               "since": prev.get("since", now), "next": now,
                               "msg": "The backup job stopped before it reached this device."}
-    return pending, {k: v for k, v in info.items() if int(k) in pending}
+    return pending, {k: v for k, v in info.items() if str(k).isdigit() and int(k) in pending}
 
 
 def prune_expired_offline(pending, info, now, max_days):

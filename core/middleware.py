@@ -48,6 +48,8 @@ class ActiveUserMiddleware:
                 if request.path.startswith("/api/"):
                     return JsonResponse({"error": "Session expired. Please sign in again."}, status=401)
                 return redirect(f"{resolve_url(settings.LOGIN_URL)}?reason=idle")
+            if now - int(request.session.get("_last_seen") or 0) >= 60:
+                request.session["_last_seen"] = now
         return self.get_response(request)
 
 

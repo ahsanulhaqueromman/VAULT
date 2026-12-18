@@ -1,4 +1,6 @@
 """Racks use cases: manage Data Center racks, mount/move/unmount devices, and summarize DCIM capacity."""
+import contextlib
+
 from domain.racks import rules
 from domain.racks.entities import Rack, RackItem
 from domain.shared.errors import Conflict, NotFound, ValidationError
@@ -20,7 +22,7 @@ def _device_summary(device, snmp_by_dev=None):
 def _item_dict(item, devices_by_id, snmp_by_dev=None):
     dev = devices_by_id.get(item.device_id) if item.device_id is not None else None
     cat = rules.CATEGORIES.get(item.category, rules.CATEGORIES["other"])
-    display_ip = item.mgmt_ip or (dev.ip if dev else "")
+    display_ip = (dev.ip if dev else "") or item.mgmt_ip
     return {
         "id": item.id,
         "rack_id": item.rack_id,
@@ -78,6 +80,11 @@ class RackUseCases:
         if item is None:
             raise NotFound("Mounted rack unit not found")
         return item
+
+    def _lock_racks(self, *rack_ids):
+        if hasattr(self.repo, "lock_racks"):
+            return self.repo.lock_racks(rack_ids)
+        return contextlib.nullcontext()
 
     def _resolve_device(self, raw_device_id):
         if raw_device_id in (None, "", 0, "0"):
@@ -166,13 +173,14 @@ class RackUseCases:
         return saved
 
     def update_rack(self, rack_id, data):
-        rack = self._require_rack(rack_id)
-        clean = rules.validate_rack(data)
-        if self.repo.rack_name_in_use(clean["site"], clean["name"], exclude_id=rack_id):
-            raise Conflict(f"Rack '{clean['name']}' already exists in {clean['site']}", field="name")
-        rules.validate_rack_shrink(clean["u_height"], self.repo.list_items(rack_id))
-        updated = Rack(id=rack.id, created_at=rack.created_at, **clean)
-        return self.repo.save_rack(updated)
+        with self._lock_racks(rack_id):
+            rack = self._require_rack(rack_id)
+            clean = rules.validate_rack(data)
+            if self.repo.rack_name_in_use(clean["site"], clean["name"], exclude_id=rack_id):
+                raise Conflict(f"Rack '{clean['name']}' already exists in {clean['site']}", field="name")
+            rules.validate_rack_shrink(clean["u_height"], self.repo.list_items(rack_id))
+            updated = Rack(id=rack.id, created_at=rack.created_at, **clean)
+            return self.repo.save_rack(updated)
 
     def delete_rack(self, rack_id):
         rack = self._require_rack(rack_id)
@@ -180,13 +188,14 @@ class RackUseCases:
         return rack
 
     def mount_item(self, rack_id, data):
-        rack = self._require_rack(rack_id)
         device = self._resolve_device(data.get("device_id"))
         default_label = (device.name or device.ip) if device else ""
-        existing = self.repo.list_items(rack.id)
-        clean = rules.validate_item(data, rack.u_height, existing, default_label=default_label)
-        item = RackItem(id=None, rack_id=rack.id, device_id=device.id if device else None, **clean)
-        return self.repo.save_item(item), rack
+        with self._lock_racks(rack_id):
+            rack = self._require_rack(rack_id)
+            existing = self.repo.list_items(rack.id)
+            clean = rules.validate_item(data, rack.u_height, existing, default_label=default_label)
+            item = RackItem(id=None, rack_id=rack.id, device_id=device.id if device else None, **clean)
+            return self.repo.save_item(item), rack
 
     def update_item(self, item_id, data):
         existing_item = self._require_item(item_id)
@@ -195,21 +204,23 @@ class RackUseCases:
             target_rack_id = int(target_rack_id)
         except (TypeError, ValueError):
             raise ValidationError("Target rack is invalid", field="rack_id")
-        rack = self._require_rack(target_rack_id)
         raw_dev = data["device_id"] if "device_id" in data else existing_item.device_id
         device = self._resolve_device(raw_dev)
-        default_label = (device.name or device.ip) if device else existing_item.label
-        sibling_items = self.repo.list_items(rack.id)
-        clean = rules.validate_item(
-            data, rack.u_height, sibling_items, exclude_id=existing_item.id, default_label=default_label
-        )
-        updated = RackItem(
-            id=existing_item.id,
-            rack_id=rack.id,
-            device_id=device.id if device else None,
-            **clean,
-        )
-        return self.repo.save_item(updated), rack
+        with self._lock_racks(existing_item.rack_id, target_rack_id):
+            existing_item = self._require_item(item_id)
+            rack = self._require_rack(target_rack_id)
+            default_label = (device.name or device.ip) if device else existing_item.label
+            sibling_items = self.repo.list_items(rack.id)
+            clean = rules.validate_item(
+                data, rack.u_height, sibling_items, exclude_id=existing_item.id, default_label=default_label
+            )
+            updated = RackItem(
+                id=existing_item.id,
+                rack_id=rack.id,
+                device_id=device.id if device else None,
+                **clean,
+            )
+            return self.repo.save_item(updated), rack
 
     def unmount_item(self, item_id):
         item = self._require_item(item_id)

@@ -78,7 +78,7 @@ def rack_pdf(request, pk):
         pk,
         face=face,
         top_down=top_down,
-        generated_by=actor_of(request),
+        generated_by=actor_of(request).username,
     )
     record_audit(request, "rack.export_pdf", filename, f"face={face}")
     response = HttpResponse(pdf_bytes, content_type="application/pdf")

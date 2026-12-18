@@ -34,7 +34,7 @@ def _when(path):
     return _when_of(str(path))
 
 
-@lru_cache(maxsize=400000)           # saved snapshots never change; a 20,000-device report reuses the results
+@lru_cache(maxsize=65536)           # saved snapshots never change; reuse parsed timestamps across reports
 def _when_of(path):
     path = Path(path)
     m = _STAMP.search(path.stem)
@@ -80,14 +80,14 @@ def _compare(old_text, new_text):
 
 # Saved backups never change once written, so a comparison is cached by (file, modification time).
 # With 500-1000 devices the first report reads the files once; later reports reuse the results.
-@lru_cache(maxsize=100000)
+@lru_cache(maxsize=25000)
 def _compare_files(old_path, old_mtime, new_path, new_mtime):
     added, removed, preview, masked = _compare(Path(old_path).read_text(encoding="utf-8", errors="replace"),
                                                Path(new_path).read_text(encoding="utf-8", errors="replace"))
     return added, removed, tuple(preview), tuple(masked)
 
 
-@lru_cache(maxsize=100000)
+@lru_cache(maxsize=25000)
 def _line_count(path, mtime):
     return len(normalize(Path(path).read_text(encoding="utf-8", errors="replace")).splitlines())
 
@@ -131,34 +131,42 @@ def change_report(months=None, start=None, end=None):
 # One device's part of the report, kept until that device gets a new backup (its folder time changes) or the
 # period moves past one of its versions. With thousands of devices a report then only re-reads the devices
 # that changed; the rest is a dictionary look-up. Device name / IP / type are added fresh on every call.
-_PARTS = {}          # folder name -> (folder stamp, files, times, key, part)
+_PARTS = {}          # folder name -> (folder stamp, files, times, {period_key: part})
 _PARTS_LOCK = threading.Lock()
+_MAX_FOLDER_PERIODS = 4
 
 
 def _device_part(folder, stamp, start, end):
     with _PARTS_LOCK:
         hit = _PARTS.get(folder.name)
     if hit and hit[0] == stamp:
-        files, times = hit[1], hit[2]
+        files, times, parts_by_key = hit[1], hit[2], hit[3]
     else:
-        files, times = [], []
+        files, times, parts_by_key = [], [], {}
         for f in storage.versions(folder, stamp):       # from the version index, not a walk of the disk
             try:
                 times.append(_when(f))
                 files.append(f)
             except FileNotFoundError:
                 continue
-        hit = None
     # Which versions are before / inside the period decides the result, so that is the cache key.
     dated = [i for i, t in enumerate(times) if t <= end]          # versions saved after the range are ignored
     before = [i for i in dated if times[i] < start]
     inside = tuple(i for i in dated if times[i] >= start)
     key = (before[-1] if before else -1, inside, dated[-1] if dated else -1)
-    if hit and hit[3] == key:
-        return hit[4]
+    if key in parts_by_key:
+        return parts_by_key[key]
     part = _build_part(folder, files, times, dated, before, inside)
     with _PARTS_LOCK:
-        _PARTS[folder.name] = (stamp, files, times, key, part)
+        cur = _PARTS.get(folder.name)
+        if cur and cur[0] == stamp:
+            bucket = cur[3]
+        else:
+            bucket = {}
+            _PARTS[folder.name] = (stamp, files, times, bucket)
+        if key not in bucket and len(bucket) >= _MAX_FOLDER_PERIODS:
+            bucket.pop(next(iter(bucket)))
+        bucket[key] = part
     return part
 
 

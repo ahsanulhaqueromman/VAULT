@@ -122,7 +122,12 @@ if [ "$WITH_CONFIGS" = 1 ] && [ -d "$DATA_DIR/backups" ]; then
 fi
 
 say "Housekeeping"
-REMOVED="$(find "$DEST" -maxdepth 1 -type f -mtime "+$KEEP_DAYS" -print -delete | wc -l)"
+REMOVED="$(find "$DEST" -maxdepth 1 -type f \( \
+  -name 'dbms-*.sql.gz' -o -name 'dbms-*.sql.gz.gpg' \
+  -o -name 'radius-*.sql.gz' -o -name 'radius-*.sql.gz.gpg' \
+  -o -name 'keys-*.tar.gz' -o -name 'keys-*.tar.gz.gpg' \
+  -o -name 'device-configs-*.tar.gz' -o -name 'device-configs-*.tar.gz.gpg' \
+  \) -mtime "+$KEEP_DAYS" -print -delete | wc -l)"
 echo "  removed $REMOVED archive(s) older than $KEEP_DAYS day(s) from $DEST"
 
 say "Result"

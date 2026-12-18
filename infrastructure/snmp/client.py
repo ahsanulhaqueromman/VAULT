@@ -6,6 +6,7 @@ the server. Never sends SetRequest packets.
 import ipaddress
 import secrets
 import socket
+import time
 
 from core.netguard import resolve_allowed_host
 from domain.shared.errors import OperationFailed, ValidationError
@@ -31,28 +32,54 @@ class UdpSnmpClient:
 
     def _exchange(self, sock, addr, pinned_ip: str, packet: bytes, req_id: int, retries: int):
         expected_ip = ipaddress.ip_address(pinned_ip)
+        timeout_s = float(sock.gettimeout() or 3.0)
         last_err = None
-        for _ in range(retries + 1):
+        try:
+            for _ in range(retries + 1):
+                deadline = time.monotonic() + timeout_s
+                ignored = 0
+                try:
+                    sock.settimeout(timeout_s)
+                    sock.sendto(packet, addr)
+                    while True:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise socket.timeout("SNMP attempt timed out")
+                        sock.settimeout(remaining)
+                        raw, src = sock.recvfrom(MAX_UDP_PACKET)
+                        try:
+                            src_ip = ipaddress.ip_address(src[0].split("%", 1)[0])
+                        except ValueError:
+                            ignored += 1
+                            if ignored >= 64:
+                                raise socket.timeout("SNMP stray packet limit exceeded")
+                            continue
+                        if src_ip != expected_ip:
+                            ignored += 1
+                            if ignored >= 64:
+                                raise socket.timeout("SNMP stray packet limit exceeded")
+                            continue
+                        try:
+                            resp = codec.parse_response(raw)
+                        except codec.SnmpCodecError:
+                            ignored += 1
+                            if ignored >= 64:
+                                raise socket.timeout("SNMP malformed packet limit exceeded")
+                            continue
+                        if resp.request_id == req_id:
+                            return resp
+                        ignored += 1
+                        if ignored >= 64:
+                            raise socket.timeout("SNMP mismatched request id limit exceeded")
+                except socket.timeout as exc:
+                    last_err = exc
+                except OSError as exc:
+                    raise OperationFailed(f"SNMP network error: {exc}") from exc
+        finally:
             try:
-                sock.sendto(packet, addr)
-                while True:
-                    raw, src = sock.recvfrom(MAX_UDP_PACKET)
-                    try:
-                        src_ip = ipaddress.ip_address(src[0].split("%", 1)[0])
-                    except ValueError:
-                        continue
-                    if src_ip != expected_ip:
-                        continue
-                    try:
-                        resp = codec.parse_response(raw)
-                    except codec.SnmpCodecError:
-                        continue
-                    if resp.request_id == req_id:
-                        return resp
-            except socket.timeout as exc:
-                last_err = exc
-            except OSError as exc:
-                raise OperationFailed(f"SNMP network error: {exc}") from exc
+                sock.settimeout(timeout_s)
+            except OSError:
+                pass
         raise OperationFailed(f"SNMP timeout ({pinned_ip}:{addr[1]})") from last_err
 
     def _open_socket(self, pinned_ip: str, port: int, timeout_s: int):
@@ -87,7 +114,7 @@ class UdpSnmpClient:
                 pkt = codec.build_getnext_request(target.community, req_id, [current])
             resp = self._exchange(sock, addr, pinned_ip, pkt, req_id, target.retries)
             if resp.error_status != 0:
-                if use_bulk and not out:
+                if use_bulk:
                     use_bulk = False
                     continue
                 break
@@ -132,7 +159,9 @@ class UdpSnmpClient:
         except OperationFailed:
             return {}
 
-    def _poll_psu(self, sock, addr, pinned_ip: str, target, vendor: str, ent_classes: dict, ent_descrs: dict) -> tuple:
+    def _poll_psu(
+        self, sock, addr, pinned_ip: str, target, vendor: str, ent_classes: dict, ent_descrs: dict, ent_names: dict = None
+    ) -> tuple:
         total, on_cnt, detail = 0, 0, ""
         if vendor == "cisco":
             states = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_PSU_STATE)
@@ -144,13 +173,24 @@ class UdpSnmpClient:
                 if fru_oper:
                     total, on_cnt, detail = mib.parse_cisco_fru_psu(fru_oper, ent_descrs)
         elif vendor == "huawei":
-            dev_states = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_DEV_PSU_STATUS)
-            ent_oper = (
-                self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_ENT_OPER_STATUS)
-                if (not dev_states and ent_classes)
-                else {}
-            )
-            total, on_cnt, detail = mib.parse_huawei_psu(dev_states, ent_classes, ent_oper, ent_descrs)
+            pwr_states = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_PWR_STATE)
+            if pwr_states:
+                pwr_present = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_PWR_PRESENT)
+                pwr_descrs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_PWR_DESC)
+                total, on_cnt, detail = mib.parse_huawei_psu(
+                    pwr_states=pwr_states, pwr_present=pwr_present, pwr_descrs=pwr_descrs
+                )
+            if total == 0 and ent_classes and any(mib._int_val(v, 0) == 6 for v in ent_classes.values()):
+                ent_oper = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_ENT_OPER_STATUS)
+                if ent_oper:
+                    ent_names = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_NAME)
+                    total, on_cnt, detail = mib.parse_huawei_psu(
+                        ent_classes=ent_classes, ent_oper=ent_oper, ent_descrs=ent_descrs, ent_names=ent_names
+                    )
+            if total == 0:
+                dev_states = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_DEV_PSU_STATUS)
+                if dev_states:
+                    total, on_cnt, detail = mib.parse_huawei_psu(dev_states=dev_states)
         elif vendor == "juniper":
             states = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_JNX_OP_STATE)
             if states:
@@ -168,53 +208,117 @@ class UdpSnmpClient:
             if names:
                 alarms = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_FG_SENSOR_ALARM)
                 total, on_cnt, detail = mib.parse_fortinet_psu(names, alarms)
-        elif vendor == "hpe" and ent_classes:
-            errs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HH3C_ENT_ERR)
-            if errs:
-                total, on_cnt, detail = mib.parse_hpe_psu(ent_classes, errs, ent_descrs)
+        elif vendor == "hpe":
+            if ent_classes:
+                errs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HH3C_ENT_ERR)
+                if errs:
+                    if ent_names is None:
+                        ent_names = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_NAME)
+                    total, on_cnt, detail = mib.parse_hpe_psu(ent_classes, errs, ent_descrs, ent_names)
+            if total == 0:
+                hp_psu = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HP_PSU_STATE)
+                if hp_psu:
+                    total, on_cnt, detail = mib.parse_hp_procurve_psu(hp_psu)
+        elif vendor == "bdcom":
+            vb = self._safe_get(sock, addr, pinned_ip, target, (mib.OID_BDCOM_PSU_STATUS,))
+            total, on_cnt, detail = mib.parse_bdcom_psu(vb.get(mib.OID_BDCOM_PSU_STATUS))
 
-        if total == 0 and ent_classes and any(v == 6 for v in ent_classes.values()):
+        if total == 0 and ent_classes and any(mib._int_val(v, 0) == 6 for v in ent_classes.values()):
             ent_state_oper = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_STATE_OPER)
             if ent_state_oper:
-                total, on_cnt, detail = mib.parse_entity_state_psu(ent_classes, ent_state_oper, ent_descrs)
+                if ent_names is None:
+                    ent_names = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_NAME)
+                total, on_cnt, detail = mib.parse_entity_state_psu(ent_classes, ent_state_oper, ent_descrs, ent_names)
         return total, on_cnt, detail
+
+    def _poll_cpu_list(self, sock, addr, pinned_ip: str, target, oids, mode: str = "max"):
+        for oid in oids:
+            if oid.endswith(".0"):
+                vals = self._safe_get(sock, addr, pinned_ip, target, (oid,)).get(oid)
+            else:
+                vals = self._safe_walk(sock, addr, pinned_ip, target, oid)
+            cpu = mib.parse_cpu_percent(vals, mode=mode)
+            if cpu is not None:
+                return cpu
+        return None
 
     def _poll_cpu(self, sock, addr, pinned_ip: str, target, vendor: str):
         cpu = None
+        zero_seen = None
+
+        def _try_entity_table(oid: str):
+            nonlocal zero_seen
+            val = self._poll_cpu_list(sock, addr, pinned_ip, target, (oid,), mode="max")
+            if val is not None and val > 0:
+                return val
+            if val == 0:
+                zero_seen = 0
+            return None
+
         if vendor == "cisco":
-            for oid in (mib.OID_CISCO_CPU_5M_REV, mib.OID_CISCO_CPU_1M_REV, mib.OID_CISCO_CPU_5M):
-                vals = self._safe_walk(sock, addr, pinned_ip, target, oid)
-                cpu = mib.parse_cpu_percent(vals, mode="max")
-                if cpu is not None:
-                    break
+            cpu = self._poll_cpu_list(
+                sock, addr, pinned_ip, target,
+                (
+                    mib.OID_CISCO_CPU_5M_REV,
+                    mib.OID_CISCO_CPU_1M_REV,
+                    mib.OID_CISCO_CPU_5S_REV,
+                    mib.OID_CISCO_CPU_5M,
+                    mib.OID_CISCO_CPU_1M,
+                    mib.OID_CISCO_NXOS_CPU,
+                    mib.OID_CISCO_SMB_CPU_5M,
+                    mib.OID_CISCO_SMB_CPU_1M,
+                ),
+                mode="max",
+            )
         elif vendor == "huawei":
-            cpu = mib.parse_cpu_percent(
-                self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_ENT_CPU), mode="max"
-            )
+            cpu = _try_entity_table(mib.OID_HW_ENT_CPU)
+            if cpu is None:
+                cpu = self._poll_cpu_list(
+                    sock, addr, pinned_ip, target,
+                    (
+                        mib.OID_HW_CPU_5M,
+                        mib.OID_HW_CPU_1M,
+                        mib.OID_HW_CPU_5S,
+                        mib.OID_HW_CPU_MULTI,
+                        mib.OID_HW_LSW_CPU,
+                    ),
+                    mode="max",
+                )
         elif vendor == "juniper":
-            cpu = mib.parse_cpu_percent(
-                self._safe_walk(sock, addr, pinned_ip, target, mib.OID_JNX_OP_CPU), mode="max"
-            )
+            cpu = _try_entity_table(mib.OID_JNX_OP_CPU)
         elif vendor == "fortinet":
-            vb = self._safe_get(sock, addr, pinned_ip, target, (mib.OID_FG_CPU,))
-            cpu = mib.parse_cpu_percent(vb.get(mib.OID_FG_CPU), mode="max")
+            cpu = self._poll_cpu_list(sock, addr, pinned_ip, target, (mib.OID_FG_CPU,), mode="max")
+            if cpu is None:
+                cpu = self._poll_cpu_list(sock, addr, pinned_ip, target, (mib.OID_FG_PROC_CPU,), mode="avg")
         elif vendor == "hpe":
-            cpu = mib.parse_cpu_percent(
-                self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HH3C_ENT_CPU), mode="max"
-            )
+            cpu = _try_entity_table(mib.OID_HH3C_ENT_CPU)
+            if cpu is None:
+                cpu = self._poll_cpu_list(sock, addr, pinned_ip, target, (mib.OID_HP_SWITCH_CPU,), mode="max")
         elif vendor == "bdcom":
-            for oid in (mib.OID_BDCOM_CPU_5M, mib.OID_BDCOM_CPU_1M):
-                cpu = mib.parse_cpu_percent(self._safe_walk(sock, addr, pinned_ip, target, oid), mode="max")
-                if cpu is not None:
-                    break
+            cpu = self._poll_cpu_list(
+                sock, addr, pinned_ip, target,
+                (mib.OID_BDCOM_CPU_5M, mib.OID_BDCOM_CPU_1M, mib.OID_BDCOM_CPU_5S),
+                mode="max",
+            )
+        elif vendor == "tplink":
+            cpu = self._poll_cpu_list(
+                sock, addr, pinned_ip, target,
+                (mib.OID_TPLINK_CPU_5M, mib.OID_TPLINK_CPU_1M, mib.OID_TPLINK_CPU_5S),
+                mode="max",
+            )
 
         if cpu is None:
-            cpu = mib.parse_cpu_percent(
-                self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HR_CPU_LOAD), mode="avg"
-            )
+            cpu = self._poll_cpu_list(sock, addr, pinned_ip, target, (mib.OID_HR_CPU_LOAD,), mode="avg")
+        if cpu is None:
+            idle_vb = self._safe_get(sock, addr, pinned_ip, target, (mib.OID_UCD_CPU_IDLE,))
+            cpu = mib.parse_cpu_idle(idle_vb.get(mib.OID_UCD_CPU_IDLE))
+        if cpu is None:
+            cpu = zero_seen
         return cpu
 
-    def _poll_temperature(self, sock, addr, pinned_ip: str, target, vendor: str, ent_descrs: dict) -> tuple:
+    def _poll_temperature(
+        self, sock, addr, pinned_ip: str, target, vendor: str, ent_descrs: dict, ent_names: dict = None
+    ) -> tuple:
         temp_c, detail, temp_alert = None, "", None
         if vendor == "cisco":
             vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_TEMP_VAL)
@@ -265,7 +369,9 @@ class UdpSnmpClient:
             vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_ENT_TEMP)
             if vals:
                 thresholds = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_ENT_TEMP_THRESH)
-                temp_c, detail, temp_alert = mib.parse_huawei_temp(vals, ent_descrs, thresholds, include_alert=True)
+                temp_c, detail, temp_alert = mib.parse_huawei_temp(
+                    vals, ent_descrs, thresholds, include_alert=True, ent_names=ent_names
+                )
         elif vendor == "juniper":
             vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_JNX_OP_TEMP)
             if vals:
@@ -288,7 +394,20 @@ class UdpSnmpClient:
         elif vendor == "hpe":
             vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HH3C_ENT_TEMP)
             if vals:
-                temp_c, detail, temp_alert = mib.parse_hpe_temp(vals, ent_descrs, include_alert=True)
+                temp_c, detail, temp_alert = mib.parse_hpe_temp(
+                    vals, ent_descrs, include_alert=True, ent_names=ent_names
+                )
+        elif vendor == "bdcom":
+            card_t = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_BDCOM_CARD_TEMP)
+            sys_t = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_BDCOM_SYS_TEMP) if not card_t else {}
+            box_vb = (
+                self._safe_get(sock, addr, pinned_ip, target, (mib.OID_BDCOM_BOX_TEMP,))
+                if (not card_t and not sys_t)
+                else {}
+            )
+            temp_c, detail, temp_alert = mib.parse_bdcom_temp(
+                card_t, sys_t, box_vb.get(mib.OID_BDCOM_BOX_TEMP), include_alert=True
+            )
 
         if temp_c is None:
             e_types = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_TYPE)
@@ -323,6 +442,7 @@ class UdpSnmpClient:
             ent_serials = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_SERIAL) if ent_classes else {}
             ent_soft = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_SOFT_REV) if ent_classes else {}
             ent_descrs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_DESCR) if ent_classes else {}
+            ent_names = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_NAME) if ent_classes else {}
             chassis = mib.extract_entity_chassis(ent_classes, ent_models, ent_serials, ent_soft, ent_descrs)
 
             if_types = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_TYPE)
@@ -333,11 +453,11 @@ class UdpSnmpClient:
 
             vendor = mib.vendor_from_sysoid(sys_object_id)
             psu_total, psu_on, psu_detail = self._poll_psu(
-                sock, addr, pinned_ip, target, vendor, ent_classes, ent_descrs
+                sock, addr, pinned_ip, target, vendor, ent_classes, ent_descrs, ent_names=ent_names
             )
             cpu_percent = self._poll_cpu(sock, addr, pinned_ip, target, vendor)
             temperature_c, temperature_detail, temp_alert = self._poll_temperature(
-                sock, addr, pinned_ip, target, vendor, ent_descrs
+                sock, addr, pinned_ip, target, vendor, ent_descrs, ent_names=ent_names
             )
 
             os_version = chassis["os_version"] or mib.parse_os_from_sysdescr(sys_descr)

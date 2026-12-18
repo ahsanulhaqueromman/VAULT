@@ -10,6 +10,7 @@ from django.http import HttpResponse, JsonResponse
 
 from config import container
 from presentation.shared.audit import record_audit
+from presentation.shared.notifications import clear_notif_cache
 from core.api import ApiError, actor_of, api
 from core.utils import csv_safe, fmt_dt_ampm, parse_json
 from presentation.devices import serializers
@@ -57,6 +58,7 @@ def device_detail(request, pk):
     if request.method == "DELETE":
         device = container.devices().delete(pk)
         record_audit(request, "device.delete", device.label, "Device removed; backup files were retained")
+        clear_notif_cache()
         return JsonResponse({"ok": True})
     data = parse_json(request)
     device = container.devices().update(pk, data, data.get("credential_id"), actor_of(request))
@@ -82,6 +84,7 @@ def bulk_delete(request):
         ids = raw_ids
     deleted = container.devices().delete_many(ids, delete_all=delete_all)
     record_audit(request, "device.bulk_delete", "device inventory", f"deleted={deleted}; all={delete_all}")
+    clear_notif_cache()
     return JsonResponse({"deleted": deleted})
 
 

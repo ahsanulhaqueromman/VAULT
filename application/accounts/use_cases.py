@@ -122,10 +122,11 @@ class AccountUseCases:
             raise ValidationError(error, field="password")
         with self.uow.atomic():
             current = self.repo.lock(user_id)
+            role_changed = current.role != role
             rules.keeps_an_admin(current, role, active, self.repo.other_active_admins(user_id))
             current.role, current.is_active = role, active
             self.repo.save(current, password=password if given else None)
-        if not active or given:
+        if not active or given or role_changed:
             self.sessions.revoke(user_id)
         return current
 

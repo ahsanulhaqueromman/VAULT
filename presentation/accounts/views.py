@@ -153,8 +153,10 @@ def login_view(request):
         else:
             if outcome == "ok":
                 container.web_sessions().sign_in(request, user.id)
-                remember = bool(request.POST.get("remember"))
-                request.session["_created_at"] = int(time.time())
+                remember = str(request.POST.get("remember") or "").strip().lower() in ("1", "true", "on", "yes")
+                now_ts = int(time.time())
+                request.session["_created_at"] = now_ts
+                request.session["_last_seen"] = now_ts
                 request.session["_remember"] = remember
                 # "Keep me signed in": persistent multi-day cookie (DBMS_REMEMBER_DAYS) with no 15-min idle sign-out.
                 request.session.set_expiry(settings.SESSION_REMEMBER_SECONDS if remember else 0)

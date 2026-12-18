@@ -298,6 +298,30 @@ class UseCaseTests(unittest.TestCase):
         saved2 = uc.save_settings({"workers": 5, "device_down_alert": True, "device_down_sound": True})
         self.assertEqual((saved2["device_down_alert"], saved2["device_down_sound"]), ("1", "1"))
 
+    def test_corrupt_schedule_fields_and_non_digit_results_do_not_crash(self):
+        v = values(sched_on="1", sched_mode="daily", sched_at="bad", sched_every="abc", sched_catchup="0")
+        self.assertFalse(rules.is_due(v, NOW))
+        self.assertEqual(rules.next_run(v, NOW), "2026-11-15 02:00")
+        v_interval = values(sched_on="1", sched_mode="interval", sched_every="xyz",
+                            sched_last=str(NOW.timestamp() - 60))
+        self.assertFalse(rules.is_due(v_interval, NOW))
+        self.assertEqual(rules.next_run(v_interval, NOW), "2026-11-15 02:29")
+        v_bad_last = values(sched_on="1", sched_mode="interval", sched_every="xyz", sched_last="bad")
+        self.assertTrue(rules.is_due(v_bad_last, NOW))
+        pending, info = rules.apply_job_results(
+            pending={1},
+            info={"1": {"kind": "offline", "n": 0, "since": 100.0, "next": 150.0, "msg": "down"},
+                  "bad": {"kind": "offline"}},
+            results=[{"device_id": "bad", "status": "FAILED", "failure": "offline"}],
+            intended=[1, "bad"],
+            cancelled=False,
+            now=200.0,
+            reconnect_seconds=60,
+            max_days=7,
+        )
+        self.assertEqual(pending, {1})
+        self.assertEqual(list(info.keys()), ["1"])
+
 
 if __name__ == "__main__":
     unittest.main()

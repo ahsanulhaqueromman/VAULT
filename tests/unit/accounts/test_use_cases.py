@@ -218,6 +218,14 @@ class AccountTests(unittest.TestCase):
         self.assertFalse(rules.session_expired(1000, 1000 + 6 * 86400, remember=True))
         self.assertTrue(rules.session_expired(1000, 1000 + seven_days + 1, remember=True))
 
+    def test_role_change_revokes_existing_sessions(self):
+        op = self.uc.create_user("oper", PW, "operator")
+        self.sessions.revoked.clear()
+        self.uc.update_user(op.id, self.root, {"role": "operator"})
+        self.assertEqual(self.sessions.revoked, [])
+        self.uc.update_user(op.id, self.root, {"role": "viewer"})
+        self.assertEqual(self.sessions.revoked, [op.id])
+
 
 if __name__ == "__main__":
     unittest.main()

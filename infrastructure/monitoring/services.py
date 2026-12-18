@@ -78,6 +78,13 @@ FPING_PARALLEL = 8       # fping processes at once (each sends to its targets at
 _ALIVE = re.compile(r"^(\S+) is alive(?: \(([\d.]+) ms\))?")
 
 
+def _norm_ip(target):
+    try:
+        return str(ipaddress.ip_address(target))
+    except ValueError:
+        return target
+
+
 def _fping_chunk(exe, targets, timeout_ms, attempts):
     """{target: {up, ms}} for one fping run, or None when fping failed (the caller then uses ping)."""
     cmd = [exe, "-e", "-t", str(timeout_ms), "-r", str(attempts - 1)]
@@ -92,7 +99,7 @@ def _fping_chunk(exe, targets, timeout_ms, attempts):
     for line in (done.stdout or "").splitlines():
         match = _ALIVE.match(line.strip())
         if match:
-            out[match.group(1)] = {"up": True, "ms": float(match.group(2)) if match.group(2) else None}
+            out[_norm_ip(match.group(1))] = {"up": True, "ms": float(match.group(2)) if match.group(2) else None}
     return out
 
 
@@ -105,7 +112,7 @@ def _fping_many(ips, timeout_ms=None, attempts=None):
     from django.conf import settings
     timeout_ms = max(250, min(int(getattr(settings, "PING_TIMEOUT_MS", 2000) if timeout_ms is None else timeout_ms), 5000))
     attempts = max(1, min(int(getattr(settings, "PING_ATTEMPTS", 2) if attempts is None else attempts), 3))
-    targets = list(dict.fromkeys(ip for ip in ips if _valid_ping_target(ip)))
+    targets = list(dict.fromkeys(_norm_ip(ip) for ip in ips if _valid_ping_target(ip)))
     chunks = [targets[i:i + FPING_CHUNK] for i in range(0, len(targets), FPING_CHUNK)]
     alive = {}
     if chunks:
@@ -115,7 +122,7 @@ def _fping_many(ips, timeout_ms=None, attempts=None):
                     return None
                 alive.update(part)
     down = {"up": False, "ms": None}
-    return [dict(alive.get(ip, down)) for ip in ips]
+    return [dict(alive.get(_norm_ip(ip), down)) for ip in ips]
 
 
 def _ping_targets(targets, recheck=True, timeout_ms=None, attempts=None):
@@ -158,6 +165,14 @@ def _ping_targets(targets, recheck=True, timeout_ms=None, attempts=None):
     return results
 
 
+def _is_ip_literal(value):
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
 def ping_many(ips, recheck=True, timeout_ms=None, attempts=None):
     """Ping a list of hosts concurrently with a bounded worker pool; preserve input order.
 
@@ -169,7 +184,17 @@ def ping_many(ips, recheck=True, timeout_ms=None, attempts=None):
     if not ips:
         return []
     from core.netguard import resolve_ping_target
-    targets = [resolve_ping_target(ip) for ip in ips]
+    host_idx = [i for i, ip in enumerate(ips) if not _is_ip_literal(ip)]
+    if len(host_idx) > 1:
+        targets = [None] * len(ips)
+        for i, ip in enumerate(ips):
+            if _is_ip_literal(ip):
+                targets[i] = resolve_ping_target(ip)
+        with ThreadPoolExecutor(max_workers=min(16, len(host_idx)), thread_name_prefix="dbms-dns") as pool:
+            for i, resolved in zip(host_idx, pool.map(resolve_ping_target, [ips[i] for i in host_idx])):
+                targets[i] = resolved
+    else:
+        targets = [resolve_ping_target(ip) for ip in ips]
     allowed_targets = [t for t in targets if t is not None]
     checked = iter(_ping_targets(allowed_targets, recheck, timeout_ms=timeout_ms, attempts=attempts)
                    if allowed_targets else [])
@@ -240,8 +265,8 @@ def offline_notification_state():
     latest = cache.get(LATEST_KEY) or {}
     down_ids = [k for k, r in latest.items() if r and not r.get("up")]
     info = _device_info_map(down_ids) if down_ids else {}
-    down_devices = [{"id": k, "name": (info.get(k) or {}).get("name", ""),
-                     "ip": (info.get(k) or {}).get("ip", "")} for k in down_ids]
+    down_devices = [{"id": k, "name": info[k]["name"], "ip": info[k]["ip"]}
+                    for k in down_ids if k in info]
     return {
         "notice": offline_notice(down_devices),
         "events": list(cache.get(EVENTS_KEY) or []),
@@ -273,7 +298,10 @@ def _merge_live_ping_cache(live_results):
                 if key not in cached:
                     continue
                 changed = True
+                prev_fails = int(fails.get(key, 0) or 0)
                 cached[key] = _apply_ping_sample(key, r, cached, fails)
+                if not r.get("up") and fails.get(key, 0) > max(2, prev_fails):
+                    fails[key] = max(2, prev_fails)
             if changed:
                 cache.set(FAILS_KEY, fails, keep * 10)
                 cache.set(LATEST_KEY, cached, keep)
@@ -333,6 +361,10 @@ def ping_monitor_tick():
     from django.core.cache import cache
     inventory = devices.id_ip_pairs()
     if not inventory:
+        with _CACHE_LOCK:
+            cache.delete(LATEST_KEY)
+            cache.delete(FAILS_KEY)
+            cache.delete(DOWN_SINCE_KEY)
         return
     raw = ping_many([ip for _, ip in inventory])
     interval = int(getattr(settings, "PING_SECONDS", 60) or 60)

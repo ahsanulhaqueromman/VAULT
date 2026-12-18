@@ -105,6 +105,16 @@ class UseCaseTests(unittest.TestCase):
             out = make().search_configs("hostname", masked=False, seconds=20)
         self.assertEqual((out["searched"], out["partial"]), (2, True))
 
+    def test_newest_matches_keep_priority_when_many_older_matches_precede_them(self):
+        configs = {f"a-old-{i:03d}": "hostname sw\n" for i in range(config_search.MAX_DEVICES + 5)}
+        older = {f"a-old-{i:03d}": [("2026/Oct/01", "ntp server 1.2.3.4\n")]
+                 for i in range(config_search.MAX_DEVICES + 5)}
+        configs["z-new"] = "ntp server 1.2.3.4\n"
+        out = make(Queries(configs, older)).search_configs("ntp server", masked=False)
+        self.assertEqual(len(out["rows"]), config_search.MAX_DEVICES)
+        self.assertEqual(out["rows"][0]["device"], "z-new")
+        self.assertTrue(out["rows"][0]["newest"])
+
 
 if __name__ == "__main__":
     unittest.main()

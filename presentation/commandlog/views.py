@@ -22,6 +22,7 @@ from core import period as periods
 from core.api import api
 from core.utils import DT_FORMAT, csv_safe
 from presentation.shared.audit import record_audit
+from presentation.shared.notifications import clear_notif_cache
 
 session_log = container.session_log()
 
@@ -73,6 +74,7 @@ def dismiss_alarm(request, alarm_id):
         raise Http404
     what = f"{closed['kind']} {closed['part']}".strip()
     record_audit(request, "hardware_alarm.dismiss", closed["device_ip"], what)
+    clear_notif_cache()
     return JsonResponse({"ok": True})
 
 
@@ -83,6 +85,7 @@ def silence_alarm(request, alarm_id):
     if done is None:
         raise Http404
     record_audit(request, "hardware_alarm.silence", done["device_ip"], f"{done['kind']} {done['part']}".strip())
+    clear_notif_cache()
     return JsonResponse({"ok": True})
 
 
@@ -92,6 +95,7 @@ def silence_all_alarms(request):
     count = session_log.silence_all_alarms(request.user.username)
     if count:
         record_audit(request, "hardware_alarm.silence", "all ringing alarms", f"{count} alarm(s)")
+        clear_notif_cache()
     return JsonResponse({"ok": True, "count": count})
 
 
@@ -101,6 +105,7 @@ def acknowledge_break_glass(request, row_id):
     if done is None:
         raise Http404
     record_audit(request, "break_glass.acknowledge", done["device_ip"], f"login as {done['username']}")
+    clear_notif_cache()
     return JsonResponse({"ok": True})
 
 

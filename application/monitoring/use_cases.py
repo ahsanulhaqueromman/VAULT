@@ -52,11 +52,12 @@ class DashboardUseCases:
         offline, offline_count = [], None
         if latest:
             down = sorted(int(k) for k, r in latest.items() if not (r or {}).get("up"))
-            offline_count = len(down)
+            down_devs = self.devices.devices_with_pks(down) if down else []
+            offline_count = len(down_devs)
             fails = self.pings.fail_sweeps()
             offline = [{"id": d.id, "name": d.name, "ip": d.ip,
                         "down_s": rules.down_for(fails.get(d.id, 0), self.ping_seconds)}
-                       for d in self.devices.devices_with_pks(down[:rules.SHOW])]
+                       for d in down_devs[:rules.SHOW]]
         failing = self.devices.failing_devices()
         shown = failing[:rules.SHOW]
         why = self.backups.last_failure_messages([d["ip"] for d in shown])

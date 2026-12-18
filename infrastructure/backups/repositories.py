@@ -48,6 +48,19 @@ def read_text(path):
 _STAMP = re.compile(r"_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})$")
 
 
+def _snapshot_datetime(path):
+    """Snapshot timestamp from filename YYYYMMDD_HHMMSS, else file mtime in local timezone."""
+    tz = timezone.get_current_timezone() if settings.configured else None
+    match = _STAMP.search(path.stem)
+    if match:
+        try:
+            dt = datetime(*map(int, match.groups()))
+            return timezone.make_aware(dt, tz) if tz else dt
+        except (ValueError, OverflowError, OSError):
+            pass
+    return datetime.fromtimestamp(path.stat().st_mtime, tz=tz)
+
+
 def _order_key(path, stem=None):
     """Snapshot time as a sort key: the timestamp in the file name, else the file's modification time."""
     match = _STAMP.search(stem if stem is not None else path.stem)
@@ -230,10 +243,21 @@ class StagedBackup:
     published: bool = False
 
 
+def _unique_snapshot_path(folder, name, when):
+    base = safe_name(name)
+    stem = f"{base}_{when:%Y%m%d_%H%M%S}"
+    candidate = folder / f"{stem}.txt"
+    n = 2
+    while candidate.exists():
+        candidate = folder / f"{stem}_{n}.txt"
+        n += 1
+    return candidate
+
+
 def stage_backup(name, text, when=None):
     when = when or timezone.localtime()
     folder = day_folder(name, when)
-    final = folder / f"{safe_name(name)}_{when:%Y%m%d_%H%M%S}.txt"
+    final = _unique_snapshot_path(folder, name, when)
     fd, tmp = tempfile.mkstemp(prefix="." + final.name + ".", suffix=".part", dir=str(folder))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -248,8 +272,26 @@ def stage_backup(name, text, when=None):
 
 
 def publish_staged(staged):
-    """Make the staged snapshot visible under its final name (atomic rename on the same disk)."""
-    os.replace(staged.tmp, staged.final)
+    """Make the staged snapshot visible under its final name without overwriting an existing snapshot."""
+    dev_root = device_folder(staged.name)
+    stem = staged.final.stem
+    candidate = staged.final
+    n = 2
+    while True:
+        try:
+            os.link(staged.tmp, candidate)
+            os.unlink(staged.tmp)
+            staged.final = candidate
+            staged.rel = candidate.relative_to(dev_root).as_posix()
+            break
+        except FileExistsError:
+            candidate = staged.final.parent / f"{stem}_{n}.txt"
+            n += 1
+        except OSError:
+            os.replace(staged.tmp, candidate)
+            staged.final = candidate
+            staged.rel = candidate.relative_to(dev_root).as_posix()
+            break
     staged.published = True
     _changed(staged.final)
 
@@ -338,8 +380,7 @@ def record_unchanged(name, when=None, last_file=None, last_change_at=""):
             return existing
     rel = last_file.relative_to(device_folder(name)).as_posix() if last_file else ""
     if not last_change_at and last_file:
-        mtime = datetime.fromtimestamp(last_file.stat().st_mtime, tz=timezone.get_current_timezone())
-        last_change_at = mtime.strftime(DT_FORMAT)
+        last_change_at = _snapshot_datetime(last_file).strftime(DT_FORMAT)
     return write_run_metadata(folder, status="UNCHANGED", backup_at=when,
                               last_change_at=last_change_at, last_change_file=rel,
                               message="No configuration change. Previous saved configuration is retained.")
@@ -357,9 +398,9 @@ def _rel_to(path, folder):
 
 def file_info(path, device_root=None):
     st = path.stat()
-    mtime = datetime.fromtimestamp(st.st_mtime, tz=timezone.get_current_timezone())
+    snap_dt = _snapshot_datetime(path)
     filename = _rel_to(path, device_root) if device_root else path.name
-    return {"file": filename, "name": path.name, "size": st.st_size, "time": mtime.strftime(DT_FORMAT)}
+    return {"file": filename, "name": path.name, "size": st.st_size, "time": snap_dt.strftime(DT_FORMAT)}
 
 
 SUMMARY_KEY = "backup-summaries"
@@ -396,9 +437,15 @@ def _scan_summaries():
             files = versions(folder, stamp)
             row = None
             if files:
-                cut = len(str(folder)) + 1
-                row = {"name": folder.name, "count": len(files), "latest": file_info(files[-1], folder),
-                       "previous": str(files[-2])[cut:].replace("\\", "/") if len(files) > 1 else ""}
+                try:
+                    latest_info = file_info(files[-1], folder)
+                except OSError:
+                    with _INDEX_LOCK:
+                        _INDEX.pop(str(folder), None)
+                else:
+                    cut = len(str(folder)) + 1
+                    row = {"name": folder.name, "count": len(files), "latest": latest_info,
+                           "previous": str(files[-2])[cut:].replace("\\", "/") if len(files) > 1 else ""}
             with _ROWS_LOCK:
                 _ROWS[folder.name] = (stamp, row)
         if row:
@@ -479,7 +526,14 @@ def tree_for_device(folder):
                         meta = json.loads(mf.read_text(encoding="utf-8"))
                     except (OSError, ValueError):
                         meta = {}
-                files = [file_info(f, folder) for f in sorted(dp.glob("*.txt"), key=lambda p: (p.stat().st_mtime, p.name), reverse=True)]
+                day_entries = []
+                for f in dp.glob("*.txt"):
+                    try:
+                        day_entries.append((_order_key(f), file_info(f, folder)))
+                    except OSError:
+                        continue
+                day_entries.sort(key=lambda item: item[0], reverse=True)
+                files = [info for _, info in day_entries]
                 if meta or files:
                     days.append({"day": f"{day_num:02d}", "date": f"{yp.name}-{mnum:02d}-{day_num:02d}",
                                  "metadata": meta, "files": files})
@@ -501,7 +555,9 @@ def delete_file(path):
         if parent == device_root or parent == root():
             break
         try:
-            if parent.is_dir() and not any(parent.iterdir()): parent.rmdir()
+            if any(parent.rglob("*.txt")):
+                break
+            shutil.rmtree(parent)
         except OSError:
             break
     _changed(device_root)

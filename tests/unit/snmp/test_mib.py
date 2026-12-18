@@ -448,6 +448,214 @@ class MibParserTests(unittest.TestCase):
         )
         self.assertEqual(hpe, {1: {"tx": -1.78, "rx": -6.1}})
 
+    def test_alarmed_aux_sensor_and_module_optical_and_huawei_mapping(self):
+        from domain.snmp.entities import InterfaceRow
+
+        # Alarmed auxiliary sensor must remain in detail even when normal chassis sensors fill normal slots
+        peak, detail, alert = mib.parse_entity_sensor_temp(
+            types={str(i): 8 for i in range(1, 9)},
+            scales={str(i): 9 for i in range(1, 9)},
+            precs={str(i): 0 for i in range(1, 9)},
+            values={"1": 31, "2": 32, "3": 33, "4": 34, "5": 35, "6": 36, "7": 37, "8": 108},
+            statuses={str(i): 1 for i in range(1, 9)},
+            ent_descrs={
+                "1": b"Temp: Inlet 1", "2": b"Temp: Inlet 2", "3": b"Temp: Outlet 1",
+                "4": b"Temp: BOARD 1", "5": b"Temp: BOARD 2", "6": b"Temp: CPU 1",
+                "7": b"Temp: CPU 2", "8": b"Temp: CYLON",
+            },
+            thresh_sevs={"8.1": 20},
+            thresh_rels={"8.1": 4},
+            thresh_vals={"8.1": 105},
+            thresh_evals={"8.1": 1},
+            include_alert=True,
+        )
+        self.assertEqual(peak, 108)
+        self.assertTrue(alert)
+        self.assertIn("Temp: CYLON: 108°C", detail)
+
+        # Transceiver description mentioning "Module" must parse for both dBm (type=14) and watts (type=6)
+        interfaces = [
+            InterfaceRow(1, "Gi0/0/0", "GigabitEthernet0/0/0", "", 6, "up", "up", 1000, 1500, "", 0, 0, 0, 0, True),
+            InterfaceRow(2, "Gi0/0/1", "GigabitEthernet0/0/1", "", 6, "up", "up", 1000, 1500, "", 0, 0, 0, 0, True),
+        ]
+        opt = mib.parse_entity_sensor_optical(
+            types={"1": 14, "2": 14, "3": 6, "4": 6, "5": 6},
+            scales={"1": 9, "2": 9, "3": 7, "4": 7, "5": 9},
+            precs={"1": 1, "2": 1, "3": 0, "4": 0, "5": 0},
+            values={"1": -25, "2": -55, "3": 500, "4": 250, "5": 120},
+            statuses={str(i): 1 for i in range(1, 6)},
+            ent_descrs={
+                "1": b"Gi0/0/0 SFP Module 1 Tx Power",
+                "2": b"Gi0/0/0 SFP Module 1 Rx Power",
+                "3": b"Gi0/0/1 SFP Module 2 Tx Power",
+                "4": b"Gi0/0/1 SFP Module 2 Rx Power",
+                "5": b"PEM Power Supply Input",
+            },
+            interfaces=interfaces,
+        )
+        self.assertEqual(opt[1], {"tx": -2.5, "rx": -5.5})
+        self.assertEqual(opt[2], {"tx": -3.01, "rx": -6.02})
+
+        # Unresolved Huawei entPhysicalIndex without matching interface descr must NOT fall back to ifIndex=int(idx)
+        hw = mib.parse_huawei_optical(
+            rx_vals={"1": -520},
+            tx_vals={"1": -210},
+            ent_descrs={},
+            interfaces=interfaces,
+        )
+        self.assertEqual(hw, {})
+
+    def test_huawei_psu_oid_and_multi_tier_parsers(self):
+        # Must point to HUAWEI-LswDEVM-MIB::hwdevMPowerStatus (not hwSlotType 2011.6.3.3.2.1.2)
+        self.assertEqual(mib.OID_HW_DEV_PSU_STATUS, "1.3.6.1.4.1.2011.2.23.1.9.1.2.1.2")
+        self.assertEqual(
+            mib.parse_huawei_psu({"1": 1, "2": 2, "3": 3, "4": 4}),
+            (2, 1, "PSU-1: ON, PSU-2: DOWN"),
+        )
+
+        # Tier 1: hwPwrStatusTable (supply/sleep=ON, notSupply=DOWN, absent=skip, dup descr disambiguation)
+        self.assertEqual(
+            mib.parse_huawei_psu(
+                pwr_states={"0.1": 1, "0.2": 3, "0.3": 1, "0.4": 2, "0.5": 4},
+                pwr_present={"0.1": 1, "0.2": 1, "0.3": 2, "0.4": 1, "0.5": 1},
+                pwr_descrs={
+                    "0.1": b"PAC600S12-CB",
+                    "0.2": b"PAC600S12-CB",
+                    "0.3": b"PAC600S12-CB",
+                    "0.4": b"PEM-Backup",
+                },
+            ),
+            (3, 2, "PSU 0/1 (PAC600S12-CB): ON, PSU 0/2 (PAC600S12-CB): ON, PEM-Backup: DOWN"),
+        )
+        # Non-bytes integer at pwr_descrs is ignored safely -> slot fallback
+        self.assertEqual(
+            mib.parse_huawei_psu(
+                pwr_states={"0.1": 1},
+                pwr_present={"0.1": 1},
+                pwr_descrs={"0.1": 99},
+            ),
+            (1, 1, "PSU 0/1: ON"),
+        )
+
+        # Tier 2: hwEntityOperStatus + entPhysicalClass==6 (enabled/up=ON, disabled/down/present=DOWN, notSupported/absent=skip)
+        self.assertEqual(
+            mib.parse_huawei_psu(
+                ent_classes={"10": 6, "11": 6, "12": 6, "13": 6, "14": 6, "15": 6, "16": 6, "20": 9},
+                ent_oper={"10": 3, "11": 11, "12": 2, "13": 12, "14": 18, "15": 1, "16": 19, "20": 3},
+                ent_descrs={
+                    "10": b"DC Power Module",
+                    "11": b"DC Power Module",
+                    "12": b"AC Power Unit",
+                    "13": b"Aux Power Unit",
+                    "14": b"Standby Bay",
+                },
+                ent_names={"10": b"PWR1", "11": b"PWR2", "12": b"PWR3", "13": b"PWR4", "14": b"PWR5"},
+            ),
+            (5, 2, "PWR1: ON, PWR2: ON, AC Power Unit: DOWN, Aux Power Unit: DOWN, Standby Bay: DOWN"),
+        )
+
+        # CloudEngine S6730-H-V2 verbose comma descriptions: prefers unique ent_names, sanitizes commas otherwise
+        self.assertEqual(
+            mib.parse_entity_state_psu(
+                ent_classes={"1": 6, "2": 6},
+                oper_states={"1": 3, "2": 3},
+                ent_descrs={
+                    "1": b"Function Module, AC PSU, PAC600S12-EB, Function Module",
+                    "2": b"Function Module, AC PSU, PAC600S12-EB, Function Module",
+                },
+                ent_names={"1": b"PWR1", "2": b"PWR2"},
+            ),
+            (2, 2, "PWR1: ON, PWR2: ON"),
+        )
+        self.assertEqual(
+            mib.parse_entity_state_psu(
+                ent_classes={"1": 6, "2": 6},
+                oper_states={"1": 3, "2": 3},
+                ent_descrs={
+                    "1": b"Function Module, AC PSU, PAC600S12-EB",
+                    "2": b"Function Module, AC PSU, PAC600S12-EB",
+                },
+            ),
+            (
+                2,
+                2,
+                "Function Module · AC PSU · PAC600S12-EB: ON, Function Module · AC PSU · PAC600S12-EB: ON",
+            ),
+        )
+        self.assertEqual(
+            mib.parse_huawei_temp({"1": 43}, {"1": b"CloudEngine S6730, S6"}),
+            (43, "CloudEngine S6730 · S6: 43°C"),
+        )
+
+    def test_all_vendor_snmp_cpu_psu_and_temp_support(self):
+        from infrastructure.snmp.client import UdpSnmpClient
+
+        # Extended sysObjectID vendor detection
+        for oid, expected in (
+            ("1.3.6.1.4.1.11.2.3.7.11.160", "hpe"),
+            ("1.3.6.1.4.1.47196.4.1.1.1.100", "hpe"),
+            ("1.3.6.1.4.1.11863.5.1", "tplink"),
+            ("1.3.6.1.4.1.37950.1.1", "vsol"),
+        ):
+            self.assertEqual(mib.vendor_from_sysoid(oid), expected, oid)
+
+        # CPU parsing: integer, float string, byte percent string, out-of-range 101 sentinel, idle complement
+        self.assertEqual(mib.parse_cpu_percent({"1": b"14%", "2": "27.4", "3": "101"}, mode="max"), 27)
+        self.assertIsNone(mib.parse_cpu_percent({"1": "101"}))
+        self.assertEqual(mib.parse_cpu_idle(82), 18)
+        self.assertEqual(mib.parse_cpu_idle(100), 0)
+        self.assertIsNone(mib.parse_cpu_idle(105))
+
+        # HP ProCurve PSU (1=notPresent, 6=psMax skipped; 3=ON, 4=DOWN) & BDCOM PSU/Temp
+        self.assertEqual(
+            mib.parse_hp_procurve_psu({"1": 1, "2": 3, "3": 4, "4": 6}),
+            (2, 1, "PSU-2: ON, PSU-3: DOWN"),
+        )
+        self.assertEqual(mib.parse_bdcom_psu(1), (1, 1, "PSU-A: ON"))
+        self.assertEqual(mib.parse_bdcom_psu(2), (1, 1, "PSU-B: ON"))
+        self.assertEqual(mib.parse_bdcom_psu(3), (2, 2, "PSU-A: ON, PSU-B: ON"))
+        self.assertEqual(mib.parse_bdcom_psu(4), (1, 0, "PSU: DOWN"))
+        self.assertEqual(mib.parse_bdcom_temp({"1": 41}, {}, None), (41, "Card-1: 41°C"))
+        self.assertEqual(mib.parse_bdcom_temp({}, {}, 39), (39, "Chassis: 39°C"))
+
+        # Huawei temperature prefers concise entPhysicalName when entPhysicalDescr is verbose/comma-separated
+        self.assertEqual(
+            mib.parse_huawei_temp(
+                {"10": 45},
+                ent_descrs={"10": b"Board, CloudEngine S6730-H48X6C, S6730-H48X6C-V2"},
+                ent_names={"10": b"MPU 0"},
+            ),
+            (45, "MPU 0: 45°C"),
+        )
+
+        # Client _poll_cpu fallback behavior:
+        # 1) Huawei all-zero hwEntityCpuUsage falls back to hwCpuDevTable / hwMultiCpuDuty
+        client = UdpSnmpClient()
+        walk_data = {
+            mib.OID_HW_ENT_CPU: {"1": 0, "2": 0},
+            mib.OID_HW_CPU_5M: {},
+            mib.OID_HW_CPU_1M: {},
+            mib.OID_HW_CPU_5S: {},
+            mib.OID_HW_CPU_MULTI: {"0.1.0": 14, "0.1.1": 9},
+        }
+        client._safe_walk = lambda sock, addr, ip, tgt, oid: walk_data.get(oid, {})
+        client._safe_get = lambda sock, addr, ip, tgt, oids: {}
+        self.assertEqual(client._poll_cpu(None, None, "10.0.0.1", None, "huawei"), 14)
+
+        # 2) Truly idle Huawei device still returns 0 when all fallback OIDs are empty
+        walk_data[mib.OID_HW_CPU_MULTI] = {}
+        self.assertEqual(client._poll_cpu(None, None, "10.0.0.1", None, "huawei"), 0)
+
+        # 3) Cisco SMB scalar .0 works, ignoring 101 unmeasured sentinel
+        get_data = {mib.OID_CISCO_SMB_CPU_5M: 32, mib.OID_CISCO_NXOS_CPU: 101}
+        client._safe_walk = lambda sock, addr, ip, tgt, oid: {}
+        client._safe_get = lambda sock, addr, ip, tgt, oids: {k: get_data[k] for k in oids if k in get_data}
+        self.assertEqual(client._poll_cpu(None, None, "10.0.0.1", None, "cisco"), 32)
+
+        # 4) Arista / generic falls back to UCD-SNMP-MIB::ssCpuIdle (82% idle -> 18% busy)
+        get_data = {mib.OID_UCD_CPU_IDLE: 82}
+        self.assertEqual(client._poll_cpu(None, None, "10.0.0.1", None, "arista"), 18)
+
 
 if __name__ == "__main__":
     unittest.main()

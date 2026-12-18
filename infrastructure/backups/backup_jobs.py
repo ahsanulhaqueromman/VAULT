@@ -360,8 +360,8 @@ def _run_pass(job_id, batch, reason, workers, ping_workers, force, record, stall
                     if value["approved_ip"] and value["ping"].get("up"):
                         pending[ssh_pool.submit(_backup_task, device, reason, value, abort)] = ("ssh", device)
                     else:
-                        # Offline / invalid target: record it here without tearing down coordinator DB connections.
-                        record(_backup_task(device, reason, value, abort, close_connections=False), device)
+                        # Record offline/invalid targets on the pool so the coordinator stays free for heartbeats & stop.
+                        pending[ssh_pool.submit(_backup_task, device, reason, value, abort)] = ("ssh", device)
                 else:
                     record(value, device)
                 if time.monotonic() - last_beat >= HEARTBEAT_EVERY:
@@ -520,8 +520,14 @@ def run_job(job_id, devices, reason=""):
         except Exception:
             logger.exception("Could not update the retry queue")
         _set_phase(job_id, "")
-        _update_job(job_id, finished=True, done=len(results), results=results, finished_at=timezone.now(),
-                    summary=summarize(results))
+        final_fields = dict(finished=True, done=len(results), results=results,
+                            finished_at=timezone.now(), summary=summarize(results))
+        if not _update_job(job_id, **final_fields):
+            logger.error("Job %s final completion update failed; retrying after DB reset", job_id)
+            connections.close_all()
+            time.sleep(2)
+            if not _update_job(job_id, **final_fields):
+                logger.error("Job %s final completion update permanently failed; stale job cleaner will close it", job_id)
         if offline_before is not None:          # without the queue state, "went offline" cannot be told apart
             try:
                 send_job_alert(job_id, reason, results, offline_before,

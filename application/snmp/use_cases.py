@@ -7,6 +7,7 @@ from domain.snmp import rules
 from domain.snmp.entities import DeviceSnmp, SnmpProfile, SnmpTarget
 
 LIVE_CACHE_TTL_S = 30
+LIVE_CACHE_MAX_ENTRIES = 512
 
 
 class SnmpUseCases:
@@ -21,6 +22,7 @@ class SnmpUseCases:
         self.settings_store = settings_store
         self._live_lock = threading.Lock()
         self._live_cache = {}
+        self._live_inflight = {}
 
     # ---------- SNMPv2c profiles ----------
     def list_profiles(self):
@@ -262,6 +264,16 @@ class SnmpUseCases:
         with self._live_lock:
             self._live_cache.pop(device_id, None)
 
+    def _lock_for_live(self, device_id):
+        with self._live_lock:
+            lock = self._live_inflight.get(device_id)
+            if lock is None:
+                if len(self._live_inflight) > LIVE_CACHE_MAX_ENTRIES * 2:
+                    self._live_inflight = {k: v for k, v in self._live_inflight.items() if v.locked()}
+                lock = threading.Lock()
+                self._live_inflight[device_id] = lock
+            return lock
+
     def live_device(self, device_id, fresh=False):
         device = self.devices.get_device(device_id)
         now_mono = time.monotonic()
@@ -271,39 +283,49 @@ class SnmpUseCases:
                 if entry and (now_mono - entry["ts"]) < LIVE_CACHE_TTL_S:
                     return {**entry["data"], "cached": True}
 
-        cfg, target = self._target_for_device(device)
-        if cfg is not None and not cfg.enabled:
-            raise ValidationError("SNMP polling is disabled on this device")
-        if target is None:
-            raise ValidationError(
-                "Configure an SNMPv2c profile (or set a default profile / device community override) first"
-            )
-        interfaces, neighbors = self.client.poll_live(target)
-        polled_at = self.clock()
+        with self._lock_for_live(device_id):
+            now_mono = time.monotonic()
+            if not fresh:
+                with self._live_lock:
+                    entry = self._live_cache.get(device_id)
+                    if entry and (now_mono - entry["ts"]) < LIVE_CACHE_TTL_S:
+                        return {**entry["data"], "cached": True}
 
-        phys = [r for r in interfaces if r.is_physical]
-        port_count = len(phys)
-        ports_up = sum(1 for r in phys if r.oper_status == "up")
-        if cfg is not None or port_count > 0:
-            row = cfg or DeviceSnmp(device_id=device_id)
-            if port_count > 0:
-                row.port_count = port_count
-                row.ports_up = ports_up
-            row.last_poll_at = polled_at
-            row.last_status = "OK"
-            row.last_error = ""
-            self.repo.save_device_snmp(row)
+            cfg, target = self._target_for_device(device)
+            if cfg is not None and not cfg.enabled:
+                raise ValidationError("SNMP polling is disabled on this device")
+            if target is None:
+                raise ValidationError(
+                    "Configure an SNMPv2c profile (or set a default profile / device community override) first"
+                )
+            interfaces, neighbors = self.client.poll_live(target)
+            polled_at = self.clock()
 
-        data = {
-            "interfaces": interfaces,
-            "neighbors": neighbors,
-            "polled_at": polled_at,
-            "port_count": port_count,
-            "ports_up": ports_up,
-        }
-        with self._live_lock:
-            self._live_cache[device_id] = {"ts": now_mono, "data": data}
-        return {**data, "cached": False}
+            phys = [r for r in interfaces if r.is_physical]
+            port_count = len(phys)
+            ports_up = sum(1 for r in phys if r.oper_status == "up")
+            if fresh and cfg is not None and port_count > 0:
+                cfg.port_count = port_count
+                cfg.ports_up = ports_up
+                self.repo.save_device_snmp(cfg)
+
+            data = {
+                "interfaces": interfaces,
+                "neighbors": neighbors,
+                "polled_at": polled_at,
+                "port_count": port_count,
+                "ports_up": ports_up,
+            }
+            now_store = time.monotonic()
+            with self._live_lock:
+                expired = [k for k, v in self._live_cache.items() if (now_store - v["ts"]) >= LIVE_CACHE_TTL_S]
+                for k in expired:
+                    self._live_cache.pop(k, None)
+                while len(self._live_cache) >= LIVE_CACHE_MAX_ENTRIES and device_id not in self._live_cache:
+                    oldest_key = min(self._live_cache, key=lambda k: self._live_cache[k]["ts"])
+                    self._live_cache.pop(oldest_key, None)
+                self._live_cache[device_id] = {"ts": now_store, "data": data}
+            return {**data, "cached": False}
 
     # ---------- Rack Diagram sync & summaries ----------
     def sync_device_to_rack(self, device_id):

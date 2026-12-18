@@ -1,5 +1,7 @@
 """Racks ORM repository adapter: converts Django rows to domain entities and back."""
-from django.db import IntegrityError
+from contextlib import contextmanager
+
+from django.db import IntegrityError, transaction
 
 from domain.racks.entities import Rack, RackItem
 from domain.shared.errors import Conflict
@@ -20,6 +22,14 @@ def _to_item(row):
 
 
 class DjangoRackRepository:
+    @contextmanager
+    def lock_racks(self, rack_ids):
+        ids = sorted({int(i) for i in rack_ids if i is not None})
+        with transaction.atomic():
+            if ids:
+                list(RackRow.objects.select_for_update().filter(pk__in=ids).order_by("pk"))
+            yield
+
     def list_racks(self):
         return [_to_rack(row) for row in RackRow.objects.order_by("site", "name", "id")]
 

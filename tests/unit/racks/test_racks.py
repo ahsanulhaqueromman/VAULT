@@ -275,6 +275,13 @@ class RackUseCaseTests(unittest.TestCase):
         pdf_bytes, _ = uc.rack_pdf(r.id)
         self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
 
+    def test_linked_item_display_ip_prefers_live_device_ip(self):
+        uc = self.make_uc()
+        r = uc.create_rack({"site": "DC", "name": "Rack-Live", "u_height": 42})
+        uc.mount_item(r.id, {"device_id": 1, "mgmt_ip": "10.99.99.99", "start_u": 10, "u_size": 1})
+        item = uc.rack_detail_payload(r.id)["items"][0]
+        self.assertEqual(item["display_ip"], "103.28.121.1")
+
 
 class RackMenuStructureTests(unittest.TestCase):
     def _fake_user(self, role):

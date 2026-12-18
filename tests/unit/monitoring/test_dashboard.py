@@ -358,6 +358,10 @@ class UseCaseTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             make().ping(set(range(PING_IDS_MAX + 1)))
 
+    def test_offline_count_excludes_deleted_device_pks(self):
+        att = make(latest={"1": {"up": True}, "999": {"up": False}}).dashboard(show_internals=False)["attention"]
+        self.assertEqual((att["offline_count"], att["offline"]), (0, []))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -258,7 +258,7 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
             previous = normalize(storage.read_text(last)) if last else None
             current = normalize(fetched.text)
             if previous is not None and previous == current:
-                last_dt = datetime.fromtimestamp(last.stat().st_mtime, tz=timezone.get_current_timezone())
+                last_dt = storage._snapshot_datetime(last)
                 changed = last_dt.strftime("%Y-%m-%d %H:%M:%S")
                 message = (f"No configuration change since {changed}; the saved version {last.name} is kept "
                            f"as the latest{suffix}")
@@ -367,11 +367,13 @@ def trim_log_table(keep=20000):
     """Keep the log table from growing forever: only the newest `keep` rows stay, plus each device's newest
     saved / unchanged line. That line is the device's last good backup (Dashboard: backup age, changed since
     the last backup; backup on change): a device that has failed for weeks must not turn into "never backed up"."""
+    if keep <= 0:
+        return
     from django.db.models import Exists, OuterRef
-    newest = BackupLog.objects.order_by("-id").values_list("id", flat=True).first()
-    if newest:
+    cutoff = list(BackupLog.objects.order_by("-id").values_list("id", flat=True)[keep - 1:keep])
+    if cutoff:
         newer_good = BackupLog.objects.filter(ip=OuterRef("ip"), status__in=GOOD_STATUSES, id__gt=OuterRef("id"))
-        (BackupLog.objects.filter(id__lt=newest - keep)
+        (BackupLog.objects.filter(id__lt=cutoff[0])
          .exclude(Q(status__in=GOOD_STATUSES) & ~Exists(newer_good)).delete())
 
 
