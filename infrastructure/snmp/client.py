@@ -13,7 +13,7 @@ from domain.snmp import codec, mib
 from domain.snmp.entities import SnmpSnapshot
 
 MAX_UDP_PACKET = 65507
-MAX_WALK_ROWS = 2000
+MAX_WALK_ROWS = 5000
 
 
 def _oid_tuple(oid: str) -> tuple:
@@ -367,12 +367,77 @@ class UdpSnmpClient:
         finally:
             sock.close()
 
+    def _poll_optical_power(self, sock, addr, pinned_ip: str, target, vendor: str, interfaces: list) -> dict:
+        optical = {}
+        ent_meta = None
+
+        def _walk_entity_map():
+            nonlocal ent_meta
+            if ent_meta is None:
+                ent_meta = (
+                    self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_DESCR),
+                    self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_NAME),
+                    self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_CONTAINED_IN),
+                    self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_ALIAS_MAPPING),
+                )
+            return ent_meta
+
+        if vendor == "cisco":
+            c_types = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_TYPE)
+            if c_types and any(mib._int_val(v, 0) in (14, 6) for v in c_types.values()):
+                c_scales = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_SCALE)
+                c_precs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_PREC)
+                c_vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_VAL)
+                c_stats = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_STATUS)
+                descrs, names, contained, aliases = _walk_entity_map()
+                optical = mib.parse_entity_sensor_optical(
+                    c_types, c_scales, c_precs, c_vals, c_stats, descrs, names, contained, aliases, interfaces
+                )
+        elif vendor == "huawei":
+            hw_rx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_OPTICAL_RX)
+            hw_tx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_OPTICAL_TX)
+            if hw_rx or hw_tx:
+                descrs, names, contained, aliases = _walk_entity_map()
+                optical = mib.parse_huawei_optical(
+                    hw_rx, hw_tx, descrs, names, contained, aliases, interfaces
+                )
+        elif vendor == "juniper":
+            j_rx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_JNX_DOM_RX)
+            j_tx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_JNX_DOM_TX)
+            if j_rx or j_tx:
+                optical = mib.parse_juniper_optical(j_rx, j_tx, interfaces)
+        elif vendor == "mikrotik":
+            mt_tx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_MT_OPTICAL_TX)
+            mt_rx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_MT_OPTICAL_RX)
+            if mt_tx or mt_rx:
+                mt_names = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_MT_OPTICAL_NAME)
+                optical = mib.parse_mikrotik_optical(mt_names, mt_tx, mt_rx, interfaces)
+        elif vendor == "hpe":
+            h_tx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HH3C_OPTICAL_TX)
+            h_rx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HH3C_OPTICAL_RX)
+            if h_tx or h_rx:
+                optical = mib.parse_hpe_optical(h_tx, h_rx, interfaces)
+
+        if not optical:
+            e_types = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_TYPE)
+            if e_types and any(mib._int_val(v, 0) in (14, 6) for v in e_types.values()):
+                e_scales = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_SCALE)
+                e_precs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_PREC)
+                e_vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_VAL)
+                e_stats = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_STATUS)
+                descrs, names, contained, aliases = _walk_entity_map()
+                optical = mib.parse_entity_sensor_optical(
+                    e_types, e_scales, e_precs, e_vals, e_stats, descrs, names, contained, aliases, interfaces
+                )
+        return optical
+
     def poll_live(self, target) -> tuple:
         pinned_ip = self._resolve_pinned(target.ip)
         sock, addr = self._open_socket(pinned_ip, target.port, target.timeout_s)
         try:
-            # Verify reachability + community first via sysUpTime
-            self._get(sock, addr, pinned_ip, target, (mib.OID_SYS_UPTIME,))
+            # Verify reachability + community first via sysUpTime + sysObjectID
+            sys_vb = self._get(sock, addr, pinned_ip, target, (mib.OID_SYS_UPTIME, mib.OID_SYS_OBJECT_ID))
+            vendor = mib.vendor_from_sysoid(mib.decode_text(sys_vb.get(mib.OID_SYS_OBJECT_ID), 128))
 
             if_descr = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_DESCR)
             if_name = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_NAME)
@@ -407,6 +472,10 @@ class UdpSnmpClient:
                     "out_discards": if_out_disc,
                 }
             )
+            if interfaces:
+                optical = self._poll_optical_power(sock, addr, pinned_ip, target, vendor, interfaces)
+                if optical:
+                    interfaces = mib.attach_optical_power(interfaces, optical)
             return interfaces, []
         finally:
             sock.close()

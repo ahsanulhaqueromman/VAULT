@@ -31,6 +31,7 @@ def _auth_page(request, **ctx):
     ctx.setdefault("notice", NOTICES.get(request.GET.get("reason", ""), ""))
     ctx.setdefault("next", _safe_next(request))
     ctx.setdefault("idle_minutes", settings.SESSION_MINUTES)
+    ctx.setdefault("remember_days", settings.SESSION_REMEMBER_DAYS)
     return render(request, "accounts/auth.html", ctx)
 
 
@@ -152,9 +153,11 @@ def login_view(request):
         else:
             if outcome == "ok":
                 container.web_sessions().sign_in(request, user.id)
+                remember = bool(request.POST.get("remember"))
                 request.session["_created_at"] = int(time.time())
-                # "Keep me signed in": the session survives closing the browser; idle sign-out still applies.
-                request.session.set_expiry(settings.SESSION_MINUTES * 60 if request.POST.get("remember") else 0)
+                request.session["_remember"] = remember
+                # "Keep me signed in": persistent multi-day cookie (DBMS_REMEMBER_DAYS) with no 15-min idle sign-out.
+                request.session.set_expiry(settings.SESSION_REMEMBER_SECONDS if remember else 0)
                 record_audit(request, "login.success", user.username, f"Signed in · {_browser(request)}")
                 return _remember_browser(redirect(_safe_next(request) or "/"), user.username)
             if outcome == "disabled":

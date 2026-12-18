@@ -5,6 +5,7 @@ import time
 import unittest
 
 from application.accounts.use_cases import AccountUseCases
+from domain.accounts import rules
 from domain.accounts.entities import UserAccount
 from domain.shared.actor import Actor
 from domain.shared.errors import Conflict, PermissionDenied, TooManyAttempts, ValidationError
@@ -201,6 +202,21 @@ class AccountTests(unittest.TestCase):
         self.throttle.pw_fails = 0
         self.uc.change_own_password(self.root, PW, PW + "2")
         self.assertEqual(self.repo.passwords[self.first.id], PW + "2")
+
+    def test_keep_signed_in_session_lifetime_rules(self):
+        # Standard sign-in: browser-session cookie (0), 24-hour absolute server limit
+        self.assertEqual(rules.session_expiry_seconds(False), 0)
+        self.assertEqual(rules.session_absolute_max_seconds(False), 24 * 60 * 60)
+        self.assertFalse(rules.session_expired(1000, 1000 + 23 * 3600, remember=False))
+        self.assertTrue(rules.session_expired(1000, 1000 + 25 * 3600, remember=False))
+
+        # Keep me signed in: 7-day persistent cookie (604800 s), survives past 24h and up to 7 days
+        seven_days = 7 * 86400
+        self.assertEqual(rules.session_expiry_seconds(True), seven_days)
+        self.assertEqual(rules.session_absolute_max_seconds(True), seven_days)
+        self.assertFalse(rules.session_expired(1000, 1000 + 25 * 3600, remember=True))
+        self.assertFalse(rules.session_expired(1000, 1000 + 6 * 86400, remember=True))
+        self.assertTrue(rules.session_expired(1000, 1000 + seven_days + 1, remember=True))
 
 
 if __name__ == "__main__":

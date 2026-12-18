@@ -13,6 +13,42 @@ MAX_FAILS_PER_ACCOUNT = 15       # distributed brute force on one account
 # (colleagues behind one office NAT address are not locked out by someone else's guessing), and its own
 # mistakes do not count towards the address block. The per-username limits still apply to it.
 KNOWN_BROWSER_DAYS = 180
+DEFAULT_REMEMBER_DAYS = 7
+SESSION_ABSOLUTE_MAX_SECONDS = 24 * 60 * 60
+
+
+def session_expiry_seconds(remember: bool, remember_days: int = DEFAULT_REMEMBER_DAYS) -> int:
+    """Cookie lifetime in seconds: multi-day persistence when remembered, 0 (browser session) otherwise."""
+    if not remember:
+        return 0
+    return max(1, int(remember_days)) * 86400
+
+
+def session_absolute_max_seconds(
+    remember: bool,
+    remember_days: int = DEFAULT_REMEMBER_DAYS,
+    standard_max_seconds: int = SESSION_ABSOLUTE_MAX_SECONDS,
+) -> int:
+    """Server-side maximum session age in seconds (7 days when remembered, 24h for standard sessions)."""
+    if remember:
+        return max(1, int(remember_days)) * 86400
+    return int(standard_max_seconds or 0)
+
+
+def session_expired(
+    created_at,
+    now: int,
+    remember: bool,
+    remember_days: int = DEFAULT_REMEMBER_DAYS,
+    standard_max_seconds: int = SESSION_ABSOLUTE_MAX_SECONDS,
+) -> bool:
+    """True when the session has exceeded its server-side lifetime."""
+    if created_at is None:
+        return False
+    max_age = session_absolute_max_seconds(
+        remember, remember_days=remember_days, standard_max_seconds=standard_max_seconds
+    )
+    return bool(max_age and (int(now) - int(created_at)) > max_age)
 
 
 def address_can_be_blocked(address):

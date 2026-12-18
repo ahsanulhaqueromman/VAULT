@@ -88,6 +88,8 @@ def interface_json(row):
         "in_discards": row.in_discards,
         "out_discards": row.out_discards,
         "is_physical": row.is_physical,
+        "tx_power_dbm": row.tx_power_dbm,
+        "rx_power_dbm": row.rx_power_dbm,
     }
 
 

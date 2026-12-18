@@ -1,5 +1,6 @@
 """Standard SNMP MIB OID constants and pure-Python parsers (SNMPv2-MIB, ENTITY-MIB, IF-MIB, LLDP, CDP)."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import math
 import re
 
 from domain.snmp.codec import END_OF_MIB, NO_SUCH
@@ -24,11 +25,14 @@ SYSTEM_OIDS = (
 )
 
 # ---------- ENTITY-MIB (RFC 6933) entPhysicalTable ----------
-OID_ENT_PHYSICAL_CLASS = "1.3.6.1.2.1.47.1.1.1.1.5"       # 3 = chassis, 5 = container, 9 = module
 OID_ENT_PHYSICAL_DESCR = "1.3.6.1.2.1.47.1.1.1.1.2"
+OID_ENT_PHYSICAL_CONTAINED_IN = "1.3.6.1.2.1.47.1.1.1.1.4"
+OID_ENT_PHYSICAL_CLASS = "1.3.6.1.2.1.47.1.1.1.1.5"       # 3 = chassis, 5 = container, 9 = module
+OID_ENT_PHYSICAL_NAME = "1.3.6.1.2.1.47.1.1.1.1.7"
 OID_ENT_PHYSICAL_SOFT_REV = "1.3.6.1.2.1.47.1.1.1.1.10"
 OID_ENT_PHYSICAL_SERIAL = "1.3.6.1.2.1.47.1.1.1.1.11"
 OID_ENT_PHYSICAL_MODEL = "1.3.6.1.2.1.47.1.1.1.1.13"
+OID_ENT_ALIAS_MAPPING = "1.3.6.1.2.1.47.1.3.2.1.2"
 
 # ---------- IF-MIB (ifTable + ifXTable) ----------
 OID_IF_DESCR = "1.3.6.1.2.1.2.2.1.2"
@@ -122,6 +126,17 @@ OID_ENT_SENSOR_SCALE = "1.3.6.1.2.1.99.1.1.1.2"
 OID_ENT_SENSOR_PREC = "1.3.6.1.2.1.99.1.1.1.3"
 OID_ENT_SENSOR_VAL = "1.3.6.1.2.1.99.1.1.1.4"
 OID_ENT_SENSOR_STATUS = "1.3.6.1.2.1.99.1.1.1.5"
+
+# ---------- Optical TX / RX Power (DOM / DDM) MIBs ----------
+OID_HW_OPTICAL_RX = "1.3.6.1.4.1.2011.5.25.31.1.1.3.1.8"
+OID_HW_OPTICAL_TX = "1.3.6.1.4.1.2011.5.25.31.1.1.3.1.9"
+OID_JNX_DOM_RX = "1.3.6.1.4.1.2636.3.60.1.1.1.1.5"
+OID_JNX_DOM_TX = "1.3.6.1.4.1.2636.3.60.1.1.1.1.7"
+OID_MT_OPTICAL_NAME = "1.3.6.1.4.1.14988.1.1.19.1.1.2"
+OID_MT_OPTICAL_TX = "1.3.6.1.4.1.14988.1.1.19.1.1.9"
+OID_MT_OPTICAL_RX = "1.3.6.1.4.1.14988.1.1.19.1.1.10"
+OID_HH3C_OPTICAL_TX = "1.3.6.1.4.1.25506.2.70.1.1.1.9"
+OID_HH3C_OPTICAL_RX = "1.3.6.1.4.1.25506.2.70.1.1.1.12"
 
 IF_STATUS_MAP = {
     1: "up",
@@ -1075,3 +1090,380 @@ def parse_hpe_temp(temps: dict, ent_descrs: dict = None, include_alert: bool = F
         label = decode_text(ent_descrs.get(idx), 40) or f"Module-{idx}"
         entries.append((label, t))
     return _format_temp_result(entries, include_alert=include_alert)
+
+
+# ---------- Optical TX / RX Power (DOM / DDM) parsers ----------
+_OPTICAL_TX_RE = re.compile(r"\b(?:tx|transmit|output)\b|transmitting", re.I)
+_OPTICAL_RX_RE = re.compile(r"\b(?:rx|receive|input)\b|receiving", re.I)
+_NON_OPTICAL_PWR_RE = re.compile(
+    r"\b(?:pem|psu|power\s+supply|poe|chassis|fan|board|cpu|vadm|inlet|outlet|module)\b", re.I
+)
+_ALIAS_IFINDEX_RE = re.compile(r"(?:^|\.)1\.3\.6\.1\.2\.1\.(?:2\.2\.1\.\d+|31\.1\.1\.1\.\d+)\.(\d+)$")
+_EMBEDDED_IF_RE = re.compile(
+    r"\b(hundredgigabitethernet|fortygigabitethernet|twentyfivegigabitethernet|tengigabitethernet|"
+    r"xgigabitethernet|gigabitethernet|fastethernet|ethernet|hundredgige|fortygige|twentyfivegige|"
+    r"tengige|gige|10ge|xge|sfp-sfpplus|hu|fo|twe|te|gi|fa|et|ge|xe|sfp|port)[\s\-]*(\d+(?:[/:\.]\d+)*)",
+    re.I,
+)
+_ASR_XCVR_RE = re.compile(r"\bsubslot\s+(\d+/\d+)\s+transceiver\s+(\d+)\b", re.I)
+_IF_PREFIX_NORM = (
+    (re.compile(r"^(?:hundredgigabitethernet|hundredgige|hu)\s*", re.I), "hu"),
+    (re.compile(r"^(?:fortygigabitethernet|fortygige|fo)\s*", re.I), "fo"),
+    (re.compile(r"^(?:twentyfivegigabitethernet|twentyfivegige|twe)\s*", re.I), "twe"),
+    (re.compile(r"^(?:tengigabitethernet|tengige|xgigabitethernet|10ge|xge|te|xe)\s*", re.I), "te"),
+    (re.compile(r"^(?:gigabitethernet|gige|ge|gi)\s*", re.I), "gi"),
+    (re.compile(r"^(?:fastethernet|fa)\s*", re.I), "fa"),
+    (re.compile(r"^(?:ethernet|eth|et)\s*", re.I), "et"),
+)
+_SENSOR_SUFFIX_RE = re.compile(
+    r"\s+(?:transmit|receive|tx|rx|optical|power|laser|bias|current|voltage|temp(?:erature)?|"
+    r"sensor|dom|ddm|lane\s*\d+|ch\s*\d+).*$",
+    re.I,
+)
+_OPTICAL_SENTINELS = {65535, -65535, 2147483647, -2147483648}
+
+
+def _clean_dbm(val):
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(num) or num < -45.0 or num > 15.0:
+        return None
+    return round(num, 2)
+
+
+def _watts_to_dbm(watts: float):
+    try:
+        w = float(watts)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(w) or w <= 0.0 or w > 0.1:
+        return None
+    return _clean_dbm(10.0 * math.log10(w * 1000.0))
+
+
+def _canon_ifname(text: str) -> str:
+    s = re.sub(r"\s+", " ", (text or "").strip().lower())
+    if not s:
+        return ""
+    for pat, repl in _IF_PREFIX_NORM:
+        if pat.match(s):
+            s = pat.sub(repl, s, count=1)
+            break
+    return s.replace(" ", "")
+
+
+def _build_interface_lookup(interfaces) -> tuple:
+    valid_indices = set()
+    by_name = {}
+    slot_candidates = {}
+    ordered = sorted(interfaces or (), key=lambda r: (0 if getattr(r, "is_physical", False) else 1, r.index))
+    for row in ordered:
+        valid_indices.add(row.index)
+        for raw in (row.name, row.descr):
+            low = (raw or "").strip().lower()
+            if low:
+                by_name.setdefault(low, row.index)
+                canon = _canon_ifname(low)
+                if canon:
+                    by_name.setdefault(canon, row.index)
+        if getattr(row, "is_physical", False):
+            m = re.search(r"(\d+(?:/\d+)+)$", (row.name or row.descr or "").strip())
+            if m:
+                slot_candidates.setdefault(m.group(1), set()).add(row.index)
+    by_slot_port = {slot: next(iter(ids)) for slot, ids in slot_candidates.items() if len(ids) == 1}
+    return valid_indices, by_name, by_slot_port
+
+
+def _parse_alias_ifindex(ent_aliases: dict) -> dict:
+    out = {}
+    for key, val in (ent_aliases or {}).items():
+        if not is_valid_val(val):
+            continue
+        oid_txt = decode_text(val, 128)
+        m = _ALIAS_IFINDEX_RE.search(oid_txt)
+        if not m:
+            continue
+        ent_idx = str(key).split(".", 1)[0]
+        if ent_idx not in out:
+            out[ent_idx] = int(m.group(1))
+    return out
+
+
+def _match_text_ifindex(text: str, by_name: dict, by_slot_port: dict):
+    clean = re.sub(r"\s+", " ", (text or "").strip())
+    if not clean:
+        return None
+    stripped = _SENSOR_SUFFIX_RE.sub("", clean).strip()
+    for cand in (clean, stripped):
+        low = cand.lower()
+        if low in by_name:
+            return by_name[low]
+        canon = _canon_ifname(low)
+        if canon in by_name:
+            return by_name[canon]
+    m_if = _EMBEDDED_IF_RE.search(clean)
+    if m_if:
+        token = f"{m_if.group(1)}{m_if.group(2)}"
+        for cand in (token.lower(), _canon_ifname(token)):
+            if cand in by_name:
+                return by_name[cand]
+    m_asr = _ASR_XCVR_RE.search(clean)
+    if m_asr:
+        slot = f"{m_asr.group(1)}/{m_asr.group(2)}"
+        if slot in by_slot_port:
+            return by_slot_port[slot]
+    return None
+
+
+def _resolve_entity_ifindex(
+    ent_idx: str,
+    ent_names: dict,
+    ent_descrs: dict,
+    ent_contained_in: dict,
+    alias_map: dict,
+    valid_indices: set,
+    by_name: dict,
+    by_slot_port: dict,
+):
+    if ent_contained_in:
+        cur = str(ent_idx)
+        seen = set()
+        for _ in range(5):
+            if cur in seen or not cur:
+                break
+            seen.add(cur)
+            if cur in alias_map and alias_map[cur] in valid_indices:
+                return alias_map[cur]
+            nxt = ent_contained_in.get(cur)
+            parent = str(_int_val(nxt, 0)) if is_valid_val(nxt) else "0"
+            if not parent or parent == "0":
+                break
+            cur = parent
+    elif str(ent_idx) in alias_map and alias_map[str(ent_idx)] in valid_indices:
+        return alias_map[str(ent_idx)]
+
+    cur = str(ent_idx)
+    seen = set()
+    for _ in range(4):
+        if cur in seen or not cur:
+            break
+        seen.add(cur)
+        for source in (ent_names, ent_descrs):
+            txt = decode_text(source.get(cur), 128) if source else ""
+            idx = _match_text_ifindex(txt, by_name, by_slot_port)
+            if idx is not None:
+                return idx
+        nxt = ent_contained_in.get(cur) if ent_contained_in else None
+        parent = str(_int_val(nxt, 0)) if is_valid_val(nxt) else "0"
+        if not parent or parent == "0":
+            break
+        cur = parent
+    return None
+
+
+def _merge_optical(result: dict, if_idx: int, side: str, dbm):
+    if if_idx is None or dbm is None:
+        return
+    slot = result.setdefault(int(if_idx), {"tx": None, "rx": None})
+    cur = slot[side]
+    slot[side] = dbm if cur is None else min(cur, dbm)
+
+
+def parse_entity_sensor_optical(
+    types: dict,
+    scales: dict,
+    precs: dict,
+    values: dict,
+    statuses: dict = None,
+    ent_descrs: dict = None,
+    ent_names: dict = None,
+    ent_contained_in: dict = None,
+    ent_aliases: dict = None,
+    interfaces=(),
+) -> dict:
+    """Parse ENTITY-SENSOR-MIB / CISCO-ENTITY-SENSOR-MIB optical DOM TX/RX power (type 14=dBm, 6=watts)."""
+    statuses = statuses or {}
+    scales = scales or {}
+    precs = precs or {}
+    ent_descrs = ent_descrs or {}
+    ent_names = ent_names or {}
+    ent_contained_in = ent_contained_in or {}
+    valid_indices, by_name, by_slot_port = _build_interface_lookup(interfaces)
+    alias_map = _parse_alias_ifindex(ent_aliases)
+    if not valid_indices:
+        return {}
+
+    result = {}
+    for idx in _sorted_idx(types):
+        s_type = _int_val(types.get(idx), 0)
+        if s_type not in (14, 6):
+            continue
+        if statuses and idx in statuses and _int_val(statuses.get(idx), 1) != 1:
+            continue
+        raw = values.get(idx)
+        if not is_valid_val(raw):
+            continue
+        label_bits = f"{decode_text(ent_names.get(idx), 128)} {decode_text(ent_descrs.get(idx), 128)}".strip()
+        if _NON_OPTICAL_PWR_RE.search(label_bits):
+            continue
+        if _OPTICAL_TX_RE.search(label_bits):
+            side = "tx"
+        elif _OPTICAL_RX_RE.search(label_bits):
+            side = "rx"
+        else:
+            continue
+        try:
+            num = float(raw)
+        except (TypeError, ValueError):
+            continue
+        scale = _SENSOR_SCALE_FACTORS.get(_int_val(scales.get(idx), 9), 1.0)
+        prec = max(-6, min(6, _int_val(precs.get(idx), 0)))
+        scaled = num * scale * (10.0 ** (-prec))
+        dbm = _clean_dbm(scaled) if s_type == 14 else _watts_to_dbm(scaled)
+        if dbm is None:
+            continue
+        if_idx = _resolve_entity_ifindex(
+            idx, ent_names, ent_descrs, ent_contained_in, alias_map, valid_indices, by_name, by_slot_port
+        )
+        _merge_optical(result, if_idx, side, dbm)
+    return result
+
+
+def parse_huawei_optical(
+    rx_vals: dict,
+    tx_vals: dict,
+    ent_descrs: dict = None,
+    ent_names: dict = None,
+    ent_contained_in: dict = None,
+    ent_aliases: dict = None,
+    interfaces=(),
+) -> dict:
+    """Parse Huawei HUAWEI-ENTITY-EXTENT-MIB hwEntityOpticalRxPower / hwEntityOpticalTxPower."""
+    ent_descrs = ent_descrs or {}
+    ent_names = ent_names or {}
+    ent_contained_in = ent_contained_in or {}
+    valid_indices, by_name, by_slot_port = _build_interface_lookup(interfaces)
+    alias_map = _parse_alias_ifindex(ent_aliases)
+    if not valid_indices:
+        return {}
+
+    def _hw_dbm(raw):
+        if not is_valid_val(raw):
+            return None
+        v = _int_val(raw, -9999999)
+        if v == -1 or v in _OPTICAL_SENTINELS:
+            return None
+        if -5000 <= v <= 1500:
+            return _clean_dbm(v / 100.0)
+        if 1500 < v <= 100000:
+            return _watts_to_dbm(v / 1e6)
+        return None
+
+    result = {}
+    all_keys = _sorted_idx({**(rx_vals or {}), **(tx_vals or {})})
+    for idx in all_keys:
+        raw_rx = (rx_vals or {}).get(idx)
+        raw_tx = (tx_vals or {}).get(idx)
+        rx_i = _int_val(raw_rx, 0) if is_valid_val(raw_rx) else 0
+        tx_i = _int_val(raw_tx, 0) if is_valid_val(raw_tx) else 0
+        if rx_i in (0, -1) and tx_i in (0, -1):
+            continue
+        rx_dbm = _hw_dbm(raw_rx)
+        tx_dbm = _hw_dbm(raw_tx)
+        if rx_dbm is None and tx_dbm is None:
+            continue
+        if_idx = _resolve_entity_ifindex(
+            idx, ent_names, ent_descrs, ent_contained_in, alias_map, valid_indices, by_name, by_slot_port
+        )
+        if if_idx is None and str(idx).isdigit() and int(idx) in valid_indices:
+            if_idx = int(idx)
+        _merge_optical(result, if_idx, "tx", tx_dbm)
+        _merge_optical(result, if_idx, "rx", rx_dbm)
+    return result
+
+
+def parse_juniper_optical(rx_vals: dict, tx_vals: dict, interfaces=()) -> dict:
+    """Parse JUNIPER-DOM-MIB jnxDomCurrentRxLaserPower / TxLaserOutputPower (0.01 dBm by ifIndex)."""
+    valid_indices, _, _ = _build_interface_lookup(interfaces)
+    if not valid_indices:
+        return {}
+    result = {}
+    for idx in _sorted_idx({**(rx_vals or {}), **(tx_vals or {})}):
+        if not str(idx).isdigit() or int(idx) not in valid_indices:
+            continue
+        raw_rx = (rx_vals or {}).get(idx)
+        raw_tx = (tx_vals or {}).get(idx)
+        rx_i = _int_val(raw_rx, -9999999) if is_valid_val(raw_rx) else None
+        tx_i = _int_val(raw_tx, -9999999) if is_valid_val(raw_tx) else None
+        if (rx_i in (None, 0)) and (tx_i in (None, 0)):
+            continue
+        rx_dbm = _clean_dbm(rx_i / 100.0) if (rx_i is not None and rx_i not in _OPTICAL_SENTINELS) else None
+        tx_dbm = _clean_dbm(tx_i / 100.0) if (tx_i is not None and tx_i not in _OPTICAL_SENTINELS) else None
+        _merge_optical(result, int(idx), "tx", tx_dbm)
+        _merge_optical(result, int(idx), "rx", rx_dbm)
+    return result
+
+
+def parse_mikrotik_optical(names: dict, tx_vals: dict, rx_vals: dict, interfaces=()) -> dict:
+    """Parse MIKROTIK-MIB mtxrOpticalTable (0.001 dBm via IDiv1000)."""
+    valid_indices, by_name, by_slot_port = _build_interface_lookup(interfaces)
+    if not valid_indices:
+        return {}
+    names = names or {}
+    result = {}
+    for idx in _sorted_idx({**(tx_vals or {}), **(rx_vals or {})}):
+        raw_tx = (tx_vals or {}).get(idx)
+        raw_rx = (rx_vals or {}).get(idx)
+        tx_i = _int_val(raw_tx, -9999999) if is_valid_val(raw_tx) else None
+        rx_i = _int_val(raw_rx, -9999999) if is_valid_val(raw_rx) else None
+        if (tx_i in (None, 0)) and (rx_i in (None, 0)):
+            continue
+        tx_dbm = _clean_dbm(tx_i / 1000.0) if (tx_i is not None and tx_i not in _OPTICAL_SENTINELS) else None
+        rx_dbm = _clean_dbm(rx_i / 1000.0) if (rx_i is not None and rx_i not in _OPTICAL_SENTINELS) else None
+        if tx_dbm is None and rx_dbm is None:
+            continue
+        name = decode_text(names.get(idx), 80)
+        if_idx = _match_text_ifindex(name, by_name, by_slot_port) if name else None
+        if if_idx is None and str(idx).isdigit() and int(idx) in valid_indices:
+            if_idx = int(idx)
+        _merge_optical(result, if_idx, "tx", tx_dbm)
+        _merge_optical(result, if_idx, "rx", rx_dbm)
+    return result
+
+
+def parse_hpe_optical(tx_vals: dict, rx_vals: dict, interfaces=()) -> dict:
+    """Parse HH3C-TRANSCEIVER-INFO-MIB hh3cTransceiverCurTXPower / RXPower (0.01 dBm by ifIndex)."""
+    valid_indices, _, _ = _build_interface_lookup(interfaces)
+    if not valid_indices:
+        return {}
+    result = {}
+    for idx in _sorted_idx({**(tx_vals or {}), **(rx_vals or {})}):
+        if not str(idx).isdigit() or int(idx) not in valid_indices:
+            continue
+        raw_tx = (tx_vals or {}).get(idx)
+        raw_rx = (rx_vals or {}).get(idx)
+        tx_i = _int_val(raw_tx, -9999999) if is_valid_val(raw_tx) else None
+        rx_i = _int_val(raw_rx, -9999999) if is_valid_val(raw_rx) else None
+        if (tx_i in (None, 0)) and (rx_i in (None, 0)):
+            continue
+        tx_dbm = _clean_dbm(tx_i / 100.0) if (tx_i is not None and tx_i not in _OPTICAL_SENTINELS) else None
+        rx_dbm = _clean_dbm(rx_i / 100.0) if (rx_i is not None and rx_i not in _OPTICAL_SENTINELS) else None
+        _merge_optical(result, int(idx), "tx", tx_dbm)
+        _merge_optical(result, int(idx), "rx", rx_dbm)
+    return result
+
+
+def attach_optical_power(interfaces: list, optical_by_if: dict) -> list:
+    """Attach mapped {ifIndex: {'tx': float|None, 'rx': float|None}} onto InterfaceRow instances."""
+    if not optical_by_if:
+        return interfaces
+    out = []
+    for row in interfaces:
+        opt = optical_by_if.get(row.index)
+        if opt:
+            out.append(replace(row, tx_power_dbm=opt.get("tx"), rx_power_dbm=opt.get("rx")))
+        else:
+            out.append(row)
+    return out

@@ -11,6 +11,8 @@ from django.contrib.auth import logout
 from django.http import JsonResponse
 from django.shortcuts import redirect, resolve_url
 
+from domain.accounts.rules import DEFAULT_REMEMBER_DAYS, SESSION_ABSOLUTE_MAX_SECONDS, session_expired
+
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; "
        "connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'none'")
@@ -34,12 +36,14 @@ class ActiveUserMiddleware:
                 if request.path.startswith("/api/"):
                     return JsonResponse({"error": "Account is disabled"}, status=401)
                 return redirect(settings.LOGIN_URL)
-            max_age = getattr(settings, "SESSION_ABSOLUTE_MAX_SECONDS", 24 * 60 * 60)
+            remember = bool(request.session.get("_remember"))
+            remember_days = getattr(settings, "SESSION_REMEMBER_DAYS", DEFAULT_REMEMBER_DAYS)
+            standard_max = getattr(settings, "SESSION_ABSOLUTE_MAX_SECONDS", SESSION_ABSOLUTE_MAX_SECONDS)
             now = int(time.time())
             created_at = request.session.get("_created_at")
             if created_at is None:
                 request.session["_created_at"] = now
-            elif max_age and (now - int(created_at)) > max_age:
+            elif session_expired(created_at, now, remember, remember_days=remember_days, standard_max_seconds=standard_max):
                 logout(request)
                 if request.path.startswith("/api/"):
                     return JsonResponse({"error": "Session expired. Please sign in again."}, status=401)

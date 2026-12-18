@@ -375,6 +375,79 @@ class MibParserTests(unittest.TestCase):
             (28, "Chassis Inlet: 28°C", False),
         )
 
+    def test_optical_tx_rx_power_parsers(self):
+        from domain.snmp.entities import InterfaceRow
+
+        interfaces = [
+            InterfaceRow(1, "Gi0/0/0", "GigabitEthernet0/0/0", "", 6, "up", "up", 1000, 1500, "", 0, 0, 0, 0, True),
+            InterfaceRow(2, "Gi0/0/1", "GigabitEthernet0/0/1", "", 6, "up", "up", 1000, 1500, "", 0, 0, 0, 0, True),
+            InterfaceRow(3, "Te0/0/24", "TenGigabitEthernet0/0/24", "", 6, "up", "up", 10000, 1500, "", 0, 0, 0, 0, True),
+            InterfaceRow(4, "Hu0/0/0", "HundredGigabitEthernet0/0/0", "", 6, "up", "up", 100000, 1500, "", 0, 0, 0, 0, True),
+            InterfaceRow(5, "Vl100", "Vlan100", "", 53, "up", "up", 0, 1500, "", 0, 0, 0, 0, False),
+        ]
+
+        # Cisco / RFC 3433: alias mapping + containedIn + Cisco ASR slot string + direct name + watts DOM + ignore PEM Pin
+        opt = mib.parse_entity_sensor_optical(
+            types={"101": 14, "102": 14, "103": 14, "104": 14, "105": 6, "106": 6, "107": 14, "108": 14, "200": 6},
+            scales={"101": 9, "102": 9, "103": 9, "104": 9, "105": 7, "106": 7, "107": 9, "108": 9, "200": 9},
+            precs={"101": 1, "102": 1, "103": 1, "104": 1, "105": 0, "106": 0, "107": 1, "108": 1, "200": 0},
+            values={"101": -24, "102": -51, "103": -18, "104": -64, "105": 500, "106": 250, "107": -20, "108": -35, "200": 37},
+            statuses={k: 1 for k in ("101", "102", "103", "104", "105", "106", "107", "108", "200")},
+            ent_descrs={
+                "101": b"SFP Transmit Power Sensor",
+                "102": b"SFP Receive Power Sensor",
+                "103": b"subslot 0/0 transceiver 24 Tx Power Sensor",
+                "104": b"subslot 0/0 transceiver 24 Rx Power Sensor",
+                "105": b"Gi0/0/1 Transmit Optical Power",
+                "106": b"Gi0/0/1 Receive Optical Power",
+                "107": b"Hu0/0/0 Lane 1 Receive Power",
+                "108": b"Hu0/0/0 Lane 2 Receive Power",
+                "200": b"PEM Pin",
+            },
+            ent_names={"10": b"SFP Container 0"},
+            ent_contained_in={"101": 10, "102": 10},
+            ent_aliases={"10.0": b"1.3.6.1.2.1.2.2.1.1.1"},
+            interfaces=interfaces,
+        )
+        self.assertEqual(opt[1], {"tx": -2.4, "rx": -5.1})
+        self.assertEqual(opt[2]["tx"], -3.01)
+        self.assertEqual(opt[2]["rx"], -6.02)
+        self.assertEqual(opt[3], {"tx": -1.8, "rx": -6.4})
+        self.assertEqual(opt[4], {"tx": None, "rx": -3.5})  # min (weakest) lane
+        self.assertNotIn(5, opt)
+
+        attached = mib.attach_optical_power(interfaces, opt)
+        self.assertEqual((attached[0].tx_power_dbm, attached[0].rx_power_dbm), (-2.4, -5.1))
+        self.assertIsNone(attached[4].tx_power_dbm)
+
+        # Huawei (0.01 dBm + sentinel skip), Juniper (0.01 dBm), MikroTik (0.001 dBm), HPE (0.01 dBm)
+        hw = mib.parse_huawei_optical(
+            rx_vals={"501": -520, "502": -1},
+            tx_vals={"501": -210, "502": 0},
+            ent_descrs={"501": b"XGigabitEthernet0/0/24 Optical Transceiver", "502": b"Gi0/0/0"},
+            interfaces=interfaces,
+        )
+        self.assertEqual(hw, {3: {"tx": -2.1, "rx": -5.2}})
+
+        jnx = mib.parse_juniper_optical(rx_vals={"1": -450, "2": 0}, tx_vals={"1": 150, "2": 0}, interfaces=interfaces)
+        self.assertEqual(jnx, {1: {"tx": 1.5, "rx": -4.5}})
+
+        mt_ifaces = [InterfaceRow(10, "sfp-sfpplus1", "sfp-sfpplus1", "", 6, "up", "up", 10000, 1500, "", 0, 0, 0, 0, True)]
+        mt = mib.parse_mikrotik_optical(
+            names={"1": b"sfp-sfpplus1"},
+            tx_vals={"1": -2943},
+            rx_vals={"1": -6120},
+            interfaces=mt_ifaces,
+        )
+        self.assertEqual(mt, {10: {"tx": -2.94, "rx": -6.12}})
+
+        hpe = mib.parse_hpe_optical(
+            tx_vals={"1": -178, "2": 2147483647},
+            rx_vals={"1": -610, "2": 2147483647},
+            interfaces=interfaces,
+        )
+        self.assertEqual(hpe, {1: {"tx": -1.78, "rx": -6.1}})
+
 
 if __name__ == "__main__":
     unittest.main()

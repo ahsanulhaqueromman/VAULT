@@ -233,11 +233,13 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 LOGIN_URL = "login"
-# Authentication lifetime: browser-session cookie + 15-minute idle timeout by default.
-# The cookie disappears when the browser is fully closed; active requests refresh
-# the server-side expiry, while an idle session expires after DBMS_SESSION_MINUTES.
+# Authentication lifetime: standard sign-in uses a browser-session cookie + 15-minute idle timeout
+# (refreshing server expiry on activity via SESSION_SAVE_EVERY_REQUEST). Enabling "Keep me signed in"
+# issues a persistent cookie for SESSION_REMEMBER_DAYS (default 7 days) and skips the 15-min idle logout.
 SESSION_MINUTES = max(5, min(env_int("DBMS_SESSION_MINUTES", 15), 24 * 60))
 SESSION_COOKIE_AGE = SESSION_MINUTES * 60
+SESSION_REMEMBER_DAYS = max(1, min(env_int("DBMS_REMEMBER_DAYS", 7), 90))
+SESSION_REMEMBER_SECONDS = SESSION_REMEMBER_DAYS * 24 * 60 * 60
 SESSION_EXPIRE_AT_BROWSER_CLOSE = True
 SESSION_SAVE_EVERY_REQUEST = True
 SESSION_COOKIE_NAME = "dbms_session"

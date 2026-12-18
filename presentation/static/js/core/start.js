@@ -40,9 +40,11 @@ loadMe().catch(()=>{});
 resumeJob();
 
 /* Automatic sign-out after real inactivity (background refreshes do not count as activity).
+   Skipped when the user signed in with "Keep me signed in" (data-session-remember="1").
    Activity timestamps are shared across tabs via localStorage so working in one tab does not get signed out
    by another idle tab, and waking a sleeping laptop checks elapsed wall-clock time instead of resetting. */
 (()=>{
+  if(document.body.dataset.sessionRemember==="1")return;
   const KEY="vault-last-activity";
   const timeout=Math.max(5*60*1000,Number(document.body.dataset.idleTimeoutMs)||15*60*1000);
   let timer=null,loggingOut=false,lastWritten=0,lastSeen=Date.now();

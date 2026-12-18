@@ -133,6 +133,8 @@ class InterfaceRow:
     in_discards: int
     out_discards: int
     is_physical: bool
+    tx_power_dbm: Optional[float] = None
+    rx_power_dbm: Optional[float] = None
 
 
 @dataclass(frozen=True)

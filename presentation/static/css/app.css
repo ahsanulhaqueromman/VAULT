@@ -2432,11 +2432,20 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .snmp-tbl table{font-size:13px}
 .snmp-tbl td:nth-child(2){white-space:normal;min-width:140px;max-width:320px;overflow-wrap:anywhere}
 .snmp-if-cell{white-space:nowrap}
-.snmp-if-tag{display:inline-flex;align-items:center;margin-left:6px;padding:1px 7px;border-radius:999px;font:600 11px var(--sans);letter-spacing:.01em;vertical-align:middle;border:1px solid var(--line);background:var(--soft);color:var(--mute)}
+.snmp-if-tag{display:inline-flex;align-items:center;margin-left:6px;padding:1px 7px;border-radius:999px;font:600 11px var(--font);letter-spacing:.01em;vertical-align:middle;border:1px solid var(--line);background:var(--soft);color:var(--mute)}
 .snmp-if-tag.tone-info{background:var(--info-bg);border-color:color-mix(in srgb,var(--blue) 28%,var(--line));color:var(--blue-d)}
 .snmp-if-tag.tone-neutral{background:var(--soft);border-color:var(--line);color:var(--ink)}
 .snmp-if-tag.tone-muted{background:var(--soft);border-color:var(--line);color:var(--mute)}
 .snmp-if-empty{color:var(--mute)}
+.snmp-opt-cell{white-space:nowrap}
+.snmp-opt-pair{display:inline-grid;gap:2px;font-variant-numeric:tabular-nums;line-height:1.2}
+.snmp-opt-row{display:inline-flex;align-items:center;gap:6px;font-size:12px}
+.snmp-opt-row small{font-family:var(--font);font-size:10px;font-weight:700;letter-spacing:.04em;color:var(--mute);min-width:16px}
+.snmp-opt-row b{font-weight:600}
+.snmp-opt-row b.opt-ok{color:var(--ok)}
+.snmp-opt-row b.opt-warn{color:var(--warn)}
+.snmp-opt-row b.opt-bad{color:var(--bad)}
+.snmp-opt-row b.opt-muted{color:var(--mute);font-weight:500}
 .snmp-err-num{color:var(--bad);font-weight:700}
 .snmp-empty-box{display:grid;gap:4px;padding:24px;border:1px dashed var(--line-2);border-radius:var(--r-sm);background:var(--soft);text-align:center}
 .snmp-empty-box b{font-size:14px}
@@ -2486,6 +2495,8 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
   .snmp-if-cell{white-space:normal}
   .snmp-tbl.stack td:nth-child(2){min-width:0;max-width:none}
   .snmp-tbl.stack td.ctr,.snmp-prof-tbl.stack td.ctr{text-align:left}
+  .snmp-opt-cell{white-space:normal}
+  .snmp-opt-pair{display:flex;flex-wrap:wrap;gap:6px 12px}
   .snmp-prof-card{padding:16px}
   .snmp-prof-card .schedule-heading{flex-direction:column;align-items:stretch;gap:10px}
   .snmp-prof-card #snmpProfAddBtn{width:100%;justify-content:center}

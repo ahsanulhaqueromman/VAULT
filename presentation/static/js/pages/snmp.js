@@ -162,6 +162,40 @@
     return mbps + " Mbps";
   }
 
+  function fmtDbm(val) {
+    if (val === null || val === undefined || val === "") return "";
+    const n = Number(val);
+    if (!Number.isFinite(n)) return "";
+    return `${n > 0 ? "+" : ""}${n.toFixed(2)} dBm`;
+  }
+
+  function optTone(val, dir) {
+    if (val === null || val === undefined || val === "") return "muted";
+    const n = Number(val);
+    if (!Number.isFinite(n)) return "muted";
+    if (dir === "rx") {
+      if (n <= -30 || n >= 3) return "bad";
+      if (n <= -20 || n >= 0) return "warn";
+      return "ok";
+    }
+    if (n <= -20 || n >= 8) return "bad";
+    if (n <= -10 || n >= 5) return "warn";
+    return "ok";
+  }
+
+  function opticalCellHTML(r) {
+    const txTxt = fmtDbm(r.tx_power_dbm);
+    const rxTxt = fmtDbm(r.rx_power_dbm);
+    if (!txTxt && !rxTxt) return '<span class="snmp-if-empty">—</span>';
+    const txTone = optTone(r.tx_power_dbm, "tx");
+    const rxTone = optTone(r.rx_power_dbm, "rx");
+    const tip = [txTxt ? `TX ${txTxt}` : "", rxTxt ? `RX ${rxTxt}` : ""].filter(Boolean).join(" · ");
+    return `<div class="snmp-opt-pair" title="${esc(tip)}">` +
+      `<span class="snmp-opt-row"><small>TX</small><b class="opt-${txTone}">${esc(txTxt || "—")}</b></span>` +
+      `<span class="snmp-opt-row"><small>RX</small><b class="opt-${rxTone}">${esc(rxTxt || "—")}</b></span>` +
+      `</div>`;
+  }
+
   function parsePsuItems(detail) {
     if (!detail) return [];
     return String(detail)
@@ -473,6 +507,7 @@
     return liveState.interfaces.filter(r => {
       if (effFilter === "physical" && !r.is_physical) return false;
       if (effFilter === "logical" && r.is_physical) return false;
+      if (effFilter === "optical" && r.tx_power_dbm == null && r.rx_power_dbm == null) return false;
       if (effFilter === "up" && ((hasPhys && !r.is_physical) || r.oper_status !== "up")) return false;
       if (effFilter === "down" && ((hasPhys && !r.is_physical) || r.oper_status === "up")) return false;
       const fmt = formatInterface(r);
@@ -489,7 +524,7 @@
     } else if (!s.effective_profile_name && !s.has_override) {
       inner = `<div class="snmp-empty-box"><b>No SNMPv2c profile configured</b><span>Assign a Default profile in System Settings or click Configure on this device.</span></div>`;
     } else if (liveLoading) {
-      inner = '<div class="loading-block" role="status"><span class="spin"></span>Reading live port status (IF-MIB) from device…</div>';
+      inner = '<div class="loading-block" role="status"><span class="spin"></span>Reading live port status &amp; optical TX/RX power from device…</div>';
     } else if (liveError) {
       inner = `<div class="snmp-alert-bar sev-bad" role="alert"><span class="snmp-ab-ic">${IC.alert}</span><div class="snmp-ab-tx"><b>Could not read live ports</b><span>${esc(liveError)}</span></div></div>`;
     } else if (!liveState) {
@@ -498,8 +533,9 @@
       const all = liveState.interfaces || [];
       const phys = all.filter(r => r.is_physical);
       const logical = all.filter(r => !r.is_physical);
+      const optCnt = all.filter(r => r.tx_power_dbm != null || r.rx_power_dbm != null).length;
       const hasPhys = phys.length > 0;
-      const effFilter = (ifFilter === "physical" && !hasPhys) ? "all" : ifFilter;
+      const effFilter = ((ifFilter === "physical" && !hasPhys) || (ifFilter === "optical" && optCnt === 0)) ? "all" : ifFilter;
       const physUp = phys.filter(r => r.oper_status === "up").length;
       const physDown = phys.length - physUp;
       const upCnt = hasPhys ? physUp : all.filter(r => r.oper_status === "up").length;
@@ -507,13 +543,17 @@
       rightMeta = tightPill("info", `Physical: ${fmtNum(physUp)} Up / ${fmtNum(physDown)} Down`);
       const rows = filteredInterfaces(effFilter, hasPhys);
 
-      const chips = [
+      const chipList = [
         ["all", `All (${all.length})`],
         ["physical", `Physical (${phys.length})`],
         ["up", `Up (${upCnt})`],
         ["down", `Down (${downCnt})`],
-        ["logical", `Logical (${logical.length})`],
-      ].map(([k, lbl]) => `<button type="button" class="chip${effFilter === k ? " on" : ""}" data-if-flt="${k}">${lbl}</button>`).join("");
+      ];
+      if (optCnt > 0) chipList.push(["optical", `Optical (${optCnt})`]);
+      chipList.push(["logical", `Logical (${logical.length})`]);
+      const chips = chipList
+        .map(([k, lbl]) => `<button type="button" class="chip${effFilter === k ? " on" : ""}" data-if-flt="${k}">${lbl}</button>`)
+        .join("");
 
       const emptyMsg = !rows.length && ifQuery && effFilter !== "all"
         ? `<div class="snmp-empty-box"><b>No interfaces match this filter</b><span>No interfaces match in this view — try switching to <b>All (${all.length})</b>.</span></div>`
@@ -526,7 +566,7 @@
           <span class="snmp-live-ts">${liveState.polled_at ? `Polled ${esc(fmtBdDateTime(liveState.polled_at))}${liveState.cached ? " (cached)" : ""}` : ""}</span>
         </div>
         ${rows.length ? `<div class="tbl stack snmp-tbl"><table>
-          <thead><tr><th>Interface</th><th>Description</th><th class="ctr">Admin</th><th class="ctr">Oper</th><th>Speed</th><th class="ctr">Err / Disc</th></tr></thead>
+          <thead><tr><th>Interface</th><th>Description</th><th class="ctr">Admin</th><th class="ctr">Oper</th><th>Speed</th><th>TX / RX Power</th><th class="ctr">Err / Disc</th></tr></thead>
           <tbody>${rows.map(r => {
             const fmt = formatInterface(r);
             const errs = r.in_errors + r.out_errors;
@@ -537,6 +577,7 @@
               <td class="ctr">${tightPill(r.admin_status === "up" ? "ok" : "idle", r.admin_status)}</td>
               <td class="ctr">${tightPill(r.oper_status === "up" ? "ok" : "bad", r.oper_status)}</td>
               <td class="m">${esc(fmtSpeed(r.speed_mbps))}</td>
+              <td class="m snmp-opt-cell">${opticalCellHTML(r)}</td>
               <td class="ctr m${errs > 0 ? " snmp-err-num" : ""}">${errs} / ${discs}</td>
             </tr>`;
           }).join("")}</tbody></table></div>` : emptyMsg}`;
