@@ -566,11 +566,9 @@
           <span class="snmp-live-ts">${liveState.polled_at ? `Polled ${esc(fmtBdDateTime(liveState.polled_at))}${liveState.cached ? " (cached)" : ""}` : ""}</span>
         </div>
         ${rows.length ? `<div class="tbl stack snmp-tbl"><table>
-          <thead><tr><th>Interface</th><th>Description</th><th class="ctr">Admin</th><th class="ctr">Oper</th><th>Speed</th><th>TX / RX Power</th><th class="ctr">Err / Disc</th></tr></thead>
+          <thead><tr><th>Interface</th><th>Description</th><th class="ctr">Admin</th><th class="ctr">Oper</th><th>Speed</th><th>TX / RX Power</th></tr></thead>
           <tbody>${rows.map(r => {
             const fmt = formatInterface(r);
-            const errs = r.in_errors + r.out_errors;
-            const discs = r.in_discards + r.out_discards;
             return `<tr>
               <td class="m snmp-if-cell" title="${esc(fmt.title)}"><b>${esc(fmt.label)}</b>${fmt.tag ? ` <span class="snmp-if-tag tone-${fmt.tone}">${esc(fmt.tag)}</span>` : ""}</td>
               <td>${fmt.desc ? esc(fmt.desc) : '<span class="snmp-if-empty">—</span>'}</td>
@@ -578,7 +576,6 @@
               <td class="ctr">${tightPill(r.oper_status === "up" ? "ok" : "bad", r.oper_status)}</td>
               <td class="m">${esc(fmtSpeed(r.speed_mbps))}</td>
               <td class="m snmp-opt-cell">${opticalCellHTML(r)}</td>
-              <td class="ctr m${errs > 0 ? " snmp-err-num" : ""}">${errs} / ${discs}</td>
             </tr>`;
           }).join("")}</tbody></table></div>` : emptyMsg}`;
     }

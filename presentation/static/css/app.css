@@ -2446,7 +2446,6 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .snmp-opt-row b.opt-warn{color:var(--warn)}
 .snmp-opt-row b.opt-bad{color:var(--bad)}
 .snmp-opt-row b.opt-muted{color:var(--mute);font-weight:500}
-.snmp-err-num{color:var(--bad);font-weight:700}
 .snmp-empty-box{display:grid;gap:4px;padding:24px;border:1px dashed var(--line-2);border-radius:var(--r-sm);background:var(--soft);text-align:center}
 .snmp-empty-box b{font-size:14px}
 .snmp-empty-box span{font-size:12.5px;color:var(--mute)}

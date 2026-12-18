@@ -449,10 +449,6 @@ class UdpSnmpClient:
             if_mac = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_PHYS_ADDR)
             if_admin = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_ADMIN_STATUS)
             if_oper = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_OPER_STATUS)
-            if_in_err = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_IN_ERRORS)
-            if_out_err = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_OUT_ERRORS)
-            if_in_disc = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_IN_DISCARDS)
-            if_out_disc = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_OUT_DISCARDS)
 
             interfaces = mib.parse_interfaces(
                 {
@@ -466,10 +462,6 @@ class UdpSnmpClient:
                     "mac": if_mac,
                     "admin": if_admin,
                     "oper": if_oper,
-                    "in_errors": if_in_err,
-                    "out_errors": if_out_err,
-                    "in_discards": if_in_disc,
-                    "out_discards": if_out_disc,
                 }
             )
             if interfaces:
