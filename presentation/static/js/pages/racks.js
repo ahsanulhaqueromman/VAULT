@@ -1236,13 +1236,13 @@
           <td><div class="rk-eq-unit">${dev ? `<span class="brand-logo v-${esc(slug(vgrp))}">${brandMark(dev.device_type)}</span>` : ""}<div><b class="dn">${dev ? `<a class="dv-a" href="/devices/${Number(dev.id)}">${esc(it.label)}</a>` : esc(it.label)}</b>${modelTxt ? `<span class="sub">${esc(modelTxt)}</span>` : ""}</div></div></td>
           <td><span class="rk-type-cell"><i class="rk-type-dot" style="background:${CAT_COLOR[it.group] || "#64748b"}"></i>${esc(it.category_label)}</span></td>
           <td>${ipCell}</td>
-          <td class="m">${esc(it.serial_number || "-")}</td>
+          <td class="m rk-col-serial">${esc(it.serial_number || "-")}</td>
           <td class="ctr m">${it.power_w ? fmtNum(it.power_w) + " W" : "-"}</td>
           <td class="acts"><a class="link" href="${esc(elevationUrl)}#rack=${rack.id}&amp;item=${it.id}">Locate</a>${canWrite() ? `<button type="button" class="link" data-edit-item="${it.id}">Edit</button><button type="button" class="link d" data-unmount="${it.id}">Unmount</button>` : ""}</td>
         </tr>`;
       }).join("");
-      rkMorph($("#rkEqBody"), `<div class="card"><div class="tbl stack rk-tbl-compact"><table>
-        <thead><tr><th>Site &amp; Rack</th><th>U Slot</th><th>Equipment</th><th>Category</th><th>Mgmt IP / Source</th><th>Serial / Asset</th><th class="ctr">Power</th><th class="ac">Action</th></tr></thead>
+      rkMorph($("#rkEqBody"), `<div class="card"><div class="tbl stack rk-tbl-compact rk-eq-tbl"><table>
+        <thead><tr><th>Site &amp; Rack</th><th>U Slot</th><th>Equipment</th><th>Category</th><th>Mgmt IP / Source</th><th class="rk-col-serial">Serial / Asset</th><th class="ctr">Power</th><th class="ac">Action</th></tr></thead>
         <tbody>${trs}</tbody>
       </table></div>${bar}</div>`);
       return;

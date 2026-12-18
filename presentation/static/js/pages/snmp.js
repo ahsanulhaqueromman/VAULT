@@ -120,7 +120,7 @@
   let liveState = null;        // {interfaces, polled_at, cached, port_count, ports_up}
   let liveLoading = false;
   let liveError = "";
-  let ifFilter = "physical";   // "physical" | "up" | "down" | "logical" | "all"
+  let ifFilter = "all";        // "all" | "physical" | "up" | "down" | "logical"
   let ifQuery = "";
 
   const snmpBox = $("#dpSnmp");
@@ -343,7 +343,7 @@
     const tempBadge = temp == null
       ? tightPill("idle", "No sensor")
       : (s.temp_alert_open
-        ? tightPill("bad", `High (≥${tempThresh}°C)`)
+        ? tightPill("bad", temp >= tempThresh ? `High (≥${tempThresh}°C)` : "Threshold alert")
         : (tempWarm ? tightPill("warn", "Warm") : tightPill("ok", "Normal")));
     const tempMain = temp != null
       ? `<div class="snmp-metric"><b>${temp}&deg;C</b><span>peak</span></div>`
@@ -351,7 +351,9 @@
     const tempItems = parseTempItems(s.temperature_detail);
     const tempChipsHTML = tempItems.length
       ? `<div class="snmp-temp-chips">${tempItems.map(item => {
-          const cCls = item.temp >= tempThresh ? " is-bad" : (item.temp >= 55 ? " is-warn" : "");
+          const cCls = s.temp_alert_open && (item.temp >= tempThresh || item.temp === temp)
+            ? " is-bad"
+            : (item.temp >= 55 ? " is-warn" : "");
           return `<span class="snmp-temp-chip${cCls}" title="${esc(item.label)}: ${item.temp}°C"><span>${esc(item.label)}</span><b>${item.temp}&deg;C</b></span>`;
         }).join("")}</div>`
       : "";
@@ -506,11 +508,11 @@
       const rows = filteredInterfaces(effFilter, hasPhys);
 
       const chips = [
+        ["all", `All (${all.length})`],
         ["physical", `Physical (${phys.length})`],
         ["up", `Up (${upCnt})`],
         ["down", `Down (${downCnt})`],
         ["logical", `Logical (${logical.length})`],
-        ["all", `All (${all.length})`],
       ].map(([k, lbl]) => `<button type="button" class="chip${effFilter === k ? " on" : ""}" data-if-flt="${k}">${lbl}</button>`).join("");
 
       const emptyMsg = !rows.length && ifQuery && effFilter !== "all"
@@ -579,7 +581,11 @@
           <div class="snmp-ab-tx"><b>Active Hardware Problem</b><span>${esc([
             s.psu_alert_open ? `Power supply down (${s.psu_on}/${s.psu_total} ON)` : "",
             s.cpu_alert_open && s.cpu_percent != null ? `High CPU (${s.cpu_percent}% ≥ ${s.cpu_threshold || 80}%)` : "",
-            s.temp_alert_open && s.temperature_c != null ? `High temperature (${s.temperature_c}°C ≥ ${s.temp_threshold || 70}°C)` : "",
+            s.temp_alert_open && s.temperature_c != null
+              ? (s.temperature_c >= (s.temp_threshold || 70)
+                ? `High temperature (${s.temperature_c}°C ≥ ${s.temp_threshold || 70}°C)`
+                : `High temperature (${s.temperature_c}°C · device threshold exceeded)`)
+              : "",
           ].filter(Boolean).join(" · "))}</span></div>
         </div>`
       : "";
@@ -666,7 +672,7 @@
     curSnmp = null;
     liveState = null;
     liveError = "";
-    ifFilter = "physical";
+    ifFilter = "all";
     ifQuery = "";
     if (snmpStrip) snmpStrip.innerHTML = "";
     snmpBox.innerHTML = '<div class="card snmp-card-panel"><div class="loading-block" role="status"><span class="spin"></span>Loading SNMPv2c health…</div></div>';

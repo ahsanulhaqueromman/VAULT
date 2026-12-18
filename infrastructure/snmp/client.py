@@ -215,13 +215,16 @@ class UdpSnmpClient:
         return cpu
 
     def _poll_temperature(self, sock, addr, pinned_ip: str, target, vendor: str, ent_descrs: dict) -> tuple:
-        temp_c, detail = None, ""
+        temp_c, detail, temp_alert = None, "", None
         if vendor == "cisco":
             vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_TEMP_VAL)
             if vals:
                 descrs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_TEMP_DESCR)
                 states = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_TEMP_STATE)
-                temp_c, detail = mib.parse_cisco_envmon_temp(descrs, vals, states)
+                thresholds = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_TEMP_THRESHOLD)
+                temp_c, detail, temp_alert = mib.parse_cisco_envmon_temp(
+                    descrs, vals, states, thresholds, include_alert=True
+                )
             if temp_c is None:
                 c_types = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_TYPE)
                 if c_types and any(mib._int_val(v, 0) == 8 for v in c_types.values()):
@@ -229,35 +232,63 @@ class UdpSnmpClient:
                     c_precs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_PREC)
                     c_vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_VAL)
                     c_stats = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_STATUS)
-                    temp_c, detail = mib.parse_entity_sensor_temp(
-                        c_types, c_scales, c_precs, c_vals, c_stats, ent_descrs
+                    c_t_sevs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_THRESH_SEV)
+                    c_t_rels = (
+                        self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_THRESH_REL)
+                        if c_t_sevs
+                        else {}
+                    )
+                    c_t_vals = (
+                        self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_THRESH_VAL)
+                        if c_t_sevs
+                        else {}
+                    )
+                    c_t_evals = (
+                        self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_THRESH_EVAL)
+                        if c_t_sevs
+                        else {}
+                    )
+                    temp_c, detail, temp_alert = mib.parse_entity_sensor_temp(
+                        c_types,
+                        c_scales,
+                        c_precs,
+                        c_vals,
+                        c_stats,
+                        ent_descrs,
+                        c_t_sevs,
+                        c_t_rels,
+                        c_t_vals,
+                        c_t_evals,
+                        include_alert=True,
                     )
         elif vendor == "huawei":
             vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_ENT_TEMP)
             if vals:
-                temp_c, detail = mib.parse_huawei_temp(vals, ent_descrs)
+                thresholds = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_ENT_TEMP_THRESH)
+                temp_c, detail, temp_alert = mib.parse_huawei_temp(vals, ent_descrs, thresholds, include_alert=True)
         elif vendor == "juniper":
             vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_JNX_OP_TEMP)
             if vals:
                 descrs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_JNX_OP_DESCR)
-                temp_c, detail = mib.parse_juniper_temp(descrs, vals)
+                temp_c, detail, temp_alert = mib.parse_juniper_temp(descrs, vals, include_alert=True)
         elif vendor == "mikrotik":
             vb = self._safe_get(sock, addr, pinned_ip, target, (mib.OID_MT_TEMP, mib.OID_MT_CPU_TEMP))
             g_names = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_MT_GAUGE_NAME)
             g_vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_MT_GAUGE_VAL) if g_names else {}
             g_types = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_MT_GAUGE_TYPE) if g_names else {}
-            temp_c, detail = mib.parse_mikrotik_temp(
-                vb.get(mib.OID_MT_TEMP), vb.get(mib.OID_MT_CPU_TEMP), g_names, g_vals, g_types
+            temp_c, detail, temp_alert = mib.parse_mikrotik_temp(
+                vb.get(mib.OID_MT_TEMP), vb.get(mib.OID_MT_CPU_TEMP), g_names, g_vals, g_types, include_alert=True
             )
         elif vendor == "fortinet":
             names = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_FG_SENSOR_NAME)
             if names:
                 vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_FG_SENSOR_VAL)
-                temp_c, detail = mib.parse_fortinet_temp(names, vals)
+                alarms = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_FG_SENSOR_ALARM)
+                temp_c, detail, temp_alert = mib.parse_fortinet_temp(names, vals, alarms, include_alert=True)
         elif vendor == "hpe":
             vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HH3C_ENT_TEMP)
             if vals:
-                temp_c, detail = mib.parse_hpe_temp(vals, ent_descrs)
+                temp_c, detail, temp_alert = mib.parse_hpe_temp(vals, ent_descrs, include_alert=True)
 
         if temp_c is None:
             e_types = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_TYPE)
@@ -266,10 +297,10 @@ class UdpSnmpClient:
                 e_precs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_PREC)
                 e_vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_VAL)
                 e_stats = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_STATUS)
-                temp_c, detail = mib.parse_entity_sensor_temp(
-                    e_types, e_scales, e_precs, e_vals, e_stats, ent_descrs
+                temp_c, detail, temp_alert = mib.parse_entity_sensor_temp(
+                    e_types, e_scales, e_precs, e_vals, e_stats, ent_descrs, include_alert=True
                 )
-        return temp_c, detail
+        return temp_c, detail, temp_alert
 
     def poll_inventory(self, target) -> SnmpSnapshot:
         pinned_ip = self._resolve_pinned(target.ip)
@@ -305,7 +336,7 @@ class UdpSnmpClient:
                 sock, addr, pinned_ip, target, vendor, ent_classes, ent_descrs
             )
             cpu_percent = self._poll_cpu(sock, addr, pinned_ip, target, vendor)
-            temperature_c, temperature_detail = self._poll_temperature(
+            temperature_c, temperature_detail, temp_alert = self._poll_temperature(
                 sock, addr, pinned_ip, target, vendor, ent_descrs
             )
 
@@ -331,6 +362,7 @@ class UdpSnmpClient:
                 cpu_percent=cpu_percent,
                 temperature_c=temperature_c,
                 temperature_detail=temperature_detail,
+                temp_alert=temp_alert,
             )
         finally:
             sock.close()

@@ -42,9 +42,9 @@ body{
   font-feature-settings:"cv11","ss01";   /* Inter: single-storey a, open digits: easier to read in IDs and IPs */
   color:var(--ink);
   background:#070c17;
-  height:100vh;height:100svh;height:100dvh;
+  min-height:100vh;min-height:100svh;min-height:100dvh;
   display:flex;flex-direction:column;
-  overflow:hidden;
+  overflow-x:hidden;overflow-y:auto;
   -webkit-font-smoothing:antialiased;
 }
 
@@ -306,7 +306,7 @@ footer .tag{color:#a8c8ff}
   .card p.lead{font-size:13px}
   .badge-icon{width:42px;height:42px;border-radius:12px}
   .card-head{gap:12px;margin-bottom:18px}
-  footer{padding:5px 12px;border-radius:12px}
+  footer{padding:5px 12px;border-radius:12px;background:rgba(8,14,28,.78);border-color:rgba(160,185,225,.2)}
 }
 
 /* ---------- very small phones (≤360px) ---------- */

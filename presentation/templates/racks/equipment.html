@@ -26,22 +26,24 @@
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="rkEqQ" autocomplete="off" spellcheck="false" placeholder="Search switch, IP, model, serial, site, rack or U slot" aria-label="Search hardware register">
     </div>
-    <select id="rkEqSite" aria-label="Filter by site"></select>
-    <select id="rkEqRack" aria-label="Filter by rack"></select>
-    <select id="rkEqLayer" aria-label="Filter by hardware layer">
-      <option value="all">All layers</option>
-    </select>
-    <select id="rkEqLink" aria-label="Filter by device source">
-      <option value="all">All sources</option>
-      <option value="standalone">Rack-Only devices</option>
-      <option value="linked">Backup-Linked</option>
-    </select>
-    <select id="rkEqFace" aria-label="Filter by mounting side">
-      <option value="all">All sides</option>
-      <option value="front">Front</option>
-      <option value="rear">Rear</option>
-      <option value="both">Full depth</option>
-    </select>
+    <div class="rk-eq-selects">
+      <select id="rkEqSite" aria-label="Filter by site"></select>
+      <select id="rkEqRack" aria-label="Filter by rack"></select>
+      <select id="rkEqLayer" aria-label="Filter by hardware layer">
+        <option value="all">All layers</option>
+      </select>
+      <select id="rkEqLink" aria-label="Filter by device source">
+        <option value="all">All sources</option>
+        <option value="standalone">Rack-Only devices</option>
+        <option value="linked">Backup-Linked</option>
+      </select>
+      <select id="rkEqFace" aria-label="Filter by mounting side">
+        <option value="all">All sides</option>
+        <option value="front">Front</option>
+        <option value="rear">Rear</option>
+        <option value="both">Full depth</option>
+      </select>
+    </div>
   </div>
 
   <div id="rkEqState"><div class="loading-block" role="status"><span class="spin"></span>Loading hardware register&hellip;</div></div>

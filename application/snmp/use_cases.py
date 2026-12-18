@@ -238,10 +238,16 @@ class SnmpUseCases:
             if snapshot.temperature_c is not None:
                 cfg.temperature_c = snapshot.temperature_c
                 cfg.temperature_detail = snapshot.temperature_detail
+                cfg.temp_alert_open = rules.evaluate_temp_alert(
+                    cfg.temperature_c, sensor_alert=snapshot.temp_alert
+                )
+            elif cfg.temperature_c is not None:
+                cfg.temp_alert_open = rules.evaluate_temp_alert(cfg.temperature_c)
+            else:
+                cfg.temp_alert_open = False
             cfg.psu_alert_open, cfg.cpu_alert_open = rules.evaluate_health(
                 cfg.psu_total, cfg.psu_on, cfg.cpu_percent, self.cpu_threshold()
             )
-            cfg.temp_alert_open = rules.evaluate_temp_alert(cfg.temperature_c)
             cfg.last_poll_at = now
             cfg.last_status = "OK"
             cfg.last_error = ""

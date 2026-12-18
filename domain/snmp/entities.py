@@ -112,6 +112,7 @@ class SnmpSnapshot:
     cpu_percent: Optional[int] = None
     temperature_c: Optional[int] = None
     temperature_detail: str = ""
+    temp_alert: Optional[bool] = None
 
 
 @dataclass(frozen=True)

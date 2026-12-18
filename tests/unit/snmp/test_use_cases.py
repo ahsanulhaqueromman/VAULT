@@ -512,6 +512,55 @@ class SnmpUseCaseTests(unittest.TestCase):
         self.assertFalse(cfg.temp_alert_open)
         self.assertIsNone(self.uc.health_notice())
 
+    def test_device_threshold_temp_alert_flags(self):
+        self.uc.create_profile({"name": "Default-RO", "community": "def-comm", "is_default": True})
+        self.settings.values["snmp_health_alert"] = "1"
+
+        # 1. Previously open alert clears when ASR 920 reports 53C peak with temp_alert=False
+        self.client.next_snap = SnmpSnapshot(
+            sys_name="asr920-01",
+            uptime_cs=100000,
+            temperature_c=74,
+            temperature_detail="Temp: CPU: 74°C",
+            temp_alert=True,
+        )
+        self.assertTrue(self.uc.poll_device(1).temp_alert_open)
+
+        self.clock.advance(600)
+        self.client.next_snap = SnmpSnapshot(
+            sys_name="asr920-01",
+            uptime_cs=160000,
+            temperature_c=53,
+            temperature_detail="Temp: CPU: 53°C, Temp: BOARD: 35°C, Temp: Outlet: 31°C, Temp: Inlet: 28°C",
+            temp_alert=False,
+        )
+        cfg = self.uc.poll_device(1)
+        self.assertFalse(cfg.temp_alert_open)
+
+        # 2. Device-reported threshold breach below 70C (e.g. Inlet 62C >= 60C threshold) opens alert
+        self.clock.advance(600)
+        self.client.next_snap = SnmpSnapshot(
+            sys_name="asr920-01",
+            uptime_cs=220000,
+            temperature_c=62,
+            temperature_detail="Temp: Inlet: 62°C, Temp: CPU: 53°C",
+            temp_alert=True,
+        )
+        cfg = self.uc.poll_device(1)
+        self.assertTrue(cfg.temp_alert_open)
+
+        # 3. High ASIC die temperature explicitly flagged temp_alert=False does NOT open alert
+        self.clock.advance(600)
+        self.client.next_snap = SnmpSnapshot(
+            sys_name="asr920-01",
+            uptime_cs=280000,
+            temperature_c=80,
+            temperature_detail="Temp: CYLON: 80°C",
+            temp_alert=False,
+        )
+        cfg = self.uc.poll_device(1)
+        self.assertFalse(cfg.temp_alert_open)
+
     def test_fleet_overview_aggregates_psu_cpu_temp_and_ports(self):
         self.uc.create_profile({"name": "Default-RO", "community": "def-comm", "is_default": True})
         self.client.next_snap = SnmpSnapshot(

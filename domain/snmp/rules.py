@@ -179,8 +179,10 @@ def evaluate_health(psu_total: int, psu_on: int, cpu_percent, cpu_threshold: int
     return psu_alert, cpu_alert
 
 
-def evaluate_temp_alert(temperature_c, temp_threshold: int = DEFAULT_TEMP_THRESHOLD) -> bool:
-    """True when chassis temperature meets or exceeds the high-temperature alert threshold (°C)."""
+def evaluate_temp_alert(temperature_c, temp_threshold: int = DEFAULT_TEMP_THRESHOLD, sensor_alert=None) -> bool:
+    """True when a temperature sensor breached its device threshold or chassis peak >= temp_threshold (°C)."""
+    if sensor_alert is not None:
+        return bool(sensor_alert)
     return bool(temperature_c is not None and temperature_c >= temp_threshold)
 
 

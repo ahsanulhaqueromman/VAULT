@@ -263,6 +263,118 @@ class MibParserTests(unittest.TestCase):
         total, up = mib.summarize_ports(cols["type"], cols["oper"], cols["name"], cols["descr"])
         self.assertEqual((total, up), (1, 1))
 
+    def test_cisco_asr920_cylon_normal_and_overheat_temperature(self):
+        # Reproduces exact Cisco ASR 920 CLI sensors where Temp: CYLON (internal ASIC die) is 80C Normal
+        # while chassis/CPU/board/inlet/outlet/PEM temps are 25-53C.
+        types = {
+            "1": 3, "2": 8, "3": 8, "4": 8, "5": 8, "6": 8,
+            "7": 8, "8": 8, "9": 8, "10": 8, "11": 8,
+        }
+        scales = {k: 9 for k in types}
+        precs = {k: 0 for k in types}
+        vals = {
+            "1": 2, "2": 28, "3": 27, "4": 27, "5": 25, "6": 28,
+            "7": 80, "8": 35, "9": 31, "10": 53, "11": 28,
+        }
+        stats = {k: 1 for k in types}
+        descrs = {
+            "1": b"PEM Iout",
+            "2": b"Temp: Temp 3",
+            "3": b"Temp: Temp 2",
+            "4": b"Temp: Temp 3",
+            "5": b"Temp: Temp 2",
+            "6": b"Temp: FC PWM",
+            "7": b"Temp: CYLON",
+            "8": b"Temp: BOARD",
+            "9": b"Temp: Outlet",
+            "10": b"Temp: CPU",
+            "11": b"Temp: Inlet",
+        }
+        thresh_sevs = {"7.1": 20, "8.1": 10, "9.1": 10, "10.1": 10, "11.1": 10}
+        thresh_rels = {"7.1": 4, "8.1": 4, "9.1": 4, "10.1": 4, "11.1": 4}
+        thresh_vals = {"7.1": 105, "8.1": 75, "9.1": 70, "10.1": 90, "11.1": 60}
+        thresh_evals = {"7.1": 2, "8.1": 2, "9.1": 2, "10.1": 2, "11.1": 2}
+
+        # With entSensorThresholdTable present and all false (Normal):
+        self.assertEqual(
+            mib.parse_entity_sensor_temp(
+                types, scales, precs, vals, stats, descrs,
+                thresh_sevs, thresh_rels, thresh_vals, thresh_evals, include_alert=True,
+            ),
+            (53, "Temp: CPU: 53°C, Temp: BOARD: 35°C, Temp: Outlet: 31°C, Temp: Inlet: 28°C", False),
+        )
+        # Without entSensorThresholdTable fallback: CYLON (silicon die < 100C) still excluded cleanly
+        self.assertEqual(
+            mib.parse_entity_sensor_temp(types, scales, precs, vals, stats, descrs, include_alert=True),
+            (53, "Temp: CPU: 53°C, Temp: BOARD: 35°C, Temp: Outlet: 31°C, Temp: Inlet: 28°C", False),
+        )
+
+        # CYLON genuinely overheats to 108C (eval=1 with sev=20, and >=100C without threshold table):
+        hot_cylon_vals = {**vals, "7": 108}
+        hot_cylon_evals = {**thresh_evals, "7.1": 1}
+        peak, detail, alert = mib.parse_entity_sensor_temp(
+            types, scales, precs, hot_cylon_vals, stats, descrs,
+            thresh_sevs, thresh_rels, thresh_vals, hot_cylon_evals, include_alert=True,
+        )
+        self.assertEqual(peak, 108)
+        self.assertTrue(detail.startswith("Temp: CYLON: 108°C"), detail)
+        self.assertTrue(alert)
+        peak_no_th, detail_no_th, alert_no_th = mib.parse_entity_sensor_temp(
+            types, scales, precs, hot_cylon_vals, stats, descrs, include_alert=True,
+        )
+        self.assertEqual(peak_no_th, 108)
+        self.assertTrue(detail_no_th.startswith("Temp: CYLON: 108°C"), detail_no_th)
+        self.assertTrue(alert_no_th)
+
+        # Inlet breaches its own 60C threshold at 62C -> triggers alert even below 70C
+        warm_inlet_vals = {**vals, "11": 62}
+        warm_inlet_evals = {**thresh_evals, "11.1": 1}
+        peak, detail, alert = mib.parse_entity_sensor_temp(
+            types, scales, precs, warm_inlet_vals, stats, descrs,
+            thresh_sevs, thresh_rels, thresh_vals, warm_inlet_evals, include_alert=True,
+        )
+        self.assertEqual(peak, 62)
+        self.assertTrue(detail.startswith("Temp: Inlet: 62°C"), detail)
+        self.assertTrue(alert)
+
+        # Unlisted high-envelope sensor (Hotspot 78C with high threshold 105C, Normal) is ignored when cooler sensors exist
+        hs_peak, hs_detail, hs_alert = mib.parse_entity_sensor_temp(
+            types={"1": 8, "2": 8, "3": 8},
+            scales={"1": 9, "2": 9, "3": 9},
+            precs={"1": 0, "2": 0, "3": 0},
+            values={"1": 78, "2": 30, "3": 36},
+            statuses={"1": 1, "2": 1, "3": 1},
+            ent_descrs={"1": b"Temp: Hotspot", "2": b"Temp: Inlet", "3": b"Temp: BOARD"},
+            thresh_sevs={"1.1": 20, "2.1": 10, "3.1": 10},
+            thresh_rels={"1.1": 4, "2.1": 4, "3.1": 4},
+            thresh_vals={"1.1": 105, "2.1": 60, "3.1": 75},
+            thresh_evals={"1.1": 2, "2.1": 2, "3.1": 2},
+            include_alert=True,
+        )
+        self.assertEqual((hs_peak, hs_detail, hs_alert), (36, "Temp: BOARD: 36°C, Temp: Inlet: 30°C", False))
+
+        # CISCO-ENVMON-MIB: warning state at 64C with threshold 60C raises alert; state=1 Normal stays clear
+        self.assertEqual(
+            mib.parse_cisco_envmon_temp(
+                {"1": b"Chassis Inlet", "2": b"Core"},
+                {"1": 64, "2": 50},
+                {"1": 2, "2": 1},
+                {"1": 60, "2": 75},
+                include_alert=True,
+            ),
+            (64, "Chassis Inlet: 64°C, Core: 50°C", True),
+        )
+        self.assertEqual(
+            mib.parse_cisco_envmon_temp(
+                {"1": b"Chassis Inlet", "2": b"CYLON"},
+                {"1": 28, "2": 80},
+                {"1": 1, "2": 1},
+                {"1": 60, "2": 105},
+                include_alert=True,
+            ),
+            (28, "Chassis Inlet: 28°C", False),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

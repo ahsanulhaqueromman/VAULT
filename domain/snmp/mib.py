@@ -1,8 +1,10 @@
 """Standard SNMP MIB OID constants and pure-Python parsers (SNMPv2-MIB, ENTITY-MIB, IF-MIB, LLDP, CDP)."""
+from dataclasses import dataclass
 import re
 
 from domain.snmp.codec import END_OF_MIB, NO_SUCH
 from domain.snmp.entities import InterfaceRow, NeighborRow
+from domain.snmp.rules import DEFAULT_TEMP_THRESHOLD
 
 # ---------- SNMPv2-MIB system group ----------
 OID_SYS_DESCR = "1.3.6.1.2.1.1.1.0"
@@ -93,6 +95,7 @@ OID_HR_CPU_LOAD = "1.3.6.1.2.1.25.3.3.1.2"
 # ---------- Temperature (°C) MIBs ----------
 OID_CISCO_TEMP_DESCR = "1.3.6.1.4.1.9.9.13.1.3.1.2"
 OID_CISCO_TEMP_VAL = "1.3.6.1.4.1.9.9.13.1.3.1.3"
+OID_CISCO_TEMP_THRESHOLD = "1.3.6.1.4.1.9.9.13.1.3.1.4"
 OID_CISCO_TEMP_STATE = "1.3.6.1.4.1.9.9.13.1.3.1.6"
 
 OID_CISCO_SENSOR_TYPE = "1.3.6.1.4.1.9.9.91.1.1.1.1.1"
@@ -100,8 +103,13 @@ OID_CISCO_SENSOR_SCALE = "1.3.6.1.4.1.9.9.91.1.1.1.1.2"
 OID_CISCO_SENSOR_PREC = "1.3.6.1.4.1.9.9.91.1.1.1.1.3"
 OID_CISCO_SENSOR_VAL = "1.3.6.1.4.1.9.9.91.1.1.1.1.4"
 OID_CISCO_SENSOR_STATUS = "1.3.6.1.4.1.9.9.91.1.1.1.1.5"
+OID_CISCO_SENSOR_THRESH_SEV = "1.3.6.1.4.1.9.9.91.1.2.1.1.2"
+OID_CISCO_SENSOR_THRESH_REL = "1.3.6.1.4.1.9.9.91.1.2.1.1.3"
+OID_CISCO_SENSOR_THRESH_VAL = "1.3.6.1.4.1.9.9.91.1.2.1.1.4"
+OID_CISCO_SENSOR_THRESH_EVAL = "1.3.6.1.4.1.9.9.91.1.2.1.1.5"
 
 OID_HW_ENT_TEMP = "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.11"
+OID_HW_ENT_TEMP_THRESH = "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.12"
 OID_JNX_OP_TEMP = "1.3.6.1.4.1.2636.3.1.13.1.7"
 OID_MT_TEMP = "1.3.6.1.4.1.14988.1.1.3.10.0"
 OID_MT_CPU_TEMP = "1.3.6.1.4.1.14988.1.1.3.11.0"
@@ -706,6 +714,16 @@ def parse_cpu_percent(values, mode: str = "max"):
 _TRANSCEIVER_TEMP_RE = re.compile(
     r"\b(?:sfp|qsfp|xfp|xcvr|transceiver|dom|optical|optic)\b|subslot.*transceiver", re.I
 )
+# Internal forwarding ASIC / silicon die sensors normally run 75-90 C (thresholds ~95-115 C).
+_SILICON_DIE_TEMP_RE = re.compile(
+    r"\b(?:cylon|doppler|uadp|qfp|cpp|esp|npu|fpga|serdes|tcam|nile)\d*\b|\b(?:silicon|die|junction)\b",
+    re.I,
+)
+_PRIMARY_TEMP_RE = re.compile(
+    r"\b(?:inlet|intake|outlet|exhaust|ambient|chassis|system|board|cpu|mpu|lpu|rp|re|routing\s*engine|fpc|hotspot|switch)\b",
+    re.I,
+)
+_SILICON_DIE_ALERT_C = 100
 _SENSOR_SCALE_FACTORS = {
     1: 1e-24,   # yocto
     2: 1e-21,   # zepto
@@ -727,46 +745,163 @@ _SENSOR_SCALE_FACTORS = {
 }
 
 
-def _format_temp_result(entries) -> tuple:
-    """entries: list of (label, temp_c_int) -> (peak_temp_c | None, detail_str)."""
-    valid = [(lbl, int(t)) for lbl, t in entries if -10 <= int(t) <= 125]
+@dataclass(frozen=True)
+class _TempSensor:
+    label: str
+    temp_c: int
+    device_state: str = None       # "normal" | "warning" | "critical" | None
+    high_threshold_c: int = None
+
+
+def _sensor_alarmed(sensor: _TempSensor, default_threshold: int) -> bool:
+    if sensor.device_state in ("warning", "critical"):
+        return True
+    if sensor.device_state == "normal":
+        return False
+    if _TRANSCEIVER_TEMP_RE.search(sensor.label):
+        return False
+    if _SILICON_DIE_TEMP_RE.search(sensor.label):
+        return sensor.temp_c >= _SILICON_DIE_ALERT_C
+    return sensor.temp_c >= default_threshold
+
+
+def _sensor_auxiliary(sensor: _TempSensor, default_threshold: int) -> bool:
+    if _sensor_alarmed(sensor, default_threshold):
+        return False
+    if _TRANSCEIVER_TEMP_RE.search(sensor.label) or _SILICON_DIE_TEMP_RE.search(sensor.label):
+        return True
+    return (
+        sensor.device_state == "normal"
+        and sensor.high_threshold_c is not None
+        and sensor.high_threshold_c >= 95
+        and sensor.temp_c >= 65
+    )
+
+
+def _evaluate_temp_sensors(entries, default_threshold: int = DEFAULT_TEMP_THRESHOLD) -> tuple:
+    """entries: list of (label, temp_c) or _TempSensor -> (peak_c | None, detail_str, temp_alert | None)."""
+    valid = []
+    for item in entries:
+        sensor = item if isinstance(item, _TempSensor) else _TempSensor(item[0], int(item[1]))
+        t = int(sensor.temp_c)
+        if -10 <= t <= 125:
+            valid.append(
+                _TempSensor(sensor.label, t, sensor.device_state, sensor.high_threshold_c)
+                if t != sensor.temp_c
+                else sensor
+            )
     if not valid:
-        return None, ""
-    chassis = [(lbl, t) for lbl, t in valid if not _TRANSCEIVER_TEMP_RE.search(lbl)]
+        return None, "", None
+
+    alarmed = [s for s in valid if _sensor_alarmed(s, default_threshold)]
+    chassis = [s for s in valid if not _sensor_auxiliary(s, default_threshold)]
     chosen = chassis if chassis else valid
-    peak = max(t for _, t in chosen)
-    hottest = sorted(chosen, key=lambda item: -item[1])[:4]
-    parts = [f"{lbl}: {t}°C" for lbl, t in hottest]
-    return peak, ", ".join(parts)[:255]
+    peak = max(s.temp_c for s in (alarmed if alarmed else chosen))
+
+    dedup = {}
+    for s in chosen:
+        key = s.label.strip().lower()
+        prio = (0 if _sensor_alarmed(s, default_threshold) else 1, -s.temp_c)
+        if key not in dedup or prio < dedup[key][0]:
+            dedup[key] = (prio, s)
+
+    hottest = sorted(
+        (pair[1] for pair in dedup.values()),
+        key=lambda s: (
+            0 if _sensor_alarmed(s, default_threshold) else 1,
+            -s.temp_c,
+            0 if _PRIMARY_TEMP_RE.search(s.label) else 1,
+        ),
+    )[:4]
+    parts = [f"{s.label}: {s.temp_c}°C" for s in hottest]
+
+    if alarmed:
+        temp_alert = True
+    elif not chassis and all(s.device_state is None for s in valid):
+        if all(_SILICON_DIE_TEMP_RE.search(s.label) for s in valid):
+            temp_alert = peak >= _SILICON_DIE_ALERT_C
+        else:
+            temp_alert = peak >= default_threshold
+    else:
+        temp_alert = False
+
+    return peak, ", ".join(parts)[:255], temp_alert
 
 
-def parse_cisco_envmon_temp(descrs: dict, values: dict, states: dict = None) -> tuple:
+def _format_temp_result(entries, include_alert: bool = False) -> tuple:
+    """entries: list of (label, temp_c_int) or _TempSensor -> (peak, detail[, temp_alert])."""
+    peak, detail, temp_alert = _evaluate_temp_sensors(entries)
+    return (peak, detail, temp_alert) if include_alert else (peak, detail)
+
+
+def parse_cisco_envmon_temp(
+    descrs: dict, values: dict, states: dict = None, thresholds: dict = None, include_alert: bool = False
+) -> tuple:
     """CISCO-ENVMON-MIB ciscoEnvMonTemperatureStatusTable: state 5=notPresent, 6=notFunctioning."""
     states = states or {}
+    thresholds = thresholds or {}
     entries = []
     for idx in _sorted_idx(values):
         raw = values.get(idx)
         if not is_valid_val(raw):
             continue
-        st = _int_val(states.get(idx), 1) if states else 1
+        has_state = bool(states and idx in states and is_valid_val(states.get(idx)))
+        st = _int_val(states.get(idx), 1) if has_state else 1
         if st in (5, 6):
             continue
         t = _int_val(raw, -999)
         if t <= 0 or t > 125:
             continue
+        dev_state = None
+        if has_state:
+            if st == 1:
+                dev_state = "normal"
+            elif st == 2:
+                dev_state = "warning"
+            elif st in (3, 4):
+                dev_state = "critical"
+        th_c = _int_val(thresholds.get(idx), -999) if thresholds and idx in thresholds else -999
+        high_th = th_c if 30 <= th_c <= 145 else None
         label = decode_text(descrs.get(idx), 40) or f"Temp-{idx}"
-        entries.append((label, t))
-    return _format_temp_result(entries)
+        entries.append(_TempSensor(label, t, dev_state, high_th))
+    return _format_temp_result(entries, include_alert=include_alert)
+
+
+def _group_threshold_keys(thresh_sevs: dict, thresh_vals: dict, thresh_evals: dict, thresh_rels: dict) -> dict:
+    by_ent = {}
+    for mapping in (thresh_sevs, thresh_vals, thresh_evals, thresh_rels):
+        if not mapping:
+            continue
+        for key in mapping:
+            ent_idx = str(key).split(".", 1)[0]
+            by_ent.setdefault(ent_idx, set()).add(str(key))
+    return by_ent
 
 
 def parse_entity_sensor_temp(
-    types: dict, scales: dict, precs: dict, values: dict, statuses: dict = None, ent_descrs: dict = None
+    types: dict,
+    scales: dict,
+    precs: dict,
+    values: dict,
+    statuses: dict = None,
+    ent_descrs: dict = None,
+    thresh_sevs: dict = None,
+    thresh_rels: dict = None,
+    thresh_vals: dict = None,
+    thresh_evals: dict = None,
+    include_alert: bool = False,
 ) -> tuple:
     """RFC 3433 ENTITY-SENSOR-MIB / CISCO-ENTITY-SENSOR-MIB (type 8 = celsius, status 1 = ok)."""
     ent_descrs = ent_descrs or {}
     statuses = statuses or {}
     scales = scales or {}
     precs = precs or {}
+    thresh_sevs = thresh_sevs or {}
+    thresh_rels = thresh_rels or {}
+    thresh_vals = thresh_vals or {}
+    thresh_evals = thresh_evals or {}
+    thresh_keys_by_ent = _group_threshold_keys(thresh_sevs, thresh_vals, thresh_evals, thresh_rels)
+
     entries = []
     for idx in _sorted_idx(types):
         if _int_val(types.get(idx), 0) != 8:
@@ -785,25 +920,74 @@ def parse_entity_sensor_temp(
         temp_c = round(num * scale * (10.0 ** (-prec)))
         if temp_c <= 0 or temp_c > 125:
             continue
+
+        high_th = None
+        worst_sev = 0
+        has_eval = False
+        for k in sorted(thresh_keys_by_ent.get(str(idx), ())):
+            sev = _int_val(thresh_sevs.get(k), 0) if thresh_sevs else 10
+            if sev < 10:
+                continue
+            rel = _int_val(thresh_rels.get(k), 0) if thresh_rels else 0
+            if rel in (1, 2):
+                continue
+            th_c = None
+            raw_th = thresh_vals.get(k)
+            if is_valid_val(raw_th):
+                try:
+                    th_c = round(float(raw_th) * scale * (10.0 ** (-prec)))
+                except (TypeError, ValueError):
+                    th_c = None
+                if th_c is not None and not (30 <= th_c <= 145):
+                    continue
+            if rel == 0 and (th_c is None or th_c < 35):
+                continue
+            has_eval = True
+            if th_c is not None:
+                high_th = th_c if high_th is None else min(high_th, th_c)
+            if thresh_evals and k in thresh_evals:
+                breached = _int_val(thresh_evals.get(k), 0) == 1
+            elif th_c is not None:
+                breached = temp_c > th_c if rel == 3 else temp_c >= th_c
+            else:
+                breached = False
+            if breached and sev > worst_sev:
+                worst_sev = sev
+
+        if worst_sev >= 20:
+            dev_state = "critical"
+        elif worst_sev >= 10:
+            dev_state = "warning"
+        elif has_eval:
+            dev_state = "normal"
+        else:
+            dev_state = None
+
         label = decode_text(ent_descrs.get(idx), 40) or f"Sensor-{idx}"
-        entries.append((label, temp_c))
-    return _format_temp_result(entries)
+        entries.append(_TempSensor(label, temp_c, dev_state, high_th))
+    return _format_temp_result(entries, include_alert=include_alert)
 
 
-def parse_huawei_temp(temps: dict, ent_descrs: dict = None) -> tuple:
+def parse_huawei_temp(
+    temps: dict, ent_descrs: dict = None, thresholds: dict = None, include_alert: bool = False
+) -> tuple:
     """Huawei HUAWEI-ENTITY-EXTENT-MIB hwEntityTemperature (skip 0 / 255 / >= 125 sentinels)."""
     ent_descrs = ent_descrs or {}
+    thresholds = thresholds or {}
     entries = []
     for idx in _sorted_idx(temps):
         t = _int_val(temps.get(idx), -999)
         if t <= 0 or t >= 125:
             continue
+        th_c = _int_val(thresholds.get(idx), -999) if thresholds and idx in thresholds else -999
+        high_th = th_c if 30 <= th_c <= 145 else None
+        dev_state = ("critical" if t >= high_th else "normal") if high_th is not None else None
         label = decode_text(ent_descrs.get(idx), 40) or f"Board-{idx}"
-        entries.append((label, t))
-    return _format_temp_result(entries)
+        entries.append(_TempSensor(label, t, dev_state, high_th))
+    return _format_temp_result(entries, include_alert=include_alert)
 
 
-def parse_juniper_temp(descrs: dict, temps: dict) -> tuple:
+def parse_juniper_temp(descrs: dict, temps: dict, include_alert: bool = False) -> tuple:
     """JUNIPER-MIB jnxOperatingTemp (°C)."""
     entries = []
     for idx in _sorted_idx(temps):
@@ -812,11 +996,16 @@ def parse_juniper_temp(descrs: dict, temps: dict) -> tuple:
             continue
         label = decode_text(descrs.get(idx), 40) or f"Sensor-{idx}"
         entries.append((label, t))
-    return _format_temp_result(entries)
+    return _format_temp_result(entries, include_alert=include_alert)
 
 
 def parse_mikrotik_temp(
-    board_temp, cpu_temp, gauge_names: dict = None, gauge_vals: dict = None, gauge_types: dict = None
+    board_temp,
+    cpu_temp,
+    gauge_names: dict = None,
+    gauge_vals: dict = None,
+    gauge_types: dict = None,
+    include_alert: bool = False,
 ) -> tuple:
     """MIKROTIK-MIB scalar board/CPU temperatures (tenths of °C) or RouterOS v7 health gauge table."""
     entries = []
@@ -843,11 +1032,14 @@ def parse_mikrotik_temp(
         t = round(v / 10) if v > 125 else v
         if 0 < t <= 125:
             entries.append((name or f"Temp-{idx}", t))
-    return _format_temp_result(entries)
+    return _format_temp_result(entries, include_alert=include_alert)
 
 
-def parse_fortinet_temp(sensor_names: dict, sensor_vals: dict) -> tuple:
+def parse_fortinet_temp(
+    sensor_names: dict, sensor_vals: dict, sensor_alarms: dict = None, include_alert: bool = False
+) -> tuple:
     """FORTINET-FORTIGATE-MIB fgHwSensorTable temperature entries."""
+    sensor_alarms = sensor_alarms or {}
     entries = []
     for idx in _sorted_idx(sensor_names):
         name = decode_text(sensor_names.get(idx), 40)
@@ -861,11 +1053,18 @@ def parse_fortinet_temp(sensor_names: dict, sensor_vals: dict) -> tuple:
             continue
         t = round(float(m.group(1)))
         if 0 < t <= 125:
-            entries.append((name or f"Temp-{idx}", t))
-    return _format_temp_result(entries)
+            dev_state = None
+            if sensor_alarms and idx in sensor_alarms and is_valid_val(sensor_alarms.get(idx)):
+                alarm = _int_val(sensor_alarms.get(idx), -1)
+                if alarm == 1:
+                    dev_state = "critical"
+                elif alarm == 0:
+                    dev_state = "normal"
+            entries.append(_TempSensor(name or f"Temp-{idx}", t, dev_state))
+    return _format_temp_result(entries, include_alert=include_alert)
 
 
-def parse_hpe_temp(temps: dict, ent_descrs: dict = None) -> tuple:
+def parse_hpe_temp(temps: dict, ent_descrs: dict = None, include_alert: bool = False) -> tuple:
     """HPE Comware HH3C-ENTITY-EXT-MIB hh3cEntityExtTemperature (skip 65535 / <= 0)."""
     ent_descrs = ent_descrs or {}
     entries = []
@@ -875,4 +1074,4 @@ def parse_hpe_temp(temps: dict, ent_descrs: dict = None) -> tuple:
             continue
         label = decode_text(ent_descrs.get(idx), 40) or f"Module-{idx}"
         entries.append((label, t))
-    return _format_temp_result(entries)
+    return _format_temp_result(entries, include_alert=include_alert)
