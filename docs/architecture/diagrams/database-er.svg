@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1962" height="1266" viewBox="0 0 1962 1266" role="img">
 <title>BdREN VAULT - database schema</title>
-<desc>Two PostgreSQL databases. dbms holds the VAULT application data: users, the device inventory, backup jobs, logs and configuration changes, the Session Log, hardware alarms, ping history, settings and the audit trail. radius is shared with FreeRADIUS: radcheck, radusergroup, radgroupreply, radpostauth, radacct and nas, plus the VAULT tables dbms_user_nas, dbms_user_grant, dbms_nas_role and radius_auditlog.</desc>
+<desc>Two PostgreSQL databases. dbms holds the VAULT application data: users, the device inventory, backup jobs, logs and configuration changes, the Session Log, hardware alarms, ping history, settings, the audit trail, SNMPv2c profiles and device health (snmp_*), and DCIM racks and mounted items (racks_*). radius is shared with FreeRADIUS: radcheck, radusergroup, radgroupreply, radpostauth, radacct and nas, plus the VAULT tables dbms_user_nas, dbms_user_grant, dbms_nas_role and radius_auditlog.</desc>
 <defs>
 <marker id="one-2563EB" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M7 1V11M10 1V11" stroke="#2563EB" stroke-width="1.6"/></marker>
 <marker id="many-2563EB" viewBox="0 0 12 12" refX="1" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M11 6L1 1M11 6L1 11M11 6H1" stroke="#2563EB" stroke-width="1.4" fill="none"/></marker>
@@ -10,6 +10,10 @@
 <marker id="many-7C3AED" viewBox="0 0 12 12" refX="1" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M11 6L1 1M11 6L1 11M11 6H1" stroke="#7C3AED" stroke-width="1.4" fill="none"/></marker>
 <marker id="one-067647" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M7 1V11M10 1V11" stroke="#067647" stroke-width="1.6"/></marker>
 <marker id="many-067647" viewBox="0 0 12 12" refX="1" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M11 6L1 1M11 6L1 11M11 6H1" stroke="#067647" stroke-width="1.4" fill="none"/></marker>
+<marker id="one-0284C7" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M7 1V11M10 1V11" stroke="#0284C7" stroke-width="1.6"/></marker>
+<marker id="many-0284C7" viewBox="0 0 12 12" refX="1" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M11 6L1 1M11 6L1 11M11 6H1" stroke="#0284C7" stroke-width="1.4" fill="none"/></marker>
+<marker id="one-0F766E" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M7 1V11M10 1V11" stroke="#0F766E" stroke-width="1.6"/></marker>
+<marker id="many-0F766E" viewBox="0 0 12 12" refX="1" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M11 6L1 1M11 6L1 11M11 6H1" stroke="#0F766E" stroke-width="1.4" fill="none"/></marker>
 </defs>
 <rect width="1962" height="1266" fill="#FFFFFF"/>
 <text x="24" y="44" font-size="24" font-weight="700" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >Database schema</text>
@@ -529,6 +533,99 @@
 <path d="M1318 477H1296V631H1318" fill="none" stroke="#7C3AED" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#one-7C3AED)" marker-start="url(#many-7C3AED)"/>
 <path d="M1898 499H1910V257H1898" fill="none" stroke="#067647" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#one-067647)" marker-start="url(#many-067647)"/>
 <path d="M1898 807H1922V257H1898" fill="none" stroke="#067647" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#one-067647)" marker-start="url(#many-067647)"/>
+<text x="44" y="862" font-size="11" font-weight="700" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" letter-spacing="1.1">SNMPv2c &amp; RACKS (DCIM)</text>
+<rect x="44" y="877" width="272" height="172" rx="10" fill="#101828" fill-opacity="0.05"/>
+<rect x="44" y="874" width="272" height="172" rx="10" fill="#FFFFFF" stroke="#D0D5DD"/>
+<path d="M44 908V884a10 10 0 0 1 10-10H306a10 10 0 0 1 10 10V908Z" fill="#0284C7"/>
+<text x="56" y="896" font-size="12.5" font-weight="700" fill="#FFFFFF" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >snmp_snmpprofile</text>
+<text x="56" y="923" font-size="11" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" font-style="italic">SNMPv2c credential profiles</text>
+<path d="M44 929H316" stroke="#EAECF0"/>
+<rect x="54" y="932" width="24" height="15" rx="4" fill="#344054" fill-opacity="0.12" stroke="#344054" stroke-opacity="0.5"/>
+<text x="66" y="943.5" font-size="9" font-weight="700" fill="#344054" text-anchor="middle" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >PK</text>
+<text x="86" y="943" font-size="11.5" font-weight="650" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >id</text>
+<text x="306" y="943" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >bigint</text>
+<rect x="54" y="954" width="24" height="15" rx="4" fill="#475467" fill-opacity="0.12" stroke="#475467" stroke-opacity="0.5"/>
+<text x="66" y="965.5" font-size="9" font-weight="700" fill="#475467" text-anchor="middle" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >UQ</text>
+<text x="86" y="965" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >name</text>
+<text x="306" y="965" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >varchar 80</text>
+<text x="86" y="987" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >community</text>
+<text x="306" y="987" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >Fernet text</text>
+<text x="86" y="1009" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >port / timeout_s</text>
+<text x="306" y="1009" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >int</text>
+<text x="86" y="1031" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >is_default</text>
+<text x="306" y="1031" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >bool</text>
+<rect x="44.5" y="874.5" width="271" height="171" rx="9.5" fill="none" stroke="#0284C7" stroke-opacity="0.5"/>
+<rect x="350" y="877" width="272" height="216" rx="10" fill="#101828" fill-opacity="0.05"/>
+<rect x="350" y="874" width="272" height="216" rx="10" fill="#FFFFFF" stroke="#D0D5DD"/>
+<path d="M350 908V884a10 10 0 0 1 10-10H612a10 10 0 0 1 10 10V908Z" fill="#0284C7"/>
+<text x="362" y="896" font-size="12.5" font-weight="700" fill="#FFFFFF" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >snmp_devicesnmp</text>
+<text x="362" y="923" font-size="11" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" font-style="italic">SNMPv2c snapshot &amp; alerts</text>
+<path d="M350 929H622" stroke="#EAECF0"/>
+<rect x="360" y="932" width="24" height="15" rx="4" fill="#344054" fill-opacity="0.12" stroke="#344054" stroke-opacity="0.5"/>
+<text x="372" y="943.5" font-size="9" font-weight="700" fill="#344054" text-anchor="middle" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >PK</text>
+<text x="392" y="943" font-size="11.5" font-weight="650" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >id</text>
+<text x="612" y="943" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >bigint</text>
+<rect x="360" y="954" width="24" height="15" rx="4" fill="#2563EB" fill-opacity="0.12" stroke="#2563EB" stroke-opacity="0.5"/>
+<text x="372" y="965.5" font-size="9" font-weight="700" fill="#2563EB" text-anchor="middle" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >FK</text>
+<text x="392" y="965" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >device_id</text>
+<text x="612" y="965" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >1:1 devices_device</text>
+<rect x="360" y="976" width="24" height="15" rx="4" fill="#0284C7" fill-opacity="0.12" stroke="#0284C7" stroke-opacity="0.5"/>
+<text x="372" y="987.5" font-size="9" font-weight="700" fill="#0284C7" text-anchor="middle" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >FK</text>
+<text x="392" y="987" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >profile_id</text>
+<text x="612" y="987" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >snmp_snmpprofile</text>
+<text x="392" y="1009" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >psu_on / psu_total</text>
+<text x="612" y="1009" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >int</text>
+<text x="392" y="1031" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >cpu_percent / temp_c</text>
+<text x="612" y="1031" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >int</text>
+<text x="392" y="1053" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >port_count / ports_up</text>
+<text x="612" y="1053" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >int</text>
+<text x="392" y="1075" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >uptime_cs / alerts</text>
+<text x="612" y="1075" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >state</text>
+<rect x="350.5" y="874.5" width="271" height="215" rx="9.5" fill="none" stroke="#0284C7" stroke-opacity="0.5"/>
+<rect x="656" y="877" width="272" height="172" rx="10" fill="#101828" fill-opacity="0.05"/>
+<rect x="656" y="874" width="272" height="172" rx="10" fill="#FFFFFF" stroke="#D0D5DD"/>
+<path d="M656 908V884a10 10 0 0 1 10-10H918a10 10 0 0 1 10 10V908Z" fill="#0F766E"/>
+<text x="668" y="896" font-size="12.5" font-weight="700" fill="#FFFFFF" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >racks_rack</text>
+<text x="668" y="923" font-size="11" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" font-style="italic">physical DCIM cabinets</text>
+<path d="M656 929H928" stroke="#EAECF0"/>
+<rect x="666" y="932" width="24" height="15" rx="4" fill="#344054" fill-opacity="0.12" stroke="#344054" stroke-opacity="0.5"/>
+<text x="678" y="943.5" font-size="9" font-weight="700" fill="#344054" text-anchor="middle" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >PK</text>
+<text x="698" y="943" font-size="11.5" font-weight="650" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >id</text>
+<text x="918" y="943" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >bigint</text>
+<rect x="666" y="954" width="24" height="15" rx="4" fill="#475467" fill-opacity="0.12" stroke="#475467" stroke-opacity="0.5"/>
+<text x="678" y="965.5" font-size="9" font-weight="700" fill="#475467" text-anchor="middle" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >UQ</text>
+<text x="698" y="965" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >site + name</text>
+<text x="918" y="965" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >varchar 80</text>
+<text x="698" y="987" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >room / u_height</text>
+<text x="918" y="987" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >int</text>
+<text x="698" y="1009" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >power_budget_w</text>
+<text x="918" y="1009" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >int</text>
+<text x="698" y="1031" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >created_at</text>
+<text x="918" y="1031" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >timestamptz</text>
+<rect x="656.5" y="874.5" width="271" height="171" rx="9.5" fill="none" stroke="#0F766E" stroke-opacity="0.5"/>
+<rect x="962" y="965" width="272" height="150" rx="10" fill="#101828" fill-opacity="0.05"/>
+<rect x="962" y="962" width="272" height="150" rx="10" fill="#FFFFFF" stroke="#D0D5DD"/>
+<path d="M962 996V972a10 10 0 0 1 10-10H1224a10 10 0 0 1 10 10V996Z" fill="#0F766E"/>
+<text x="974" y="984" font-size="12.5" font-weight="700" fill="#FFFFFF" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >racks_rackitem</text>
+<text x="974" y="1011" font-size="11" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" font-style="italic">mounted rack equipment</text>
+<path d="M962 1017H1234" stroke="#EAECF0"/>
+<rect x="972" y="1020" width="24" height="15" rx="4" fill="#344054" fill-opacity="0.12" stroke="#344054" stroke-opacity="0.5"/>
+<text x="984" y="1031.5" font-size="9" font-weight="700" fill="#344054" text-anchor="middle" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >PK</text>
+<text x="1004" y="1031" font-size="11.5" font-weight="650" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >id</text>
+<text x="1224" y="1031" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >bigint</text>
+<rect x="972" y="1042" width="24" height="15" rx="4" fill="#0F766E" fill-opacity="0.12" stroke="#0F766E" stroke-opacity="0.5"/>
+<text x="984" y="1053.5" font-size="9" font-weight="700" fill="#0F766E" text-anchor="middle" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >FK</text>
+<text x="1004" y="1053" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >rack_id</text>
+<text x="1224" y="1053" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >racks_rack</text>
+<rect x="972" y="1064" width="24" height="15" rx="4" fill="#2563EB" fill-opacity="0.12" stroke="#2563EB" stroke-opacity="0.5"/>
+<text x="984" y="1075.5" font-size="9" font-weight="700" fill="#2563EB" text-anchor="middle" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >FK</text>
+<text x="1004" y="1075" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >device_id</text>
+<text x="1224" y="1075" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >devices_device</text>
+<text x="1004" y="1097" font-size="11.5" font-weight="500" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >label / start_u / u_size</text>
+<text x="1224" y="1097" font-size="10.5" font-weight="400" fill="#667085" text-anchor="end" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >U-slot</text>
+<rect x="962.5" y="962.5" width="271" height="149" rx="9.5" fill="none" stroke="#0F766E" stroke-opacity="0.5"/>
+<path d="M350 983H334V939H316" fill="none" stroke="#0284C7" stroke-width="1.8" marker-end="url(#one-0284C7)" marker-start="url(#many-0284C7)"/>
+<path d="M962 1049H946V939H928" fill="none" stroke="#0F766E" stroke-width="1.8" marker-end="url(#one-0F766E)" marker-start="url(#many-0F766E)"/>
 <text x="24" y="1150" font-size="11.5" font-weight="700" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" letter-spacing="1.2">LEGEND</text>
 <rect x="100" y="1139" width="24" height="15" rx="4" fill="#344054" fill-opacity="0.12" stroke="#344054" stroke-opacity="0.5"/>
 <text x="112" y="1150.5" font-size="9" font-weight="700" fill="#344054" text-anchor="middle" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >PK</text>

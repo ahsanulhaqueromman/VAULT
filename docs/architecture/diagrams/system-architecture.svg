@@ -1,11 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1440" height="990" viewBox="0 0 1440 990" role="img">
 <title>BdREN VAULT - system architecture</title>
-<desc>Operators reach nginx over HTTPS 443; nginx passes requests to the VAULT web portal. Background tasks read device configuration over SSH (read only), ping the devices and save new versions in the backup storage. Devices send syslog over TCP/UDP 514 to the Session Log receiver and RADIUS requests over UDP 1812/1813 to FreeRADIUS; a host firewall accepts both only from NAS clients. The application keeps its data in the PostgreSQL database dbms and manages RADIUS users and NAS clients in the database radius, which FreeRADIUS reads. PostgreSQL listens on localhost only.</desc>
+<desc>Operators reach nginx over HTTPS 443; nginx passes requests to the VAULT web portal. Background tasks read device configuration over SSH (read only), ping the devices, poll power supply, CPU, temperature and port status over SNMPv2c UDP 161 (GET/GETNEXT/GETBULK only, never SET) and save new versions in the backup storage. Devices send syslog over TCP/UDP 514 to the Session Log receiver and RADIUS requests over UDP 1812/1813 to FreeRADIUS; a host firewall accepts both only from NAS clients. The application keeps its data in the PostgreSQL database dbms and manages RADIUS users and NAS clients in the database radius, which FreeRADIUS reads. PostgreSQL listens on localhost only.</desc>
 <defs>
 <marker id="ar-https" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#2563EB"/></marker>
 <marker id="ar-ssh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#EA580C"/></marker>
 <marker id="ar-radius" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#7C3AED"/></marker>
 <marker id="ar-syslog" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#0D9488"/></marker>
+<marker id="ar-snmp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#0284C7"/></marker>
 <marker id="ar-data" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9z" fill="#475467"/></marker>
 </defs>
 <rect width="1440" height="990" fill="#FFFFFF"/>
@@ -105,8 +106,8 @@
 <rect x="618.5" y="312.5" width="313" height="164" rx="11.5" fill="none" stroke="#EA580C" stroke-opacity="0.45"/>
 <text x="636" y="357" font-size="16" font-weight="650" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >Background tasks</text>
 <text x="636" y="380" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >scheduler · backup workers (≤ 200 SSH)</text>
-<text x="636" y="399" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >ping monitor · retry queue · retention</text>
-<text x="636" y="418" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >alerts: bell · Telegram · email</text>
+<text x="636" y="399" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >ping monitor · SNMPv2c poller · retry queue</text>
+<text x="636" y="418" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >retention · alerts: bell · Telegram · email</text>
 <rect x="634" y="443" width="112" height="22" rx="11" fill="#EA580C" fill-opacity="0.10" stroke="#EA580C" stroke-opacity="0.35"/>
 <text x="643" y="458" font-size="11" font-weight="600" fill="#EA580C" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >vault.service</text>
 <rect x="618" y="493" width="314" height="165" rx="12" fill="#101828" fill-opacity="0.05"/>
@@ -120,7 +121,7 @@
 <text x="636" y="596" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >accepts NAS clients only, rate-limited</text>
 <rect x="634" y="621" width="205" height="22" rx="11" fill="#0D9488" fill-opacity="0.10" stroke="#0D9488" stroke-opacity="0.35"/>
 <text x="643" y="636" font-size="11" font-weight="600" fill="#0D9488" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >vault-syslog.service · 514</text>
-<path d="M1005 188a190.0 16 0 0 1 380 0V518a190.0 16 0 0 1 -380 0Z" fill="#FFFFFF" stroke="#067647" stroke-width="1.5"/>
+<path d="M1005 188a190.0 16 0 0 1 380 0V540a190.0 16 0 0 1 -380 0Z" fill="#FFFFFF" stroke="#067647" stroke-width="1.5"/>
 <ellipse cx="1195.0" cy="188" rx="190.0" ry="16" fill="#067647" fill-opacity="0.12" stroke="#067647" stroke-width="1.5"/>
 <text x="1027" y="234" font-size="18" font-weight="700" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >dbms</text>
 <text x="1027" y="256" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >VAULT application data</text>
@@ -148,6 +149,12 @@
 <circle cx="1032" cy="450" r="3" fill="#067647"/>
 <text x="1043" y="454" font-size="12.5" font-weight="600" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >Django sessions</text>
 <text x="1363" y="454" font-size="11.5" font-weight="400" fill="#475467" text-anchor="end" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >django_session</text>
+<circle cx="1032" cy="474" r="3" fill="#067647"/>
+<text x="1043" y="478" font-size="12.5" font-weight="600" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >SNMP profiles · device health</text>
+<text x="1363" y="478" font-size="11.5" font-weight="400" fill="#475467" text-anchor="end" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >snmp_*</text>
+<circle cx="1032" cy="498" r="3" fill="#067647"/>
+<text x="1043" y="502" font-size="12.5" font-weight="600" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >Racks (DCIM) · mounted items</text>
+<text x="1363" y="502" font-size="11.5" font-weight="400" fill="#475467" text-anchor="end" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >racks_*</text>
 <path d="M1005 588a190.0 16 0 0 1 380 0V802a190.0 16 0 0 1 -380 0Z" fill="#FFFFFF" stroke="#067647" stroke-width="1.5"/>
 <ellipse cx="1195.0" cy="588" rx="190.0" ry="16" fill="#067647" fill-opacity="0.12" stroke="#067647" stroke-width="1.5"/>
 <text x="1027" y="634" font-size="18" font-weight="700" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >radius</text>
@@ -189,6 +196,9 @@
 <path d="M618 442 L242 442" fill="none" stroke="#EA580C" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ar-ssh)"/>
 <rect x="324" y="418" width="212" height="20" rx="5" fill="#FFFFFF" stroke="#EA580C" stroke-opacity="0.35"/>
 <text x="430" y="432" font-size="11" font-weight="650" fill="#EA580C" text-anchor="middle" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >SSH 22 (read only) · ICMP ping</text>
+<path d="M618 470 L242 470" fill="none" stroke="#0284C7" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ar-snmp)"/>
+<rect x="334" y="446" width="192" height="20" rx="5" fill="#FFFFFF" stroke="#0284C7" stroke-opacity="0.35"/>
+<text x="430" y="460" font-size="11" font-weight="650" fill="#0284C7" text-anchor="middle" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >SNMPv2c UDP 161 (read only)</text>
 <path d="M242 548 L618 548" fill="none" stroke="#0D9488" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#ar-syslog)"/>
 <rect x="357" y="524" width="146" height="20" rx="5" fill="#FFFFFF" stroke="#0D9488" stroke-opacity="0.35"/>
 <text x="430" y="538" font-size="11" font-weight="650" fill="#0D9488" text-anchor="middle" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >syslog · TCP/UDP 514</text>
@@ -199,16 +209,18 @@
 <text x="24" y="904" font-size="11.5" font-weight="700" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" letter-spacing="1.2">LEGEND</text>
 <path d="M100 900H134" stroke="#2563EB" stroke-width="2.4" marker-end="url(#ar-https)"/>
 <text x="144" y="904" font-size="12.5" font-weight="400" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >HTTPS · web</text>
-<path d="M263.2 900H297.2" stroke="#EA580C" stroke-width="2.4" marker-end="url(#ar-ssh)"/>
-<text x="307.2" y="904" font-size="12.5" font-weight="400" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >SSH / ICMP · read only</text>
-<path d="M505.6 900H539.6" stroke="#0D9488" stroke-width="2.4" marker-end="url(#ar-syslog)"/>
-<text x="549.6" y="904" font-size="12.5" font-weight="400" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >syslog</text>
-<path d="M632.8000000000001 900H666.8000000000001" stroke="#7C3AED" stroke-width="2.4" marker-end="url(#ar-radius)"/>
-<text x="676.8000000000001" y="904" font-size="12.5" font-weight="400" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >RADIUS</text>
-<path d="M760.0000000000001 900H794.0000000000001" stroke="#475467" stroke-width="2.4" marker-end="url(#ar-data)"/>
-<text x="804.0000000000001" y="904" font-size="12.5" font-weight="400" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >database / files</text>
-<rect x="959.2" y="892" width="14" height="16" rx="3" fill="#FEF3F2" stroke="#F04438"/>
-<text x="981.2" y="904" font-size="12.5" font-weight="400" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >host firewall</text>
+<path d="M250 900H284" stroke="#EA580C" stroke-width="2.4" marker-end="url(#ar-ssh)"/>
+<text x="294" y="904" font-size="12.5" font-weight="400" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >SSH / ICMP · read only</text>
+<path d="M450 900H484" stroke="#0284C7" stroke-width="2.4" marker-end="url(#ar-snmp)"/>
+<text x="494" y="904" font-size="12.5" font-weight="400" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >SNMPv2c · read only</text>
+<path d="M640 900H674" stroke="#0D9488" stroke-width="2.4" marker-end="url(#ar-syslog)"/>
+<text x="684" y="904" font-size="12.5" font-weight="400" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >syslog</text>
+<path d="M750 900H784" stroke="#7C3AED" stroke-width="2.4" marker-end="url(#ar-radius)"/>
+<text x="794" y="904" font-size="12.5" font-weight="400" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >RADIUS</text>
+<path d="M870 900H904" stroke="#475467" stroke-width="2.4" marker-end="url(#ar-data)"/>
+<text x="914" y="904" font-size="12.5" font-weight="400" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >database / files</text>
+<rect x="1040" y="892" width="14" height="16" rx="3" fill="#FEF3F2" stroke="#F04438"/>
+<text x="1062" y="904" font-size="12.5" font-weight="400" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >host firewall</text>
 <text x="24" y="944" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >systemd units: vault (web portal + background tasks) · vault-syslog · freeradius · nginx · postgresql. Device logins keep working while the web application restarts.</text>
-<text x="24" y="966" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >Device passwords are Fernet-encrypted in dbms; RADIUS passwords are stored only as SHA-512-crypt and NT hashes.</text>
+<text x="24" y="966" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >Device passwords and SNMP communities are Fernet-encrypted in dbms; RADIUS passwords are stored only as SHA-512-crypt and NT hashes.</text>
 </svg>

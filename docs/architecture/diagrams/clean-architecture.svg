@@ -10,7 +10,7 @@
 </defs>
 <rect width="1300" height="800" fill="#FFFFFF"/>
 <text x="24" y="44" font-size="24" font-weight="700" fill="#101828" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >Clean Architecture: dependencies point inwards only</text>
-<text x="24" y="72" font-size="14" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >One top-level folder per layer and one folder per feature inside it (accounts, audit, backups, commandlog, devices, monitoring, radius, scheduling).</text>
+<text x="24" y="72" font-size="14" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >One top-level folder per layer and one folder per feature inside it (accounts, audit, backups, commandlog, devices, monitoring, racks, radius, scheduling, snmp).</text>
 <rect x="24" y="100" width="780" height="600" rx="22" fill="#667085" fill-opacity="0.04" stroke="#667085" stroke-opacity="0.55" stroke-width="1.5"/>
 <text x="48" y="130" font-size="10.5" font-weight="700" fill="#667085" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" letter-spacing="1.2">OUTER LAYERS</text>
 <text x="48" y="154" font-size="17" font-weight="700" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >presentation/  ·  infrastructure/</text>
@@ -18,7 +18,7 @@
 <rect x="84" y="196" width="660" height="486" rx="22" fill="#2563EB" fill-opacity="0.05" stroke="#2563EB" stroke-opacity="0.55" stroke-width="1.5"/>
 <text x="108" y="226" font-size="10.5" font-weight="700" fill="#2563EB" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" letter-spacing="1.2">LAYER 2 · APPLICATION</text>
 <text x="108" y="250" font-size="17" font-weight="700" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >application/</text>
-<text x="108" y="272" font-size="13" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >use cases: back up now, add a device, sign in, lock a user …</text>
+<text x="108" y="272" font-size="13" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >use cases: back up now, add a device, poll SNMP, mount a rack item …</text>
 <rect x="144" y="292" width="540" height="372" rx="22" fill="#067647" fill-opacity="0.07" stroke="#067647" stroke-opacity="0.55" stroke-width="1.5"/>
 <text x="168" y="322" font-size="10.5" font-weight="700" fill="#067647" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" letter-spacing="1.2">LAYER 3 · DOMAIN</text>
 <text x="168" y="346" font-size="17" font-weight="700" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >domain/</text>
@@ -39,20 +39,26 @@
 <text x="186" y="496" font-size="12.5" font-weight="650" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >radius · monitoring · scheduling</text>
 <text x="439.2" y="496" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >rules</text>
 <circle cx="174" cy="516" r="3.5" fill="#067647"/>
-<text x="186" y="520" font-size="12.5" font-weight="650" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >ports.py</text>
-<text x="256.8" y="520" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >the interfaces infrastructure implements</text>
-<rect x="168" y="544" width="492" height="38" rx="9" fill="#FFFFFF" stroke="#067647" stroke-opacity="0.4"/>
-<text x="184" y="568" font-size="12" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >unit-tested without a database:</text>
-<text x="390" y="568" font-size="11" font-weight="600" fill="#067647" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >python -m unittest discover -s tests/unit</text>
+<text x="186" y="520" font-size="12.5" font-weight="650" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >snmp</text>
+<text x="226" y="520" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >BER codec, MIB parsers, reboot detection</text>
+<circle cx="174" cy="540" r="3.5" fill="#067647"/>
+<text x="186" y="544" font-size="12.5" font-weight="650" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >racks</text>
+<text x="234" y="544" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >U-slot overlap checks, space and power math</text>
+<circle cx="174" cy="564" r="3.5" fill="#067647"/>
+<text x="186" y="568" font-size="12.5" font-weight="650" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >ports.py</text>
+<text x="256.8" y="568" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >the interfaces infrastructure implements</text>
+<rect x="168" y="592" width="492" height="38" rx="9" fill="#FFFFFF" stroke="#067647" stroke-opacity="0.4"/>
+<text x="184" y="616" font-size="12" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >unit-tested without a database:</text>
+<text x="390" y="616" font-size="11" font-weight="600" fill="#067647" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >python -m unittest discover -s tests/unit</text>
 <rect x="860" y="103" width="416" height="196" rx="12" fill="#101828" fill-opacity="0.05"/>
 <rect x="860" y="100" width="416" height="196" rx="12" fill="#FFFFFF" stroke="#EA580C" stroke-opacity="0.55" stroke-width="1.3"/>
 <rect x="860" y="100" width="416" height="6" rx="3" fill="#EA580C"/>
 <text x="878" y="130" font-size="10.5" font-weight="700" fill="#EA580C" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" letter-spacing="1.2">LAYER 4 · INFRASTRUCTURE</text>
 <text x="878" y="152" font-size="15" font-weight="700" fill="#101828" text-anchor="start" font-family="'Cascadia Mono', 'SFMono-Regular', Consolas, Menlo, monospace" >infrastructure/&lt;feature&gt;/</text>
 <text x="878" y="176" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >models.py, migrations/ (Django ORM)</text>
-<text x="878" y="196" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >selectors.py · queries.py: reads</text>
-<text x="878" y="216" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >services.py · backup_jobs.py: work and I/O</text>
-<text x="878" y="236" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >ssh_client.py · repositories.py · syslog_receiver.py</text>
+<text x="878" y="196" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >selectors.py · queries.py · repositories.py</text>
+<text x="878" y="216" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >services.py · backup_jobs.py · snmp/client.py</text>
+<text x="878" y="236" font-size="12.5" font-weight="400" fill="#475467" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >ssh_client.py · syslog_receiver.py · pdf_report.py</text>
 <text x="878" y="260" font-size="12.5" font-weight="650" fill="#EA580C" text-anchor="start" font-family="'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif" >implements the domain ports</text>
 <rect x="860" y="337" width="416" height="146" rx="12" fill="#101828" fill-opacity="0.05"/>
 <rect x="860" y="334" width="416" height="146" rx="12" fill="#FFFFFF" stroke="#344054" stroke-opacity="0.55" stroke-width="1.3"/>

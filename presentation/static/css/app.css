@@ -1363,11 +1363,11 @@ details.lvl-map[open]{padding-bottom:14px}
 .pill.k-fail{background:var(--bad-bg);color:var(--bad-ink)}
 .pill.k-command,.pill.k-logout{min-width:84px}
 .pill.k-command{background:var(--warn-bg);color:var(--warn)}   /* "No logout": an irregular end, worth a glance - not the plain grey of a normal "Logged out" */
-code.cmd{display:inline-block;max-width:560px;padding:2px 8px;border-radius:6px;background:var(--soft);color:var(--ink);font:12.5px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+code.cmd{display:inline-block;max-width:min(560px,100%);padding:2px 8px;border-radius:6px;background:var(--soft);color:var(--ink);font:12.5px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 td .sub.bad-t{color:var(--bad-ink)}
 .cmd-sample{margin-top:6px;font-size:12px}
 .cmd-sample summary{cursor:pointer;color:var(--mute)}
-.cmd-sample code{display:block;margin-top:6px;padding:8px 10px;border-radius:8px;background:#0a101d;color:#dce6f4;font:12px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-width:520px}
+.cmd-sample code{display:block;margin-top:6px;padding:8px 10px;border-radius:8px;background:#0a101d;color:#dce6f4;font:12px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-width:min(520px,100%)}
 #radius-commands .tacts select{min-height:38px;width:auto}
 #radius-commands .rad-note a{color:var(--blue);font-weight:650}
 /* Command History: session log and one user's sessions */
@@ -2292,7 +2292,7 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 }
 @media (max-width:480px){
   .rk-act-grp{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-  .rk-act-grp .b{border-radius:var(--r-sm);margin:0;min-height:38px}
+  .rk-act-grp .b{border-radius:var(--r-sm);margin:0;min-height:44px}
   .rk-grip{display:none}
   .rk-v{min-width:28px;padding:0 4px}
   .rk-meta{min-width:0;padding:2px 5px;font-size:9.5px}
@@ -2481,7 +2481,7 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
   .snmp-head{flex-direction:column;align-items:stretch;gap:12px;padding-bottom:14px;margin-bottom:14px}
   .snmp-title{gap:8px}
   .snmp-acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
-  .snmp-acts .b{justify-content:center;width:100%;min-height:40px}
+  .snmp-acts .b{justify-content:center;width:100%;min-height:44px}
   .snmp-acts .b.p:last-child:nth-child(odd),.snmp-acts .b:only-child{grid-column:1/-1}
   .snmp-health-grid{grid-template-columns:minmax(0,1fr);gap:12px;margin-bottom:14px}
   .snmp-health-tile{padding:14px 15px;gap:10px}
