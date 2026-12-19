@@ -1541,6 +1541,7 @@ button.cmd-user:focus-visible{outline:2px solid var(--blue);outline-offset:2px;b
 #accessCard .kpis{margin-bottom:0}
 @media (max-width:760px){
   .dl .when{max-width:96px;white-space:normal}
+  .dl .when:has(.snmp-pill),.dash-snmp-lists .dl .when{max-width:none;white-space:nowrap}
 }
 
 .period-dates{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -2511,5 +2512,7 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
   .snmp-glance-items{grid-template-columns:minmax(0,1fr);gap:4px}
   .snmp-acts{grid-template-columns:minmax(0,1fr)}
   #dashSnmp .dash-snmp-kpis{grid-template-columns:minmax(0,1fr)}
+  .dash-snmp-lists .dl a{gap:8px;padding:7px 6px}
+  .dash-snmp-lists .snmp-pill{padding:2px 8px;font-size:11px}
 }
 
