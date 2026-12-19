@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+message: "If you use BdREN VAULT in your work, please cite it as below."
+title: "BdREN VAULT: network configuration backup, SNMP monitoring, DCIM and RADIUS / AAA portal"
+type: software
+authors:
+  - family-names: Haque
+    given-names: Md. Ahsanul
+    affiliation: Bangladesh Research and Education Network (BdREN)
+repository-code: "https://github.com/ahsanulhaqueromman/VAULT"
+license: MIT
+abstract: >-
+  BdREN VAULT is an open-source, self-hosted network automation and network
+  configuration management (NCM) platform built with Python, Django and
+  PostgreSQL. It backs up switch, router, firewall and OLT configurations over
+  read-only SSH, shows configuration diffs, monitors hardware with SNMPv2c,
+  documents racks (DCIM) and controls device logins with FreeRADIUS AAA.
+keywords:
+  - network automation
+  - network configuration management
+  - configuration backup
+  - SNMP monitoring
+  - DCIM
+  - RADIUS
+  - AAA
+  - FreeRADIUS
+  - Django
+  - Netmiko

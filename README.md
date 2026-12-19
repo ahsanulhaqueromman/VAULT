@@ -2,13 +2,21 @@
 
 <div align="center">
 
-<img src="presentation/static/img/bdren-logo.png" alt="BdREN" width="96">
+<img src="presentation/static/img/bdren-logo.png" alt="BdREN VAULT logo - open-source network configuration backup and monitoring" width="96">
 
 # BdREN VAULT
 
-### Network configuration backup, SNMPv2c hardware monitoring, DCIM racks, and RADIUS / AAA in one portal
+### Open-source network configuration backup, SNMP monitoring, DCIM rack diagrams and RADIUS / AAA in one self-hosted portal
 
 *Backup Today… Ensure Tomorrow…*
+
+<p>
+<b>BdREN VAULT</b> is a free, self-hosted <b>network automation</b> and <b>network configuration management (NCM)</b>
+platform built with <b>Python, Django and PostgreSQL</b>. It backs up running configurations of
+<b>Cisco, Huawei, Juniper, MikroTik, Fortinet, Arista, HPE, BDCOM, V-SOL and TP-Link</b> switches, routers,
+firewalls and OLTs over SSH, shows config diffs, monitors hardware with <b>SNMP</b>, draws <b>DCIM rack elevations</b>
+and controls device logins with <b>FreeRADIUS AAA</b>.
+</p>
 
 [![Tests](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/browser-smoke.yml/badge.svg?branch=main)](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/browser-smoke.yml)
 [![Security](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/ahsanulhaqueromman/VAULT/actions/workflows/security.yml)
@@ -36,7 +44,7 @@
 
 <br>
 
-<a href="docs/screenshots/dashboard.png"><img src="docs/screenshots/dashboard.png" alt="VAULT Dashboard" width="900"></a>
+<a href="docs/screenshots/dashboard.png"><img src="docs/screenshots/dashboard.png" alt="BdREN VAULT dashboard showing network device backup status, SNMP power supply and CPU health, and alarms" width="900"></a>
 
 </div>
 
@@ -151,18 +159,37 @@ working while the web application restarts or is updated.
 
 Tested with **20,000+ devices** and **30,000+ RADIUS users / NAS clients** on generated data.
 
+### Supported devices
+
+| Vendor | Platforms (SSH config backup) |
+|---|---|
+| **Cisco** | IOS / IOS-XE, NX-OS (Nexus), ASA |
+| **Huawei** | VRP (S / AR / CloudEngine), SmartAX OLT (MA56xx / MA58xx) |
+| **Juniper** | Junos |
+| **MikroTik** | RouterOS |
+| **Fortinet** | FortiOS (FortiGate) |
+| **Arista** | EOS |
+| **HPE** | Comware |
+| **BDCOM** | Switch / OLT |
+| **V-SOL** | OLT / Switch |
+| **TP-Link** | Omada / JetStream switches |
+| **Other** | Any device with a CLI over SSH (generic driver) |
+
+SNMPv2c monitoring (power supplies, CPU, ports) uses the standard IF-MIB and HOST-RESOURCES-MIB plus vendor MIBs
+for Cisco, Huawei, Juniper and MikroTik; see [Features](#snmpv2c-hardware--port-monitoring).
+
 ---
 
 ## Screenshots
 
 <table>
 <tr>
-<td width="50%"><b>Configuration Backups</b> · comparing two versions<br><br><a href="docs/screenshots/configuration-backups.png"><img src="docs/screenshots/configuration-backups.png" alt="Configuration Backups, comparing two versions"></a></td>
-<td width="50%"><b>Session Log</b> · each login with its commands<br><br><a href="docs/screenshots/session-log.png"><img src="docs/screenshots/session-log.png" alt="Session Log"></a></td>
+<td width="50%"><b>Configuration Backups</b> · comparing two versions<br><br><a href="docs/screenshots/configuration-backups.png"><img src="docs/screenshots/configuration-backups.png" alt="Network configuration backup diff comparing two versions of a router configuration"></a></td>
+<td width="50%"><b>Session Log</b> · each login with its commands<br><br><a href="docs/screenshots/session-log.png"><img src="docs/screenshots/session-log.png" alt="Session Log of device logins and executed commands from FreeRADIUS accounting and syslog"></a></td>
 </tr>
 <tr>
-<td><b>RADIUS Users</b> · access levels and devices<br><br><a href="docs/screenshots/radius-users.png"><img src="docs/screenshots/radius-users.png" alt="RADIUS Users"></a></td>
-<td><b>Dashboard</b> · the network at a glance<br><br><a href="docs/screenshots/dashboard.png"><img src="docs/screenshots/dashboard.png" alt="Dashboard"></a></td>
+<td><b>RADIUS Users</b> · access levels and devices<br><br><a href="docs/screenshots/radius-users.png"><img src="docs/screenshots/radius-users.png" alt="RADIUS users with access levels and allowed network devices"></a></td>
+<td><b>Dashboard</b> · the network at a glance<br><br><a href="docs/screenshots/dashboard.png"><img src="docs/screenshots/dashboard.png" alt="Network monitoring dashboard"></a></td>
 </tr>
 </table>
 
@@ -766,6 +793,7 @@ VAULT/  (cloned as BdREN-VAULT)
 ├── docs/                     Guides (index: docs/README.md)
 │   ├── architecture/         ARCHITECTURE, FILE_GUIDE, BACKUP_RELIABILITY, diagrams/
 │   ├── operations/           DEPLOY, GIT-INSTALL, TROUBLESHOOTING, setup guide (PDF)
+│   ├── project/              Project report (DOCX) and presentation (PPTX)
 │   └── security/             AUDIT_REPORT
 ├── README.md  SECURITY.md  CONTRIBUTING.md
 ├── .env.example              Settings template (the real .env sits here on a server, never in git)
@@ -841,6 +869,55 @@ A file-by-file guide is in [docs/architecture/FILE_GUIDE.md](docs/architecture/F
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Running locally, adding a page, API or vendor, release checklist |
 | [SECURITY.md](SECURITY.md) | Security model and how to report a problem |
 | [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | How we work together in issues and pull requests |
+| [docs/project/](docs/project) | [Project report (DOCX)](docs/project/BdREN-VAULT-Project-Report.docx) and [presentation (PPTX)](docs/project/BdREN-VAULT-Presentation.pptx) |
+
+<p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
+
+---
+
+## FAQ
+
+<details>
+<summary><b>What is BdREN VAULT?</b></summary>
+
+An open-source, self-hosted web portal for network teams that combines network configuration backup (NCM),
+SNMP hardware and port monitoring, DCIM rack diagrams, RADIUS / AAA device access control and a Session Log of
+every device login.
+
+</details>
+
+<details>
+<summary><b>How do I back up Cisco, Huawei, Juniper or MikroTik configurations automatically?</b></summary>
+
+Add the device with its SSH credentials and set the backup schedule under System Settings. VAULT logs in over
+read-only SSH (Netmiko), saves the running configuration, keeps every version and shows a line-by-line diff of
+what changed. See [Configuration backup](#configuration-backup).
+
+</details>
+
+<details>
+<summary><b>Is VAULT an alternative to RANCID or Oxidized?</b></summary>
+
+Yes, for configuration backup and change tracking, with a web UI, roles, secret masking and audit log. VAULT also
+adds SNMP monitoring, rack elevation (DCIM) and FreeRADIUS AAA in the same portal.
+
+</details>
+
+<details>
+<summary><b>Can VAULT change device configuration?</b></summary>
+
+No. VAULT is read-only by design: SSH backups use a read-only command allow-list and SNMPv2c uses only
+`GET` / `GETNEXT` / `GETBULK`, never `SET`.
+
+</details>
+
+<details>
+<summary><b>What do I need to install it?</b></summary>
+
+An Ubuntu 22.04+ or Debian 12+ server. One command, `sudo bash deploy/install.sh`, installs PostgreSQL,
+FreeRADIUS, nginx (HTTPS) and the portal. See [Installation](#installation).
+
+</details>
 
 <p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
 
@@ -889,6 +966,9 @@ Bangladesh Research and Education Network (BdREN)
 <div align="center">
 
 **BdREN** · Network Infrastructure Management · *Backup Today… Ensure Tomorrow…*
+
+<sub>network automation · network configuration backup · NCM · config diff · SNMP monitoring · DCIM · rack elevation ·
+RADIUS · AAA · FreeRADIUS · Django · PostgreSQL · Netmiko · Cisco · Huawei · Juniper · MikroTik · Fortinet · OLT · NOC</sub>
 
 <sub><a href="#top">↑ Back to top</a></sub>
 
