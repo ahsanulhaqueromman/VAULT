@@ -2,7 +2,7 @@
 from django.http import JsonResponse
 
 from config import container
-from core.api import ApiError, api
+from core.api import api
 from core.utils import fmt_dt, parse_json
 from presentation.shared.audit import record_audit
 from presentation.shared.notifications import clear_notif_cache
