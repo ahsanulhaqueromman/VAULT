@@ -603,13 +603,20 @@ def _sorted_idx(keys):
     return sorted(keys, key=lambda k: tuple(int(p) if p.isdigit() else 999999 for p in str(k).split(".")))
 
 
+_DETAIL_COMMA_RE = re.compile(r"\s*,\s*")
+
+
+def _clean_detail_label(label) -> str:
+    return _DETAIL_COMMA_RE.sub(" · ", str(label).strip())
+
+
 def _format_psu_result(entries) -> tuple:
     """entries: list of (label, is_on) -> (psu_total, psu_on, psu_detail)."""
     if not entries:
         return 0, 0, ""
     total = len(entries)
     on_cnt = sum(1 for _, ok in entries if ok)
-    parts = [f"{re.sub(r'\s*,\s*', ' · ', str(lbl).strip())}: {'ON' if ok else 'DOWN'}" for lbl, ok in entries]
+    parts = [f"{_clean_detail_label(lbl)}: {'ON' if ok else 'DOWN'}" for lbl, ok in entries]
     return total, on_cnt, ", ".join(parts)[:255]
 
 
@@ -974,7 +981,7 @@ def _evaluate_temp_sensors(entries, default_threshold: int = DEFAULT_TEMP_THRESH
             0 if _PRIMARY_TEMP_RE.search(s.label) else 1,
         ),
     )[:4]
-    parts = [f"{re.sub(r'\s*,\s*', ' · ', str(s.label).strip())}: {s.temp_c}°C" for s in hottest]
+    parts = [f"{_clean_detail_label(s.label)}: {s.temp_c}°C" for s in hottest]
 
     if alarmed:
         temp_alert = True
