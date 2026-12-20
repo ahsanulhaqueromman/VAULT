@@ -150,7 +150,7 @@
   }
 
   function statusPill(st) {
-    if (st === "OK") return tightPill("ok", "SNMP OK");
+    if (st === "OK") return tightPill("ok", "OK");
     if (st === "FAILED") return tightPill("bad", "Poll Failed");
     return tightPill("idle", "Not polled");
   }

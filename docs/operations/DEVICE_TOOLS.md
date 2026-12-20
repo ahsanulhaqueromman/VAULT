@@ -20,6 +20,6 @@ With SNMP polling enabled, a change between two valid single-chassis serial numb
 
 If no reliable single chassis serial is available, use **Edit** and mark the hardware as replaced. Check the login, device type and SSH host key using the normal replacement procedure. Address, authentication and configuration-size safeguards still apply. Check Backup Jobs for the actual result.
 
-## Verify a backup
+## Backup checksums
 
-Choose **Verify** beside a saved version. VAULT compares the file with its stored SHA-256 checksum and flags empty files, binary content and a trailing paging prompt. A legacy file without a checksum is unverified. A match confirms consistency with the recorded snapshot. It cannot prove that every command was captured or that the device will accept a restore.
+The verification API compares the file with its stored SHA-256 checksum and flags empty files, binary content and a trailing paging prompt. A legacy file without a checksum is unverified. A match confirms consistency with the recorded snapshot. It cannot prove that every command was captured or that the device will accept a restore.

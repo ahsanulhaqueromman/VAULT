@@ -256,6 +256,7 @@ main .tbl .pill{font-weight:600}
   #devList .dt .pill{font-size:11px;padding-inline:5px}
   #devList .dt tr{padding-inline:9px}
   .backups-head p{display:none}
+  #backups .backups-head .tacts a.b{font-size:12.5px;padding-inline:8px}
 }
 
 /* Device shortcuts and port directory */
@@ -277,22 +278,16 @@ main .tbl .pill{font-weight:600}
 .port-result:hover{background:var(--soft)}
 .port-result>:nth-child(n+3){grid-column:1/-1}
 #findPorts{flex:none}
-.checksum{font-size:13px;flex:1 0 100%;padding:6px 0}
-#bkList .group .row>span:has(button[data-a="verify"]){display:flex;flex-wrap:wrap}
 @media(max-width:760px){
   #devices .inventory-filters{display:flex;flex-wrap:wrap}
   #devices .inventory-filters .search{flex:1 1 120px;min-width:0;width:auto}
   #devices .inventory-filters #devChips{flex:1 0 100%}
   #devices #findPorts{min-height:44px;width:auto}
-  #bkList .group .folder-actions{gap:3px}
-  #bkList .group .folder-actions .link{font-size:12px;padding-inline:1px}
-  #bkList .group .row>span:has(button[data-a="verify"]){justify-content:space-between;width:100%}
   .port-result{display:flex;flex-direction:column}
 }
 
-.port-result .g,.checksum.g{color:var(--ok)}
-.port-result .r,.checksum.r{color:var(--bad)}
-.checksum.w{color:var(--warn)}
+.port-result .g{color:var(--ok)}
+.port-result .r{color:var(--bad)}
 .port-result>:nth-child(2){font-weight:650}
 #maintForm .hint{margin:0}
 #deviceWatch{max-height:330px;overflow-y:auto;scrollbar-width:thin}

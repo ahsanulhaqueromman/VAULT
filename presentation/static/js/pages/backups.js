@@ -8,7 +8,6 @@ const bkAttr=(a,d,f)=>`data-a="${a}" data-d="${esc(d)}" data-f="${esc(f)}"`;
 const FOLDER_IC='<svg class="bk-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
 function backupActions(d,f,prev){
   return `<button class="link" ${bkAttr("view",d,f.file)}>View</button>
-    <button class="link" ${bkAttr("verify",d,f.file)}>Verify</button>
     <a class="link op" href="/api/backups/${encodeURIComponent(d)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a>
     ${prev?`<button class="link" ${bkAttr("diff",d,f.file)} data-p="${esc(prev)}" title="Compare with previous version">Compare</button>`:""}`;
 }
@@ -77,7 +76,7 @@ async function renderDeviceTree(tree, box){
                 ? `<span class="t">Configuration changed: ${esc(meta.last_change_date)}</span>`
                 : '<span class="t">Configuration saved on this date</span>');
           return `<div class="tree-day"><div class="tree-day-title">${FOLDER_IC}${esc(d.day)} ${isLatest?'<span class="tag latest-tag">Latest</span>':""}${changeLabel}</div>`+
-            (sortedFiles.length?sortedFiles.map(f=>`<div class="row tree-file${String(f.file||"")===latestFilePath?' latest-jump-target':""}"${String(f.file||"")===latestFilePath?' data-latest-file="1"':""}><span class="n">${esc(f.name)}${String(f.file||"")===latestFilePath?' <span class="tag latest-tag">Latest</span>':""}</span><span class="t">${(f.size/1024).toFixed(1)} KB · ${esc(fmtBdDateTime(f.time))}</span><span><button class="link" ${bkAttr("view",tree.device,f.file)}>View</button><button class="link" ${bkAttr("verify",tree.device,f.file)}>Verify</button><a class="link op" data-seen="${esc(f.file)}" href="/api/backups/${encodeURIComponent(tree.device)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a><button class="link d adm" ${bkAttr("del",tree.device,f.file)}>Delete</button></span></div>`).join(""):`<div class="row tree-file"><span class="t">Configuration checked. No changes found. ${meta.last_change_file ? `Last saved: ${esc(meta.last_change_file)}` : 'No configuration has been saved yet.'}</span></div>`)+`</div>`;
+            (sortedFiles.length?sortedFiles.map(f=>`<div class="row tree-file${String(f.file||"")===latestFilePath?' latest-jump-target':""}"${String(f.file||"")===latestFilePath?' data-latest-file="1"':""}><span class="n">${esc(f.name)}${String(f.file||"")===latestFilePath?' <span class="tag latest-tag">Latest</span>':""}</span><span class="t">${(f.size/1024).toFixed(1)} KB · ${esc(fmtBdDateTime(f.time))}</span><span><button class="link" ${bkAttr("view",tree.device,f.file)}>View</button><a class="link op" data-seen="${esc(f.file)}" href="/api/backups/${encodeURIComponent(tree.device)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a><button class="link d adm" ${bkAttr("del",tree.device,f.file)}>Delete</button></span></div>`).join(""):`<div class="row tree-file"><span class="t">Configuration checked. No changes found. ${meta.last_change_file ? `Last saved: ${esc(meta.last_change_file)}` : 'No configuration has been saved yet.'}</span></div>`)+`</div>`;
         }).join("")+`</details>`).join("")+`</details>`).join("");
   }catch(err){box.innerHTML=errorState("Could not load the backup folders",err)}
 }
@@ -205,23 +204,6 @@ async function toggleOlder(btn,d){
   box.innerHTML=files.slice(1).map((f,i)=>bkRow(d,f,files[i+2]?files[i+2].file:"",false)).join("");
   btn.textContent="Hide older";btn.setAttribute("aria-expanded","true");
 }
-async function verifySnapshot(button,device,file){
-  if(button.disabled)return;
-  const row=button.closest(".row");
-  let status=row.querySelector(".checksum");
-  if(!status){
-    status=document.createElement("output");
-    status.className="checksum";
-    row.append(status);
-  }
-  status.textContent="Verifying...";
-  button.disabled=true;
-  try{
-    const result=await api("/api/verify-backup?"+new URLSearchParams({device,file}));
-    status.className="checksum "+(result.status==="verified"?"g":result.status==="unverified"?"w":"r");
-    status.textContent=result.message;
-  }catch(e){status.textContent=e.message}finally{button.disabled=false}
-}
 function bkClick(e){
   const more=e.target.closest(".folder-more");
   if(more){
@@ -232,10 +214,6 @@ function bkClick(e){
   }
   const b=e.target.closest("button[data-a]");if(!b)return;
   const {a,d,f,p}=Object.assign({},b.dataset);
-  if(a==="verify"){
-    verifySnapshot(b,d,f);
-    return;
-  }
   if(a==="tree"){
     const box=b.closest(".group").querySelector(".device-tree");
     if(box.dataset.loaded==="1"){box.hidden=!box.hidden;return}
