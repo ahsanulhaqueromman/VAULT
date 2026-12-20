@@ -125,6 +125,40 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(response.status, 403)
         self.assert_no_page_errors()
 
+    def test_busy_header_and_long_notification_list_fit_small_screens(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        self.page.emulate_media(reduced_motion="reduce")
+        items = [{"title": f"Device {i} offline", "detail": "Offline for 10 minutes",
+                  "page": "devices", "severity": "critical"} for i in range(12)]
+        self.page.route("**/api/notifications*", lambda route: route.fulfill(json={"items": items}))
+        self.page.locator("#jobChipTx").evaluate("el => el.textContent = 'Retrying 1,250 devices'")
+        self.page.locator("#jobChip").evaluate("el => el.hidden = false")
+        for width in (320, 390, 768, 1110, 1365):
+            with self.subTest(width=width):
+                self.page.set_viewport_size({"width": width, "height": 460})
+                self.assertGreaterEqual(self.page.locator("#gsBtn").bounding_box()["width"], 38)
+                self.assertTrue(self.page.evaluate("""() => {
+                    const controls = document.querySelectorAll('#menuBtn,#gsBtn,#jobChip,#notifMenu,#userMenu');
+                    let end = 0;
+                    return [...controls].every(control => {
+                        const rect = control.getBoundingClientRect();
+                        if (rect.left < end || rect.right > innerWidth || !rect.width) return false;
+                        end = rect.right;
+                        return true;
+                    });
+                }"""))
+        self.page.set_viewport_size({"width": 320, "height": 460})
+        self.page.locator("#notifMenu summary").click()
+        last = self.page.locator("#notifList .notif-it").nth(len(items) - 1)
+        last.wait_for(state="attached")
+        last.scroll_into_view_if_needed()
+        self.assertTrue(last.evaluate("""el => {
+            const bounds = el.getBoundingClientRect();
+            return bounds.top >= document.querySelector('.notif-head').getBoundingClientRect().bottom
+                && bounds.bottom <= innerHeight;
+        }"""))
+        self.assert_no_page_errors()
+
     def test_mobile_menu_opens_closes_and_dashboard_has_no_horizontal_overflow(self):
         self.page.set_viewport_size({"width": 390, "height": 844})
         self.sign_in(VIEWER_USERNAME, VIEWER_PASSWORD)
