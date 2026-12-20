@@ -13,7 +13,7 @@
 <link rel="icon" type="image/png" href="{% static 'img/bdren-logo.png' %}">
 {% if not setup %}{% include "components/_web_app.html" %}{% endif %}
 <link rel="preload" href="{% static 'fonts/inter-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="{% static 'css/auth.css' %}?v=128">
+<link rel="stylesheet" href="{% static 'css/auth.css' %}?v=129">
 <script src="{% static 'js/core/transition.js' %}?v=125"></script>
 </head>
 <body>
@@ -30,11 +30,10 @@
   <div class="brand-text">
     <strong>VAULT</strong>
     <span>Network Configuration Backup and AAA</span>
-    <small>Configuration backups, change reports and RADIUS access control for network devices.</small>
   </div>
   <div class="chip" aria-hidden="true">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg>
-    Secure Access Portal
+    Network operations
   </div>
 </header>
 

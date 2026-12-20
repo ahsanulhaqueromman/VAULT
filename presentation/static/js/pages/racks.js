@@ -47,7 +47,8 @@
   let rkDirSearch = "";
   let rkDirFilter = "all";
   let rkDirSort = "alpha";
-  let rkDirCollapsed = false;
+  const compactRack = matchMedia("(max-width: 1024px)");
+  let rkDirCollapsed = compactRack.matches;
   let rkLayer = "all";
   let rkExpandedSites = new Set();
   let rkAllExpanded = false;
@@ -875,7 +876,11 @@
     const dcim = $("#rkDcim"), bar = $("#rkBar"), dirBtn = $("#rkDirBtn");
     dcim.classList.toggle("dir-collapsed", rkDirCollapsed);
     bar.classList.toggle("show-jumps", rkDirCollapsed);
-    if (dirBtn) dirBtn.setAttribute("aria-pressed", String(!rkDirCollapsed));
+    if (dirBtn) {
+      dirBtn.hidden = !hasRacks;
+      dirBtn.setAttribute("aria-expanded", String(!rkDirCollapsed));
+      dirBtn.querySelector("span").textContent = rkDirCollapsed ? "Show sites" : "Hide sites";
+    }
 
     if (!hasRacks) {
       dcim.hidden = true;
@@ -1997,6 +2002,10 @@
   };
 
   // Submenu 1 controls
+  compactRack.addEventListener("change", event => {
+    rkDirCollapsed = event.matches;
+    if ($("#rkDirBtn")) renderActiveView();
+  });
   $o("#rkDirBtn").onclick = () => { rkDirCollapsed = !rkDirCollapsed; renderActiveView(); };
   $o("#rkQ").oninput = e => { rkSearch = e.target.value; renderActiveView(); };
   $o("#rkDirQ").oninput = e => { rkDirSearch = e.target.value; renderDirectory(activeRack()); };

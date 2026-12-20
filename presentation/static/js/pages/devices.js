@@ -43,7 +43,8 @@ function rowTone(d){
    pages (GET /api/devices?page=...), so the browser holds only the rows on screen, even with 20,000 devices. */
 let devs=[];
 let devRows=[],devMeta={total:0,page:1,pages:1,size:10,counts:{all:0,failed:0,online:null,offline:null}},devLoaded=false;
-let devFilter="all",devSort={k:"priority",dir:1};
+const requestedFilter=new URLSearchParams(location.search).get("filter");
+let devFilter=["failed","online","offline"].includes(requestedFilter)?requestedFilter:"all",devSort={k:"priority",dir:1};
 const pUp=d=>pingMap[d.id]&&pingMap[d.id].up,pDown=d=>pingMap[d.id]&&!pingMap[d.id].up;
 /* The dot by the address shows reachability only: a failed backup is already shown by the red pill and the row bar. */
 const devBad=d=>!!pDown(d);
@@ -54,7 +55,10 @@ function renderStats(){paintPing()}
 function paintChips(){
   const box=$("#devChips");if(!box)return;
   if(!box.children.length)box.innerHTML=FILTERS.map(([k,l])=>`<button type="button" class="chip" data-f="${k}">${l}<small data-c="${k}"></small></button>`).join("");
-  box.querySelectorAll(".chip").forEach(c=>c.classList.toggle("on",c.dataset.f===devFilter));
+  box.querySelectorAll(".chip").forEach(c=>{
+    c.classList.toggle("on",c.dataset.f===devFilter);
+    c.setAttribute("aria-pressed",String(c.dataset.f===devFilter));
+  });
   FILTERS.forEach(([k])=>{const el=box.querySelector(`[data-c="${k}"]`),n=devMeta.counts[k];const v=n==null?"":fmtNum(n);if(el&&el.textContent!==v)el.textContent=v});
 }
 /* a sortable heading holds a real button, so the keyboard (Tab, Enter, Space) can sort too */
@@ -91,13 +95,16 @@ function drawDevices(){
    <td class="usr ctr" data-l="User">${esc(d.username||"-")}</td>
    <td class="added-by ctr" data-l="Added by" title="${esc(d.created_at||"")}">${esc(d.created_by||"Unknown")}</td>
    <td class="st ctr">${pill(d.last_status)}</td><td class="when ctr" data-l="Last backup" title="${esc(d.last_run||"")}">${fmtWhen(d.last_run)}</td>
-   <td class="acts"><button type="button" class="menu-btn op" data-id="${d.id}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${esc(d.ip)}">Action <i aria-hidden="true">&#9662;</i></button></td></tr>`).join("")+`</tbody></table></div>`+bar
+   <td class="acts"><button type="button" class="menu-btn op" data-id="${d.id}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${esc(d.ip)}"><span>Action</span> <i aria-hidden="true">&#9662;</i></button></td></tr>`).join("")+`</tbody></table></div>`+bar
   :`<div class="empty"><b>${any?"No matching devices":"No devices yet"}</b>${any?"Try a different search or filter.":"Add a device: one IP adds one device, several IPs separated by commas add them all."}${any?"":emptyAct("Add device","#addBtn")}</div>`);
   updSel();
   paintPing();
   pingVisibleSoon();
 }
-$o("#devChips").addEventListener("click",e=>{const c=e.target.closest(".chip");if(!c)return;devFilter=c.dataset.f;PAGES.devices=1;renderDevices()});
+$o("#devChips").addEventListener("click",e=>{const c=e.target.closest(".chip");if(!c)return;devFilter=c.dataset.f;
+  const url=new URL(location.href);
+  if(devFilter==="all")url.searchParams.delete("filter");else url.searchParams.set("filter",devFilter);
+  history.replaceState(history.state,"",url);PAGES.devices=1;renderDevices()});
 $o("#devList").addEventListener("click",e=>{const h=e.target.closest("th.sortable");if(!h)return;const k=h.dataset.sort;devSort=devSort.k===k?{k,dir:-devSort.dir}:{k,dir:1};PAGES.devices=1;renderDevices()});
 $o("#devList").addEventListener("click",e=>{const cell=e.target.closest("td[data-device-backups]");if(!cell||e.target.closest("a"))return;openDevice(cell.dataset.deviceBackups)});   /* opens the device's own page (see "device page" below) */
 $o("#clrSel").onclick=()=>{selected.clear();document.querySelectorAll(".sel").forEach(c=>c.checked=false);updSel()};
@@ -111,8 +118,20 @@ function fmtWhen(s){
 }
 /* ids of the selected devices; kept when you move to another page */
 const selected=new Set();
+const selectMode=$("#devSelectMode");
+function setSelectionMode(enabled){
+  $("#devList").classList.toggle("select-mode",enabled);
+  selectMode.setAttribute("aria-pressed",String(enabled));
+  selectMode.textContent=enabled?"Done":"Select devices";
+}
+selectMode?.addEventListener("click",()=>{
+  const enabled=selectMode.getAttribute("aria-pressed")!=="true";
+  if(!enabled)$("#clrSel").click();
+  setSelectionMode(enabled);
+});
 function updSel(){
   const rows=[...document.querySelectorAll(".sel")],n=rows.filter(c=>c.checked).length;
+  if(selected.size)setSelectionMode(true);
   $("#selCount").textContent=selected.size+" selected";$("#selBar").hidden=!selected.size;
   ["#all","#allM"].forEach(i=>{const a=$(i);if(a){a.checked=n>0&&n===rows.length;a.indeterminate=n>0&&n<rows.length}})   /* "all" = this page */
 }

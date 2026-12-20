@@ -558,11 +558,11 @@
         const tone = protocol === "up" ? "ok" : protocol === "down" ? "bad" : "idle";
         return `<tr>
           <td class="m snmp-if-cell" title="${esc(fmt.title)}"><b>${esc(fmt.label)}</b>${fmt.tag ? ` <span class="snmp-if-tag tone-${fmt.tone}">${esc(fmt.tag)}</span>` : ""}</td>
-          <td>${fmt.desc ? esc(fmt.desc) : '<span class="snmp-if-empty">—</span>'}</td>
+          <td class="snmp-description${fmt.desc ? "" : " no-description"}">${fmt.desc ? esc(fmt.desc) : '<span class="snmp-if-empty">—</span>'}</td>
           <td class="ctr">${tightPill(status === "admin down" ? "idle" : tone, status)}</td>
           <td class="ctr">${tightPill(tone, protocol)}</td>
           <td class="m">${esc(fmtSpeed(r.speed_mbps))}</td>
-          <td class="m snmp-opt-cell">${opticalCellHTML(r)}</td>
+          <td class="m snmp-opt-cell${r.tx_power_dbm == null && r.rx_power_dbm == null ? " no-optics" : ""}">${opticalCellHTML(r)}</td>
         </tr>`;
       }).join("")}</tbody></table></div>${pg.bar}`;
   }
@@ -635,7 +635,7 @@
         <div id="snmpIfTableWrap">${portsTableHTML(all, effFilter, hasPhys)}</div>`;
     }
 
-    return `<div class="card snmp-ports-card">
+    return `<div class="card snmp-ports-card" tabindex="-1">
       <div class="snmp-head">
         <div class="snmp-title">
           <span class="snmp-head-ic">${IC.ports}</span>
@@ -700,6 +700,7 @@
             <span class="snmp-head-ic">${IC.pulse}</span>
             <h3>Hardware Health</h3>
             ${statusPill(s.last_status)}
+            <button type="button" class="link" data-snmp-jump>Live ports &darr;</button>
           </div>
           ${isOp() ? `<div class="snmp-acts">
             <button type="button" class="b snmp-btn-ic" data-snmp-cfg>${IC.sliders}<span>Configure</span></button>
@@ -805,6 +806,12 @@
 
   if (snmpBox) {
     snmpBox.addEventListener("click", async e => {
+      if (e.target.closest("[data-snmp-jump]")) {
+        const ports = snmpBox.querySelector(".snmp-ports-card");
+        ports?.focus({preventScroll:true});
+        ports?.scrollIntoView({block:"start"});
+        return;
+      }
       const flt = e.target.closest("[data-if-flt]");
       if (flt) {
         ifFilter = flt.dataset.ifFlt;

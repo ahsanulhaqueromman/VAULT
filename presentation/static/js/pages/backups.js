@@ -6,11 +6,14 @@
 /* one row = one saved version; prev = the file before it (for "Compare with previous"), "" if none */
 const bkAttr=(a,d,f)=>`data-a="${a}" data-d="${esc(d)}" data-f="${esc(f)}"`;
 const FOLDER_IC='<svg class="bk-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
+function backupActions(d,f,prev){
+  return `<button class="link" ${bkAttr("view",d,f.file)}>View</button>
+    <a class="link op" href="/api/backups/${encodeURIComponent(d)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a>
+    ${prev?`<button class="link" ${bkAttr("diff",d,f.file)} data-p="${esc(prev)}" title="Compare with previous version">Compare</button>`:""}`;
+}
 function bkRow(d,f,prev,latest){
   return `<div class="row"><span class="n">${esc(f.name||f.file)}${latest?' <span class="tag">Latest</span>':""}</span><span class="t">${esc(fmtBdDateTime(f.time))} &middot; ${(f.size/1024).toFixed(1)} KB</span>
-    <span><button class="link" ${bkAttr("view",d,f.file)}>View</button>
-    <a class="link op" href="/api/backups/${encodeURIComponent(d)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a>
-    ${prev?`<button class="link" ${bkAttr("diff",d,f.file)} data-p="${esc(prev)}">Compare with previous</button>`:""}
+    <span>${backupActions(d,f,prev)}
     <button class="link d adm" ${bkAttr("del",d,f.file)}>Delete</button></span></div>`;
 }
 /* Backups tab: every device shows only its latest backup; older versions load when asked */
@@ -84,10 +87,24 @@ function renderBackups(){
   const {rows:g,bar}=paginate("backups",filtered);
   const focusBar=bkFocus?`<div class="row" style="background:var(--soft);border:1px solid var(--line);border-radius:8px;margin-bottom:12px;padding:10px 16px;gap:10px;align-items:center"><span>Showing backups of only <b>${esc(bkFocus)}</b></span><span class="sp"></span><button type="button" class="b" data-a="unfocus">Show all devices</button></div>`:"";
   $("#bkList").innerHTML=focusBar+(filtered.length?g.map(d=>{
-    const older=Math.max(0,(d.count||0)-1);      /* a folder with no saved file has no older versions (never "-1") */
-    return `<div class="group"><h3><input type="checkbox" class="bksel op" value="${esc(d.name)}"${selBk.has(d.name)?" checked":""} aria-label="Select ${esc(d.name)}"><button class="link tree-open" ${bkAttr("tree",d.name,"")}>${FOLDER_IC}${esc(d.name)}</button><span>${d.count} saved version${d.count===1?"":"s"} &middot; last backup ${esc(fmtBdDateTime(d.latest.time))}</span>${d.count?`<button class="link d adm" style="margin-left:auto" ${bkAttr("delall",d.name,"")}>Delete all versions</button>`:""}</h3>`
-      +(d.count?bkRow(d.name,d.latest,d.previous,true):`<div class="row"><span class="t">No configuration backup saved yet.</span></div>`)+`<div class="older"></div><div class="device-tree" data-tree="${esc(d.name)}" hidden></div>`
-      +(older?`<div class="row"><button class="link" ${bkAttr("more",d.name,"")} data-n="${older}">Show older versions (${older})</button></div>`:"")+`</div>`;
+    const f=d.count?d.latest:null, older=Math.max(0,(d.count||0)-1);
+    const info=f?`${d.count} version${d.count===1?"":"s"} &middot; Latest ${esc(fmtBdDateTime(f.time))}`:"No configuration backup saved yet.";
+    return `<div class="group">
+      <h3><input type="checkbox" class="bksel op" value="${esc(d.name)}"${selBk.has(d.name)?" checked":""} aria-label="Select ${esc(d.name)}">
+        <button class="link tree-open" ${bkAttr("tree",d.name,"")}>${FOLDER_IC}${esc(d.name)}</button>
+        <span>${info}</span>
+        ${f?`<button type="button" class="link folder-more" aria-label="Latest file details and actions for ${esc(d.name)}" aria-expanded="false">&#8943;</button>`:""}
+      </h3>
+      ${f?`<div class="row folder-details" hidden>
+        <span class="n">${esc(f.name||f.file)}</span><span class="t">${(f.size/1024).toFixed(1)} KB</span>
+        <span class="adm"><button class="link d" ${bkAttr("del",d.name,f.file)}>Delete latest</button>
+        <button class="link d" ${bkAttr("delall",d.name,"")}>Delete all versions</button></span>
+      </div>
+      <div class="row folder-actions">${backupActions(d.name,f,d.previous)}
+        ${older?`<button class="link" ${bkAttr("more",d.name,"")} data-n="${older}" aria-expanded="false">Older (${older})</button>`:""}
+      </div>`:""}
+      <div class="older"></div><div class="device-tree" data-tree="${esc(d.name)}" hidden></div>
+    </div>`;
   }).join("")+bar
   :(bkData.length?`<div class="empty"><b>No matching backups</b>Try another device name or backup date.</div>`:`<div class="empty"><b>No devices yet</b>Add a device first, then its dated backup folders will appear here.<div class="empty-act"><a class="b p" href="/devices">Go to Device Inventory</a></div></div>`));
   updBk();
@@ -115,6 +132,25 @@ function renderBackups(){
       }
     }).catch(err=>toast(err.message,{type:"error"}))}
   }
+}
+if(PAGE==="backups"){
+  const tabs=document.querySelectorAll(".backup-tabs button");
+  function showBackupView(){
+    const active=location.hash==="#search"?"cfgForm":"folderPanel";
+    tabs.forEach(tab=>{
+      const id=tab.getAttribute("aria-controls");
+      document.getElementById(id).hidden=id!==active;
+      tab.setAttribute("aria-pressed",String(id===active));
+    });
+  }
+  tabs.forEach(tab=>tab.addEventListener("click",()=>{
+    const search=tab.getAttribute("aria-controls")==="cfgForm";
+    history.replaceState(history.state,"",location.pathname+location.search+(search?"#search":""));
+    showBackupView();
+    $(search?"#cfgQ":"#bkSearch").focus({preventScroll:true});
+  }));
+  window.addEventListener("hashchange",showBackupView);
+  showBackupView();
 }
 const bkSearchInput=$("#bkSearch");
 if(bkSearchInput){bkSearchInput.addEventListener("input",()=>{bkFocus=null;PAGES.backups=1;renderBackups()});}
@@ -163,12 +199,19 @@ if(cfgForm){
 /* show or hide the older versions of one device (the list is fetched only the first time it is opened) */
 async function toggleOlder(btn,d){
   const box=btn.closest(".group").querySelector(".older"),n=btn.dataset.n;
-  if(box.innerHTML){box.innerHTML="";btn.textContent=`Show older versions (${n})`;return}
+  if(box.innerHTML){box.innerHTML="";btn.textContent=`Older (${n})`;btn.setAttribute("aria-expanded","false");return}
   const files=await api("/api/backups/"+encodeURIComponent(d));
   box.innerHTML=files.slice(1).map((f,i)=>bkRow(d,f,files[i+2]?files[i+2].file:"",false)).join("");
-  btn.textContent="Hide older versions";
+  btn.textContent="Hide older";btn.setAttribute("aria-expanded","true");
 }
 function bkClick(e){
+  const more=e.target.closest(".folder-more");
+  if(more){
+    const panel=more.closest(".group").querySelector(".folder-details");
+    panel.hidden=!panel.hidden;
+    more.setAttribute("aria-expanded",String(!panel.hidden));
+    return;
+  }
   const b=e.target.closest("button[data-a]");if(!b)return;
   const {a,d,f,p}=Object.assign({},b.dataset);
   if(a==="tree"){
@@ -199,6 +242,7 @@ function updBk(){
   {const v=bkVisible().filter(d=>d.count>0);$("#bkAll").checked=!!v.length&&v.every(d=>selBk.has(d.name))}
   ["#bkDlSel","#bkDlAll","#bkDelSel"].forEach(i=>$(i).disabled=!n);
   $("#bkBar").hidden=!bkData.length;
+  $("#bkBar").classList.toggle("has-selection",n>0);
 }
 $o("#bkList").addEventListener("change",e=>{if(!e.target.classList.contains("bksel"))return;e.target.checked?selBk.add(e.target.value):selBk.delete(e.target.value);updBk()});
 $o("#bkAll").onchange=e=>{bkVisible().filter(d=>d.count>0).forEach(d=>e.target.checked?selBk.add(d.name):selBk.delete(d.name));renderBackups()};

@@ -43,6 +43,21 @@ function setSettingsReady(ready){
 }
 if($("#sfrm")){buildSchedDatePicker();sfrm.elements.sched_mode.onchange=schedUi;setSettingsReady(false)}
 /* ---- settings tab (admin only): performance and schedule ---- */
+const settingsJump=$("#settingsJump");
+if(settingsJump){
+  const headings=[...document.querySelectorAll("#settings .card h3")];
+  headings.forEach((heading,i)=>{
+    heading.tabIndex=-1;
+    settingsJump.add(new Option(heading.textContent.trim(),String(i)));
+  });
+  settingsJump.addEventListener("change",()=>{
+    if(!settingsJump.value)return;
+    const heading=headings[Number(settingsJump.value)];
+    heading.focus({preventScroll:true});
+    heading.closest(".card").scrollIntoView({block:"start"});
+    settingsJump.value="";
+  });
+}
 async function loadSettings(){
   let s;
   try{

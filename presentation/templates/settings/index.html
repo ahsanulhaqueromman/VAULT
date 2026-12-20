@@ -6,6 +6,9 @@
       <div>{% include "components/_page_heading.html" with title=page.title subtitle="Backup schedule, automation, retention and sounds." %}</div>
       <button class="b p settings-save" type="submit" form="sfrm">Save settings</button>
     </div>
+    <label class="settings-jump">Jump to
+      <select id="settingsJump"><option value="">Choose a section</option></select>
+    </label>
     <form id="sfrm" class="settings-stack" data-validate>
       <div class="settings-section-label"><span>01</span><div><strong>Backup automation</strong><small>When backups run on their own.</small></div></div>
       <div class="card schedule-card"><div class="schedule-heading"><div><h3>Scheduled backup</h3><p class="d">Backs up every device. A new file is saved only when the configuration changed.</p></div><span class="schedule-mark" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.2-8.5"/><path d="M21 3v6h-6"/></svg></span></div>

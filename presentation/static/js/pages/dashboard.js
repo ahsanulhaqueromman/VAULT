@@ -180,11 +180,11 @@ function attentionHTML(a,bg){
   const parts=[],hw=a.hardware,rv=a.review,rb=a.reboots,sh=a.snmp_health;
   if(bg&&bg.count)parts.push(`<h4><span>Logins without RADIUS</span><b class="r">${fmtNum(bg.count)}</b></h4><ul class="dl hw-l">${bg.rows.map(bgRow).join("")}</ul>${bg.count>bg.rows.length?`<p class="dl-note">+ ${fmtNum(bg.count-bg.rows.length)} more logins without RADIUS.</p>`:""}`);
   if(hw&&hw.count)parts.push(`<h4><span>Hardware alarms</span><b class="r">${fmtNum(hw.count)}</b></h4><ul class="dl hw-l">${hw.rows.map(r=>hwRow(r,hw.can_dismiss)).join("")}</ul>${hw.count>hw.rows.length?`<p class="dl-note">+ ${fmtNum(hw.count-hw.rows.length)} more hardware alarms.</p>`:""}`);
-  if(sh&&sh.count)parts.push(`<h4><span>PSU, CPU &amp; Temperature alerts (SNMP)</span><b class="r">${fmtNum(sh.count)}</b></h4><ul class="dl">${sh.rows.map(snmpHealthRow).join("")}</ul>${sh.count>sh.rows.length?`<p class="dl-note">+ ${fmtNum(sh.count-sh.rows.length)} more hardware health alerts.</p>`:""}`);
+  if(sh&&sh.count)parts.push(`<h4><span>Hardware health &middot; SNMP</span><b class="r">${fmtNum(sh.count)}</b></h4><ul class="dl">${sh.rows.map(snmpHealthRow).join("")}</ul>${sh.count>sh.rows.length?`<p class="dl-note">+ ${fmtNum(sh.count-sh.rows.length)} more hardware health alerts.</p>`:""}`);
   if(rb&&rb.count)parts.push(`<h4><span>Unexpected reboots (SNMP)</span>${rb.can_ack&&rb.count>1?`<button class="link rv-all" type="button" data-rb-all="${rb.count}">Acknowledge all</button>`:""}<b class="r w">${fmtNum(rb.count)}</b></h4><ul class="dl hw-l">${rb.rows.map(r=>rbRow(r,rb.can_ack)).join("")}</ul>${rb.count>rb.rows.length?`<p class="dl-note">+ ${fmtNum(rb.count-rb.rows.length)} more unexpected reboots.</p>`:""}`);
   if(rv&&rv.count)parts.push(`<h4><span>Changes to review</span>${rv.can_review&&rv.count>1?`<button class="link rv-all" type="button" data-rv-all="${rv.count}">Mark all reviewed</button>`:""}<b class="r w">${fmtNum(rv.count)}</b></h4><ul class="dl hw-l">${rv.rows.map(r=>rvRow(r,rv.can_review)).join("")}</ul>${rv.count>rv.rows.length?`<p class="dl-note">+ ${fmtNum(rv.count-rv.rows.length)} more changes to review.</p>`:""}`);
-  if(a.offline.length)parts.push(`<h4><span>Offline now</span><b class="r">${fmtNum(a.offline_count)}</b></h4><ul class="dl">${a.offline.map(d=>devRow(d,"bad",`<span class="tagx bad">${d.down_s?"Down "+ago(d.down_s):"Offline"}</span>`)).join("")}</ul>${more(a.offline_count,a.offline.length,"/devices","offline")}`);
-  if(a.failed.length)parts.push(`<h4><span>Last backup failed</span><b class="r">${fmtNum(a.failed_count)}</b></h4><ul class="dl">${a.failed.map(d=>devRow(d,"bad",d.ts?esc(fmtBdDateTime(d.ts)):"",d.message)).join("")}</ul>${more(a.failed_count,a.failed.length,"/devices","failed")}`);
+  if(a.offline.length)parts.push(`<h4><span>Offline now</span><b class="r">${fmtNum(a.offline_count)}</b></h4><ul class="dl">${a.offline.map(d=>devRow(d,"bad",`<span class="tagx bad">${d.down_s?"Down "+ago(d.down_s):"Offline"}</span>`)).join("")}</ul>${more(a.offline_count,a.offline.length,"/devices?filter=offline","offline")}`);
+  if(a.failed.length)parts.push(`<h4><span>Last backup failed</span><b class="r">${fmtNum(a.failed_count)}</b></h4><ul class="dl">${a.failed.map(d=>devRow(d,"bad",d.ts?esc(fmtBdDateTime(d.ts)):"",d.message)).join("")}</ul>${more(a.failed_count,a.failed.length,"/devices?filter=failed","failed")}`);
   const u=a.unsaved;
   if(u&&u.count)parts.push(`<h4><span>Changed since the last backup</span><b class="r w">${fmtNum(u.count)}</b></h4><ul class="dl">${u.rows.map(r=>devRow({id:r.id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.ts))+changeBackupTag(r.backup),"by "+r.user)).join("")}</ul><p class="dl-note">${u.rows.some(r=>r.backup)?"Changed since the last good backup. Backup on configuration change takes a new one at the time shown.":"Changed since the last good backup."}</p>`);
   if(a.retry_count)parts.push(`<p class="dl-note">${fmtNum(a.retry_count)} device${a.retry_count===1?"":"s"} will be retried automatically. <a class="link" href="/jobs">Backup Jobs</a></p>`);
@@ -341,38 +341,47 @@ function accessHTML(x){
     +(x.device_logging?kpi("Devices",fmtNum(x.devices),"","Logged in to"):"")
     +kpi("Outside allowed devices",fmtNum(x.violations),x.violations?"r":"g",x.violations?"Check Authentication Audit":"None");
 }
-/* Auto backup tile: the schedule and backup on configuration change, each shown when it is on */
-function autoBackupKpi(d){
-  const on=[];
-  if(d.sched_on)on.push(["Scheduled",d.next_run?"next "+fmtBdDateTime(d.next_run):"waiting for the next run"]);
-  if(d.change_on)on.push(["On change",`${d.change_wait_min} min after a configuration change`]);
-  if(!on.length)return `<strong class="sm2">Off</strong><span class="d">Scheduled and on-change backups are off</span>`;
-  const head=d.job_running?"Running now":on.map(o=>o[0]).join(" + ");
-  return `<strong class="sm2 g">${esc(head)}</strong><span class="d ab-lines">${on.map(([k,v])=>`<span><b>${k}:</b> ${esc(v)}</span>`).join("")}</span>`;
+/* Show the latest run separately from the current schedule. */
+function backupOverview(d) {
+  const job=d.last_job, counts=job?.counts||{};
+  const good=(counts.SUCCESS||0)+(counts.UNCHANGED||0);
+  const total=job?.total||0;
+  const progress=job && total>0 ? Math.min(100,100*good/total) : 0;
+  const label=!job?"No runs yet":job.finished?esc(fmtBdDateTime(job.started)):"In progress";
+  const result=!job?"Waiting for the first backup":!job.finished
+    ?`${fmtNum(job.done)} of ${fmtNum(total)} processed`
+    :[`${fmtNum(good)} successful`,counts.FAILED&&`${fmtNum(counts.FAILED)} failed`,counts.CANCELLED&&`${fmtNum(counts.CANCELLED)} cancelled`,
+      job.duration_s!=null && (job.duration_s<60?`${job.duration_s} s`:`${Math.round(job.duration_s/60)} min`)].filter(Boolean).join(" &middot; ");
+  const next=d.sched_on?(d.next_run?esc(fmtBdDateTime(d.next_run)):"Pending"):"Off";
+  return `<div class="run-summary">
+    <div class="run-label"><b>Last run</b><span>${label}</span></div>
+    ${total?`<div class="run-track${counts.FAILED?' with-failures':''}" aria-hidden="true"><i style="width:${progress}%"></i></div>`:""}
+    <span class="d">${result}</span>
+  </div>
+  <div class="run-details">
+    <div class="run-label"><b>Next scheduled run</b><span>${next}</span></div>
+    <div class="run-label"><b>On change</b><span>${d.change_on?`After ${fmtNum(d.change_wait_min)} min`:"Off"}</span></div>
+  </div>
+  <div class="run-links"><a href="${d.status.FAILED?'/devices?filter=failed':'/backups'}" class="link">${d.status.FAILED?"View failed devices":"View backups"}</a>
+    ${document.body.classList.contains("r-admin")?'<a href="/settings" class="link">Edit schedule</a>':""}
+  </div>`;
 }
 let wasRunning=null;
 function renderDashboard(d){
   if(wasRunning&&!d.job_running&&!manualJob)sfx.play("done");wasRunning=d.job_running;
-  const ok=d.status.SUCCESS+d.status.UNCHANGED,last=d.ping[d.ping.length-1];
+  const last=d.ping[d.ping.length-1];
   const sn=d.snmp||{};
   const psuVal=sn.psu_total?`${ofTotal(sn.psu_on,sn.psu_total)} <span class="of">ON</span>`:"-";
   const psuCls=sn.psu_total?(sn.psu_down?"r":"g"):"";
   const psuSub=sn.psu_total?(sn.psu_down?`${fmtNum(sn.psu_down)} PSU down`:"All PSUs normal"):"Poll SNMP to read PSUs";
   const completed=Math.min(d.total, d.status.SUCCESS+d.status.UNCHANGED);
   const failed=d.status.FAILED||0, neverRun=d.status.NONE||0;
-  const j=d.last_job,jc=(j&&j.counts)||{};
-  const dur=s=>s==null?"":s<60?s+" s":s<3600?Math.round(s/60)+" min":(s/3600).toFixed(1)+" h";
-  const lastRun=!j?"Never":!j.finished?"Running now":esc(fmtBdDateTime(j.started));
-  const lastRunSub=!j?"No backup has run yet":!j.finished?`${fmtNum(j.done)} of ${fmtNum(j.total)} devices done`
-    :`${fmtNum((jc.SUCCESS||0)+(jc.UNCHANGED||0))} ok · ${fmtNum(jc.FAILED||0)} failed${j.duration_s!=null?" · "+dur(j.duration_s):""}`;
+  setHTML("#dashBackup",backupOverview(d));
   setHTML("#kpis",`<button type="button" class="kpi kpi-link" data-go="devices" aria-label="View all devices"><span class="kpi-top"><small>Total devices</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong>${fmtNum(d.total)}</strong><span class="d">All configured devices</span></button>
-   <div class="kpi"><small>Reachable (last ping)</small><strong class="g">${last?ofTotal(last.up,last.total):"-"}</strong><span class="d">${last&&last.avg_ms!=null?"Average ping "+last.avg_ms+" ms":"Reachable by ping"}</span></div>
+   <div class="kpi"><small>Online</small><strong class="g">${last?ofTotal(last.up,last.total):"-"}</strong><span class="d">${last&&last.avg_ms!=null?"Average ping "+last.avg_ms+" ms":"Reachable by ping"}</span></div>
    <div class="kpi${sn.psu_down?" k-bad":""}"><small>Power supplies</small><strong class="${psuCls}">${psuVal}</strong><span class="d">${psuSub}</span></div>
-   <button type="button" class="kpi kpi-link${failed?" k-bad":""}" data-go="backups" aria-label="View backups"><span class="kpi-top"><small>Last backup OK</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong class="${failed?"":"g"}">${ofTotal(completed,d.total)}</strong><span class="d">${failed||neverRun?`${fmtNum(failed)} failed · ${fmtNum(neverRun)} not run`:"Saved or unchanged"}</span></button>
-   <button type="button" class="kpi kpi-link" data-go="jobs" aria-label="View backup jobs"><span class="kpi-top"><small>Last backup run</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong class="sm2">${lastRun}</strong><span class="d">${lastRunSub}</span></button>
-   ${document.body.classList.contains("r-admin")
-     ?`<button type="button" class="kpi kpi-link" data-go="settings" aria-label="Automatic backup settings"><span class="kpi-top"><small>Auto backup</small><span class="kpi-arrow" aria-hidden="true">↗</span></span>${autoBackupKpi(d)}</button>`
-     :`<div class="kpi"><small>Auto backup</small>${autoBackupKpi(d)}</div>`}`);
+   <button type="button" class="kpi kpi-link${failed?" k-bad":""}" data-go="backups" aria-label="View backups"><span class="kpi-top"><small>Backups OK</small><span class="kpi-arrow" aria-hidden="true">↗</span></span><strong class="${failed?"r":"g"}">${ofTotal(completed,d.total)}</strong><span class="d">${[failed&&`${fmtNum(failed)} failed`,neverRun&&`${fmtNum(neverRun)} not run`].filter(Boolean).join(" &middot; ")||"Saved or unchanged"}</span></button>
+  `);
   const att=d.attention;if(att)att.unsaved=d.unsaved;
   setHTML("#age",ageHTML(d.age,d.total));
   if(d.rtt)d.rtt.slow_ms=d.slow_ms||200;
@@ -380,11 +389,9 @@ function renderDashboard(d){
   setHTML("#attention",attentionHTML(att,d.break_glass));
   const st=$("#dashStatus");
   if(st){const issues=att?(att.offline_count||0)+(att.failed_count||0)+(d.unsaved?d.unsaved.count:0)+(att.hardware?att.hardware.count:0)+(att.snmp_health?att.snmp_health.count:0)+(att.reboots?att.reboots.count:0)+(d.break_glass?d.break_glass.count:0)+(att.review?att.review.count:0):0;
-    const online=last&&last.total?` · ${fmtNum(last.up)} of ${fmtNum(last.total)} online`:"";
-    st.className="dash-status "+(!d.total?"idle":issues?"bad":"ok");
-    st.textContent=!d.total?"No devices yet":issues?`${fmtNum(issues)} need attention${online}`:`All systems normal${online}`;
+    st.className="dash-status "+(!d.total||!att?"idle":issues?"bad":"ok");
+    st.textContent=!d.total?"No devices":!att?"Unavailable":issues?`${fmtNum(issues)} open`:"All clear";
     st.hidden=false;}
-  if(att)$("#attSub").textContent=(att.offline_count==null?"Failed backups, hardware & SNMP alerts, changes to review":"Down devices, failed backups, hardware & SNMP alerts, changes to review")+(d.break_glass?", logins without RADIUS":"")+(att.offline_count==null?" (ping not run yet)":"");
   const snCard=$("#snmpCard");
   if(snCard){const hasSnmp=!!(d.snmp&&d.snmp.polled>0);snCard.hidden=!hasSnmp;if(hasSnmp)setHTML("#dashSnmp",snmpOverviewHTML(d.snmp,d.total))}
   $("#sshCard").hidden=!d.ssh;$("#changesCard").hidden=!!d.ssh;

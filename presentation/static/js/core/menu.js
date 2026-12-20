@@ -89,3 +89,14 @@ BAR_MENUS.forEach(m=>{
 /* timers and state shared by several page scripts, declared here because this file loads first */
 let dashTimer=0;      /* refresh timer of the dashboard */
 let devPageId=null;   /* id of the device shown on its own page (/devices/<id>) */
+
+/* Native disclosure menus in page headers. */
+document.addEventListener("click", e=>{
+  document.querySelectorAll(".action-menu[open]").forEach(menu=>{
+    if(!menu.contains(e.target)||e.target.closest("a,button"))menu.open=false;
+  });
+});
+document.addEventListener("keydown", e=>{
+  const menu=document.querySelector(".action-menu[open]");
+  if(menu&&e.key==="Escape"){menu.open=false;menu.querySelector("summary").focus()}
+});

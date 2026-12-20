@@ -1360,12 +1360,11 @@ tr.rad-off td:nth-child(3) .tag{color:var(--mute);background:var(--soft);border-
 .pop-menu>.d{border-top:1px solid var(--line);border-radius:0 0 8px 8px;margin-top:4px}
 .pop-menu .m-only{display:none}
 @media (max-width:760px){
-  #devices .tacts #addBtn,#devices .tacts #retryFailed{display:none}
+  #devices .tacts #runAll,#devices .tacts #retryFailed{display:none}
   #devices .pop-menu .m-only{display:block}
-  /* "More" sits in the left column on phones: open its menu from the left edge so it stays on screen */
   #devices .more{display:flex}
   #devices .more>.more-btn{width:100%}
-  #devices .pop-menu{left:0;right:auto;width:max-content;max-width:calc(100vw - 32px)}
+  #devices .pop-menu{left:auto;right:0;width:max-content;max-width:calc(100vw - 32px)}
 }
 
 /* Phones: device cards are three lines (name, IP + status, ping + last backup) and every checkbox has a 44px touch area */
@@ -1895,7 +1894,7 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .rk-toolbar{row-gap:8px;padding:8px 10px;margin-bottom:12px}
 .rk-toolbar .search{flex:1 1 200px;min-width:170px}
 .rk-dir-toggle{min-height:36px;padding:6px 11px;font-size:13px}
-.rk-dir-toggle[aria-pressed="true"]{border-color:color-mix(in srgb,var(--primary) 42%,var(--line-2));background:var(--info-bg);color:var(--blue-d)}
+.rk-dir-toggle[aria-expanded="true"]{border-color:color-mix(in srgb,var(--primary) 42%,var(--line-2));background:var(--info-bg);color:var(--blue-d)}
 .rk-jumps{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .rk-jumps select{min-height:36px;max-width:168px;padding:6px 26px 6px 9px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel);color:var(--ink);font:500 12.5px var(--font);cursor:pointer}
 .rk-jumps select:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
@@ -2306,7 +2305,6 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
   .rk-dcim{grid-template-columns:minmax(0,1fr)}
   .rk-dir{position:static;max-height:310px;overflow:hidden}
   .rk-dir-list{min-height:0;max-height:168px}
-  .rk-dir-toggle{display:none}
   .rk-eq-selects{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @media (max-width:760px){

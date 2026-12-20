@@ -104,6 +104,12 @@ class BrowserSmokeTests(unittest.TestCase):
             cells = rows.locator(f"td:nth-child({column})")
             self.assertEqual(cells.evaluate_all("cells => cells.map(c => c.title)"), [""] * len(ports))
         self.page.set_viewport_size({"width": 320, "height": 700})
+        self.page.locator("[data-snmp-jump]").click()
+        self.assertTrue(self.page.locator(".snmp-ports-card").evaluate("e => e === document.activeElement"))
+        for column in (1, 3, 4):
+            heading = self.page.locator(f"#snmpIfTableWrap th:nth-child({column})").bounding_box()
+            cell = rows.first.locator(f"td:nth-child({column})").bounding_box()
+            self.assertAlmostEqual(heading["x"], cell["x"], delta=1)
         for key, expected in [("up", ["up"]), ("down", ["down", "down"]), ("disabled", ["admin down"]),
                               ("other", ["unknown", "testing", "dormant", "notPresent"])]:
             chip = self.page.locator(f'[data-if-flt="{key}"]')
@@ -113,6 +119,58 @@ class BrowserSmokeTests(unittest.TestCase):
             if key == "disabled":
                 self.assertEqual(rows.locator("td:nth-child(4)").text_content(), "down")
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assert_no_page_errors()
+
+    def test_mobile_inventory_filter_and_bulk_selection(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        self.page.set_viewport_size({"width": 360, "height": 780})
+        device = {"id": 1, "name": "Core", "ip": "192.0.2.1", "device_type": "cisco_ios", "status": "FAILED"}
+        data = {"rows": [device], "page": 1, "pages": 1, "size": 10, "total": 1, "ping": {},
+                "counts": {"all": 1, "online": 0, "offline": 0, "failed": 1}}
+        self.page.route("**/api/devices?*", lambda route: route.fulfill(json=data))
+        self.page.route("**/api/ping*", lambda route: route.fulfill(json={}))
+        with self.page.expect_request("**/api/devices?*filter=failed*"):
+            self.page.goto(f"{BASE_URL}/devices?filter=failed")
+        checkbox = self.page.locator("#devList input.sel").first
+        checkbox.wait_for(state="attached")
+        self.assertEqual(self.page.locator("#devChips .on").get_attribute("data-f"), "failed")
+        self.assertFalse(checkbox.is_visible())
+        self.page.locator("#moreBtn").click()
+        self.assertTrue(self.page.locator('[data-proxy="runAll"]').is_visible())
+        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.page.keyboard.press("Escape")
+        self.page.locator("#devSelectMode").click()
+        checkbox.check()
+        self.assertTrue(self.page.locator("#selBar").is_visible())
+        self.page.locator("#devSelectMode").click()
+        self.assertFalse(checkbox.is_checked())
+        self.assertFalse(self.page.locator("#selBar").is_visible())
+        self.page.locator('#devChips [data-f="all"]').click()
+        self.assertNotIn("filter=", self.page.url)
+        self.assert_no_page_errors()
+
+    def test_mobile_backup_views_and_report_export(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        self.page.set_viewport_size({"width": 320, "height": 720})
+        latest = {"file": "core.txt", "size": 500, "time": "2026-01-01 12:00:00"}
+        data = [{"name": "Core", "count": 1, "latest": latest}]
+        self.page.route("**/api/backups", lambda route: route.fulfill(json=data))
+        self.page.goto(f"{BASE_URL}/backups#search")
+        self.page.locator("#cfgQ").wait_for()
+        self.assertFalse(self.page.locator("#folderPanel").is_visible())
+        self.page.locator('[aria-controls="folderPanel"]').click()
+        self.page.locator(".folder-actions [data-a=view]").wait_for()
+        self.assertFalse(self.page.locator("[data-a=delall]").is_visible())
+        self.page.locator(".folder-more").click()
+        self.assertTrue(self.page.locator("[data-a=delall]").is_visible())
+        self.page.locator('[aria-controls="cfgForm"]').click()
+        self.assertTrue(self.page.url.endswith("#search"))
+        self.page.goto(f"{BASE_URL}/reports")
+        self.page.locator(".export-menu summary").click()
+        self.assertTrue(self.page.locator("#repPdf").is_visible())
+        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.page.keyboard.press("Escape")
+        self.assertFalse(self.page.locator("#repPdf").is_visible())
         self.assert_no_page_errors()
 
     def test_viewer_cannot_open_admin_settings(self):
