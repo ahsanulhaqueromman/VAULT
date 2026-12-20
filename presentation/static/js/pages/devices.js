@@ -79,6 +79,10 @@ function renderDevices(){
 }
 function drawDevices(){
   closeMenu();paintChips();
+  const missing=devMeta.unavailable_alarm_sources||[],notice=$("#devAlarmNotice");
+  notice.hidden=!missing.length;
+  const message=missing.length?`Alerts unavailable from ${missing.join(", ")}. Device priorities may be incomplete.`:"";
+  if(notice.textContent!==message)notice.textContent=message;
   const list=devRows,total=devMeta.total,any=devMeta.counts.all,bar=pagerBar("devices",devMeta);
   morph($("#devList"),total?`<div class="mcheck"><label class="ck"><input type="checkbox" id="allM"> Select all on this page</label></div><div class="tbl cards"><table class="dt"><thead><tr><th class="c"><input type="checkbox" id="all" aria-label="Select all"></th>${th("name","Device")}${th("ping","Ping","ctr")}<th class="usr ctr">User</th><th class="added-by ctr">Added by</th>${th("status","Backup status","ctr")}${th("when","Last backup","ctr")}<th class="ac">Action</th></tr></thead><tbody>`+
   list.map(d=>`<tr data-key="${d.id}" class="${rowTone(d)}"><td class="c"><input type="checkbox" class="sel" value="${d.id}"${selected.has(d.id)?" checked":""} aria-label="Select ${esc(d.ip)}"></td>

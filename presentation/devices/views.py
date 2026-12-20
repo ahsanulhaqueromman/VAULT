@@ -26,6 +26,15 @@ def _int(value, default):
         return default
 
 
+def _alarm_rows(source, read, unavailable):
+    try:
+        return read()["rows"]
+    except Exception:
+        logger.warning("Inventory could not read %s alarms", source, exc_info=True)
+        unavailable.append(source)
+        return []
+
+
 @api(GET="viewer", POST="operator")
 def devices(request):
     """GET: all devices in IP order (global search, Backups, Settings use the full list).
@@ -40,18 +49,15 @@ def devices(request):
         want_ids_only = g.get("ids_only") == "1"
         sort_key = g.get("sort", "priority")
         snmp_health, snmp_reboots, syslog_rows = [], [], []
+        unavailable = []
         if not want_ids_only:
-            try:
-                snmp_uc = container.snmp()
-                # Priority is computed before paging. A dashboard-sized slice would hide older alarms.
-                snmp_health = snmp_uc.open_health_alerts(limit=None)["rows"]
-                snmp_reboots = snmp_uc.open_reboots(limit=None)["rows"]
-            except Exception:
-                snmp_health, snmp_reboots = [], []
-            try:
-                syslog_rows = container.session_log().hardware_alarms(limit=None, with_names=False)["rows"]
-            except Exception:
-                syslog_rows = []
+            # Priority is computed before paging. Keep each source independent and unbounded.
+            snmp_health = _alarm_rows(
+                "SNMP health", lambda: container.snmp().open_health_alerts(limit=None), unavailable)
+            snmp_reboots = _alarm_rows(
+                "SNMP reboots", lambda: container.snmp().open_reboots(limit=None), unavailable)
+            syslog_rows = _alarm_rows(
+                "syslog", lambda: container.session_log().hardware_alarms(limit=None, with_names=False), unavailable)
         hw_by_id, hw_by_ip, snmp_map = serializers.problem_severity_maps(snmp_health, snmp_reboots, syslog_rows)
         data = container.devices().inventory_page(
             q=g.get("q", "")[:200],
@@ -66,6 +72,8 @@ def devices(request):
         found = data.pop("found")
         if want_ids_only:
             return JsonResponse({"ids": [d.id for d in found]})
+        if unavailable:
+            data["unavailable_alarm_sources"] = unavailable
         page_rows = data["rows"]
         alarms_by_id = serializers.build_device_hw_alarms(page_rows, snmp_map, syslog_rows)
         data["rows"] = [serializers.device_json(d, hw_alarms=alarms_by_id.get(d.id, [])) for d in page_rows]
@@ -80,9 +88,13 @@ def devices(request):
     return JsonResponse({"ok": True, "id": device.id, "device": serializers.device_json(device), "initial_backup": state, "job": job})
 
 
-@api(PUT="operator", DELETE="admin")
+@api(GET="viewer", PUT="operator", DELETE="admin")
 def device_detail(request, pk):
-    """PUT: update one device (empty password keeps the saved one). DELETE: remove it (backup files stay)."""
+    """Read the device header, update one device or remove it while keeping its backup files."""
+    if request.method == "GET":
+        device = container.devices().get(pk)
+        return JsonResponse({"id": device.id, "name": device.name, "ip": device.ip,
+                             "device_type": device.device_type, "last_status": device.last_status})
     if request.method == "DELETE":
         device = container.devices().delete(pk)
         record_audit(request, "device.delete", device.label, "Device removed; backup files were retained")

@@ -4,6 +4,7 @@ from django.http import JsonResponse
 from config import container
 from core.api import api
 from core.utils import fmt_dt, parse_json
+from domain.racks.rules import MAX_ITEM_PORTS
 from presentation.shared.audit import record_audit
 from presentation.shared.notifications import clear_notif_cache
 from presentation.snmp import serializers
@@ -126,7 +127,7 @@ def sync_rack(request, device_id):
         f"device #{device_id}",
         f"updated={res['updated']}; model={res['model_name']}; ports={res['port_count']}",
     )
-    return JsonResponse({"ok": True, **res})
+    return JsonResponse({"ok": True, **res, "rack_port_limit": MAX_ITEM_PORTS})
 
 
 @api(POST="operator")

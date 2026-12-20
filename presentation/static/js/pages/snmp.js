@@ -121,7 +121,7 @@
   let liveLoading = false;
   let liveError = "";
   let liveSeq = 0;
-  let ifFilter = "all";        // "all" | "physical" | "up" | "down" | "logical"
+  let ifFilter = "all";
   let ifQuery = "";
 
   const snmpBox = $("#dpSnmp");
@@ -324,7 +324,7 @@
     }
     if (s.port_count > 0) {
       const pDown = s.ports_down != null ? s.ports_down : Math.max(0, s.port_count - s.ports_up);
-      chips.push(`<span><b>Ports:</b> <em>${fmtNum(s.ports_up)} Up</em> &middot; ${fmtNum(pDown)} Down</span>`);
+      chips.push(`<span><b>Ports:</b> <em>${fmtNum(s.ports_up)} Up</em> &middot; ${fmtNum(pDown)} Not up</span>`);
     }
     if (s.uptime_text) {
       chips.push(`<span><b>Uptime:</b> <em class="m">${esc(s.uptime_text)}</em></span>`);
@@ -418,7 +418,7 @@
     const portTone = portTotal === 0 ? "idle" : (portsUp > 0 ? "ok" : "warn");
     const portBadge = portTotal > 0 ? tightPill("info", `${fmtNum(portTotal)} Total`) : tightPill("idle", "Not polled");
     const portMain = portTotal > 0
-      ? `<div class="snmp-metric snmp-metric-ports"><b class="is-up">${fmtNum(portsUp)}</b><span>Up</span><em class="sep">·</em><b class="is-down">${fmtNum(portsDown)}</b><span>Down</span></div>`
+      ? `<div class="snmp-metric snmp-metric-ports"><b class="is-up">${fmtNum(portsUp)}</b><span>Up</span><em class="sep">·</em><b class="is-down">${fmtNum(portsDown)}</b><span>Not up</span></div>`
       : `<div class="snmp-metric muted"><b>—</b><span>Not polled</span></div>`;
     const upPct = portTotal > 0 ? Math.round((portsUp / portTotal) * 100) : 0;
     const portBarHTML = `<div class="snmp-meter-wrap">
@@ -515,9 +515,17 @@
   // IF-MIB provides administrative intent and operational state, not a separate line-protocol reading.
   function portProtocol(r) {
     if (r.admin_status === "down") return "down";
-    if (["lowerLayerDown", "notPresent", "dormant"].includes(r.oper_status)) return "down";
+    if (r.oper_status === "lowerLayerDown") return "down";
     return r.oper_status || "unknown";
   }
+
+  function portGroup(r) {
+    if (r.admin_status === "down") return "disabled";
+    const protocol = portProtocol(r);
+    return protocol === "up" || protocol === "down" ? protocol : "other";
+  }
+
+  const stateFilters = {up: "Up", down: "Down", disabled: "Admin down", other: "Other"};
 
   function filteredInterfaces(effFilter, hasPhys) {
     if (!liveState || !liveState.interfaces) return [];
@@ -526,8 +534,7 @@
       if (effFilter === "physical" && !r.is_physical) return false;
       if (effFilter === "logical" && r.is_physical) return false;
       if (effFilter === "optical" && r.tx_power_dbm == null && r.rx_power_dbm == null) return false;
-      if (effFilter === "up" && ((hasPhys && !r.is_physical) || portProtocol(r) !== "up")) return false;
-      if (effFilter === "down" && ((hasPhys && !r.is_physical) || portProtocol(r) === "up")) return false;
+      if (stateFilters[effFilter] && ((hasPhys && !r.is_physical) || portGroup(r) !== effFilter)) return false;
       const fmt = formatInterface(r);
       if (!q) return true;
       return [fmt.label, fmt.tag, r.name, r.descr, r.alias, r.mac].some(v => String(v || "").toLowerCase().includes(q));
@@ -575,6 +582,7 @@
     if (chipsBox) {
       chipsBox.querySelectorAll("[data-if-flt]").forEach(btn => {
         btn.classList.toggle("on", btn.dataset.ifFlt === effFilter);
+        btn.setAttribute("aria-pressed", String(btn.dataset.ifFlt === effFilter));
       });
     }
     wrap.innerHTML = portsTableHTML(all, effFilter, hasPhys);
@@ -601,22 +609,21 @@
       const optCnt = all.filter(r => r.tx_power_dbm != null || r.rx_power_dbm != null).length;
       const hasPhys = phys.length > 0;
       const effFilter = ((ifFilter === "physical" && !hasPhys) || (ifFilter === "optical" && optCnt === 0)) ? "all" : ifFilter;
-      const physUp = phys.filter(r => portProtocol(r) === "up").length;
-      const physDown = phys.length - physUp;
-      const upCnt = hasPhys ? physUp : all.filter(r => portProtocol(r) === "up").length;
-      const downCnt = (hasPhys ? phys.length : all.length) - upCnt;
-      rightMeta = tightPill("info", `Physical: ${fmtNum(physUp)} Up / ${fmtNum(physDown)} Down`);
+      const counts = {up: 0, down: 0, disabled: 0, other: 0};
+      for (const row of hasPhys ? phys : all) counts[portGroup(row)]++;
+      const groups = Object.keys(stateFilters).filter(k => k === "up" || k === "down" || counts[k] || k === effFilter);
+      const summary = groups.map(k => `${fmtNum(counts[k])} ${stateFilters[k]}`).join(" / ");
+      rightMeta = tightPill("info", `${hasPhys ? "Physical" : "All"}: ${summary}`);
 
       const chipList = [
         ["all", `All (${all.length})`],
         ["physical", `Physical (${phys.length})`],
-        ["up", `Up (${upCnt})`],
-        ["down", `Down (${downCnt})`],
+        ...groups.map(k => [k, `${stateFilters[k]} (${counts[k]})`]),
       ];
       if (optCnt > 0) chipList.push(["optical", `Optical (${optCnt})`]);
       chipList.push(["logical", `Logical (${logical.length})`]);
       const chips = chipList
-        .map(([k, lbl]) => `<button type="button" class="chip${effFilter === k ? " on" : ""}" data-if-flt="${k}">${lbl}</button>`)
+        .map(([k, lbl]) => `<button type="button" class="chip${effFilter === k ? " on" : ""}" data-if-flt="${k}" aria-pressed="${effFilter === k}">${lbl}</button>`)
         .join("");
 
       inner = `<div class="snmp-live-bar">
@@ -837,7 +844,9 @@
         setBusy(syncBtn, true);
         try {
           const res = await api(`/api/snmp/devices/${curDeviceId}/sync-rack`, J("POST", {}));
-          if (res.updated > 0) toast(`Synced model, serial & ports to ${res.updated} rack mount${res.updated === 1 ? "" : "s"}.`, { title: "Rack synced" });
+          if (res.updated > 0 && res.port_count > res.rack_port_limit) {
+            toast(`SNMP detected ${res.port_count} ports. Rack Diagram saved its maximum of ${res.rack_port_limit} ports per mount.`, { type: "warning", title: "Rack port limit reached" });
+          } else if (res.updated > 0) toast(`Synced model, serial & ports to ${res.updated} rack mount${res.updated === 1 ? "" : "s"}.`, { title: "Rack synced" });
           else toast("SNMP facts ready, but this device is not mounted in Rack Diagram yet.", { type: "info", title: "Not mounted" });
           loadDeviceSnmp(curDeviceId);
         } catch (err) {

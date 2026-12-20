@@ -6,16 +6,19 @@ from django.test import RequestFactory, TestCase
 from django.utils import timezone
 
 from config import container
+from domain.racks.rules import MAX_ITEM_PORTS
 from domain.shared.errors import Conflict
 from infrastructure.accounts.models import User
 from infrastructure.backups.models import BackupJob
 from infrastructure.backups.services import commit_result, record_failure
 from infrastructure.commandlog.models import HardwareAlarm
 from infrastructure.devices.models import Device
+from infrastructure.racks.models import Rack, RackItem
 from infrastructure.scheduling.selectors import get_id_list
 from infrastructure.scheduling.services import scheduler_tick
 from infrastructure.snmp.models import DeviceSnmp, SnmpProfile
 from presentation.devices import views
+from presentation.snmp.views import sync_rack
 
 
 class DeviceEditTests(TestCase):
@@ -98,6 +101,57 @@ class DeviceEditTests(TestCase):
         self.snmp.refresh_from_db()
         self.assertEqual((self.device.ip, self.device.last_status), ("10.0.0.1", ""))
         self.assertEqual((self.snmp.serial_number, self.snmp.profile_id), ("", self.profile.pk))
+
+    def test_viewer_detail_uses_one_device_and_only_returns_header_fields(self):
+        req = self.factory.get(f"/api/devices/{self.device.pk}")
+        req.user = User.objects.create(username="reader", role="viewer")
+        with patch.object(container.devices(), "list_by_ip") as fetch_all:
+            response = views.device_detail(req, self.device.pk)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(json.loads(response.content), {
+                "id": self.device.pk, "ip": self.device.ip, "name": "core",
+                "device_type": "cisco_ios", "last_status": "SUCCESS",
+            })
+            self.assertEqual(views.device_detail(req, self.device.pk + 1).status_code, 404)
+            fetch_all.assert_not_called()
+
+    def test_inventory_reports_partial_results_and_recovers(self):
+        self.snmp.reboot_detected_at = timezone.now()
+        self.snmp.save()
+        HardwareAlarm.objects.create(device_ip=self.device.ip, kind="fan")
+        req = self.factory.get("/api/devices", {"page": 1})
+        req.user = self.user
+        cases = [
+            (container.snmp(), "open_health_alerts", "SNMP health", ["fan", "reboot"]),
+            (container.snmp(), "open_reboots", "SNMP reboots", ["power", "fan"]),
+            (container.session_log(), "hardware_alarms", "syslog", ["power", "reboot"]),
+        ]
+        with patch.object(container.devices().pings, "latest", return_value={}):
+            for service, method, source, expected in cases:
+                with self.subTest(source=source), patch.object(service, method, side_effect=RuntimeError("offline")):
+                    with self.assertLogs("dbms", level="WARNING"):
+                        data = json.loads(views.devices(req).content)
+                    self.assertEqual(data["unavailable_alarm_sources"], [source])
+                    self.assertEqual([a["kind"] for a in data["rows"][0]["hw_alarms"]], expected)
+            data = json.loads(views.devices(req).content)
+            self.assertNotIn("unavailable_alarm_sources", data)
+            self.assertEqual(len(data["rows"][0]["hw_alarms"]), 3)
+
+    def test_rack_sync_reports_the_limit_without_changing_snmp_count(self):
+        item = RackItem.objects.create(rack=Rack.objects.create(name="A"), device=self.device, label="core")
+        req = self.factory.post(f"/api/snmp/devices/{self.device.pk}/sync-rack")
+        req.user = self.user
+        for ports in (192, 48):
+            self.snmp.port_count = ports
+            self.snmp.save()
+            reply = json.loads(sync_rack(req, self.device.pk).content)
+            item.refresh_from_db()
+            self.snmp.refresh_from_db()
+            self.assertEqual(reply["updated"], 1)
+            self.assertEqual(reply["rack_port_limit"], MAX_ITEM_PORTS)
+            self.assertEqual(reply["port_count"], ports)
+            self.assertEqual(self.snmp.port_count, ports)
+            self.assertEqual(item.port_count, min(ports, MAX_ITEM_PORTS))
 
     def test_inventory_includes_alarms_beyond_first_500(self):
         now = timezone.now()

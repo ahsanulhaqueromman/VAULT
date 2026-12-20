@@ -246,9 +246,11 @@ async function loadDevicePage(id){
   const cntEl=$("#dpTabBackupsCnt");if(cntEl){cntEl.hidden=true;cntEl.textContent=""}
   if(typeof initDeviceTabs==="function")initDeviceTabs();
   try{
-    if(!devs.length)devs=await api("/api/devices");
+    const d=await api("/api/devices/"+id).catch(err=>{
+      if(err.status===404)return null;
+      throw err;
+    });
     if(devPageId!==id)return;
-    const d=devs.find(x=>x.id===id);
     if(!d){toastNextPage("That device is no longer in the inventory; it may have been deleted.",{type:"warning",title:"Device not found"});showTab("devices");return}
     $("#dpTitle").textContent=d.name||d.ip;
     $("#dpSub").textContent=`${d.ip} · ${vInfo(d.device_type).label||d.device_type}`;

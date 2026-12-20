@@ -46,12 +46,17 @@ def send_alert(title, body, dedup_key=None, cooldown_s=300):
     recipients = [x.strip() for x in os.environ.get("DBMS_ALERT_EMAILS", "").split(",") if x.strip()]
     if not (token and chat_id) and not recipients:
         return
-    if dedup_key:
-        now = time.monotonic()
-        with _DEDUP_LOCK:
+    with _DEDUP_LOCK:
+        if dedup_key:
+            now = time.monotonic()
             last = _DEDUP_SENT.get(dedup_key)
             if last is not None and (now - last) < cooldown_s:
                 return
+        # A full queue must not consume the cooldown or evict another key.
+        if not _ALERT_SEM.acquire(blocking=False):
+            log.warning("Alert delivery queue full; dropping alert %s", title[:80])
+            return
+        if dedup_key:
             if len(_DEDUP_SENT) >= _DEDUP_MAX:
                 cutoff = now - max(cooldown_s, 300)
                 expired = [k for k, ts in _DEDUP_SENT.items() if ts <= cutoff]
@@ -62,9 +67,6 @@ def send_alert(title, body, dedup_key=None, cooldown_s=300):
                     for k, _ in oldest:
                         _DEDUP_SENT.pop(k, None)
             _DEDUP_SENT[dedup_key] = now
-    if not _ALERT_SEM.acquire(blocking=False):
-        log.warning("Alert delivery queue full; dropping alert %s", title[:80])
-        return
     try:
         threading.Thread(
             target=_send_alerts,
@@ -73,4 +75,9 @@ def send_alert(title, body, dedup_key=None, cooldown_s=300):
             name="vault-alert",
         ).start()
     except Exception:
+        if dedup_key:
+            with _DEDUP_LOCK:
+                if _DEDUP_SENT.get(dedup_key) == now:
+                    _DEDUP_SENT.pop(dedup_key, None)
         _ALERT_SEM.release()
+        log.warning("Could not start alert delivery worker", exc_info=True)

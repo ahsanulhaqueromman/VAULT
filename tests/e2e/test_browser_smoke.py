@@ -77,6 +77,41 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(self.page.locator("html").get_attribute("data-theme"), "dark")
         self.assert_no_page_errors()
 
+    def test_device_port_filters_separate_down_disabled_and_other_states(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        states = [("up", "up"), ("up", "down"), ("down", "down"), ("up", "unknown"),
+                  ("up", "testing"), ("up", "dormant"), ("up", "notPresent"), ("up", "lowerLayerDown")]
+        ports = [{"name": f"Gi0/0/{i}", "admin_status": admin, "oper_status": oper, "is_physical": True}
+                 for i, (admin, oper) in enumerate(states)]
+        ports.append({"name": "Vlan1", "admin_status": "up", "oper_status": "down", "is_physical": False})
+        fixtures = {
+            "/api/devices/1": {"id": 1, "name": "Core", "ip": "192.0.2.1", "device_type": "cisco_ios"},
+            "/api/backup-tree/1": {"device": "Core", "years": []},
+            "/api/backups/Core": [],
+            "/api/snmp/devices/1": {"enabled": True, "effective_profile_name": "test", "last_status": "OK"},
+            "/api/snmp/devices/1/live": {"interfaces": ports, "port_count": len(states), "ports_up": 1},
+        }
+        def serve_fixture(route):
+            route.fulfill(json=fixtures[urlparse(route.request.url).path])
+
+        for path in fixtures:
+            self.page.route(f"**{path}", serve_fixture)
+        self.page.goto(f"{BASE_URL}/devices/1#snmp")
+        rows = self.page.locator("#snmpIfTableWrap tbody tr")
+        rows.first.wait_for()
+        self.assertEqual(rows.count(), len(ports))
+        self.page.set_viewport_size({"width": 320, "height": 700})
+        for key, expected in [("up", ["up"]), ("down", ["down", "down"]), ("disabled", ["admin down"]),
+                              ("other", ["unknown", "testing", "dormant", "notPresent"])]:
+            chip = self.page.locator(f'[data-if-flt="{key}"]')
+            chip.click()
+            self.assertEqual(chip.get_attribute("aria-pressed"), "true")
+            self.assertCountEqual(rows.locator("td:nth-child(3)").all_text_contents(), expected)
+            if key == "disabled":
+                self.assertEqual(rows.locator("td:nth-child(4)").text_content(), "down")
+        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assert_no_page_errors()
+
     def test_viewer_cannot_open_admin_settings(self):
         self.sign_in(VIEWER_USERNAME, VIEWER_PASSWORD)
         self.assertIn("r-viewer", self.page.locator("body").get_attribute("class"))

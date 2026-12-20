@@ -2,6 +2,7 @@
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Max, Q, Sum
 
+from domain.racks.rules import MAX_ITEM_PORTS
 from domain.shared.errors import Conflict
 from domain.snmp.entities import DeviceSnmp, SnmpProfile
 from infrastructure.devices.models import Device as DeviceRow
@@ -327,7 +328,7 @@ class DjangoRackSyncAdapter:
         if serial_number:
             updates["serial_number"] = str(serial_number)[:80]
         if port_count and int(port_count) > 0:
-            updates["port_count"] = max(1, min(128, int(port_count)))
+            updates["port_count"] = max(1, min(MAX_ITEM_PORTS, int(port_count)))
         if not updates:
             return 0
         return RackItem.objects.filter(device_id=device_id).update(**updates)

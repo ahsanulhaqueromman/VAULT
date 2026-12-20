@@ -19,7 +19,7 @@
 
   {% if mode == "edit" %}
   <label class="ck w" data-group hidden><input type="checkbox"><span></span></label>
-  <label class="ck w"><input type="checkbox" name="hardware_replaced"><span>Hardware replaced at the same IP. Clear the previous SNMP readings and backup status.</span></label>
+  <label class="ck w"><input type="checkbox" name="hardware_replaced"><span>Hardware replaced at the same IP. Clear the previous SNMP readings and backup status. Wait for existing backups and polls to finish before saving a replacement.</span></label>
   <small class="w">Saving starts a backup or queues it if another job is running. Saved files and SSH host keys are kept.</small>
   {% endif %}
   <div class="act"><button class="b" type="button" data-close>Cancel</button><button class="b p" type="submit">Save</button></div>

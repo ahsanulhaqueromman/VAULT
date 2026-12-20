@@ -527,7 +527,7 @@
     const snmp = dev?.snmp;
     const snmpModel = snmp?.model_name || "";
     const snmpPorts = snmp && snmp.port_count > 0
-      ? `${fmtNum(snmp.ports_up || 0)} Up / ${fmtNum(snmp.ports_down != null ? snmp.ports_down : Math.max(0, snmp.port_count - (snmp.ports_up || 0)))} Down`
+      ? `${fmtNum(snmp.ports_up || 0)} Up / ${fmtNum(snmp.ports_down != null ? snmp.ports_down : Math.max(0, snmp.port_count - (snmp.ports_up || 0)))} Not up`
       : "";
     const snmpPsu = snmp && snmp.psu_total > 0 ? `${fmtNum(snmp.psu_on || 0)}/${fmtNum(snmp.psu_total)} ON` : "Not reported";
     const snmpCpu = snmp && snmp.cpu_percent != null ? `${snmp.cpu_percent}%` : "-";
@@ -807,7 +807,7 @@
     const pwrShare = rack.power_budget_w > 0 && it.power_w ? ` (${Math.round((it.power_w / rack.power_budget_w) * 100)}%)` : "";
     const pwrTxt = it.power_w ? `${fmtNum(it.power_w)} W${pwrShare}` : "0 W";
     const portsTxt = snmp && snmp.port_count > 0
-      ? `${fmtNum(snmp.ports_up || 0)} Up / ${fmtNum(snmp.ports_down != null ? snmp.ports_down : Math.max(0, snmp.port_count - (snmp.ports_up || 0)))} Down`
+      ? `${fmtNum(snmp.ports_up || 0)} Up / ${fmtNum(snmp.ports_down != null ? snmp.ports_down : Math.max(0, snmp.port_count - (snmp.ports_up || 0)))} Not up`
       : (it.port_count ? fmtNum(it.port_count) + "p" : "-");
     const statusParts = [];
     if (snmp && snmp.last_status === "OK") {

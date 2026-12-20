@@ -150,7 +150,7 @@ function snmpOverviewHTML(s,totalDevices){
   const peakCls=alertDevs?"r":(s.max_temp_c!=null||s.max_cpu_percent!=null?"":"");
   const peakSub=alertDevs?`${s.temp_alert_devices?fmtNum(s.temp_alert_devices)+" high temp":""}${s.temp_alert_devices&&s.cpu_alert_devices?" · ":""}${s.cpu_alert_devices?fmtNum(s.cpu_alert_devices)+" high CPU":""}`:"Within normal range";
   const portPct=s.ports_total?Math.round(s.ports_up/s.ports_total*100):0;
-  const portSub=s.ports_total?`${fmtNum(s.ports_down)} Down · ${portPct}% active links`:"No interface counts yet";
+  const portSub=s.ports_total?`${fmtNum(s.ports_down)} Not up · ${portPct}% active links`:"No interface counts yet";
 
   const hotRows=(s.hottest||[]).map(r=>{
     const cls=r.temp_alert_open?"bad":(r.temperature_c>=55?"warn":"ok");
