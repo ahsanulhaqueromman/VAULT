@@ -100,6 +100,9 @@ class BrowserSmokeTests(unittest.TestCase):
         rows = self.page.locator("#snmpIfTableWrap tbody tr")
         rows.first.wait_for()
         self.assertEqual(rows.count(), len(ports))
+        for column in (3, 4):
+            cells = rows.locator(f"td:nth-child({column})")
+            self.assertEqual(cells.evaluate_all("cells => cells.map(c => c.title)"), [""] * len(ports))
         self.page.set_viewport_size({"width": 320, "height": 700})
         for key, expected in [("up", ["up"]), ("down", ["down", "down"]), ("disabled", ["admin down"]),
                               ("other", ["unknown", "testing", "dormant", "notPresent"])]:

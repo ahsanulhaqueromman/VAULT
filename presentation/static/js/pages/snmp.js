@@ -559,8 +559,8 @@
         return `<tr>
           <td class="m snmp-if-cell" title="${esc(fmt.title)}"><b>${esc(fmt.label)}</b>${fmt.tag ? ` <span class="snmp-if-tag tone-${fmt.tone}">${esc(fmt.tag)}</span>` : ""}</td>
           <td>${fmt.desc ? esc(fmt.desc) : '<span class="snmp-if-empty">—</span>'}</td>
-          <td class="ctr" title="ifAdminStatus: ${esc(r.admin_status || "unknown")}">${tightPill(status === "admin down" ? "idle" : tone, status)}</td>
-          <td class="ctr" title="ifOperStatus: ${esc(r.oper_status || "unknown")}">${tightPill(tone, protocol)}</td>
+          <td class="ctr">${tightPill(status === "admin down" ? "idle" : tone, status)}</td>
+          <td class="ctr">${tightPill(tone, protocol)}</td>
           <td class="m">${esc(fmtSpeed(r.speed_mbps))}</td>
           <td class="m snmp-opt-cell">${opticalCellHTML(r)}</td>
         </tr>`;
