@@ -20,6 +20,7 @@ urlpatterns = [
     path("api/config-search", views.config_search, name="api-config-search"),
     path("api/changes/reviewed", views.review_all_changes, name="api-changes-review-all"),
     path("api/changes/<int:change_id>/reviewed", views.review_change, name="api-change-review"),
+    path("api/verify-backup", views.verify_version, name="api-verify-backup"),
     path("api/backups", views.backups, name="api-backups"),
     path("api/backups/download", views.download_selected, name="api-backups-download"),
     path("api/backups/delete", views.delete_selected, name="api-backups-delete"),

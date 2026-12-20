@@ -16,6 +16,7 @@ class Device(models.Model):
     command = models.CharField("custom command", max_length=500, blank=True)
     last_status = models.CharField(max_length=20, blank=True)
     last_run = models.DateTimeField(null=True, blank=True)
+    maintenance_until = models.DateTimeField(null=True, blank=True, db_index=True)
     schedule_override = models.BooleanField(default=False)
     schedule_days = models.CharField(max_length=100, default="1,15")
     schedule_time = models.CharField(max_length=5, default="02:00")
@@ -28,3 +29,37 @@ class Device(models.Model):
 
     def __str__(self):
         return self.name or self.ip
+
+
+class Favourite(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    device = models.ForeignKey(Device, on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "device"], name="unique_favourite_device")]
+
+
+class Replacement(models.Model):
+    device = models.ForeignKey(Device, on_delete=models.CASCADE)
+    ip = models.CharField(max_length=255)
+    previous = models.CharField(max_length=120)
+    current = models.CharField(max_length=120)
+    detected_at = models.DateTimeField(default=timezone.now)
+    acknowledged_at = models.DateTimeField(null=True)
+    snapshot_at = models.DateTimeField(null=True)
+    dispatch = models.CharField(max_length=16, default="pending")
+
+
+class PortReading(models.Model):
+    device = models.ForeignKey(Device, on_delete=models.CASCADE)
+    index = models.PositiveBigIntegerField()
+    name = models.CharField(max_length=255)
+    description = models.TextField(blank=True)
+    admin = models.CharField(max_length=32)
+    oper = models.CharField(max_length=32)
+    rx = models.FloatField(null=True)
+    rx_at = models.DateTimeField(null=True)
+    polled_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["device", "index"], name="unique_device_port")]

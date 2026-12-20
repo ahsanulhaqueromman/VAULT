@@ -125,7 +125,9 @@ class DjangoSessionLogStore:
     def open_alarms(self, limit):
         if not hardware_alarms_on():                 # System Settings > Hardware alarms is off: none shown
             return [], 0
-        rows = HardwareAlarm.objects.filter(cleared_at__isnull=True)
+        from infrastructure.devices.operations import maintained
+        rows = HardwareAlarm.objects.filter(cleared_at__isnull=True).exclude(
+            device_ip__in=maintained().values("ip"))
         return ([{"id": a.id, "device_ip": a.device_ip, "kind": a.kind, "part": a.part, "text": a.text,
                   "first_at": a.first_at, "last_at": a.last_at, "count": a.count,
                   "silenced": a.silenced_at is not None, "silenced_by": a.silenced_by} for a in rows[:limit]],

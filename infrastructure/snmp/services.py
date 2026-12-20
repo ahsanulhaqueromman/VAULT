@@ -82,6 +82,7 @@ def snmp_poll_tick():
         targets_by_id = {d_id: target for d_id, target in targets}
         health_on = get_setting("snmp_health_alert") != "0"
         reboot_on = get_setting("snmp_reboot_alert") != "0"
+        quiet = device_queries.maintenance_ids()
         for device_id, snap, err in results:
             if sys.is_finalizing():
                 break
@@ -91,6 +92,8 @@ def snmp_poll_tick():
                 saved = uc.record_poll_result(device_id, snapshot=snap, error=err, expected_ip=target.ip)
                 label = saved.sys_name or (target.ip if target else f"device-{device_id}")
                 ip = target.ip if target else ""
+                if device_id in quiet:
+                    continue
                 if health_on:
                     if saved.psu_alert_open and not (prev and prev.psu_alert_open):
                         send_alert(

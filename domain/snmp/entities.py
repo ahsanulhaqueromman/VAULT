@@ -113,6 +113,7 @@ class SnmpSnapshot:
     temperature_c: Optional[int] = None
     temperature_detail: str = ""
     temp_alert: Optional[bool] = None
+    interfaces: tuple = ()
 
 
 @dataclass(frozen=True)

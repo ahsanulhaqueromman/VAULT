@@ -1,0 +1,179 @@
+"""Exercise device operations without any external SSH, SNMP or alert delivery."""
+import json
+import tempfile
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.test import RequestFactory, TestCase
+from django.utils import timezone
+
+from config import container
+from core.utils import fmt_dt
+from domain.shared.errors import Conflict
+from domain.snmp.entities import SnmpSnapshot
+from domain.snmp.mib import parse_interfaces
+from infrastructure.accounts.models import User
+from infrastructure.backups import repositories as storage
+from infrastructure.backups.services import backup_device
+from infrastructure.devices import operations, queries
+from infrastructure.devices.models import Device, Favourite, PortReading, Replacement
+from infrastructure.snmp.models import DeviceSnmp
+from presentation.devices import views
+
+
+class DeviceToolsTests(TestCase):
+    def setUp(self):
+        self.factory = RequestFactory()
+        self.viewer = User.objects.create(username="observer", role="viewer")
+        self.operator = User.objects.create(username="engineer", role="operator")
+        self.device = Device.objects.create(ip="192.0.2.10", name="edge", device_type="cisco_ios")
+        self.pk = self.device.pk
+        self.snmp = container.snmp()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        override = self.settings(BACKUP_DIR=temp.name, KEEP_VERSIONS=10)
+        override.enable()
+        self.addCleanup(override.disable)
+
+    def post(self, view, data, user=None):
+        req = self.factory.post("/api/devices/1", data, content_type="application/json")
+        req.user = user or self.operator
+        return view(req, self.pk)
+
+    def poll(self, serial, ports=()):
+        return self.snmp.record_poll_result(
+            self.pk, SnmpSnapshot(serial_number=serial, interfaces=ports, model_name="router"),
+            expected_ip=self.device.ip)
+
+    def test_personal_favourites_are_idempotent_and_removed_with_device(self):
+        for _ in range(2):
+            self.assertEqual(self.post(views.pin_device, {"enabled": True}, self.viewer).status_code, 200)
+        self.assertEqual(len(operations.overview(self.viewer.pk)["pins"]), 1)
+        self.assertEqual(operations.overview(self.operator.pk)["pins"], [])
+        self.assertEqual(self.post(views.pin_device, {"enabled": "false"}).status_code, 400)
+        self.device.delete()
+        self.assertFalse(Favourite.objects.exists())
+
+    def test_maintenance_authorization_expiry_and_alarms(self):
+        self.assertEqual(self.post(views.maintenance, {"minutes": 60}, self.viewer).status_code, 403)
+        self.assertEqual(self.post(views.maintenance, {"minutes": -1}).status_code, 400)
+        DeviceSnmp.objects.create(device=self.device, enabled=True, cpu_alert_open=True)
+        Device.objects.filter(pk=self.pk).update(last_status="FAILED")
+        self.assertEqual(self.post(views.maintenance, {"minutes": 15}).status_code, 200)
+        self.assertEqual(queries.failing_devices(), [])
+        self.assertEqual(self.snmp.repo.list_open_health_alerts()[1], 0)
+        self.assertIn(self.pk, operations.muted_ids())
+        req = self.factory.get("/api/device-tools")
+        req.user = self.viewer
+        self.device.refresh_from_db()
+        item = json.loads(views.device_tools(req).content)["maintenance"][0]
+        self.assertEqual(item["maintenance_until"], fmt_dt(self.device.maintenance_until))
+        Device.objects.filter(pk=self.pk).update(maintenance_until=timezone.now()-timedelta(seconds=1))
+        self.assertEqual(len(queries.failing_devices()), 1)
+        self.assertEqual(self.snmp.repo.list_open_health_alerts()[1], 1)
+        self.assertEqual(self.post(views.maintenance, {"minutes": 0}).status_code, 200)
+
+    @patch("core.alerts.send_alert")
+    @patch("infrastructure.backups.backup_jobs.start_job", return_value="queued")
+    def test_serial_change_dispatches_once_and_can_be_acknowledged(self, start, alert):
+        with self.captureOnCommitCallbacks(execute=True):
+            for value in ("ABC123", "", "unknown", "00000000", "ABC123", "NEW456", "NEW456"):
+                self.poll(value)
+        event = Replacement.objects.get()
+        self.assertEqual((event.previous, event.current, event.dispatch), ("ABC123", "NEW456", "queued"))
+        start.assert_called_once()
+        self.assertEqual([d.id for d in start.call_args.args[0]], [self.pk])
+        self.assertEqual(start.call_args.kwargs["reason"], "device-replaced")
+        alert.assert_called_once()
+        req = self.factory.post("/ack")
+        req.user = self.viewer
+        self.assertEqual(views.acknowledge_replacement(req, self.pk, event.pk).status_code, 403)
+        req.user = self.operator
+        self.assertEqual(views.acknowledge_replacement(req, self.pk, event.pk).status_code, 200)
+        self.assertEqual(operations.overview(self.viewer.pk)["replacements"], [])
+
+    @patch("core.alerts.send_alert")
+    @patch("infrastructure.backups.backup_jobs.threading.Thread")
+    def test_replacement_during_maintenance_still_queues_if_busy(self, thread, alert):
+        from infrastructure.backups.models import BackupJob
+        from infrastructure.scheduling.selectors import get_id_list
+        BackupJob.objects.create(pk="active", total=1)
+        operations.maintenance(self.pk, 30)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.poll("initial")
+            self.poll("changed")
+        self.assertEqual(get_id_list("queued_backup_device_ids"), [self.pk])
+        self.assertEqual(Replacement.objects.get().dispatch, "queued")
+        self.assertEqual(operations.overview(self.viewer.pk)["replacements"], [])
+        alert.assert_not_called()
+        thread.assert_not_called()
+        operations.maintenance(self.pk, 0)
+        self.assertEqual(len(operations.overview(self.viewer.pk)["replacements"]), 1)
+
+    def test_old_ip_cannot_trigger_replacement(self):
+        self.poll("SN001")
+        Device.objects.filter(pk=self.pk).update(ip="192.0.2.99")
+        with self.assertRaises(Conflict):
+            self.poll("SN002")
+        self.assertFalse(Replacement.objects.exists())
+
+    @patch("infrastructure.backups.ssh_client.fetch_config")
+    def test_replacement_keeps_history_and_forces_one_identical_snapshot(self, fetch):
+        fetch.return_value = SimpleNamespace(hostname="edge", text="hostname edge\ninterface Gi0/1\nend\n")
+        device = queries.get_device(self.pk)
+        def run():
+            return backup_device(device, preflight={"approved_ip": device.ip, "ping": {"up": True}})["status"]
+
+        self.assertEqual(run(), "SUCCESS")
+        self.assertEqual(run(), "UNCHANGED")
+        self.poll("old")
+        self.poll("new")
+        self.assertEqual(run(), "SUCCESS")
+        self.assertIsNotNone(Replacement.objects.get().snapshot_at)
+        self.assertEqual(run(), "UNCHANGED")
+        self.assertEqual(len(storage.versions(storage.device_folder("edge"))), 2)
+
+    def test_port_search_is_case_insensitive_and_discards_old_hardware(self):
+        ports = parse_interfaces({"name": {"1": b"Gi0/0"}, "alias": {"1": b"DUET uplink"},
+                                  "admin": {"1": 1}, "oper": {"1": 2}})
+        self.poll("old", tuple(ports))
+        req = self.factory.get("/api/ports", {"q": "duet"})
+        req.user = self.viewer
+        data = json.loads(views.search_ports(req).content)
+        self.assertEqual(data["indexed"], 1)
+        self.assertEqual(data["rows"][0]["oper"], "down")
+        self.assertEqual(data["rows"][0]["polled_at"], fmt_dt(PortReading.objects.get().polled_at))
+        self.assertEqual(len(operations.search_ports("192.0.2", 0)["rows"]), 1)
+        self.poll("old")
+        self.assertEqual(PortReading.objects.count(), 1)
+        self.poll("new")
+        self.assertFalse(PortReading.objects.exists())
+
+    def test_live_rx_is_timestamped_and_not_reassigned_to_another_interface(self):
+        from dataclasses import replace
+        ports = parse_interfaces({"name": {"1": b"Gi0/0"}})
+        self.poll("ABC123", tuple(ports))
+        at = timezone.now()
+        self.snmp.repo.save_live_ports(self.pk, self.device.ip, [replace(ports[0], rx_power_dbm=-18.5)], at)
+        self.poll("ABC123", tuple(ports))
+        reading = PortReading.objects.get()
+        self.assertEqual((reading.rx, reading.rx_at), (-18.5, at))
+        self.poll("ABC123", (replace(ports[0], name="Gi0/2"),))
+        self.assertIsNone(PortReading.objects.get().rx)
+
+    def test_snapshot_verification_distinguishes_unverified_and_corrupt_files(self):
+        staged = storage.stage_backup("edge", "hostname edge\nend\n")
+        storage.publish_staged(staged)
+        def status():
+            return container.backups().verify("edge", staged.rel)["status"]
+
+        self.assertEqual(status(), "unverified")
+        storage.finalize_backup(staged)
+        self.assertEqual(status(), "verified")
+        staged.final.write_bytes(b"hostname changed")
+        self.assertEqual(status(), "mismatch")
+        staged.final.write_bytes(b"hostname changed\n--More--")
+        self.assertEqual(status(), "incomplete")
+        staged.final.write_bytes(b"  \n")
+        self.assertEqual(status(), "empty")

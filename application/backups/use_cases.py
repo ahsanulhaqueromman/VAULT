@@ -125,6 +125,10 @@ class BackupUseCases:
     def tree(self, device_id):
         return self.queries.device_tree(device_id)
 
+    def verify(self, device, filename):
+        status, message = self.queries.verify_version(device, filename)
+        return {"status": status, "message": message}
+
     def text(self, device, filename, masked):
         return self.queries.version_text(device, filename, masked)
 

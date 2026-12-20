@@ -123,6 +123,7 @@
   let liveSeq = 0;
   let ifFilter = "all";
   let ifQuery = "";
+  let jumpToPort = new URLSearchParams(location.search).get("port")?.slice(0,255)||"";
 
   const snmpBox = $("#dpSnmp");
   const snmpStrip = $("#dpSnmpStrip");
@@ -743,6 +744,10 @@
       if (seq === liveSeq && devId === curDeviceId) {
         liveLoading = false;
         renderDeviceSnmp();
+        if (jumpToPort) {
+          jumpToPort = "";
+          snmpBox.querySelector(".snmp-ports-card")?.scrollIntoView({block:"start"});
+        }
       }
     }
   }
@@ -776,7 +781,7 @@
     liveState = null;
     liveError = "";
     ifFilter = "all";
-    ifQuery = "";
+    ifQuery = jumpToPort;
     if (typeof PAGES !== "undefined") PAGES.snmpPorts = 1;
     if (snmpStrip) snmpStrip.innerHTML = "";
     snmpBox.innerHTML = '<div class="card snmp-card-panel"><div class="loading-block" role="status"><span class="spin"></span>Loading SNMPv2c health…</div></div>';

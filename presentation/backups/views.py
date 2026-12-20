@@ -135,6 +135,12 @@ def notifications(request):
     return JsonResponse(data)
 
 
+@api(GET="viewer")
+def verify_version(request):
+    result = backups_uc.verify(request.GET.get("device", ""), request.GET.get("file", ""))
+    return JsonResponse(result)
+
+
 # ---------- saved versions ----------
 @api(GET="viewer")
 def backups(request):

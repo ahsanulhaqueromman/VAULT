@@ -52,6 +52,9 @@ class DashboardUseCases:
         offline, offline_count = [], None
         if latest:
             down = sorted(int(k) for k, r in latest.items() if not (r or {}).get("up"))
+            if down:
+                quiet = self.devices.maintenance_ids()
+                down = [pk for pk in down if pk not in quiet]
             down_devs = self.devices.devices_with_pks(down) if down else []
             offline_count = len(down_devs)
             fails = self.pings.fail_sweeps()

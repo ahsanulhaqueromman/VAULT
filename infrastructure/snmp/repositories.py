@@ -5,6 +5,9 @@ from django.db.models import Count, F, Max, Q, Sum
 from domain.racks.rules import MAX_ITEM_PORTS
 from domain.shared.errors import Conflict
 from domain.snmp.entities import DeviceSnmp, SnmpProfile
+from domain.snmp.rules import replaced
+from infrastructure.devices import operations
+from infrastructure.devices.models import PortReading, Replacement
 from infrastructure.devices.models import Device as DeviceRow
 from infrastructure.racks.models import RackItem
 from infrastructure.snmp.models import DeviceSnmp as DeviceSnmpRow
@@ -126,7 +129,12 @@ class DjangoSnmpRepository:
             qs = qs.filter(device_id__in=ids)
         return {row.device_id: _to_device_entity(row) for row in qs}
 
-    def save_device_snmp(self, cfg, *, expected_ip=None):
+    @transaction.atomic
+    def save_live_ports(self, device_id, ip, ports, at, counts=None):
+        if operations.update_ports(device_id, ip, ports, at, live=True) and counts:
+            DeviceSnmpRow.objects.filter(device_id=device_id).update(port_count=counts[0], ports_up=counts[1])
+
+    def save_device_snmp(self, cfg, *, expected_ip=None, snapshot=None):
         defaults = {
             "enabled": cfg.enabled,
             "profile_id": cfg.profile_id,
@@ -168,6 +176,18 @@ class DjangoSnmpRepository:
                 pk=cfg.device_id, ip=expected_ip
             ).exists():
                 raise Conflict("Device address changed during polling. Refresh and try again.")
+            if snapshot is not None:
+                device = DeviceRow.objects.select_for_update().get(pk=cfg.device_id)
+                prev = DeviceSnmpRow.objects.filter(device_id=device.pk).first()
+                if prev and prev.last_poll_at and prev.last_poll_at > cfg.last_poll_at:
+                    raise Conflict("A newer poll is already available")
+                if prev and replaced(prev.serial_number, snapshot.serial_number):
+                    event = Replacement.objects.create(device=device, ip=device.ip, previous=prev.serial_number,
+                                                       current=cfg.serial_number, detected_at=cfg.last_poll_at)
+                    PortReading.objects.filter(device=device).delete()
+                    DeviceRow.objects.filter(pk=device.pk).update(last_status="", last_run=None)
+                    transaction.on_commit(lambda: operations.dispatch_replacement(event.pk), robust=True)
+                operations.update_ports(device.pk, device.ip, snapshot.interfaces, cfg.last_poll_at)
             row, _ = DeviceSnmpRow.objects.update_or_create(device_id=cfg.device_id, defaults=defaults)
         if row.profile_id:
             prof = SnmpProfileRow.objects.filter(pk=row.profile_id).values_list("name", flat=True).first()
@@ -180,6 +200,7 @@ class DjangoSnmpRepository:
         qs = (
             DeviceSnmpRow.objects.select_related("device")
             .filter(enabled=True, reboot_detected_at__isnull=False)
+            .exclude(device__in=operations.maintained())
             .filter(Q(reboot_ack_at__isnull=True) | Q(reboot_ack_at__lt=F("reboot_detected_at")))
             .order_by("-reboot_detected_at")
         )
@@ -201,6 +222,7 @@ class DjangoSnmpRepository:
         qs = (
             DeviceSnmpRow.objects.select_related("device")
             .filter(enabled=True)
+            .exclude(device__in=operations.maintained())
             .filter(Q(psu_alert_open=True) | Q(cpu_alert_open=True) | Q(temp_alert_open=True))
             .order_by("-psu_alert_open", "-temp_alert_open", F("cpu_percent").desc(nulls_last=True), "-last_poll_at")
         )

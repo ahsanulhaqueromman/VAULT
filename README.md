@@ -217,6 +217,9 @@ Re-take them with <a href="docs/screenshots/capture.py">docs/screenshots/capture
 - A new version is saved only when the configuration actually changed; every version is kept with a
   SHA-256 checksum
 - Line-by-line comparison of any two versions, and **Change Reports** for a period (CSV / PDF)
+- **[Device operations](docs/operations/DEVICE_TOOLS.md)** includes personal dashboard pins, timed maintenance,
+  a searchable SNMP port directory, chassis replacement alerts with automatic backup, and checksum verification
+  for saved versions.
 - **Config search** (Configuration Backups page, operators and administrators): finds text in the saved
   configurations of every device: the newest configuration when it has the text, otherwise the newest older
   version that has it (marked "Older version"), words on one line in any order or a "quoted phrase", and shows the

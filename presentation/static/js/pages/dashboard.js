@@ -18,6 +18,7 @@ async function loadDashboard(manual){
   clearTimeout(dashTimer);
   const btn=$o("#dashRefresh");if(manual===true)setBusy(btn,true);
   const extras=DASH_EXTRA.filter(([sel])=>$(sel)).map(loadDashCard);
+  extras.push(deviceTools.refresh());
   try{renderDashboard(await api("/api/dashboard"));$o("#dashUpd").textContent="Updated "+dhakaClock()}
   catch(e){toast(e.message,{type:"error",title:"Dashboard could not refresh"})}
   await Promise.allSettled(extras);

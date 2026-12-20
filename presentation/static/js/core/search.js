@@ -30,6 +30,7 @@
       const score=hay[0].startsWith(t)||hay[1].startsWith(t)?0:hay.some(h=>h.includes(t))?1:9;
       return {d,score};
     }).filter(x=>x.score<9).sort((a,b)=>a.score-b.score||(a.d.name||a.d.ip).localeCompare(b.d.name||b.d.ip)).slice(0,30).map(x=>({kind:"device",d:x.d})):[];
+    if(t.length>=2)pg.push({kind:"ports",label:"Search all ports",group:q.value.trim()});
     items=[...dv,...pg];sel=Math.min(sel,Math.max(0,items.length-1));
     const head=(txt,n)=>n?`<li class="gs-h" role="presentation">${txt}</li>`:"";
     let i=-1;
@@ -44,6 +45,7 @@
   }
   function go(it){
     if(!it)return;navigating=true;dlg.close();
+    if(it.kind==="ports"){deviceTools.ports(it.group);return}
     if(it.kind==="device")openDevice(it.d.id);else showTab(it.tab);
   }
   function open(){if(dlg.open)return;opener=document.activeElement;navigating=false;q.value="";sel=0;dlg.showModal();draw();ensureDevices();q.focus()}

@@ -211,3 +211,33 @@ class DeviceUseCases:
             return
         login = self._saved_login(credential_id)
         device.username, device.password = login.username, login.password
+
+
+class DeviceTools:
+    def __init__(self, store):
+        self.store = store
+
+    def flags(self, user_id, ids):
+        return self.store.inventory_flags(user_id, ids)
+
+    def overview(self, user_id):
+        return self.store.overview(user_id)
+
+    def pin(self, user_id, pk, enabled):
+        if type(enabled) is not bool:
+            raise ValidationError("Choose whether to pin this device")
+        self.store.set_pin(user_id, pk, enabled)
+
+    def maintenance(self, pk, minutes):
+        if type(minutes) is not int or minutes not in (0, 15, 30, 60, 120, 240, 480, 1440):
+            raise ValidationError("Choose a maintenance duration of up to 24 hours")
+        return self.store.maintenance(pk, minutes)
+
+    def acknowledge(self, pk, event_id):
+        self.store.acknowledge(pk, event_id)
+
+    def search_ports(self, text, offset):
+        text = text.strip()
+        if not 2 <= len(text) <= 120 or "\x00" in text:
+            raise ValidationError("Enter 2 to 120 characters to search ports")
+        return self.store.search_ports(text, max(0, min(offset, 10000000)))

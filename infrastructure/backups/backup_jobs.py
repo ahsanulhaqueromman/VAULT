@@ -157,7 +157,7 @@ def start_job(devices, reason="", started_by=""):
     if not devices:
         return None
     with _start_guard():
-        if reason in ("device-added", "device-edited"):
+        if reason in ("device-added", "device-edited", "device-replaced"):
             # Repeated saves during one job need only one backup of the latest settings.
             if job_running():
                 queued = list(dict.fromkeys([*get_id_list(_QUEUE_KEY), *[d.id for d in devices]]))
@@ -175,7 +175,7 @@ def start_job(devices, reason="", started_by=""):
         job = BackupJob.objects.create(id=uuid.uuid4().hex[:8], total=len(devices),
                                        device_ids=[int(d.id) for d in devices], reason=str(reason)[:40],
                                        started_by=str(started_by or "")[:150])
-        if reason in ("device-added-queue", "device-edited"):
+        if reason in ("device-added-queue", "device-edited", "device-replaced"):
             started = {int(d.id) for d in devices}
             queued = get_id_list(_QUEUE_KEY)
             remaining = [i for i in queued if i not in started]
@@ -301,6 +301,9 @@ def _mark_blocked_logins(results, devices, guard):
 
 def send_job_alert(job_id, reason, results, offline_before, still_waiting):
     """ONE Telegram / email alert for the whole job (domain/backups/job_alert.py), never one per device."""
+    from infrastructure.devices.operations import muted_ids
+    quiet = {str(i) for i in muted_ids()}
+    results = [r for r in results if str(r.get("device_id")) not in quiet]
     alert = job_alert(job_id, reason, results, offline_before, still_waiting, settings.RETRY_MAX_DAYS,
                       timezone.localtime().strftime("%Y-%m-%d %H:%M"))
     if alert:

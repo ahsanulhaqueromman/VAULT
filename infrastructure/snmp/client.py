@@ -573,6 +573,12 @@ class UdpSnmpClient:
             if_descrs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_DESCR) if (if_types and not if_names) else {}
             port_count, ports_up = mib.summarize_ports(if_types, if_opers, if_names, if_descrs)
 
+            # Reuse the existing inventory walks. Only live requests read optical sensors.
+            aliases = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_ALIAS) if if_types else {}
+            admins = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_ADMIN_STATUS) if if_types else {}
+            ports = mib.parse_interfaces({"type": if_types, "name": if_names, "descr": if_descrs,
+                                          "alias": aliases, "admin": admins, "oper": if_opers})
+
             psu_hw_cache = [None]
 
             def _get_psu_hw_info():
@@ -618,13 +624,21 @@ class UdpSnmpClient:
                 model_name = chassis["model_name"]
                 if mib.is_generic_model_name(model_name):
                     model_name = mib.parse_model_from_sysdescr(sys_descr) or model_name
-                serial_number = chassis["serial_number"]
             else:
                 model_name = ""
-                serial_number = ""
                 os_version = ""
 
+            # A removable module serial must never stand in for a chassis serial.
+            chassis_ids = [k for k, cls in ent_classes.items() if cls == 3]
+            serial_number = ""
+            if len(chassis_ids) == 1:
+                idx = chassis_ids[0]
+                if not include_static:
+                    oid = f"{mib.OID_ENT_PHYSICAL_SERIAL}.{idx}"
+                    ent_serials = {idx: self._safe_get(sock, addr, pinned_ip, target, [oid]).get(oid)}
+                serial_number = mib.decode_text(ent_serials.get(idx), 120)
             return SnmpSnapshot(
+                interfaces=tuple(ports),
                 sys_name=sys_name,
                 sys_descr=sys_descr,
                 sys_object_id=sys_object_id,

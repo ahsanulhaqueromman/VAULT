@@ -52,6 +52,8 @@ class DeviceDirectory(Protocol):
 
     def device_names(self, ids: Iterable[int]) -> list: ...       # [{id, name, ip, last_status, last_run}]
 
+    def maintenance_ids(self) -> set: ...
+
     def failing_devices(self) -> list: ...                        # same shape, last backup FAILED
 
     def find_by_name_or_ip(self, value: str) -> bool: ...

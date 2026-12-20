@@ -72,7 +72,7 @@ async function fetchDevPage(){
   if(seq!==devSeq)return false;
   devRows=d.rows;devMeta=d;PAGES.devices=d.page;devLoaded=true;
   seedPing(d.ping);
-  try{sessionStorage.setItem("devPageCache",JSON.stringify({query:devQuery().toString(),d}))}catch(e){}
+  try{sessionStorage.setItem("devPageCache",JSON.stringify({user:document.body.dataset.userId,query:devQuery().toString(),d}))}catch(e){}
   return true;
 }
 /* search, a filter chip, a sort or a page change: ask the server, then draw (REDRAW.devices in helpers.js) */
@@ -90,12 +90,12 @@ function drawDevices(){
   const list=devRows,total=devMeta.total,any=devMeta.counts.all,bar=pagerBar("devices",devMeta);
   morph($("#devList"),total?`<div class="mcheck"><label class="ck"><input type="checkbox" id="allM"> Select all on this page</label></div><div class="tbl cards"><table class="dt"><thead><tr><th class="c"><input type="checkbox" id="all" aria-label="Select all"></th>${th("name","Device")}${th("ping","Ping","ctr")}<th class="usr ctr">User</th><th class="added-by ctr">Added by</th>${th("status","Backup status","ctr")}${th("when","Last backup","ctr")}<th class="ac">Action</th></tr></thead><tbody>`+
   list.map(d=>`<tr data-key="${d.id}" class="${rowTone(d)}"><td class="c"><input type="checkbox" class="sel" value="${d.id}"${selected.has(d.id)?" checked":""} aria-label="Select ${esc(d.ip)}"></td>
-   <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div><div class="dv-head"><a class="dv-a" href="/devices/${Number(d.id)}">${d.name?`<span class="dn">${esc(d.name)}</span>`:'<span class="none">Awaiting first backup</span>'}</a>${hwAlarmBadges(d)}</div><span class="sub">${addrLine(d)}</span></div></div></td>
+   <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div><div class="dv-head"><a class="dv-a" href="/devices/${Number(d.id)}">${d.name?`<span class="dn">${esc(d.name)}</span>`:'<span class="none">Awaiting first backup</span>'}</a>${d.favourite?'<span class="pin-mark" aria-label="Favourite">&#9733;</span>':""}${d.maintenance_until?'<span class="tag">Maintenance</span>':""}${hwAlarmBadges(d)}</div><span class="sub">${addrLine(d)}</span></div></div></td>
    <td class="ping pg ctr" data-id="${d.id}" data-morph-skip></td>
    <td class="usr ctr" data-l="User">${esc(d.username||"-")}</td>
    <td class="added-by ctr" data-l="Added by" title="${esc(d.created_at||"")}">${esc(d.created_by||"Unknown")}</td>
    <td class="st ctr">${pill(d.last_status)}</td><td class="when ctr" data-l="Last backup" title="${esc(d.last_run||"")}">${fmtWhen(d.last_run)}</td>
-   <td class="acts"><button type="button" class="menu-btn op" data-id="${d.id}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${esc(d.ip)}"><span>Action</span> <i aria-hidden="true">&#9662;</i></button></td></tr>`).join("")+`</tbody></table></div>`+bar
+   <td class="acts"><button type="button" class="menu-btn" data-id="${d.id}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${esc(d.ip)}"><span>Action</span> <i aria-hidden="true">&#9662;</i></button></td></tr>`).join("")+`</tbody></table></div>`+bar
   :`<div class="empty"><b>${any?"No matching devices":"No devices yet"}</b>${any?"Try a different search or filter.":"Add a device: one IP adds one device, several IPs separated by commas add them all."}${any?"":emptyAct("Add device","#addBtn")}</div>`);
   updSel();
   paintPing();
@@ -146,7 +146,7 @@ async function loadDevices(){
   try{sessionStorage.removeItem("devListCache");localStorage.removeItem("devListCache")}catch(e){}
   if(PAGE!=="devices")return;
   /* show the last page of this tab at once, then ask the server */
-  if(!devLoaded){try{const c=JSON.parse(sessionStorage.getItem("devPageCache")||"null");if(c&&c.query===devQuery().toString()){devRows=c.d.rows;devMeta=c.d;seedPing(c.d.ping);drawDevices()}}catch(e){}}
+  if(!devLoaded){try{const c=JSON.parse(sessionStorage.getItem("devPageCache")||"null");if(c&&c.user===document.body.dataset.userId&&c.query===devQuery().toString()){devRows=c.d.rows;devMeta=c.d;seedPing(c.d.ping);drawDevices()}}catch(e){}}
   if(await fetchDevPage())drawDevices();
   if(pingActive()&&devRows.some(d=>!pingMap[d.id]))pingVisible();
 }
@@ -450,7 +450,7 @@ async function submitDevice(f){
         It lives outside the table so the scrolling table never cuts it off. ---- */
 const rowMenu=document.createElement("div");
 rowMenu.id="rowMenu";rowMenu.hidden=true;rowMenu.setAttribute("role","menu");
-rowMenu.innerHTML='<button type="button" role="menuitem" class="op" data-do="edit">Edit</button><button type="button" role="menuitem" class="d adm" data-do="del">Delete</button>';
+rowMenu.innerHTML='<button type="button" role="menuitem" data-do="pin">Pin to dashboard</button><button type="button" role="menuitem" class="op" data-do="maintenance">Maintenance</button><button type="button" role="menuitem" class="op" data-do="edit">Edit</button><button type="button" role="menuitem" class="d adm" data-do="del">Delete</button>';
 document.body.append(rowMenu);
 const visibleMenuItems=m=>[...m.querySelectorAll('[role="menuitem"]')].filter(el=>el.offsetParent!==null&&!el.disabled);
 let menuId=null,menuAt=0,menuBtn=null;
@@ -466,6 +466,7 @@ function openMenu(btn){
   const id=+btn.dataset.id;
   if(menuId===id)return closeMenu(true);           /* clicking the same button again closes it */
   closeMenu(false);
+  rowMenu.querySelector('[data-do="pin"]').textContent=devRows.find(d=>d.id===id)?.favourite?"Unpin from dashboard":"Pin to dashboard";
   menuId=id;menuAt=Date.now();menuBtn=btn;btn.setAttribute("aria-expanded","true");rowMenu.hidden=false;
   const r=btn.getBoundingClientRect(),w=rowMenu.offsetWidth,hgt=rowMenu.offsetHeight;
   const below=r.bottom+4+hgt<=innerHeight;          /* open upwards when there is no room underneath */
@@ -479,7 +480,14 @@ $o("#devList").addEventListener("click",e=>{const b=e.target.closest(".menu-btn"
 rowMenu.addEventListener("click",e=>{
   const a=e.target.closest("[data-do]");if(!a)return;
   const id=menuId;closeMenu(false);
-  a.dataset.do==="edit"?editDev(id):delDev(id);
+  const device=devRows.find(d=>d.id===id);
+  if(!device)return;
+  switch(a.dataset.do){
+    case "pin": deviceTools.pin(id,!device.favourite);break;
+    case "maintenance": deviceTools.maintenance(device);break;
+    case "edit": editDev(id);break;
+    case "del": delDev(id);break;
+  }
 });
 rowMenu.addEventListener("keydown",e=>{
   const items=visibleMenuItems(rowMenu);if(!items.length)return;

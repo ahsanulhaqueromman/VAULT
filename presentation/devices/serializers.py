@@ -174,3 +174,10 @@ def device_json(device, hw_alarms=None):
 def credential_group_json(group):
     return {"credential_id": group.credential_id, "username": group.username, "count": group.count,
             "ids": [d["id"] for d in group.devices], "devices": [{"name": d["name"], "ip": d["ip"]} for d in group.devices]}
+
+
+def tool_dates(rows, *fields):
+    """Use the same Bangladesh-local timestamps as the inventory and live SNMP table."""
+    for row in rows:
+        for key in fields:
+            row[key] = fmt_dt(row.get(key))

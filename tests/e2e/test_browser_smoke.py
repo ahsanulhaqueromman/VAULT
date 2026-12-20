@@ -149,6 +149,35 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertNotIn("filter=", self.page.url)
         self.assert_no_page_errors()
 
+    def test_mobile_port_directory_and_maintenance(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        self.page.set_viewport_size({"width": 320, "height": 720})
+        device = {"id": 1, "name": "Core", "ip": "192.0.2.1", "device_type": "cisco_ios",
+                  "maintenance_until": "2026-01-01T12:00:00Z"}
+        data = {"rows": [device], "page": 1, "pages": 1, "size": 10, "total": 1, "ping": {},
+                "counts": {"all": 1, "online": 0, "offline": 0, "failed": 0}}
+        port = {"device_id": 1, "device__name": "Core", "device__ip": "192.0.2.1", "name": "Gi0/1",
+                "description": "Campus uplink", "admin": "down", "oper": "down", "polled_at": "2026-01-01T12:00:00Z"}
+        self.page.route("**/api/devices?*", lambda route: route.fulfill(json=data))
+        self.page.route("**/api/ping*", lambda route: route.fulfill(json={}))
+        self.page.route("**/api/ports?*", lambda route: route.fulfill(json={"rows": [port], "total": 1, "indexed": 1}))
+        self.page.route("**/api/devices/1/maintenance", lambda route: route.fulfill(json={}))
+        self.page.goto(f"{BASE_URL}/devices")
+        self.page.locator("#devList .menu-btn").first.click()
+        self.page.locator('#rowMenu [data-do="maintenance"]').click()
+        self.assertEqual(self.page.locator("#endMaint").inner_text(), "End now")
+        with self.page.expect_request("**/api/devices/1/maintenance") as sent:
+            self.page.locator("#endMaint").click()
+        self.assertEqual(sent.value.post_data_json, {"minutes": 0})
+        self.page.locator("#findPorts").click()
+        self.page.fill("#portTerm", "Campus")
+        self.page.locator("#portTerm").press("Enter")
+        result = self.page.locator(".port-result")
+        self.assertIn("admin down / down", result.inner_text())
+        self.assertEqual(result.get_attribute("href"), "/devices/1?port=Gi0%2F1#snmp")
+        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assert_no_page_errors()
+
     def test_mobile_backup_views_and_report_export(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         self.page.set_viewport_size({"width": 320, "height": 720})
@@ -160,6 +189,10 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertFalse(self.page.locator("#folderPanel").is_visible())
         self.page.locator('[aria-controls="folderPanel"]').click()
         self.page.locator(".folder-actions [data-a=view]").wait_for()
+        self.page.route("**/api/verify-backup?*", lambda route: route.fulfill(
+            json={"status": "verified", "message": "SHA-256 matches the saved snapshot"}))
+        self.page.locator(".folder-actions [data-a=verify]").click()
+        self.page.locator(".checksum.g").wait_for()
         self.assertFalse(self.page.locator("[data-a=delall]").is_visible())
         self.page.locator(".folder-more").click()
         self.assertTrue(self.page.locator("[data-a=delall]").is_visible())

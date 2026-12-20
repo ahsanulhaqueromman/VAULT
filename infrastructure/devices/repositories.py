@@ -66,7 +66,12 @@ class DjangoDeviceRepository:
             else:
                 fields = {f: values[f] for f in EDITABLE_FIELDS}
                 if reset_backup:
-                    fields.update(last_status="", last_run=None)
+                    from django.utils import timezone
+                    from infrastructure.devices.models import PortReading, Replacement
+                    fields.update(last_status="", last_run=None, maintenance_until=None)
+                    PortReading.objects.filter(device_id=device.id).delete()
+                    Replacement.objects.filter(device_id=device.id, acknowledged_at=None).update(
+                        acknowledged_at=timezone.now())
                 DeviceRow.objects.filter(pk=device.id).update(**fields)
         except IntegrityError:
             raise Conflict("A device with this IP address already exists", field="ip")

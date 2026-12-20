@@ -1,0 +1,21 @@
+<dialog id="portsDialog" aria-labelledby="portsTitle">
+  <div class="panel-head"><h3 id="portsTitle">Search all ports</h3><button type="button" class="b" data-close>Close</button></div>
+  <form id="portSearch" role="search">
+    <input type="search" id="portTerm" aria-label="Port, description, device or IP" placeholder="Port, description, device or IP" required minlength="2" maxlength="120" autocomplete="off" autofocus>
+    <button class="b p" type="submit">Search</button>
+  </form>
+  <div class="port-results" id="portResults" aria-live="polite"></div>
+</dialog>
+<dialog id="maintDialog" aria-labelledby="maintTitle">
+  <div class="panel-head"><h3 id="maintTitle">Maintenance mode</h3><button type="button" class="b" data-close>Cancel</button></div>
+  <form id="maintForm">
+    <strong class="w" id="maintDevice"></strong>
+    <p class="hint">Pause ping, hardware, SNMP and backup failure alerts for this device. Polling, backups and audit logs continue.</p>
+    <label class="w">Duration<select id="maintMinutes">
+      <option value="15">15 minutes</option><option value="30">30 minutes</option>
+      <option value="60" selected>1 hour</option><option value="120">2 hours</option>
+      <option value="240">4 hours</option><option value="480">8 hours</option><option value="1440">24 hours</option>
+    </select></label>
+    <div class="act"><button class="b" type="button" id="endMaint">End now</button><button class="b p" type="submit" id="saveMaint">Start maintenance</button></div>
+  </form>
+</dialog>

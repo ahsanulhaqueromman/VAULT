@@ -90,7 +90,11 @@ def record_alarms(alarms):
                 HardwareAlarm.objects.create(device_ip=a["device_ip"], kind=a["kind"], part=a["part"], text=a["text"],
                                              first_at=a["at"], last_at=a["at"])
                 created.append(a)
+    from infrastructure.devices.operations import muted_ips
+    quiet = muted_ips() if created else set()
     for a in created:
+        if a["device_ip"] in quiet:
+            continue
         lbl = hardware_alarms.label(a["kind"], a["part"])
         title = f"VAULT Hardware Alarm: {lbl} ({a['device_ip']})"
         body = f"{title}\n{a['text']}"

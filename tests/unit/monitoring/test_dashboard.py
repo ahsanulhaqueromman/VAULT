@@ -24,6 +24,9 @@ class Devices:
     def devices_with_ips(self, ips):
         return [d for d in self.rows if d.ip in ips]
 
+    def maintenance_ids(self):
+        return set()
+
     def failing_devices(self):
         return [{"id": 2, "name": "sw2", "ip": "10.0.0.2", "last_status": "FAILED", "last_run": NOW}]
 

@@ -257,3 +257,48 @@ main .tbl .pill{font-weight:600}
   #devList .dt tr{padding-inline:9px}
   .backups-head p{display:none}
 }
+
+/* Device shortcuts and port directory */
+#deviceWatch{display:grid;gap:8px;margin:0 0 16px}
+.watch-pins{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px}
+.watch-item{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 14px;border:1px solid var(--line);background:var(--panel);border-radius:var(--r)}
+.watch-item a{color:var(--ink);text-decoration:none;flex:1;min-width:120px;overflow-wrap:anywhere}
+.watch-item a:hover,.port-result:hover b{color:var(--blue)}
+.watch-item small,.port-result small{display:block;margin-top:3px;font-size:12px;color:var(--mute)}
+.watch-item.replacement{border-left:4px solid var(--warn)}
+.watch-item .link{min-height:36px}
+.pin-mark{color:light-dark(#a46400,#ffd266)}
+#portSearch{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:16px}
+#portSearch input{min-width:0;width:100%}
+#portsDialog,#maintDialog{overflow-wrap:anywhere}
+#portsDialog .panel-head h3,#maintDialog .panel-head h3{margin:0}
+.port-results{padding:0 16px 16px;color:var(--mute);font-size:13px}
+.port-result{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;text-decoration:none;border-top:1px solid var(--line);color:var(--ink);padding:14px 4px}
+.port-result:hover{background:var(--soft)}
+.port-result>:nth-child(n+3){grid-column:1/-1}
+#findPorts{flex:none}
+.checksum{font-size:13px;flex:1 0 100%;padding:6px 0}
+#bkList .group .row>span:has(button[data-a="verify"]){display:flex;flex-wrap:wrap}
+@media(max-width:760px){
+  #devices .inventory-filters{display:flex;flex-wrap:wrap}
+  #devices .inventory-filters .search{flex:1 1 120px;min-width:0;width:auto}
+  #devices .inventory-filters #devChips{flex:1 0 100%}
+  #devices #findPorts{min-height:44px;width:auto}
+  #bkList .group .folder-actions{gap:3px}
+  #bkList .group .folder-actions .link{font-size:12px;padding-inline:1px}
+  #bkList .group .row>span:has(button[data-a="verify"]){justify-content:space-between;width:100%}
+  .port-result{display:flex;flex-direction:column}
+}
+
+.port-result .g,.checksum.g{color:var(--ok)}
+.port-result .r,.checksum.r{color:var(--bad)}
+.checksum.w{color:var(--warn)}
+.port-result>:nth-child(2){font-weight:650}
+#maintForm .hint{margin:0}
+#deviceWatch{max-height:330px;overflow-y:auto;scrollbar-width:thin}
+@media(max-width:760px){
+  #deviceWatch{max-height:320px}
+  #deviceWatch .replacement a{flex-basis:100%}
+  #deviceWatch .replacement .link{margin-left:auto}
+  #deviceWatch .watch-item{gap:5px 10px}
+}

@@ -217,3 +217,16 @@ def health_notice(open_count: int, sample_rows: list):
         "title": title,
         "detail": "; ".join(names) + extra if names else "Check Needs attention on Dashboard",
     }
+
+
+def usable_serial(value):
+    """Ignore empty and placeholder ENTITY-MIB responses, including all-zero serials."""
+    value = (value or "").strip()[:120]
+    if value.lower() in ("unknown", "none", "not available", "n/a", "na", "null", "not specified"):
+        return ""
+    return value if value.strip("0- .") else ""
+
+
+def replaced(previous, current):
+    old, new = usable_serial(previous), usable_serial(current)
+    return bool(old and new and old.casefold() != new.casefold())

@@ -24,7 +24,7 @@ GOOD = ("SUCCESS", "UNCHANGED")
 LOG_PERIODS = {"24H": 1, "7D": 7, "30D": 30, "90D": 90}
 JOB_REASONS = {"manual": "Manual backup", "manual-force": "Manual backup (forced SSH)", "scheduled": "Scheduled backup",
                "device-added": "New device", "device-edited": "Device edited",
-               "device-added-queue": "Inventory save (queued)",
+               "device-replaced": "Device replacement", "device-added-queue": "Inventory update (queued)",
                "initial-rollout": "Initial rollout", "retry-after-reconnect": "Retry after reconnect",
                "config-change": "Configuration change"}
 
@@ -218,6 +218,10 @@ def device_tree(device_id):
     return storage.tree_for_device(folder)
 
 
+def verify_version(device, filename):
+    return storage.verify_snapshot(device, filename)
+
+
 def version_path(device, filename):
     return storage.resolve(device, filename)
 
@@ -298,10 +302,18 @@ def notifications():
     already waiting for an automatic retry), and the devices the self-healing retry queue is handling. Each
     item is a grouped card with a count, so a big inventory never floods the list. RADIUS problems are added
     in the view (admins only)."""
-    queue = retry_queue()
+    from infrastructure.devices.models import Replacement
+    quiet = devices.maintenance_ids()
+    queue = [r for r in retry_queue() if r["id"] not in quiet]
     retry_ids = {r["id"] for r in queue}
     failing = [d for d in devices.failing_devices() if d["id"] not in retry_ids]
     items = []
+    changed = Replacement.objects.filter(acknowledged_at=None).exclude(device_id__in=quiet)
+    count = changed.count()
+    if count:
+        items.append({"key": "chassis-change", "severity": "warning", "icon": "backup", "count": count,
+                      "title": "Device serial number changed", "page": "dashboard",
+                      "detail": _names_line(list(changed.values_list("ip", flat=True)[:10]))})
     if failing:
         names = [d["name"] or d["ip"] for d in failing]
         items.append({"key": "backup-failed", "severity": "warning", "icon": "backup", "count": len(failing),
@@ -325,14 +337,18 @@ def alerts():
         pending_ids = [int(x) for x in json.loads(scheduling.get_setting("pending_backup_device_ids") or "[]")]
     except (TypeError, ValueError):
         pending_ids = []
-    pending = devices.device_names(pending_ids)
+    quiet = devices.maintenance_ids()
+    pending = devices.device_names([pk for pk in pending_ids if pk not in quiet]) if pending_ids else []
     failed, seen = [], set()
-    for row in BackupLog.objects.filter(status="FAILED").order_by("-id")[:1000]:
+    from infrastructure.devices.operations import maintained
+    for row in BackupLog.objects.filter(status="FAILED").exclude(
+            ip__in=maintained().values("ip")).order_by("-id")[:1000]:
         if row.ip in seen:
             continue
         seen.add(row.ip)
         failed.append({"ip": row.ip, "name": row.name, "ts": fmt_dt(row.ts), "message": row.message})
-    return {"pending_recovery_count": len(pending), "pending_recovery": pending, "retry_queue": retry_queue(),
+    return {"pending_recovery_count": len(pending), "pending_recovery": pending,
+            "retry_queue": [r for r in retry_queue() if r["id"] not in quiet],
             "latest_failed_devices": failed[:100],
             "disk_warning": "Use `python manage.py system_health` for disk-space and host checks."}
 

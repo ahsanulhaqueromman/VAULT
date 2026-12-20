@@ -104,7 +104,7 @@ def _devices():
     return DjangoDeviceRepository()
 
 
-def commit_result(device, name, status, message, *, staged=None, abort=None):
+def commit_result(device, name, status, message, *, staged=None, abort=None, replacement_id=None):
     """Record a COMPLETED backup in one transaction: log line + device status/name (+ publish the file).
 
     Raises when anything fails; then nothing of it is kept (database rolled back, file removed)."""
@@ -116,6 +116,9 @@ def commit_result(device, name, status, message, *, staged=None, abort=None):
             BackupLog.objects.create(ip=device.ip, name=name, status=status, message=message)
             _devices().record_backup_status(device.id, status, name, expected_ip=device.ip)
             if staged is not None:
+                if replacement_id:
+                    from infrastructure.devices.models import Replacement
+                    Replacement.objects.filter(pk=replacement_id, device_id=device.id).update(snapshot_at=staged.when)
                 storage.publish_staged(staged)          # last step: a failed rename rolls the rows back
     except BaseException as exc:
         if staged is not None:
@@ -247,6 +250,12 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
 
         if _stopped(abort):
             return _stopped_result(device, label)
+        from infrastructure.devices.models import Replacement
+        replacement = Replacement.objects.filter(
+            device_id=device.id, ip=device.ip
+        ).order_by("-id").first()
+        if replacement and replacement.snapshot_at:
+            replacement = None
         fetched = ssh_client.fetch_config(device, approved_ip=approved_ip,
                                           login_guard=getattr(abort, "login_guard", None))
         if _stopped(abort):                  # the session answered after Stop backup: discard what it read
@@ -258,7 +267,9 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
             last = storage.latest_file(storage.device_folder(name))
             previous = normalize(storage.read_text(last)) if last else None
             current = normalize(fetched.text)
-            if previous is not None and previous == current:
+            if not current.strip():
+                raise SaveFailed("Empty configuration received. No snapshot was saved.")
+            if not replacement and previous is not None and previous == current:
                 last_dt = storage._snapshot_datetime(last)
                 changed = last_dt.strftime("%Y-%m-%d %H:%M:%S")
                 message = (f"No configuration change since {changed}; the saved version {last.name} is kept "
@@ -276,14 +287,16 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
                     raise ConfigShrunk(f"{problem} If the configuration really was reduced, back up only this device "
                                        f"(select it alone, then Back up now) to accept it. {NOTHING_SAVED}")
             staged = storage.stage_backup(name, fetched.text, now)
+            action = "Replacement snapshot" if replacement else "Configuration changed"
             commit_result(device, name, Status.SUCCESS,
-                          f"Configuration changed; new version saved as {staged.rel}{suffix}", staged=staged, abort=abort)
+                          f"{action}; new version saved as {staged.rel}{suffix}", staged=staged, abort=abort,
+                          replacement_id=replacement.pk if replacement else None)
             try:                                 # checksum + run.json + pruning; the backup itself is already safe
                 if storage.finalize_backup(staged):
                     drop_changes_without_files([storage.device_folder(name)])
             except Exception:
                 logger.exception("Saved %s but could not write its checksum / day metadata", staged.rel)
-            if last and last.exists():           # a change, not the first backup (and not pruned when KEEP_VERSIONS=1)
+            if previous != current and last and last.exists():
                 record_change(device, name, last, staged, fetched.text)
             return _result(device, name, Status.SUCCESS, file=staged.rel)
         finally:

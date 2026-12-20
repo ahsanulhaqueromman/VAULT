@@ -680,3 +680,37 @@ def zip_of(folders, every_version=False, transform=None):
         raise
     buf.seek(0)
     return buf, count
+
+
+def verify_snapshot(device, filename):
+    """Check a saved snapshot without returning its contents or trusting a missing digest."""
+    path = resolve(device, filename)
+    sidecar = path.with_suffix(path.suffix + ".sha256")
+    digest = hashlib.sha256()
+    nonempty = False
+    tail = b""
+    try:
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(65536), b""):
+                digest.update(block)
+                nonempty = nonempty or bool(block.strip())
+                tail = block[-512:]
+                if b"\x00" in block:
+                    return "invalid", "Unexpected binary data in configuration"
+        if not nonempty:
+            return "empty", "Empty configuration"
+        if re.search(rb"(?i)(--\s*more\s*--|press any key to continue|---- more ----)\s*$", tail):
+            return "incomplete", "The file ends at a paging prompt"
+        if sidecar.is_symlink():
+            return "invalid", "Invalid checksum file"
+        if not sidecar.is_file():
+            return "unverified", "No saved checksum for this version"
+        with sidecar.open("rb") as stream:
+            checksum = stream.read(1024)
+        if not re.fullmatch(rb"[0-9a-fA-F]{64}  [^\r\n]+\r?\n?", checksum):
+            return "invalid", "Malformed checksum file"
+        if checksum[:64].lower() != digest.hexdigest().encode("ascii"):
+            return "mismatch", "File differs from the saved checksum"
+        return "verified", "SHA-256 matches the saved snapshot"
+    except OSError:
+        return "unreadable", "Could not read the snapshot or its checksum"

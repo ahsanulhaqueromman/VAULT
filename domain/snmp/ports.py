@@ -21,7 +21,8 @@ class SnmpRepository(Protocol):
 
     def list_device_snmp(self, device_ids: Optional[Iterable[int]] = None) -> dict: ...   # {device_id: DeviceSnmp}
 
-    def save_device_snmp(self, cfg: DeviceSnmp, *, expected_ip: Optional[str] = None) -> DeviceSnmp: ...
+    def save_device_snmp(self, cfg: DeviceSnmp, *, expected_ip=None, snapshot=None) -> DeviceSnmp: ...
+    def save_live_ports(self, device_id, ip, ports, at, counts=None): ...
 
     def list_open_reboots(self, limit: Optional[int] = 10) -> tuple: ...        # None returns all
 

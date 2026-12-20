@@ -731,6 +731,14 @@ class MibParserTests(unittest.TestCase):
         self.assertEqual(client._poll_cpu(fake_sock, ("10.0.0.5", 161), "10.0.0.5", target, "cisco"), 23)
         self.assertEqual(probed, [mib.OID_CISCO_CPU_5M_REV])
 
+        # A light sweep reads only the single chassis serial, never a spare module.
+        classes = {"11": 3, "12": 9}
+        client._safe_walk = lambda *args: classes if args[-1] == mib.OID_ENT_PHYSICAL_CLASS else {}
+        client._safe_get = lambda *args: {f"{mib.OID_ENT_PHYSICAL_SERIAL}.11": b"CHASSIS123"}
+        self.assertEqual(client.poll_inventory(target, include_static=False).serial_number, "CHASSIS123")
+        classes["13"] = 3
+        self.assertEqual(client.poll_inventory(target, include_static=False).serial_number, "")
+
     def test_physical_ifdescr_with_dot_and_fortinet_psu_noise_filtered(self):
         self.assertTrue(mib.is_physical_interface(6, "eth0", "Intel Corp. 82599ES"))
         self.assertFalse(mib.is_physical_interface(6, "Gi0/0/11.SI.1", "GigabitEthernet0/0/11.ServiceInstance.1"))

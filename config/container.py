@@ -138,3 +138,10 @@ def snmp():
     return SnmpUseCases(repo=DjangoSnmpRepository(), devices=device_directory(), client=UdpSnmpClient(),
                         box=FernetSecretBox(), clock=timezone.now, cache=DjangoCache(),
                         rack_sync=DjangoRackSyncAdapter(), settings_store=DjangoSettingsStore())
+
+
+@lru_cache(maxsize=1)
+def device_tools():
+    from application.devices.use_cases import DeviceTools
+    from infrastructure.devices import operations
+    return DeviceTools(operations)

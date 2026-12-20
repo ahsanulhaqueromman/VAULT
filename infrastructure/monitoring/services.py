@@ -246,6 +246,8 @@ def _record_transitions_locked(cache, previous, current, keep):
     cache.set(DOWN_SINCE_KEY, next_down_since, keep * 10)
     if not events or not _setting_on("device_down_alert", "1"):
         return
+    quiet = devices.maintenance_ids()
+    events = [e for e in events if int(e["id"]) not in quiet]
     seq = int(cache.get(EVENT_SEQ_KEY) or 0)
     stored = list(cache.get(EVENTS_KEY) or [])
     for ev in events:
@@ -278,12 +280,14 @@ def offline_notification_state():
         return {"notice": None, "events": [], "sound": False, "seq": seq}
     latest = cache.get(LATEST_KEY) or {}
     down_ids = [k for k, r in latest.items() if r and not r.get("up")]
+    quiet = devices.maintenance_ids()
+    down_ids = [k for k in down_ids if int(k) not in quiet]
     info = _device_info_map(down_ids) if down_ids else {}
     down_devices = [{"id": k, "name": info[k]["name"], "ip": info[k]["ip"]}
                     for k in down_ids if k in info]
     return {
         "notice": offline_notice(down_devices),
-        "events": list(cache.get(EVENTS_KEY) or []),
+        "events": [e for e in cache.get(EVENTS_KEY) or [] if int(e["id"]) not in quiet],
         "sound": _setting_on("device_down_sound", "1"),
         "seq": seq,
     }

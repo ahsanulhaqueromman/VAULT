@@ -250,6 +250,10 @@ class SnmpUseCases:
         now = self.clock()
         cfg = self.repo.get_device_snmp(device_id) or DeviceSnmp(device_id=device_id)
         if snapshot is not None:
+            if rules.replaced(cfg.serial_number, snapshot.serial_number):
+                self._invalidate_live(device_id)
+                cfg = DeviceSnmp(device_id=device_id, enabled=cfg.enabled, profile_id=cfg.profile_id,
+                                 community_override=cfg.community_override, port_override=cfg.port_override)
             elapsed = (now - cfg.last_poll_at).total_seconds() if cfg.last_poll_at else None
             if rules.detect_reboot(cfg.uptime_cs, snapshot.uptime_cs, elapsed_seconds=elapsed):
                 cfg.reboot_detected_at = now
@@ -266,8 +270,8 @@ class SnmpUseCases:
                 cfg.sys_contact = snapshot.sys_contact
             if snapshot.model_name:
                 cfg.model_name = snapshot.model_name
-            if snapshot.serial_number:
-                cfg.serial_number = snapshot.serial_number
+            if rules.usable_serial(snapshot.serial_number):
+                cfg.serial_number = rules.usable_serial(snapshot.serial_number)
             if snapshot.os_version:
                 cfg.os_version = snapshot.os_version
             if snapshot.uptime_cs is not None:
@@ -302,7 +306,7 @@ class SnmpUseCases:
             cfg.last_poll_at = now
             cfg.last_status = "FAILED"
             cfg.last_error = str(error or "SNMP poll failed")[:255]
-        return self.repo.save_device_snmp(cfg, expected_ip=expected_ip)
+        return self.repo.save_device_snmp(cfg, expected_ip=expected_ip, snapshot=snapshot)
 
     # ---------- on-demand live interfaces & LLDP/CDP neighbors ----------
     def _invalidate_live(self, device_id):
@@ -358,11 +362,8 @@ class SnmpUseCases:
             phys = [r for r in interfaces if r.is_physical]
             port_count = len(phys)
             ports_up = sum(1 for r in phys if r.oper_status == "up")
-            if fresh and cfg is not None and port_count > 0:
-                latest_cfg = self.repo.get_device_snmp(device_id) or cfg
-                latest_cfg.port_count = port_count
-                latest_cfg.ports_up = ports_up
-                self.repo.save_device_snmp(latest_cfg, expected_ip=target.ip)
+            counts = (port_count, ports_up) if fresh and cfg is not None and port_count > 0 else None
+            self.repo.save_live_ports(device_id, target.ip, interfaces, polled_at, counts)
 
             data = {
                 "interfaces": interfaces,

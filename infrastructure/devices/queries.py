@@ -51,7 +51,8 @@ def device_names(pk_list):
 
 def failing_devices():
     """Devices whose latest backup attempt FAILED (current state), newest first - for the notifications centre."""
-    return list(DeviceRow.objects.filter(last_status="FAILED").order_by("-last_run")
+    from infrastructure.devices.operations import maintained
+    return list(DeviceRow.objects.filter(last_status="FAILED").exclude(pk__in=maintained()).order_by("-last_run")
                 .values("id", "name", "ip", "last_status", "last_run"))
 
 
@@ -88,3 +89,8 @@ def type_and_status():
 def names_by_ip():
     """{ip: name} of every named device (to label RADIUS logins)."""
     return {ip: name for ip, name in DeviceRow.objects.values_list("ip", "name") if name}
+
+
+def maintenance_ids():
+    from infrastructure.devices.operations import muted_ids
+    return muted_ids()
