@@ -13,14 +13,26 @@ const DASH_EXTRA=[
   ["#portal",()=>Promise.all([api("/api/users"),api("/api/users/signins?result=Failed&limit=3")]),portalHTML,"Could not load portal access"],
 ];
 async function loadDashCard([sel,get,draw,what]){try{setHTML(sel,draw(await get()))}catch(e){setHTML(sel,errorState(what,e))}}
-const dhakaClock=()=>new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Dhaka",hour:"2-digit",minute:"2-digit"}).format(new Date());
+const dhakaClock=(seconds=false)=>new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Dhaka",hour:"2-digit",minute:"2-digit",second:seconds?"2-digit":undefined}).format(new Date());
 async function loadDashboard(manual){
   clearTimeout(dashTimer);
   const btn=$o("#dashRefresh");if(manual===true)setBusy(btn,true);
   const extras=visibleDashCards().map(loadDashCard);
   extras.push(deviceTools.refresh());
-  try{renderDashboard(await api("/api/dashboard"));$o("#dashUpd").textContent="Updated "+dhakaClock()}
-  catch(e){$("#dashUpd").textContent="Refresh failed. Data may be stale.";toast(e.message,{type:"error",title:"Dashboard could not refresh"})}
+  const sessionRequest=++sshRequest;
+  clearTimeout(sshTimer);
+  try{
+    const d=await api("/api/dashboard");
+    if(sessionRequest===sshRequest)updateSessions(d.ssh,d.health?.syslog);
+    renderDashboard(d);
+    const ping=d.ping_seconds&&d.ping.at(-1)?.ts;
+    $("#dashUpd").textContent="Updated "+dhakaClock()+(ping?" \u00b7 Last ping "+dashboardTime(ping):"");
+  }
+  catch(e){
+    if(sessionRequest===sshRequest)updateSessions(null);
+    $("#dashUpd").textContent="Refresh failed. Data may be stale.";
+    toast(e.message,{type:"error",title:"Dashboard could not refresh"});
+  }
   await Promise.allSettled(extras);
   setBusy(btn,false);
   clearTimeout(dashTimer);     /* two loads can overlap (tab shown again, Refresh): keep one timer, not two chains */
@@ -374,29 +386,49 @@ function portalHTML([users,sig]){
     ${kpi("Failed sign-ins",fmtNum(s.failed_24h),s.failed_24h?"r":"g","Wrong password or unknown user")}</div>
     ${fails.length?`<h4><span>Latest failed sign-ins</span></h4><ul class="dl">${fails.map(r=>`<li><a href="/users"><i class="dot bad" aria-hidden="true"></i><span class="nm"><b>${esc(r.account||"-")}</b><span>${esc(r.ip||"-")}</span>${r.reason?`<small>${esc(r.reason)}</small>`:""}</span><span class="when">${esc(fmtBdDateTime(r.ts))}</span></a></li>`).join("")}</ul>`:""}`;
 }
-/* Active Sessions (administrators): one row per open session, user initials, device, where from, how long */
+function dashboardTime(ts){
+  return ts?.slice(0,10)===bdDateKey(new Date())?bdClock(ts):fmtBdDateTime(ts);
+}
+/* Open device sessions are inferred from Session Log and accounting events. */
 function sshHTML(x){
-  if(!x.rows.length)return `<div class="ssh-empty"><i aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg></i><b>No one is logged in</b><span>No user has an open session on a network device right now.</span></div>`;
-  const dur=s=>s<60?"just now":s<3600?Math.floor(s/60)+" min":Math.floor(s/3600)+" h "+String(Math.floor(s%3600/60)).padStart(2,"0")+" m";
-  const ini=u=>esc((u.match(/[a-z0-9]/gi)||["?"]).slice(0,2).join("").toUpperCase());
-  return `<ul class="ssh-list">${x.rows.map(r=>`<li><a href="/radius/commands#session=${encodeURIComponent(r.key)}" title="Open this session in the Session Log: every command ${esc(r.user)} runs">
-    <span class="ssh-av" aria-hidden="true">${ini(r.user)}<i></i></span>
-    <span class="ssh-who"><b>${esc(r.user)}</b><span>${esc(r.device||r.ip)}${r.device&&r.device!==r.ip?` <em>${esc(r.ip)}</em>`:""}</span>
-      ${r.from?`<small>from ${esc(r.from)}</small>`:""}</span>
-    <span class="ssh-meta"><strong>${dur(r.for_s)}</strong><small>since ${esc(bdClock(r.since))}</small>${r.changes?`<span class="tagx warn">${fmtNum(r.changes)} change${r.changes===1?"":"s"}</span>`:r.commands?`<span class="tagx">${fmtNum(r.commands)} cmd${r.commands===1?"":"s"}</span>`:""}</span></a></li>`).join("")}</ul>${more(x.count,x.rows.length,"/radius/commands","sessions")}`;
+  if(!x?.rows.length)return "";
+  const duration=s=>s<60?"<1 min":s<3600?Math.floor(s/60)+" min":Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" min";
+  const rows=x.rows.map(r=>{
+    const user=r.user||"Unknown user";
+    const initials=(user.match(/[a-z0-9]/gi)||["?"]).slice(0,2).join("").toUpperCase();
+    return `<li data-key="${esc(r.key)}"><a href="/radius/commands#session=${encodeURIComponent(r.key)}">
+      <span class="ssh-av" aria-hidden="true">${initials}</span>
+      <span class="session-user"><b>${esc(user)}</b><small>${r.from?"From "+esc(r.from):"Source unknown"}</small></span>
+      <span class="session-device"><b>${esc(r.device||r.ip)}</b>${r.device&&r.device!==r.ip?`<small>${esc(r.ip)}</small>`:""}</span>
+      <span class="session-time"><b>${esc(duration(r.for_s))}</b><small>Since ${esc(dashboardTime(r.since))}</small></span>
+      <span class="session-activity"><b>${fmtNum(r.commands)} cmd${r.changes?` &middot; <em>${fmtNum(r.changes)} change${r.changes===1?"":"s"}</em>`:""}</b>
+        <small>Last event ${esc(dashboardTime(r.last))}</small></span>
+    </a></li>`;
+  });
+  return `<ul class="ssh-list">${rows.join("")}</ul>${more(x.count,x.rows.length,"/radius/commands","sessions")}`;
 }
-function renderSsh(x){
+let sshTimer=0,sshRequest=0,sessionReceiver;
+function updateSessions(x,receiver=sessionReceiver){
+  if(!$("#sshCard"))return;
+  sessionReceiver=receiver;
+  const live=$("#sshLive"),sub=$("#sshSub");
+  const stopped=receiver?.running===false;
+  live.hidden=!x?.count||stopped;
+  live.querySelector("span").textContent=x?fmtNum(x.count)+" live":"";
+  const summary=!x?"Session data unavailable":!x.count?"No active sessions reported":
+    `${fmtNum(x.users)} user${x.users===1?"":"s"} on ${fmtNum(x.devices)} device${x.devices===1?"":"s"}`;
+  sub.textContent=summary+(stopped?" \u00b7 Log receiver offline":x?" \u00b7 Checked "+dhakaClock(true):"");
+  sub.classList.toggle("session-warning",!x||stopped);
   setHTML("#ssh",sshHTML(x));
-  const lv=$("#sshLive");lv.hidden=!x.count;lv.querySelector("span").textContent=fmtNum(x.count)+" live";
-  $("#sshSub").textContent=x.count?`${fmtNum(x.users)} user${x.users===1?"":"s"} on ${fmtNum(x.devices)} device${x.devices===1?"":"s"}`:"Logged in to a device now";
-}
-/* the card asks for itself every 10 s (the rest of the Dashboard every 30 s), so a new login shows quickly */
-let sshTimer=0;
-function sshPoll(on){
-  clearInterval(sshTimer);if(!on)return;
-  sshTimer=setInterval(async()=>{
-    if(document.hidden||PAGE!=="dashboard"||$("#systemView").hidden)return;
-    try{const r=await api("/api/dashboard/ssh");if(r.ssh)renderSsh(r.ssh)}catch(e){}
+  // The full dashboard already supplies a snapshot. Only fetch between its refreshes.
+  clearTimeout(sshTimer);
+  sshTimer=setTimeout(async()=>{
+    if(document.hidden||PAGE!=="dashboard")return;
+    const request=++sshRequest;
+    let snapshot=null;
+    try{snapshot=(await api("/api/dashboard/ssh")).ssh}
+    catch{/* Show unavailable instead of leaving an old session marked live. */}
+    if(request===sshRequest)updateSessions(snapshot);
   },10000);
 }
 function accessHTML(x){
@@ -468,6 +500,32 @@ function networkStats(d){
     +networkStat("power","Power supplies",sn.psu_total?ofTotal(sn.psu_on,sn.psu_total):"&mdash;",psuNote,!sn.psu_total?"idle":sn.psu_down?"issue":"healthy")
     +networkStat("backups","Backups OK",d.total?ofTotal(st.SUCCESS+st.UNCHANGED,d.total):"&mdash;",backupNote||(d.total?"Saved or unchanged":"No devices"),!d.total?"idle":st.FAILED?"issue":st.NONE?"pending":"healthy",st.FAILED?"/devices?filter=failed":"/backups");
 }
+function monitoringDetails(d){
+  const s=d.snmp||{},r=d.ping_seconds?d.rtt:null,b=d.age?.buckets;
+  const reading=(id,title,value,hint,warn=false)=>`<button type="button" aria-controls="${id}">
+    <span>${title}</span><strong>${value}</strong><small class="${warn?"reading-warn":""}">${hint}</small></button>`;
+  const peak=[s.max_cpu_percent!=null&&`${esc(s.max_cpu_percent)}% CPU`,s.max_temp_c!=null&&`${esc(s.max_temp_c)}&deg;C`].filter(Boolean);
+  const pollHint=!s.polled?"No readings":s.failed?`${fmtNum(s.failed)} failed polls`:`${fmtNum(s.ok)} devices responding`;
+  const ageNote=b?[b.month+b.older&&`${fmtNum(b.month+b.older)} over 7 days old`,b.never&&`${fmtNum(b.never)} never backed up`].filter(Boolean).join(" &middot; "):"";
+  const slowNote=!d.ping_seconds?"Ping monitor off":!r?"Awaiting ping":!r.answered?"No replies":
+    `${fmtNum(r.slow)} at or above ${esc(r.slow_ms)} ms`;
+  return reading("dashSnmp","Physical ports",s.ports_total?ofTotal(s.ports_up,s.ports_total)+" up":"&mdash;",
+    s.ports_total?`${fmtNum(s.ports_down)} not up`:"No port readings")
+    +reading("dashSnmp","Hardware peaks",peak.join(" &middot; ")||"&mdash;",pollHint,s.failed)
+    +reading("rtt","Ping latency (P95)",r?.answered?`${esc(r.p95_ms)} ms`:"&mdash;",slowNote,r?.slow)
+    +reading("age","Backed up in 7 days",d.total&&b?ofTotal(b.day+b.week,d.total):"&mdash;",
+      !d.total?"No devices":!b?"Unavailable":ageNote||"All devices covered",!!ageNote);
+}
+$("#networkReadings")?.addEventListener("click",e=>{
+  const btn=e.target.closest("button");
+  if(!btn)return;
+  const target=document.getElementById(btn.getAttribute("aria-controls"));
+  showNetworkView(target.closest(".network-view").id);
+  const card=target.closest(".card");
+  card.tabIndex=-1;
+  card.focus({preventScroll:true});
+  card.scrollIntoView({block:"start"});
+});
 let wasRunning=null;
 function renderDashboard(d){
   if(wasRunning&&!d.job_running&&!manualJob)sfx.play("done");wasRunning=d.job_running;
@@ -477,6 +535,7 @@ function renderDashboard(d){
   setHTML("#age",ageHTML(d.age,d.total));
   if(d.rtt)d.rtt.slow_ms=d.slow_ms||200;
   setHTML("#rtt",rttHTML(d.rtt,d.ping_seconds));
+  setHTML("#networkReadings",monitoringDetails(d));
   setHTML("#attention",attentionHTML(att,d.break_glass));
   refreshAlertFilter();
   const st=$("#dashStatus");
@@ -485,10 +544,7 @@ function renderDashboard(d){
     st.textContent=!d.total?"No devices":!att?"Unavailable":issues?`${fmtNum(issues)} open`:"All clear";
     st.hidden=false;}
   setHTML("#dashSnmp",snmpOverviewHTML(d.snmp,d.total)||noData("No hardware readings yet"));
-  $("#sshCard").hidden=!d.ssh;
-  if(d.ssh)renderSsh(d.ssh);
   setHTML("#changes",changesHTML(d.changes));
-  sshPoll(!!d.ssh);
   $("#accessCard").hidden=!d.access;
   if(d.access)setHTML("#access",accessHTML(d.access));
   setHTML("#chDays",barChart(d.days));

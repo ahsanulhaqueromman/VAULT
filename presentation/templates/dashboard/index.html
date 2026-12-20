@@ -12,6 +12,16 @@
       </div>
     </header>
     <div class="kpis" id="kpis">{% for i in "1234" %}<div class="kpi sk" aria-hidden="true"></div>{% endfor %}</div>
+    {% if page_urls.users %}
+    <section class="card ssh-card" id="sshCard" aria-labelledby="sshHeading">
+      <div class="panel-head">
+        <h3 id="sshHeading">Active sessions <span class="ssh-live" id="sshLive" hidden><i aria-hidden="true"></i><span></span></span></h3>
+        <span id="sshSub" role="status">Checking sessions&hellip;</span>
+        <a class="link" href="/radius/commands">Session Log</a>
+      </div>
+      <div id="ssh"></div>
+    </section>
+    {% endif %}
     <div class="overview-panels">
       <section class="card attention-panel" aria-label="Device alerts">
         <div class="panel-head">
@@ -25,6 +35,7 @@
         <div id="dashBackup"></div>
       </section>
     </div>
+    <div id="networkReadings" role="group" aria-label="Monitoring details"></div>
     <div id="deviceWatch" hidden></div>
 
     <div class="network-tabs" role="group" aria-label="Dashboard views">
@@ -64,7 +75,6 @@
     </section>
     <section id="systemView" class="network-view" aria-label="System and access" hidden>
     <div class="card"><div class="title"><div><h3>System health</h3><p class="d">Disk, database, storage and syslog</p></div></div><div id="systemHealth" class="kpis"></div></div>
-      <div class="card ssh-card" id="sshCard" hidden><div class="title"><div><h3>Active sessions <span class="ssh-live" id="sshLive" hidden><i aria-hidden="true"></i><span></span></span></h3><p class="d" id="sshSub">Logged in to a device now</p></div><a class="link" href="/radius/commands">Session Log</a></div><div id="ssh"></div></div>
     <div class="card" id="accessCard" hidden><div class="title"><div><h3>Device logins, last 24 hours</h3><p class="d">Through RADIUS</p></div><a class="link" href="/radius/audit">Authentication Audit</a></div><div id="access" class="kpis"></div></div>
     {% if page_urls.users %}<div class="card" id="portalCard"><div class="title"><div><h3>Portal access</h3><p class="d">VAULT accounts now, sign-ins in the last 24 hours</p></div><a class="link" href="{{ page_urls.users }}">User Management</a></div><div id="portal"><div class="card-load" role="status"><span class="spin"></span>Loading…</div></div></div>{% endif %}
       {% if page_urls.users %}<div class="card"><div class="title"><div><h3>System events</h3><p class="d">Newest changes made in VAULT and on the RADIUS pages</p></div><a class="link" href="{{ page_urls.logs }}#auditPanel">Audit trail</a></div><div id="events"><div class="card-load" role="status"><span class="spin"></span>Loading…</div></div></div>{% endif %}

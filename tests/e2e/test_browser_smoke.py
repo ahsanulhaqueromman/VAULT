@@ -81,6 +81,9 @@ class BrowserSmokeTests(unittest.TestCase):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         self.page.locator("#dashStatus").wait_for(state="visible")
         self.assertEqual(self.page.locator('#dashboard a[href$="#add"]').count(), 0)
+        self.assertTrue(self.page.locator("#sshCard").is_visible())
+        self.assertLess(self.page.locator("#sshCard").bounding_box()["y"],
+                        self.page.locator("#attention").bounding_box()["y"])
         self.page.locator("#dashPorts").click()
         self.assertTrue(self.page.locator("#portsDialog").is_visible())
         self.page.keyboard.press("Escape")
@@ -97,6 +100,9 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.page.locator("#trendMetric").select_option("latency")
         self.assertIn("Average ping", self.page.locator("#upSub").inner_text())
+        for target in ("dashSnmp", "age", "rtt"):
+            self.page.locator(f'#networkReadings button[aria-controls="{target}"]').first.click()
+            self.assertTrue(self.page.locator(f"#{target}").is_visible())
         self.assert_no_page_errors()
 
     def test_device_port_down_includes_admin_down_and_preserves_status(self):
@@ -281,6 +287,7 @@ class BrowserSmokeTests(unittest.TestCase):
     def test_mobile_menu_opens_closes_and_dashboard_has_no_horizontal_overflow(self):
         self.page.set_viewport_size({"width": 390, "height": 844})
         self.sign_in(VIEWER_USERNAME, VIEWER_PASSWORD)
+        self.assertEqual(self.page.locator("#sshCard").count(), 0)
 
         menu_button = self.page.locator("#menuBtn")
         menu_button.click()

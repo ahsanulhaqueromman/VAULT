@@ -46,7 +46,8 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 }
 .network-head{margin:0 0 18px}
 .network-head h1{font-size:clamp(22px,2.1vw,29px);letter-spacing:-.04em;margin:0;line-height:1.2}
-.network-head .dash-upd{margin:5px 0 0;color:var(--mute);font-size:12.5px}
+.network-head>div:first-child{min-width:0}
+.network-head .dash-upd{margin:5px 0 0;color:var(--mute);font-size:12.5px;white-space:normal;text-wrap:balance}
 .network-actions .b{gap:7px}
 #kpis{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:16px;gap:16px}
 .network-stat{
@@ -68,6 +69,51 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 .network-stat .of{font-size:15px;color:var(--mute);font-weight:500;letter-spacing:0}
 .stat-note{grid-column:1/-1;font-size:12.5px}
 :is(.issue,.pending) .stat-note{font-weight:600;color:var(--accent)}
+#dashboard #sshCard{padding:0;margin:0 0 16px}
+#sshCard .panel-head{border:0;gap:8px 14px}
+#sshCard .panel-head .link{margin-left:auto}
+#sshCard .ssh-live{margin:0}
+#sshSub{font-size:12px;color:var(--mute)}
+#sshSub.session-warning,#networkReadings .reading-warn{color:var(--warn);font-weight:600}
+#ssh{max-height:206px;overflow:auto;scrollbar-width:thin}
+#ssh .ssh-list{gap:0;margin:0}
+#ssh .ssh-list li{border-top:1px solid var(--line)}
+#ssh .ssh-list a{
+  grid-template-columns:auto minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.1fr);
+  padding:11px 18px;border:0;border-radius:0;font-size:13px;overflow-wrap:anywhere
+}
+#ssh .ssh-list a:focus-visible{outline-offset:-3px}
+#ssh .ssh-av{height:34px;width:34px;border-radius:50%;background:var(--soft);border:1px solid var(--line);color:var(--blue);font-size:12px}
+#ssh .ssh-list b{font-weight:600}
+#ssh .ssh-list small{display:block;margin-top:3px;color:var(--mute);font-size:12px}
+#ssh .session-device small,#ssh .session-user small{font:12px var(--mono)}
+#ssh .session-activity{text-align:right}
+#ssh .session-activity em{font-style:normal;color:var(--warn)}
+#networkReadings:not(:empty){
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:14px;
+  border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);
+  background:var(--line);overflow:hidden;gap:1px
+}
+#networkReadings button{display:grid;gap:4px;padding:13px 18px;font:inherit;text-align:left;cursor:pointer;
+  color:var(--ink);background:var(--panel);border:0;overflow-wrap:anywhere;outline-offset:-3px}
+#networkReadings button:hover{background:var(--soft)}
+#networkReadings span,#networkReadings small{font-size:12px;color:var(--mute)}
+#networkReadings span{font-weight:600}
+#networkReadings button>span:after{content:"\2198";float:right;color:var(--blue)}
+#networkReadings strong{font-size:17px;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+#networkReadings .of{font-size:14px;color:var(--mute)}
+.network-view .card{scroll-margin-top:calc(var(--bar-h) + 12px)}
+@media(max-width:850px){
+  #networkReadings:not(:empty){grid-template-columns:repeat(2,minmax(0,1fr))}
+  #networkReadings button{padding:11px 12px}
+  #networkReadings strong{font-size:15px}
+  #sshSub{order:3;flex-basis:100%}
+  #ssh{max-height:270px}
+  #ssh .ssh-list a{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;padding:12px 14px}
+  #ssh .ssh-av{display:none}
+  #ssh .session-device{text-align:right}
+  #ssh .ssh-list small{font-size:11.5px}
+}
 .overview-panels{display:grid;grid-template-columns:minmax(0,1.38fr) minmax(0,1fr);gap:16px;margin-bottom:18px}
 #dashboard .overview-panels .card{display:flex;flex-direction:column;margin:0;padding:0;min-width:0}
 .panel-head{padding:12px 18px;min-height:56px;border-bottom:1px solid var(--line)}
@@ -295,6 +341,11 @@ main .tbl .pill{font-weight:600}
   #devpage .snmp-acts .b:only-child{grid-column:1/-1}
 }
 @media(max-width:380px){
+  .network-head h1{font-size:20px}
+  #dashboard #sshCard .panel-head{gap:5px}
+  #dashboard #sshHeading{font-size:14px;gap:6px}
+  #sshCard .panel-head .link{font-size:12px}
+  #networkReadings button>span:after{display:none}
   #snmpIfTableWrap tr{padding:10px 7px;gap:0 3px}
   #snmpIfTableWrap .snmp-pill{font-size:11px;padding:4px 5px}
   #snmpIfTableWrap .snmp-pill i{display:none}
