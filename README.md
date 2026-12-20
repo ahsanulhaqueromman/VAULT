@@ -644,6 +644,16 @@ sudo bash /opt/vault/deploy/maintenance/set-domain.sh backup.example.com you@exa
 Needs a DNS A record pointing at the server and ports 80 / 443 reachable. A Let's Encrypt certificate is
 issued and renewed automatically; the IP address keeps working.
 
+#### Install VAULT on Android
+
+Open VAULT in Chrome using an HTTPS address trusted by the phone. If Chrome shows **Not secure**,
+resolve the certificate warning before signing in. Use the name or address covered by the certificate.
+
+When Chrome offers installation, tap **Install VAULT** on the sign-in screen or in the account menu.
+You can also use [Chrome's install menu](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid&hl=en).
+The home screen icon launches VAULT in a separate window. It requires a connection to the server.
+The dashboard uses the existing session and asks you to sign in again when it expires.
+
 ### 5. Prepare the devices
 
 - Create a backup account on each device that can **view the full configuration but not change it**.

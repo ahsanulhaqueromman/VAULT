@@ -284,6 +284,7 @@ except OSError:
     pass
 WHITENOISE_USE_FINDERS = True                 # serve straight from presentation/static/ - collectstatic is optional
 WHITENOISE_AUTOREFRESH = DEBUG
+WHITENOISE_MIMETYPES = {".webmanifest": "application/manifest+json"}
 # Every CSS / JS address carries ?v=<number> (presentation/templates/base.html) that changes with each release, so a
 # browser may keep a file for a year. The default (60 s) made every page change ask about all 17 files again.
 WHITENOISE_MAX_AGE = 0 if DEBUG else 365 * 24 * 60 * 60
