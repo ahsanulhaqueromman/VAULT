@@ -162,26 +162,62 @@ def _ping_of(device, ping):
     return ping.get(str(device.id)) if ping else None
 
 
-def inventory_page(devices, ping=None, q="", flt="all", sort="priority", direction=1, page=1, size=10):
+def inventory_page(
+    devices,
+    ping=None,
+    q="",
+    flt="all",
+    sort="priority",
+    direction=1,
+    page=1,
+    size=10,
+    *,
+    hw_severity=None,
+    hw_ip_severity=None,
+):
     """One page of the Device Inventory table, as the page used to work it out in the browser.
 
     devices: every device in IP order (list_by_ip). ping: {"<id>": {"up", "ms"}} from the ping monitor's latest
     sweep, or None/{} when there is none yet (Online / Offline then match nothing and have no count).
     q: text in the name, address, type, vendor or username. flt: all | online | offline | failed.
-    sort: priority (failed first, oldest failed first, then newest added) | name | ip | ping | status | when;
-    direction 1 or -1 (ties keep IP order). Returns {"rows", "ping", "total", "page", "pages", "size", "counts"}."""
+    sort: priority (offline -> critical HW alarm -> failed backup -> warning HW alarm -> healthy newest first) |
+    name | ip | ping | status | when; direction 1 or -1 (ties keep IP order). Returns {"rows", "ping", "total",
+    "page", "pages", "size", "counts"}."""
     flt = flt if flt in INVENTORY_FILTERS else "all"
     sort = sort if sort in INVENTORY_SORTS else "priority"
     direction = -1 if direction == -1 else 1
     size = size if size in PAGE_SIZES else PAGE_SIZES[0]
     q = (q or "").strip().lower()
+    hw_by_id = hw_severity or {}
+    hw_by_ip = hw_ip_severity or {}
     up = lambda d: bool((_ping_of(d, ping) or {}).get("up"))
     down = lambda d: _ping_of(d, ping) is not None and not _ping_of(d, ping).get("up")
     failed = lambda d: d.last_status == "FAILED"
+
+    def _hw_rank(d):
+        sevs = (hw_by_id.get(d.id), hw_by_ip.get(d.ip))
+        if "critical" in sevs:
+            return 1
+        if "warning" in sevs:
+            return 3
+        return None
+
+    def _priority_key(d):
+        if down(d):
+            return (0, d.id or 0)
+        hr = _hw_rank(d)
+        if hr == 1:
+            return (1, d.id or 0)
+        if failed(d):
+            return (2, d.id or 0)
+        if hr == 3:
+            return (3, d.id or 0)
+        return (4, -(d.id or 0))
+
     test = {"all": lambda d: True, "online": up, "offline": down, "failed": failed}[flt]
     found = [d for d in devices if test(d) and (not q or _matches(d, q))]
     if sort == "priority":
-        found.sort(key=lambda d: (0, d.id or 0) if failed(d) else (1, -(d.id or 0)))
+        found.sort(key=_priority_key)
     else:
         order = {d.id: i for i, d in enumerate(devices)}
 

@@ -21,6 +21,55 @@ def _append_detail(existing, extra):
     return f"{existing} · {extra}"[:220]
 
 
+def problem_severity_maps(snmp_health_rows=None, snmp_reboot_rows=None, syslog_alarms=None):
+    """Build (by_device_id, by_device_ip, snmp_map) from fleet-wide active alert lists."""
+    by_id = {}
+    by_ip = {}
+    snmp_map = {}
+
+    for r in snmp_health_rows or ():
+        did = r.get("device_id")
+        if did is None:
+            continue
+        entry = {
+            "psu_alert_open": bool(r.get("psu_alert_open")),
+            "psu_on": r.get("psu_on", 0),
+            "psu_total": r.get("psu_total", 0),
+            "psu_detail": r.get("psu_detail") or "",
+            "temp_alert_open": bool(r.get("temp_alert_open")),
+            "temperature_c": r.get("temperature_c"),
+            "temperature_detail": r.get("temperature_detail") or "",
+            "cpu_alert_open": bool(r.get("cpu_alert_open")),
+            "cpu_percent": r.get("cpu_percent"),
+            "reboot_open": False,
+        }
+        snmp_map[did] = entry
+        if entry["psu_alert_open"] or entry["temp_alert_open"]:
+            by_id[did] = "critical"
+        elif entry["cpu_alert_open"] and by_id.get(did) != "critical":
+            by_id[did] = "warning"
+
+    for r in snmp_reboot_rows or ():
+        did = r.get("device_id")
+        if did is None:
+            continue
+        entry = snmp_map.setdefault(did, {"reboot_open": True})
+        entry["reboot_open"] = True
+        if by_id.get(did) != "critical":
+            by_id[did] = "warning"
+
+    for a in syslog_alarms or ():
+        ip = (a.get("device_ip") or "").strip()
+        kind = a.get("kind") or ""
+        if not ip or kind not in _SYSLOG_LABELS:
+            continue
+        sev = "critical" if kind in ("power", "fan", "temperature") else "warning"
+        if sev == "critical" or by_ip.get(ip) != "critical":
+            by_ip[ip] = sev
+
+    return by_id, by_ip, snmp_map
+
+
 def build_device_hw_alarms(
     devices,
     snmp_summaries=None,

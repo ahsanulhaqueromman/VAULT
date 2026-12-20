@@ -463,6 +463,7 @@ input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:var(--primary)
 .dt th[aria-sort=ascending]::after{content:"\2191";opacity:1;color:var(--blue)}
 .dt th[aria-sort=descending]::after{content:"\2193";opacity:1;color:var(--blue)}
 .dt tr.bad td:first-child{box-shadow:inset 3px 0 0 var(--bad)}
+.dt tr.warn td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
 .dt td.dv{cursor:pointer}
 .dt td.dv:hover .dn{color:var(--blue);text-decoration:underline;text-underline-offset:3px}
 .dcell{display:flex;align-items:center;gap:12px;min-width:0}
@@ -916,6 +917,8 @@ main>section:not([hidden]){animation:fadeUp .2s var(--ease) both}
   .dt tbody tr:hover{background:var(--panel)}
   .dt tr.bad{box-shadow:inset 3px 0 0 var(--bad),var(--shadow)}
   .dt tr.bad td:first-child{box-shadow:none}
+  .dt tr.warn{box-shadow:inset 3px 0 0 var(--warn),var(--shadow)}
+  .dt tr.warn td:first-child{box-shadow:none}
   .dt td{display:block;min-width:0;padding:0;border:0;white-space:normal}
   .dt td.ctr{text-align:left}
   .dt td.c{grid-area:c;width:auto}

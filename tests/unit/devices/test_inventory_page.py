@@ -137,6 +137,41 @@ class InventoryPageTests(unittest.TestCase):
             self.assertNotIn("hw_alarms", serializers.device_json(d2))
             self.assertEqual(serializers.device_json(d1, hw_alarms=res[1])["hw_alarms"], res[1])
 
+    def test_priority_floats_offline_hw_alarms_and_failed_backups_to_page_one(self):
+        import sys
+        from unittest import mock
+
+        # Build 12 devices: device 1 has a PSU alarm, device 2 has a warning CPU alarm,
+        # device 3 is offline, device 4 has a failed backup, device 5 has a syslog fan alarm.
+        fleet = [
+            dev(1, "10.0.0.1", "PSU-RTR"),
+            dev(2, "10.0.0.2", "CPU-SW"),
+            dev(3, "10.0.0.3", "OFFLINE-RTR"),
+            dev(4, "10.0.0.4", "BACKUP-FAIL", status="FAILED"),
+            dev(5, "10.0.0.5", "FAN-SW"),
+        ] + [dev(i, f"10.0.0.{i}", f"OK-{i}") for i in range(6, 15)]
+        ping = {str(d.id): {"up": d.id != 3, "ms": 1.0 if d.id != 3 else None} for d in fleet}
+
+        fake_utils = mock.MagicMock(fmt_dt=lambda v: "")
+        with mock.patch.dict(sys.modules, {"core.utils": fake_utils}):
+            sys.modules.pop("presentation.devices.serializers", None)
+            from presentation.devices import serializers
+            by_id, by_ip, snmp_map = serializers.problem_severity_maps(
+                snmp_health_rows=[
+                    {"device_id": 1, "psu_alert_open": True, "psu_on": 1, "psu_total": 2, "psu_detail": "P1: ON, P2: DOWN"},
+                    {"device_id": 2, "cpu_alert_open": True, "cpu_percent": 91},
+                ],
+                snmp_reboot_rows=[{"device_id": 2}],
+                syslog_alarms=[{"device_ip": "10.0.0.5", "kind": "fan", "label": "Fan 1", "text": "failed"}],
+            )
+            self.assertEqual(by_id, {1: "critical", 2: "warning"})
+            self.assertEqual(by_ip, {"10.0.0.5": "critical"})
+            self.assertTrue(snmp_map[2]["reboot_open"])
+
+            page1 = inventory_page(fleet, ping, sort="priority", page=1, size=10, hw_severity=by_id, hw_ip_severity=by_ip)
+            # Order: offline (3) -> critical HW (1, 5) -> failed backup (4) -> warning HW (2) -> newest healthy (14..10)
+            self.assertEqual(ids(page1), [3, 1, 5, 4, 2, 14, 13, 12, 11, 10])
+
 
 if __name__ == "__main__":
     unittest.main()

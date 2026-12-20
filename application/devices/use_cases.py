@@ -19,11 +19,33 @@ class DeviceUseCases:
         """Every device in IP order (the Device Inventory table)."""
         return sorted(self.repo.list_all(), key=rules.ip_sort_key)
 
-    def inventory_page(self, q="", flt="all", sort="priority", direction=1, page=1, size=10):
+    def inventory_page(
+        self,
+        q="",
+        flt="all",
+        sort="priority",
+        direction=1,
+        page=1,
+        size=10,
+        *,
+        hw_severity=None,
+        hw_ip_severity=None,
+    ):
         """One page of the Device Inventory table (search, filter chip, sort, page) plus the chip counts, so the
         browser never loads 20,000 devices to show 10. Online / Offline come from the ping monitor's latest sweep."""
         ping = (self.pings.latest() if self.pings else None) or {}
-        return rules.inventory_page(self.list_by_ip(), ping, q, flt, sort, direction, page, size)
+        return rules.inventory_page(
+            self.list_by_ip(),
+            ping,
+            q,
+            flt,
+            sort,
+            direction,
+            page,
+            size,
+            hw_severity=hw_severity,
+            hw_ip_severity=hw_ip_severity,
+        )
 
     def list_by_id(self):
         """Every device in the order it was added (exports)."""

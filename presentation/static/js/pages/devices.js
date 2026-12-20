@@ -32,6 +32,12 @@ function hwAlarmBadges(d){
   const more=extra.length?`<a class="hw-chip is-more" href="/devices/${id}#snmp" title="${esc(extra.map(a=>a.detail||a.label).join(" | "))}" aria-label="${extra.length} more hardware alarms">+${extra.length}</a>`:"";
   return `<span class="dv-hw">${chips}${more}</span>`;
 }
+function rowTone(d){
+  const list=Array.isArray(d.hw_alarms)?d.hw_alarms:[];
+  if(d.last_status==="FAILED"||list.some(a=>a.severity==="critical"))return "bad";
+  if(list.some(a=>a.severity==="warning"))return "warn";
+  return "";
+}
 /* `devs` = the FULL inventory, shared with global search, Backups, Settings and the backup bar: they load it
    themselves when it is empty. The Device Inventory table does not use it: the server searches, filters, sorts and
    pages (GET /api/devices?page=...), so the browser holds only the rows on screen, even with 20,000 devices. */
@@ -75,7 +81,7 @@ function drawDevices(){
   closeMenu();paintChips();
   const list=devRows,total=devMeta.total,any=devMeta.counts.all,bar=pagerBar("devices",devMeta);
   morph($("#devList"),total?`<div class="mcheck"><label class="ck"><input type="checkbox" id="allM"> Select all on this page</label></div><div class="tbl cards"><table class="dt"><thead><tr><th class="c"><input type="checkbox" id="all" aria-label="Select all"></th>${th("name","Device")}${th("ping","Ping","ctr")}<th class="usr ctr">User</th><th class="added-by ctr">Added by</th>${th("status","Backup status","ctr")}${th("when","Last backup","ctr")}<th class="ac">Action</th></tr></thead><tbody>`+
-  list.map(d=>`<tr data-key="${d.id}" class="${d.last_status==="FAILED"?"bad":""}"><td class="c"><input type="checkbox" class="sel" value="${d.id}"${selected.has(d.id)?" checked":""} aria-label="Select ${esc(d.ip)}"></td>
+  list.map(d=>`<tr data-key="${d.id}" class="${rowTone(d)}"><td class="c"><input type="checkbox" class="sel" value="${d.id}"${selected.has(d.id)?" checked":""} aria-label="Select ${esc(d.ip)}"></td>
    <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div><div class="dv-head"><a class="dv-a" href="/devices/${Number(d.id)}">${d.name?`<span class="dn">${esc(d.name)}</span>`:'<span class="none">Awaiting first backup</span>'}</a>${hwAlarmBadges(d)}</div><span class="sub">${addrLine(d)}</span></div></div></td>
    <td class="ping pg ctr" data-id="${d.id}" data-morph-skip></td>
    <td class="usr ctr" data-l="User">${esc(d.username||"-")}</td>

@@ -35,31 +35,36 @@ def devices(request):
         if "page" not in request.GET:
             return JsonResponse([serializers.device_json(d) for d in container.devices().list_by_ip()], safe=False)
         g = request.GET
-        data = container.devices().inventory_page(q=g.get("q", "")[:200], flt=g.get("filter", "all"),
-                                                  sort=g.get("sort", "priority"), direction=_int(g.get("dir"), 1),
-                                                  page=_int(g.get("page"), 1), size=_int(g.get("size"), 10))
-        found = data.pop("found")
-        if g.get("ids_only") == "1":
-            return JsonResponse({"ids": [d.id for d in found]})
-        page_rows = data["rows"]
-        page_ids = [d.id for d in page_rows]
-        snmp_map, health_on, reboot_on = {}, True, True
-        if page_ids:
+        want_ids_only = g.get("ids_only") == "1"
+        sort_key = g.get("sort", "priority")
+        snmp_health, snmp_reboots, syslog_rows = [], [], []
+        if not want_ids_only:
             try:
                 snmp_uc = container.snmp()
-                health_on = snmp_uc._health_alerts_enabled()
-                reboot_on = snmp_uc._reboot_alerts_enabled()
-                if health_on or reboot_on:
-                    snmp_map = snmp_uc.summaries_for_devices(page_ids)
+                snmp_health = snmp_uc.open_health_alerts(limit=500)["rows"]
+                snmp_reboots = snmp_uc.open_reboots(limit=500)["rows"]
             except Exception:
-                snmp_map = {}
-        try:
-            syslog_rows = container.session_log().hardware_alarms(limit=500)["rows"] if page_rows else []
-        except Exception:
-            syslog_rows = []
-        alarms_by_id = serializers.build_device_hw_alarms(
-            page_rows, snmp_map, syslog_rows, health_enabled=health_on, reboot_enabled=reboot_on
+                snmp_health, snmp_reboots = [], []
+            try:
+                syslog_rows = container.session_log().hardware_alarms(limit=500)["rows"]
+            except Exception:
+                syslog_rows = []
+        hw_by_id, hw_by_ip, snmp_map = serializers.problem_severity_maps(snmp_health, snmp_reboots, syslog_rows)
+        data = container.devices().inventory_page(
+            q=g.get("q", "")[:200],
+            flt=g.get("filter", "all"),
+            sort=sort_key,
+            direction=_int(g.get("dir"), 1),
+            page=_int(g.get("page"), 1),
+            size=_int(g.get("size"), 10),
+            hw_severity=hw_by_id,
+            hw_ip_severity=hw_by_ip,
         )
+        found = data.pop("found")
+        if want_ids_only:
+            return JsonResponse({"ids": [d.id for d in found]})
+        page_rows = data["rows"]
+        alarms_by_id = serializers.build_device_hw_alarms(page_rows, snmp_map, syslog_rows)
         data["rows"] = [serializers.device_json(d, hw_alarms=alarms_by_id.get(d.id, [])) for d in page_rows]
         return JsonResponse(data)
     data, actor = parse_json(request), actor_of(request)
