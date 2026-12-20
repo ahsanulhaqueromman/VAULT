@@ -12,7 +12,8 @@ import ipaddress
 def _ip(text):
     raw = (text or "").strip().split("%", 1)[0]
     try:
-        return ipaddress.ip_address(raw)
+        ip = ipaddress.ip_address(raw)
+        return ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped else ip
     except ValueError:
         return None
 

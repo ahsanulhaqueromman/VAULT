@@ -6,7 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from django.conf import settings
-from django.db import connections
+from django.db import close_old_connections, connections
 from django.utils import timezone
 
 from application.snmp.use_cases import SnmpUseCases
@@ -77,6 +77,7 @@ def snmp_poll_tick():
 
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="dbms-snmp") as pool:
             results = list(pool.map(_poll_one, targets))
+        close_old_connections()
 
         targets_by_id = {d_id: target for d_id, target in targets}
         health_on = get_setting("snmp_health_alert") != "0"
@@ -117,6 +118,10 @@ def snmp_poll_tick():
                     )
             except Exception:
                 logger.warning("Failed to save SNMP snapshot for device %s", device_id, exc_info=True)
+                try:
+                    connections.close_all()
+                except Exception:
+                    pass
     finally:
         try:
             connections.close_all()

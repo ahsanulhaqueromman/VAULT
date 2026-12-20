@@ -9,6 +9,7 @@ from domain.snmp.entities import DeviceSnmp, SnmpProfile, SnmpTarget
 LIVE_CACHE_TTL_S = 30
 LIVE_REFRESH_COOLDOWN_S = 10
 LIVE_CACHE_MAX_ENTRIES = 512
+_LIVE_GLOBAL_SEM = threading.Semaphore(6)
 
 
 class SnmpUseCases:
@@ -285,7 +286,8 @@ class SnmpUseCases:
                     cfg.temperature_c, sensor_alert=snapshot.temp_alert
                 )
             elif cfg.temperature_c is not None:
-                cfg.temp_alert_open = rules.evaluate_temp_alert(cfg.temperature_c)
+                # Preserve existing alert state on a transient walk miss instead of re-evaluating against default 70C.
+                pass
             else:
                 cfg.temp_alert_open = False
             cfg.psu_alert_open, cfg.cpu_alert_open = rules.evaluate_health(
@@ -341,16 +343,22 @@ class SnmpUseCases:
                 raise ValidationError(
                     "Configure an SNMPv2c profile (or set a default profile / device community override) first"
                 )
-            interfaces, neighbors = self.client.poll_live(target)
+            if not _LIVE_GLOBAL_SEM.acquire(timeout=2):
+                raise OperationFailed("Too many live SNMP requests running right now; try again in a few seconds")
+            try:
+                interfaces, neighbors = self.client.poll_live(target)
+            finally:
+                _LIVE_GLOBAL_SEM.release()
             polled_at = self.clock()
 
             phys = [r for r in interfaces if r.is_physical]
             port_count = len(phys)
             ports_up = sum(1 for r in phys if r.oper_status == "up")
             if fresh and cfg is not None and port_count > 0:
-                cfg.port_count = port_count
-                cfg.ports_up = ports_up
-                self.repo.save_device_snmp(cfg)
+                latest_cfg = self.repo.get_device_snmp(device_id) or cfg
+                latest_cfg.port_count = port_count
+                latest_cfg.ports_up = ports_up
+                self.repo.save_device_snmp(latest_cfg)
 
             data = {
                 "interfaces": interfaces,

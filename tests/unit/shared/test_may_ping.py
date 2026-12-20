@@ -20,6 +20,7 @@ class MayPingTests(unittest.TestCase):
         with networks():
             for host in ("127.0.0.1", "169.254.1.1", "224.0.0.1", "0.0.0.0", "0.0.0.1", "::ffff:127.0.0.1",
                          "64:ff9b::127.0.0.1", "localhost", "sub.localhost", "127.1", "2130706433", "0x7f000001",
+                         "127.0.0.1.", "169.254.169.254.", "2130706433.", "ip6-localhost", "localhost.localdomain",
                          "-c9", ""):
                 self.assertFalse(netguard.may_ping(host), host)
 

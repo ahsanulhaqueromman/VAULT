@@ -84,7 +84,7 @@ def resolve_allowed_host(host):
     actual = [a.ipv4_mapped if a.version == 6 and a.ipv4_mapped else a for a in addresses]
     if networks and not all(any(a.version == n.version and a in n for n in networks) for a in actual):
         return None
-    return str(actual[0])
+    return str(actual[0]).split("%", 1)[0]
 
 
 def may_ping(host):
@@ -101,12 +101,12 @@ def may_ping(host):
     if not _valid_host_input(host):
         return False
     low = host.strip().rstrip(".").lower()
-    if low == "localhost" or low.endswith(".localhost"):
+    if low in ("localhost", "localhost.localdomain", "ip6-localhost", "ip6-loopback") or low.endswith(".localhost"):
         return False
     try:
-        unwrapped = _unwrap_ips(ipaddress.ip_address(host))
+        unwrapped = _unwrap_ips(ipaddress.ip_address(low))
     except ValueError:
-        if _NUMERIC_HOST.match(host.strip()):
+        if _NUMERIC_HOST.match(low):
             return False                 # reject shorthand / octal / hex / integer IPv4 (127.1, 2130706433, ...)
         return True                      # a host name: ping resolves it, as it always did
     return not any(_forbidden(a) for a in unwrapped)

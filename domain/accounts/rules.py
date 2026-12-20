@@ -56,7 +56,10 @@ def address_can_be_blocked(address):
     everyone out, so it keeps only the per-username limits. Also False for text that is not an address."""
     import ipaddress
     try:
-        return not ipaddress.ip_address((address or "").strip()).is_loopback
+        ip = ipaddress.ip_address((address or "").strip().split("%", 1)[0])
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        return not ip.is_loopback
     except ValueError:
         return False
 

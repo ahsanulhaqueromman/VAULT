@@ -104,16 +104,17 @@ class RadiusUseCases:
         """Change the vendor and / or the device group; either may be sent on its own. The vendor takes effect on
         the next login (the FreeRADIUS policies read nas.type on every request); the group is VAULT's own."""
         device = self.directory.get_nas(pk)
+        vendor = rules.vendor(data.get("vendor", "")) if "vendor" in data else None
+        raw_role = rules.text(data, "role", rules.ROLE_MAX_LEN) if "role" in data else None
+        if vendor is None and raw_role is None:
+            raise ValidationError("Nothing to change")
         changed = []
-        if "vendor" in data:
-            vendor = rules.vendor(data.get("vendor", ""))
+        if vendor is not None:
             self.admin.update_nas_type(device, vendor)
             changed.append(f"type {device.type} -> {vendor}")
-        if "role" in data:
-            role = self.admin.update_nas_role(device, rules.text(data, "role", rules.ROLE_MAX_LEN))
+        if raw_role is not None:
+            role = self.admin.update_nas_role(device, raw_role)
             changed.append(f"role -> {role}")
-        if not changed:
-            raise ValidationError("Nothing to change")
         self.admin.audit(actor, "nas.update", device.nasname, "; ".join(changed), ip)
 
     def delete_nas(self, actor, ip, pk):

@@ -50,7 +50,9 @@ def user_active(request, username):
 def nas(request):
     if request.method == "GET":
         return JsonResponse(radius.nas_page())
-    return JsonResponse(radius.add_nas(*_actor(request), parse_json(request)), status=201)
+    response = JsonResponse(radius.add_nas(*_actor(request), parse_json(request)), status=201)
+    response["Cache-Control"] = "no-store, private"
+    return response
 
 
 @api(PATCH="admin", DELETE="admin")

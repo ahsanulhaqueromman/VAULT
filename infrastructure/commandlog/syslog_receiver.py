@@ -56,7 +56,7 @@ class Receiver:
         self.events, self.stats = [], {}
         self.alarms, self.alarms_on = [], True     # hardware alarms waiting to be written; the Settings switch
         self.rejected, self.rejected_ip, self.dropped = 0, "", 0
-        self.rate_second, self.rate, self.alarm_rate = 0, {}, {}
+        self.rate_second, self.rate, self.alarm_rate, self.alarm_checked = 0, {}, {}, {}
         self.recent = {}                     # (device, user, login|logout) -> (monotonic time, event)
         self.sock = None                     # UDP
         self.listener = None                 # TCP
@@ -148,20 +148,27 @@ class Receiver:
             self.tcp_devices.pop(ip, None)
         second = int(time.monotonic())
         if second != self.rate_second:
-            self.rate_second, self.rate, self.alarm_rate = second, {}, {}
+            self.rate_second, self.rate, self.alarm_rate, self.alarm_checked = second, {}, {}, {}
         self.rate[ip] = self.rate.get(ip, 0) + 1
         if self.rate[ip] > RATE_PER_SECOND:
-            if self.alarms_on:
+            if (
+                self.alarms_on
+                and self.alarm_rate.get(ip, 0) < ALARM_RATE_PER_SECOND
+                and self.alarm_checked.get(ip, 0) < ALARM_RATE_PER_SECOND * 4
+            ):
+                self.alarm_checked[ip] = self.alarm_checked.get(ip, 0) + 1
                 try:
                     alarm = hardware_alarms.parse(data[:MAX_DATAGRAM])
                 except Exception:
                     alarm = None
                 if alarm:
                     self.alarm_rate[ip] = self.alarm_rate.get(ip, 0) + 1
-                    if self.alarm_rate[ip] <= ALARM_RATE_PER_SECOND:
-                        alarm["device_ip"], alarm["at"] = ip, timezone.now()
-                        self.alarms.append(alarm)
-                        return
+                    alarm["device_ip"], alarm["at"] = ip, timezone.now()
+                    self.alarms.append(alarm)
+                    return
+            self.dropped += 1
+            return
+        if ip not in self.stats and len(self.stats) >= 10000:
             self.dropped += 1
             return
         stat = self.stats.setdefault(ip, {"received": 0, "recognized": 0, "sample": ""})
@@ -199,6 +206,9 @@ class Receiver:
             self.recent = {k: v for k, v in self.recent.items() if now - v[0] <= SAME_MOMENT}
         if seen and now - seen[0] <= SAME_MOMENT:
             first = seen[1]
+            if first["source_ip"] and event["source_ip"] and first["source_ip"] != event["source_ip"]:
+                self.recent[key] = (now, event)
+                return False
             if first.get("_flushed"):
                 # Already persisted: keep message 2 only if it supplies source_ip or command that was missing
                 adds_info = (bool(event["source_ip"]) and not first["source_ip"]) or (

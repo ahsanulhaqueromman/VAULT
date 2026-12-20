@@ -3,7 +3,7 @@
 Supports GetRequest (0xA0), GetNextRequest (0xA1), GetResponse (0xA2) and GetBulkRequest (0xA5).
 Never builds SetRequest packets.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 SNMP_V2C = 1
@@ -72,7 +72,7 @@ END_OF_MIB = _Sentinel("END_OF_MIB")
 @dataclass(frozen=True)
 class SnmpResponse:
     version: int
-    community: str
+    community: str = field(repr=False)
     request_id: int
     error_status: int
     error_index: int
@@ -211,9 +211,23 @@ def _decode_int(raw: bytes, signed: bool = True) -> int:
 
 def _decode_value(tag: int, raw: bytes) -> Any:
     if tag == TAG_INTEGER:
+        if len(raw) > 8:
+            raise SnmpCodecError("INTEGER exceeds 64-bit bound")
         return _decode_int(raw, signed=True)
-    if tag in (TAG_COUNTER32, TAG_GAUGE32, TAG_TIMETICKS, TAG_COUNTER64):
-        return _decode_int(raw, signed=False)
+    if tag in (TAG_COUNTER32, TAG_GAUGE32, TAG_TIMETICKS):
+        if len(raw) > 5:
+            raise SnmpCodecError("32-bit unsigned value exceeds bound")
+        val = _decode_int(raw, signed=False)
+        if val >= (1 << 32):
+            raise SnmpCodecError("32-bit unsigned value overflow")
+        return val
+    if tag == TAG_COUNTER64:
+        if len(raw) > 9:
+            raise SnmpCodecError("Counter64 exceeds bound")
+        val = _decode_int(raw, signed=False)
+        if val >= (1 << 64):
+            raise SnmpCodecError("Counter64 overflow")
+        return val
     if tag in (TAG_OCTET_STRING, TAG_OPAQUE):
         return raw
     if tag == TAG_NULL:

@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from django.db import IntegrityError, transaction
 
 from domain.racks.entities import Rack, RackItem
-from domain.shared.errors import Conflict
+from domain.shared.errors import Conflict, ValidationError
 from infrastructure.racks.models import Rack as RackRow
 from infrastructure.racks.models import RackItem as RackItemRow
 
@@ -71,11 +71,14 @@ class DjangoRackRepository:
 
     def save_item(self, item):
         values = {f: getattr(item, f) for f in ITEM_FIELDS}
-        if item.id is None:
-            row = RackItemRow.objects.create(**values)
-            item.id = row.pk
-        else:
-            RackItemRow.objects.filter(pk=item.id).update(**values)
+        try:
+            if item.id is None:
+                row = RackItemRow.objects.create(**values)
+                item.id = row.pk
+            else:
+                RackItemRow.objects.filter(pk=item.id).update(**values)
+        except IntegrityError:
+            raise ValidationError("Selected device or rack no longer exists")
         return item
 
     def delete_item(self, item_id):

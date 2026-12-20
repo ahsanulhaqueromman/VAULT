@@ -15,6 +15,7 @@ from django.db.models import Q
 from core.nthash import nt_hash
 from core.sha512crypt import sha512_crypt
 from domain.radius import rules
+from domain.shared.errors import Conflict
 
 from infrastructure.radius import selectors
 from infrastructure.radius.models import (ALL_DEVICES, NO_DEVICE, AuditLog, Nas, NasRole, RadCheck, RadGroupReply,
@@ -245,9 +246,13 @@ def ensure_all_device_markers():
 
 
 def create_user(username, password, level, devices=(), types=()):
-    with transaction.atomic(using=DB):
+    from infrastructure.shared.db_locks import advisory_xact_lock
+    with transaction.atomic(using=DB), advisory_xact_lock(0x52414453, using=DB):
+        if selectors.user_exists(username):
+            raise Conflict("That username already exists")
         _set_password(username, password)
         _set_access(username, list(devices), list(types))
+        RadUserGroup.objects.filter(username=username).delete()
         RadUserGroup.objects.create(username=username, groupname=level, priority=1)
 
 
@@ -413,11 +418,28 @@ def update_nas_type(device, vendor):
 
 def delete_nas(device):
     """Remove a device (NasClient) and restart FreeRADIUS so its access stops at once. Returns True when the restart worked."""
+    from infrastructure.shared.db_locks import advisory_xact_lock
     nasname = device.nasname
-    with transaction.atomic(using=DB):
+    with transaction.atomic(using=DB), advisory_xact_lock(0x52414453, using=DB):
         Nas.objects.filter(pk=device.id).delete()
         NasRole.objects.filter(nasname=nasname).delete()
+        direct_users = set(
+            UserGrant.objects.filter(kind=UserGrant.DEVICE, value=nasname).values_list("username", flat=True)
+        )
+        if direct_users:
+            UserGrant.objects.filter(kind=UserGrant.DEVICE, value=nasname).delete()
+        UserDevice.objects.filter(nasname=nasname).delete()
         resync_devices([nasname])
+        if direct_users:
+            remaining = set(
+                UserDevice.objects.filter(username__in=direct_users).values_list("username", flat=True)
+            )
+            missing = direct_users - remaining
+            if missing:
+                UserDevice.objects.bulk_create(
+                    [UserDevice(username=u, nasname=NO_DEVICE) for u in missing],
+                    ignore_conflicts=True,
+                )
     sync_firewall()                     # close RADIUS in the firewall for this address
     return reload_radius()
 
@@ -436,8 +458,9 @@ def add_nas_devices(addresses_text, names_text, vendor, secret="", description="
     role = _checked_role(role)
 
     added, skipped, seen = [], [], set()
+    from infrastructure.shared.db_locks import advisory_xact_lock
     batch_secret = secret or generate_secret()
-    with transaction.atomic(using=DB):
+    with transaction.atomic(using=DB), advisory_xact_lock(0x52414453, using=DB):
         for addr, name in entries:
             if addr in seen:
                 skipped.append({"nasname": addr, "name": name, "reason": "listed twice"})

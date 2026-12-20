@@ -1,5 +1,9 @@
 """Racks domain rules: hardware categories, U-slot bounds/overlap checks, capacity and power math. Pure Python."""
+import re
+
 from domain.shared.errors import ValidationError
+
+_CTRL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 GROUPS = ("network", "security", "compute", "passive", "power")
 GROUP_LABELS = {
@@ -38,11 +42,11 @@ MAX_ITEM_PORTS = 128
 def _int(value, default, minimum, maximum, field, label):
     if value is None or value == "":
         return default
-    if isinstance(value, bool):
+    if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
         raise ValidationError(f"{label} must be a whole number", field=field)
     try:
         num = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise ValidationError(f"{label} must be a whole number", field=field)
     if num < minimum or num > maximum:
         raise ValidationError(f"{label} must be between {minimum} and {maximum}", field=field)
@@ -50,7 +54,7 @@ def _int(value, default, minimum, maximum, field, label):
 
 
 def _text(value, max_len, field, label, required=False, default=""):
-    raw = str(default if value is None else value).strip()
+    raw = _CTRL_CHARS.sub("", str(default if value is None else value)).strip()
     if not raw:
         if required:
             raise ValidationError(f"{label} is required", field=field)

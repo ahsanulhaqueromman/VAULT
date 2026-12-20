@@ -731,6 +731,17 @@ class MibParserTests(unittest.TestCase):
         self.assertEqual(client._poll_cpu(fake_sock, ("10.0.0.5", 161), "10.0.0.5", target, "cisco"), 23)
         self.assertEqual(probed, [mib.OID_CISCO_CPU_5M_REV])
 
+    def test_physical_ifdescr_with_dot_and_fortinet_psu_noise_filtered(self):
+        self.assertTrue(mib.is_physical_interface(6, "eth0", "Intel Corp. 82599ES"))
+        self.assertFalse(mib.is_physical_interface(6, "Gi0/0/11.SI.1", "GigabitEthernet0/0/11.ServiceInstance.1"))
+        self.assertEqual(
+            mib.parse_fortinet_psu(
+                {"1": b"PS1", "2": b"PS1 Temp", "3": b"PS1 Fan", "4": b"PS1 12V", "5": b"PS2"},
+                {"1": 0, "2": 1, "3": 1, "4": 1, "5": 1},
+            ),
+            (2, 1, "PS1: ON, PS2: DOWN"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

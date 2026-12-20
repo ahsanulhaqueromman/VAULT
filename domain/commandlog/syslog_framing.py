@@ -10,8 +10,8 @@ import re
 
 MAX_MESSAGE = 8192                      # longer messages are cut, like the UDP receiver's datagram limit
 MAX_FRAME = 4 * MAX_MESSAGE             # bytes one connection may hold back while a message arrives
-_ISO_LINE_RE = re.compile(rb"\d{4}-\d{2}-\d{2}(?:[T ]\S|\Z)")
-_SEQ_LINE_RE = re.compile(rb"\d{1,10}:(?:\s|\Z)")
+_ISO_LINE_RE = re.compile(rb"\d{4}-\d{2}-\d{2}(?:[T ]|\Z)")
+_SEQ_LINE_RE = re.compile(rb"\d{1,10}:(?:\S|\s|\Z)")
 
 
 def is_digit_line_prefix(data, pos=0):

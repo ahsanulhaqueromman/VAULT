@@ -12,7 +12,7 @@ Everything else (constants, classes) passes through unchanged.
 import functools
 import logging
 
-from django.db import Error as DatabaseError
+from django.db import InterfaceError, OperationalError
 from django.db.models.query import QuerySet
 
 from domain.shared.errors import Unavailable
@@ -35,7 +35,7 @@ class _Guarded:
             try:
                 result = value(*args, **kwargs)
                 return list(result) if isinstance(result, QuerySet) else result
-            except DatabaseError as exc:
+            except (OperationalError, InterfaceError) as exc:
                 logger.exception("Database error in %s", where)
                 raise Unavailable(message) from exc
         return call

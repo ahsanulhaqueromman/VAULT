@@ -1,5 +1,5 @@
 """SNMPv2c domain entities: profiles, per-device config/snapshots, live interfaces and LLDP/CDP neighbors."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 
@@ -87,7 +87,7 @@ class SnmpTarget:
     """Resolved target handed to the UDP SNMPv2c client (never logged or returned to browsers)."""
     ip: str
     port: int
-    community: str                      # plaintext community for the wire packet
+    community: str = field(repr=False)  # plaintext community for the wire packet
     timeout_s: int = 3
     retries: int = 1
 

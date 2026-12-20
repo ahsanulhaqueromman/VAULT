@@ -67,8 +67,8 @@ def _release_claim(name, ip):
     if not name:
         return
     with _CLAIMS_LOCK:
-        if _CLAIMS.get(name) == ip:
-            _CLAIMS.pop(name, None)
+        if _CLAIMS.get(name.lower()) == ip:
+            _CLAIMS.pop(name.lower(), None)
 
 
 def backup_folder_name(device, wanted):
@@ -78,14 +78,15 @@ def backup_folder_name(device, wanted):
     # cut BEFORE looking the owner up: folders and log names are at most NAME_MAX long, so a longer hostname
     # that starts with another device's folder name would otherwise miss its owner and write into that folder
     wanted = storage.safe_name(storage.safe_name(wanted)[:NAME_MAX])
+    key = wanted.lower()
     with _CLAIMS_LOCK:
-        owner = (BackupLog.objects.filter(name=wanted, status__in=(Status.SUCCESS, Status.UNCHANGED))
-                 .order_by("-id").values_list("ip", flat=True).first()) or _CLAIMS.get(wanted)
+        owner = (BackupLog.objects.filter(name__iexact=wanted, status__in=(Status.SUCCESS, Status.UNCHANGED))
+                 .order_by("-id").values_list("ip", flat=True).first()) or _CLAIMS.get(key)
         if not owner:
             owner = devices.owner_ip_by_name(wanted, exclude_ip=device.ip)
         in_inventory = bool(owner) and owner != device.ip and bool(devices.devices_with_ips([owner]))
         name = folder_for(wanted, device.ip, owner, in_inventory)
-        _CLAIMS.setdefault(name, device.ip)
+        _CLAIMS.setdefault(name.lower(), device.ip)
     return name
 
 

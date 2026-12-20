@@ -17,7 +17,7 @@ def prune_old_audit(now=None):
         return 0
     removed = 0
     while True:
-        ids = list(AuditEvent.objects.filter(ts__lt=cutoff).values_list("id", flat=True)[:5000])
+        ids = list(AuditEvent.objects.filter(ts__lt=cutoff).order_by().values_list("id", flat=True)[:5000])
         if not ids:
             break
         removed += AuditEvent.objects.filter(id__in=ids).delete()[0]

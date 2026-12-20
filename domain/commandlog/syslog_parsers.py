@@ -19,7 +19,7 @@ MAX_COMMAND = 1000
 READ_ONLY = re.compile(
     r"^(?:\?(?:\s|$)|(?:dis(?:p(?:l(?:a(?:y)?)?)?)?|(?:sho(?:w)?|sh(?=\s+\S))|ping|tracert|traceroute|trace|screen-length|terminal|"
     r"quit|q|return|exit|end|"
-    r"undo\s+terminal|monitor(?!\s+session\b)|top|clock\s+show|dir|more|less|cd|pwd|help|history|"
+    r"undo\s+terminal|monitor(?!\s+session\b|[- ]link\b)|top\s*$|clock\s+show|dir|more|less|cd|pwd|help|history|"
     r"/\s*(?:print|export|monitor)|print|export(?:\s+(?:terse|compact|verbose|hide-sensitive|show-sensitive))*$|"
     r"request\s+system\s+(?:storage|information)|file\s+show)\b)",
     re.I)
@@ -52,13 +52,13 @@ def is_change(command):
 #   MikroTik, FortiGate save every change on their own (FortiGate's default cfg-save automatic)
 AUTOSAVE_VENDORS = ("mikrotik", "fortinet")
 _SAVE = {
-    "huawei": re.compile(r"^save\b", re.I),
-    "comware": re.compile(r"^save\b", re.I),
+    "huawei": re.compile(r"^save\b(?!\s+logfile\b)", re.I),
+    "comware": re.compile(r"^save\b(?!\s+logfile\b)", re.I),
     "cisco": re.compile(r"^(?:do\s+)?(?:wr(?:i(?:te?)?)?(?:\s+(?:mem(?:o(?:ry?)?)?|all))?|"
                         r"copy\s+(?:system:/?)?run\S*\s+(?:nvram:/?)?start\S*)\s*$", re.I),
     "arista": re.compile(r"^(?:do\s+)?(?:wr(?:i(?:te?)?)?(?:\s+(?:mem(?:o(?:ry?)?)?|all))?|"
                          r"copy\s+(?:system:/?)?run\S*\s+(?:nvram:/?)?start\S*)\s*$", re.I),
-    "juniper": re.compile(r"^commit\b(?!\s+(?:check|confirmed)\b)", re.I),
+    "juniper": re.compile(r"^commit(?!-check\b)\b(?!.*\b(?:check|confirmed)\b)", re.I),
 }
 # Change events a device writes as a result of the save itself, not a new change: Cisco "configuration finished"
 # (CONFIG_I, sent on leaving configuration mode after "do write"), Junos change-log lines (UI_CFG_AUDIT_*, written
@@ -172,6 +172,9 @@ _FORTI_HOST = re.compile(r'\bdevname="?([A-Za-z0-9][A-Za-z0-9._-]{0,63})')
 _CISCO_HOST = re.compile(r"^<\d{1,3}>(?:\d+:\s*)?([A-Za-z][A-Za-z0-9._-]{0,63}):\s+(?:\d+:\s+)?[*.]?[A-Z][a-z]{2}\s+\d")
 
 
+_TZ_NAMES = frozenset({"UTC", "GMT", "BST", "EST", "EDT", "CST", "CDT", "PST", "PDT", "IST", "CET", "CEST"})
+
+
 def hostname(data):
     """The host name in a syslog message's header, or "" (none written, or only an address)."""
     text = data.decode("utf-8", "replace") if isinstance(data, bytes) else (data or "")
@@ -179,7 +182,7 @@ def hostname(data):
     if not m:
         return ""
     name = m.group(1)
-    if re.fullmatch(r"[\d.]+", name):              # only an IPv4 address: the address is shown anyway
+    if re.fullmatch(r"[\d.]+", name) or name.upper() in _TZ_NAMES:
         return ""
     return name
 

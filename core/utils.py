@@ -32,13 +32,17 @@ def csv_safe(value):
     return text
 
 
+def _reject_nonfinite(constant):
+    raise ValueError(f"Non-finite JSON constant: {constant}")
+
+
 def parse_json(request):
     """JSON body of a request as a dict; raises ApiError(400) on invalid JSON or non-object payloads."""
     raw = request.body
     if not raw or not raw.strip():
         return {}
     try:
-        data = json.loads(raw)
+        data = json.loads(raw, parse_constant=_reject_nonfinite)
     except (ValueError, UnicodeDecodeError):
         raise ApiError(400, "Invalid JSON payload")
     if not isinstance(data, dict):

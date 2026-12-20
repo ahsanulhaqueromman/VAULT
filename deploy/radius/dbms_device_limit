@@ -25,7 +25,7 @@
 #  - GROUP BY username + BOOL_AND ensures that if two case-variants ever exist in dbms_user_nas, every
 #    matching user record must permit the device.
 dbms_device_limit {
-	if ("%{sql:SELECT CASE WHEN '%{User-Name}' = '' THEN 'deny' WHEN BTRIM('%{%{Stripped-User-Name}:-%{User-Name}}') = '' THEN 'deny' WHEN (SELECT BOOL_AND(allowed) FROM (SELECT BOOL_OR(nasname IN ('*', '%{Packet-Src-IP-Address}')) AS allowed FROM dbms_user_nas WHERE LOWER(username) IN (LOWER(BTRIM('%{User-Name}')), LOWER(BTRIM('%{%{Stripped-User-Name}:-%{User-Name}}'))) GROUP BY username) t) IS TRUE THEN 'ok' ELSE 'deny' END}" != "ok") {
+	if ("%{sql:SELECT CASE WHEN '%{User-Name}' = '' THEN 'deny' WHEN BTRIM('%{%{Stripped-User-Name}:-%{User-Name}}') = '' THEN 'deny' WHEN (SELECT BOOL_AND(allowed) FROM (SELECT BOOL_OR(nasname IN ('*', '%{%{Packet-Src-IP-Address}:-%{Packet-Src-IP-v6-Address}}')) AS allowed FROM dbms_user_nas WHERE LOWER(username) IN (LOWER(BTRIM('%{User-Name}')), LOWER(BTRIM('%{%{Stripped-User-Name}:-%{User-Name}}'))) GROUP BY username) t) IS TRUE THEN 'ok' ELSE 'deny' END}" != "ok") {
 		update reply {
 			&Reply-Message := "This account may not log in on this device"
 		}

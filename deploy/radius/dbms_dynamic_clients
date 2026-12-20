@@ -15,11 +15,20 @@
 
 server dbms_dynamic_clients {
 	authorize {
-		if ("%{sql:SELECT COUNT(*) FROM nas WHERE nasname = '%{Packet-Src-IP-Address}'}" == "1") {
+		if ("%{sql:SELECT COUNT(*) FROM nas WHERE nasname = '%{%{Packet-Src-IP-Address}:-%{Packet-Src-IP-v6-Address}}'}" == "1") {
+			if (&Packet-Src-IPv6-Address) {
+				update control {
+					&FreeRADIUS-Client-IPv6-Address = "%{Packet-Src-IPv6-Address}"
+				}
+			}
+			else {
+				update control {
+					&FreeRADIUS-Client-IP-Address = "%{Packet-Src-IP-Address}"
+				}
+			}
 			update control {
-				&FreeRADIUS-Client-IP-Address = "%{Packet-Src-IP-Address}"
-				&FreeRADIUS-Client-Shortname = "%{sql:SELECT shortname FROM nas WHERE nasname = '%{Packet-Src-IP-Address}'}"
-				&FreeRADIUS-Client-Secret = "%{sql:SELECT secret FROM nas WHERE nasname = '%{Packet-Src-IP-Address}'}"
+				&FreeRADIUS-Client-Shortname = "%{sql:SELECT shortname FROM nas WHERE nasname = '%{%{Packet-Src-IP-Address}:-%{Packet-Src-IP-v6-Address}}'}"
+				&FreeRADIUS-Client-Secret = "%{sql:SELECT secret FROM nas WHERE nasname = '%{%{Packet-Src-IP-Address}:-%{Packet-Src-IP-v6-Address}}'}"
 				&FreeRADIUS-Client-NAS-Type = "other"
 			}
 			ok

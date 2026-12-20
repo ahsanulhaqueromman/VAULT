@@ -109,7 +109,11 @@ class AccountUseCases:
         error = self.password_problem(new, actor.username)
         if error:
             raise ValidationError(error, field="new")
-        self.repo.save(self.get(actor.id), password=new)
+        with self.uow.atomic():
+            current = self.repo.lock(actor.id)
+            if current is None:
+                raise NotFound("User not found")
+            self.repo.save(current, password=new)
 
     def update_user(self, user_id, actor, data):
         """Change role / active flag / password (see rules.check_update). Returns the updated user."""
@@ -122,6 +126,7 @@ class AccountUseCases:
             raise ValidationError(error, field="password")
         with self.uow.atomic():
             current = self.repo.lock(user_id)
+            rules.check_update(current, actor, role, active, given, self.repo.first_user_id())
             role_changed = current.role != role
             rules.keeps_an_admin(current, role, active, self.repo.other_active_admins(user_id))
             current.role, current.is_active = role, active
@@ -136,6 +141,7 @@ class AccountUseCases:
         rules.check_delete(target, actor, self.repo.first_user_id())
         with self.uow.atomic():
             current = self.repo.lock(user_id)
+            rules.check_delete(current, actor, self.repo.first_user_id())
             rules.keeps_an_admin(current, None, False, self.repo.other_active_admins(user_id))
             self.repo.delete(user_id)
         self.sessions.revoke(user_id)

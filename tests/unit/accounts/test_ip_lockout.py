@@ -25,6 +25,8 @@ class ClientIpTests(unittest.TestCase):
         self.assertEqual(client_ip(Request("127.0.0.1")), "127.0.0.1")
         self.assertEqual(client_ip(Request("127.0.0.1", "not-an-ip")), "127.0.0.1")
         self.assertEqual(client_ip(Request("fe80::1%eth0")), "fe80::1")
+        self.assertEqual(client_ip(Request("::ffff:127.0.0.1", "203.0.113.9")), "203.0.113.9")
+        self.assertEqual(client_ip(Request("::ffff:203.0.113.9", "10.0.0.1")), "203.0.113.9")
 
 
 class LockoutRuleTests(unittest.TestCase):
@@ -34,5 +36,5 @@ class LockoutRuleTests(unittest.TestCase):
     def test_only_real_visitor_addresses_are_blocked(self):
         self.assertTrue(rules.address_can_be_blocked("203.0.113.9"))
         self.assertTrue(rules.address_can_be_blocked("2001:db8::1"))
-        for address in ("127.0.0.1", "::1", "", "junk"):
+        for address in ("127.0.0.1", "::1", "::ffff:127.0.0.1", "", "junk"):
             self.assertFalse(rules.address_can_be_blocked(address))

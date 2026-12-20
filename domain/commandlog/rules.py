@@ -57,7 +57,7 @@ def is_allowed(ip, exact, networks):
         addr = ipaddress.ip_address(ip)
     except ValueError:
         return False
-    return ip in exact or any(addr.version == net.version and addr in net for net, _ in networks)
+    return ip in exact or str(addr) in exact or any(addr.version == net.version and addr in net for net, _ in networks)
 
 
 # ---------- the receiver ----------

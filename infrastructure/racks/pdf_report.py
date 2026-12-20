@@ -3,7 +3,13 @@ from datetime import datetime
 import io
 import re
 from pathlib import Path
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape as _xml_escape
+
+_XML_CTRL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def escape(text):
+    return _xml_escape(_XML_CTRL_CHARS.sub("", str(text or "")))
 
 from django.conf import settings
 from django.utils import timezone
@@ -434,7 +440,7 @@ def build_rack_pdf(rack, *, face="auto", top_down=True, generated_by=""):
         if rack.get("notes"):
             side_parts.append(Spacer(1, 4 * mm))
             note_box = Table(
-                [[Paragraph("<b>CABINET NOTES</b>", s_small)], [Paragraph(escape(rack["notes"]), s_small)]],
+                [[Paragraph("<b>CABINET NOTES</b>", s_small)], [Paragraph(escape(_clip(rack["notes"], 400)), s_small)]],
                 colWidths=[panel_w],
             )
             note_box.setStyle(TableStyle([

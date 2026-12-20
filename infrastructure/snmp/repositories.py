@@ -138,7 +138,7 @@ class DjangoSnmpRepository:
             "model_name": cfg.model_name[:160],
             "serial_number": cfg.serial_number[:120],
             "os_version": cfg.os_version[:160],
-            "uptime_cs": cfg.uptime_cs,
+            "uptime_cs": max(0, min(9223372036854775807, int(cfg.uptime_cs))) if cfg.uptime_cs is not None else None,
             "last_poll_at": cfg.last_poll_at,
             "last_status": cfg.last_status[:16],
             "last_error": cfg.last_error[:255],
@@ -154,7 +154,10 @@ class DjangoSnmpRepository:
             "cpu_alert_open": bool(cfg.cpu_alert_open),
             "temp_alert_open": bool(cfg.temp_alert_open),
             "reboot_detected_at": cfg.reboot_detected_at,
-            "reboot_prev_uptime_cs": cfg.reboot_prev_uptime_cs,
+            "reboot_prev_uptime_cs": (
+                max(0, min(9223372036854775807, int(cfg.reboot_prev_uptime_cs)))
+                if cfg.reboot_prev_uptime_cs is not None else None
+            ),
             "reboot_ack_at": cfg.reboot_ack_at,
         }
         row, _ = DeviceSnmpRow.objects.update_or_create(device_id=cfg.device_id, defaults=defaults)
@@ -191,7 +194,7 @@ class DjangoSnmpRepository:
             DeviceSnmpRow.objects.select_related("device")
             .filter(enabled=True)
             .filter(Q(psu_alert_open=True) | Q(cpu_alert_open=True) | Q(temp_alert_open=True))
-            .order_by("-psu_alert_open", "-temp_alert_open", "-cpu_percent", "-last_poll_at")
+            .order_by("-psu_alert_open", "-temp_alert_open", F("cpu_percent").desc(nulls_last=True), "-last_poll_at")
         )
         total = qs.count()
         rows = [
@@ -264,7 +267,7 @@ class DjangoSnmpRepository:
             for r in DeviceSnmpRow.objects.select_related("device")
             .filter(enabled=True, last_status="OK")
             .filter(Q(cpu_percent__isnull=False) | Q(psu_total__gt=0))
-            .order_by("-psu_alert_open", "-cpu_alert_open", "-cpu_percent", "device_id")[:limit]
+            .order_by("-psu_alert_open", "-cpu_alert_open", F("cpu_percent").desc(nulls_last=True), "device_id")[:limit]
         ]
         return {
             "polled": int(agg["polled"] or 0),

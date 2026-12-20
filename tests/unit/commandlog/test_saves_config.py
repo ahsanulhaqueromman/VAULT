@@ -26,8 +26,11 @@ class SavesConfigTests(unittest.TestCase):
         self.assertTrue(saves_config("juniper", "commit and-quit"))
         self.assertTrue(saves_config("juniper", "commit (comment: none)"))       # UI_COMMIT
         self.assertFalse(saves_config("juniper", "commit check"))
+        self.assertFalse(saves_config("juniper", "commit-check"))
         self.assertFalse(saves_config("juniper", "commit confirmed 5"))          # rolled back unless confirmed
+        self.assertFalse(saves_config("juniper", "commit synchronize confirmed 5"))
         self.assertFalse(saves_config("juniper", "set system host-name mx1"))
+        self.assertFalse(saves_config("huawei", "save logfile"))
 
     def test_juniper_commit_is_parsed_as_a_save(self):
         e = parse("<189>Dec  9 15:40:00 mx1 mgd[1234]: UI_COMMIT: User 'ahsan' requested 'commit' operation "

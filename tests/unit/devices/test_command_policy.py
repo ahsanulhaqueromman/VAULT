@@ -90,6 +90,24 @@ class CommandPolicyTests(unittest.TestCase):
         self.assertEqual(command_problem("display current-configuration | exclude backend"), "")
         self.assertEqual(command_problem("display current-configuration | exclude ntp"), "")
 
+    def test_combined_grep_flags_mikrotik_show_abbrev_and_path_args_rejected(self):
+        for cmd in (
+            "show run | grep -iv BEGIN",
+            "show run | egrep -Ev PRIVATE",
+            "show run | exclude ----",
+            "show run | exclude RSA",
+            "show full-configuration | exclude snmp",
+            "show full-configuration | grep -iv community",
+            "/export show",
+            "/export sho",
+            "/export sh",
+            "export show",
+            'ls | grep "" /etc/shadow',
+            "ls | grep x ../secret",
+        ):
+            self.assertNotEqual(command_problem(cmd), "", cmd)
+        self.assertEqual(command_problem("show full-configuration | grep -v uptime"), "")
+
 
 if __name__ == "__main__":
     unittest.main()

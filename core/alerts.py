@@ -1,6 +1,7 @@
 """Optional failure notifications. Disabled unless explicitly configured in environment."""
 import logging
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -10,25 +11,31 @@ log = logging.getLogger(__name__)
 _DEDUP_LOCK = threading.Lock()
 _DEDUP_SENT = {}
 _DEDUP_MAX = 1000
+_ALERT_SEM = threading.Semaphore(16)
+_TG_TOKEN_RE = re.compile(r"^\d+:[A-Za-z0-9_-]+$")
 
 
 def _send_alerts(title, body, token, chat_id, recipients):
-    if token and chat_id:
-        try:
-            data = urllib.parse.urlencode({"chat_id": chat_id, "text": body}).encode()
-            req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data)
-            with urllib.request.urlopen(req, timeout=3) as response:
-                response.read(256)
-        except Exception as exc:
-            log.warning("Telegram failure alert could not be delivered (%s)", type(exc).__name__)
-    if recipients:
-        try:
-            from django.conf import settings
-            from django.core.mail import send_mail
-            send_mail(title, body, getattr(settings, "DEFAULT_FROM_EMAIL", None), recipients,
-                      fail_silently=False)
-        except Exception as exc:
-            log.warning("Email failure alert could not be delivered (%s)", type(exc).__name__)
+    try:
+        if token and chat_id and _TG_TOKEN_RE.fullmatch(token):
+            try:
+                text = f"{title}\n{body}" if title and title not in (body or "") else (body or title)
+                data = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
+                req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=data)
+                with urllib.request.urlopen(req, timeout=3) as response:
+                    response.read(256)
+            except Exception as exc:
+                log.warning("Telegram failure alert could not be delivered (%s)", type(exc).__name__)
+        if recipients:
+            try:
+                from django.conf import settings
+                from django.core.mail import send_mail
+                send_mail(title, body, getattr(settings, "DEFAULT_FROM_EMAIL", None), recipients,
+                          fail_silently=False)
+            except Exception as exc:
+                log.warning("Email failure alert could not be delivered (%s)", type(exc).__name__)
+    finally:
+        _ALERT_SEM.release()
 
 
 def send_alert(title, body, dedup_key=None, cooldown_s=300):
@@ -51,11 +58,19 @@ def send_alert(title, body, dedup_key=None, cooldown_s=300):
                 for k in expired:
                     _DEDUP_SENT.pop(k, None)
                 if len(_DEDUP_SENT) >= _DEDUP_MAX:
-                    _DEDUP_SENT.clear()
+                    oldest = sorted(_DEDUP_SENT.items(), key=lambda kv: kv[1])[: max(1, _DEDUP_MAX // 4)]
+                    for k, _ in oldest:
+                        _DEDUP_SENT.pop(k, None)
             _DEDUP_SENT[dedup_key] = now
-    threading.Thread(
-        target=_send_alerts,
-        args=(title, body, token, chat_id, recipients),
-        daemon=True,
-        name="vault-alert",
-    ).start()
+    if not _ALERT_SEM.acquire(blocking=False):
+        log.warning("Alert delivery queue full; dropping alert %s", title[:80])
+        return
+    try:
+        threading.Thread(
+            target=_send_alerts,
+            args=(title, body, token, chat_id, recipients),
+            daemon=True,
+            name="vault-alert",
+        ).start()
+    except Exception:
+        _ALERT_SEM.release()

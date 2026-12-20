@@ -97,6 +97,13 @@ class RackRulesTests(unittest.TestCase):
             rules.validate_rack({"name": ""})
         with self.assertRaises(ValidationError):
             rules.validate_rack({"name": "R1", "u_height": 2})
+        with self.assertRaises(ValidationError):
+            rules.validate_rack({"name": "R1", "u_height": float("inf")})
+        with self.assertRaises(ValidationError):
+            rules.validate_rack({"name": "R1", "u_height": 42.5})
+        cleaned = rules.validate_rack({"name": "R1\x00\x07", "notes": "ok\x01note"})
+        self.assertEqual(cleaned["name"], "R1")
+        self.assertEqual(cleaned["notes"], "oknote")
 
     def test_u_slot_overlap_and_front_rear_separation(self):
         existing = [

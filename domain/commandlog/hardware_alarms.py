@@ -38,7 +38,10 @@ RINGS = ("power", "fan", "temperature")
 _USER_ACTION = re.compile(r"CMDRECORD|CFGLOG|VAULT-CLI-LOG|UI_CMDLINE|UI_CFG_AUDIT|UI_COMMIT|logged command|"
                           r"\bcmd=|\bcfgpath=|\bcfg_path=|SEC_LOGIN|CONFIG_I\b", re.I)
 # Interface link-flap messages can contain TEMP / PWR / FAN in a port description: never treat them as hardware alarms.
-_LINK_FLAP = re.compile(r"%(?:LINK|LINEPROTO|IFNET|ETHPORT|XCVR|TRANSCEIVER)-|(?:%%\d*|\b)IFNET/\d/LINK_|\bPHY_\w+_(?:UP|DOWN)\b", re.I)
+_LINK_FLAP = re.compile(
+    r"%(?:LINK|LINEPROTO|IFNET|ETHPORT|XCVR|TRANSCEIVER|SFF8472)-|(?:%%\d*|\b)IFNET/\d/LINK_|OPTICAL/|(?:\b|_)DOM(?:\b|_)|\bPHY_\w+_(?:UP|DOWN)\b",
+    re.I,
+)
 
 # What the message is about, tried in this order (a fan message that mentions the temperature is a fan alarm).
 _CPU = re.compile(r"CPU.{0,40}?(?:THRESHOLD|UTILI[SZ]ATION|USAGE|LOAD|OVERLOAD)|"
@@ -51,6 +54,11 @@ _NOT_POWER = re.compile(r"ILPOWER|\bPOE\b|POE_|inline power|POWER_GRANTED|POWER_
                         r"\b(?:certificate|cert|pki|ssl|tls|x\.?509)\b", re.I)
 _FAN = re.compile(r"(?:\b|_)FAN(?:S|TRAY|[ _-]TRAY|_?\d+)?(?:\b|_)|hwFan", re.I)
 _TEMPERATURE = re.compile(r"TEMPERATURE|(?:\b|_)TEMP(?:\b|_)|THERMAL|OVERHEAT|hwTemp|hwEntityTemp", re.I)
+_NOT_TEMP = re.compile(r"\btemp(?:orary)?\s+(?:file|dir|directory|folder|path|buffer)\b", re.I)
+_THRESHOLD_PARAM = re.compile(
+    r"\b(?:Restore|Recovery|Clear|Normal)Threshold\s*[:=]\s*[^\s,)]+|\brestore\s+threshold\s*[:=]?\s*[^\s,)]+",
+    re.I,
+)
 
 # Whether it says a fault or a recovery, strongest words first: "not ok" / "not present" are faults even though
 # they hold "ok"; "hwPowerFail_clear" is a recovery even though it holds "Fail"; "failed ... temperature normal"
@@ -88,7 +96,7 @@ def _kind(text):
         return "power"
     if _FAN.search(text):
         return "fan"
-    if _TEMPERATURE.search(text):
+    if _TEMPERATURE.search(text) and not _NOT_TEMP.search(text):
         return "temperature"
     return None
 
@@ -97,12 +105,17 @@ def _state(text):
     suffix = re.search(r"[A-Za-z]_(active|clear)\b", text)      # Huawei VRP 8 names say it outright
     if suffix:
         return "raise" if suffix.group(1).lower() == "active" else "clear"
-    changed = _CHANGED_TO.search(text)
+    eval_text = _THRESHOLD_PARAM.sub("", text)
+    changed = _CHANGED_TO.search(eval_text)
     if changed:
-        text = changed.group(1)
+        target = changed.group(1)
+        for words, state in ((_NOT_FINE, "raise"), (_CLEAR_STRONG, "clear"), (_RAISE_STRONG, "raise"),
+                             (_CLEAR_WEAK, "clear"), (_RAISE_WEAK, "raise")):
+            if words.search(target):
+                return state
     for words, state in ((_NOT_FINE, "raise"), (_CLEAR_STRONG, "clear"), (_RAISE_STRONG, "raise"),
                          (_CLEAR_WEAK, "clear"), (_RAISE_WEAK, "raise")):
-        if words.search(text):
+        if words.search(eval_text):
             return state
     return None
 

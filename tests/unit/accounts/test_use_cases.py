@@ -203,6 +203,16 @@ class AccountTests(unittest.TestCase):
         self.uc.change_own_password(self.root, PW, PW + "2")
         self.assertEqual(self.repo.passwords[self.first.id], PW + "2")
 
+    def test_change_own_password_uses_locked_current_state(self):
+        op = self.uc.create_user("oper", PW, "operator")
+        actor = Actor(op.id, "oper", is_admin=False)
+        self.repo.users[op.id].role = "viewer"
+        self.repo.users[op.id].is_active = False
+        self.uc.change_own_password(actor, PW, PW + "2")
+        saved = self.repo.get(op.id)
+        self.assertEqual(saved.role, "viewer")
+        self.assertFalse(saved.is_active)
+
     def test_keep_signed_in_session_lifetime_rules(self):
         # Standard sign-in: browser-session cookie (0), 24-hour absolute server limit
         self.assertEqual(rules.session_expiry_seconds(False), 0)

@@ -202,7 +202,12 @@ def read_paged(conn, cmd, timeout=120, idle=None):
             tail = ""
             continue
         last = clean_tail.replace("\r", "").split("\n")[-1].strip()
-        if prompt and last.startswith(prompt) and last.endswith(("#", ">", "$")):
+        if (
+            prompt
+            and last.startswith(prompt)
+            and last.endswith(("#", ">", "$"))
+            and len(last) <= len(prompt) + 12
+        ):
             buf = "".join(chunks)
             stripped = _ANSI_MORE_CLEAN.sub("", buf)
             lines = MORE_CLEAN.sub("", ANSI.sub("", stripped)).replace("\r\n", "\n").replace("\r", "").split("\n")
@@ -472,10 +477,18 @@ def _has_pinned_host_key(path):
 
 
 def _remember_host_key(conn, host_key_file):
-    """Persist a first-seen key to this device's isolated file only."""
+    """Atomically persist a first-seen key to this device's isolated file only."""
+    target = Path(host_key_file)
+    fd, tmp_name = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=str(target.parent))
+    os.close(fd)
     try:
-        conn.remote_conn_pre.save_host_keys(str(host_key_file))
+        conn.remote_conn_pre.save_host_keys(tmp_name)
+        os.replace(tmp_name, target)
     except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
         # Do not turn a successful read-only SSH session into a backup failure merely
         # because persistence failed; log loudly so the operator can fix permissions.
         logger.warning("Could not save SSH host key to %s", host_key_file, exc_info=True)
@@ -528,8 +541,13 @@ def open_session(device, approved_ip=None, login_guard=None):
         # AutoAddPolicy may write the first-seen key while connect() is in progress.
         with _cross_process_file_lock(hostkey_lock_file):
             _prepare_device_known_hosts(device, connect_ip, hostkey_file)
-            repair_known_hosts_file(hostkey_file)
+            repair = repair_known_hosts_file(hostkey_file)
             pinned = _has_pinned_host_key(hostkey_file)
+            if repair["quarantined"] > 0 and not pinned:
+                raise RuntimeError(
+                    f"Pinned SSH host key file {hostkey_file.name} was corrupted and quarantined; "
+                    f"inspect and delete {hostkey_file.name} in data/hostkeys/ before re-trusting this device."
+                )
             params["ssh_strict"] = pinned
             conn = _login(params, login_guard, device.username)
             if not pinned:
@@ -592,8 +610,17 @@ def fetch_config(device, approved_ip=None, login_guard=None):
         config = run_command(session, cmd)
         if bad := cli_error(config):
             raise ValueError(f"Device rejected the backup command '{cmd}': {bad}")
-        if vendor.group == "Cisco" and re.search(r"Current configuration\s*:\s*0\s+bytes", config, re.I):
-            raise ValueError("Device returned an empty 0-byte running-config (check privilege level 15)")
+        if vendor.group == "Cisco":
+            size_m = re.search(r"Current configuration\s*:\s*(\d+)\s+bytes", config, re.I)
+            if size_m:
+                size_bytes = int(size_m.group(1))
+                if size_bytes == 0 or (
+                    size_bytes <= 100
+                    and not re.search(r"(?im)^\s*(?:hostname|interface|version)\s+", config)
+                ):
+                    raise ValueError(
+                        f"Device returned an empty {size_bytes}-byte running-config (check privilege level 15)"
+                    )
         hostname = None
         if vendor.name and (m := re.search(vendor.name, config)):
             hostname = m.group(1)
@@ -601,7 +628,11 @@ def fetch_config(device, approved_ip=None, login_guard=None):
             # MikroTik identity print can wrap a multi-character value when the
             # terminal width is narrow (for example A\n h\n s\n a\n n).
             # RouterOS :put [/system identity get name] returns the value directly.
-            identity_output = conn.send_command(vendor.name_cmd, read_timeout=15)
+            try:
+                identity_output = conn.send_command(vendor.name_cmd, read_timeout=15)
+            except Exception as exc:
+                logger.debug("Could not read hostname via %s on %s: %s", vendor.name_cmd, device.ip, exc)
+                identity_output = ""
             identity_lines = [line.strip() for line in ANSI.sub("", identity_output).replace("\r", "").splitlines()
                               if line.strip()]
             if identity_lines:

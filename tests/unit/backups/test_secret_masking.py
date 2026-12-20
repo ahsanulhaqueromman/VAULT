@@ -141,6 +141,45 @@ class SecretMaskingTests(unittest.TestCase):
         self.hidden("ntp authentication-key 1 hmac-sha2-256 NtpHmac1", "NtpHmac1")
         self.hidden("snmp-server host 10.1.1.1 version 2c udp-port 162 PortComm1", "PortComm1")
 
+    def test_nested_fortios_snmp_and_additional_vendor_gaps(self):
+        forti_nested = mask_lines([
+            "config system snmp community",
+            "    edit 1",
+            "        set name CommOne11",
+            "        config hosts",
+            "            edit 1",
+            "                set ip 10.0.0.1 255.255.255.255",
+            "            next",
+            "        end",
+            "    next",
+            "    edit 2",
+            "        set name CommTwo22",
+            "    next",
+            "end",
+        ])
+        joined_f = "\n".join(forti_nested)
+        self.assertNotIn("CommOne11", joined_f)
+        self.assertNotIn("CommTwo22", joined_f)
+
+        self.hidden("    set auth-pwd ENC AuthHash1", "AuthHash1")
+        self.hidden("    set priv-pwd ENC PrivHash1", "PrivHash1")
+        self.hidden("    set md5-key ENC Md5Hash1", "Md5Hash1")
+        self.hidden("    set authkey ENC AuthKeyHash1", "AuthKeyHash1")
+        self.hidden("    set key ENC KeyHash1", "KeyHash1")
+        self.hidden("snmp-agent community read simple SimpleComm1", "SimpleComm1")
+        self.hidden("snmp-agent target-host trap address udp-domain 1.1.1.1 params securityname simple SimpleTrap1", "SimpleTrap1")
+        self.hidden("snmp-agent usm-user v3 u authentication-mode hmac-sha2-256 cipher HmacAuth1", "HmacAuth1")
+        self.hidden("snmp-agent usm-user v3 u authentication-mode sha simple HwSimpleAuth1", "HwSimpleAuth1")
+        self.hidden(" key authentication cipher CwAuthKey1", "CwAuthKey1")
+        self.hidden(" key accounting cipher CwAcctKey1", "CwAcctKey1")
+        self.hidden(" ospf authentication-mode md5 1 cipher OspfKey1", "OspfKey1")
+        self.hidden("snmp-server host inside 10.1.1.1 community AsaComm1 version 2c", "AsaComm1")
+        self.hidden("ntp authentication-key 1 md5 7 NtpType7Key1", "NtpType7Key1")
+        self.hidden("snmp-server user mon grp v3 auth sha 7 SnmpV3Auth7 priv aes 7 SnmpV3Priv7", "SnmpV3Auth7")
+        self.hidden("snmp-server user mon grp v3 auth sha 7 SnmpV3Auth7 priv aes 7 SnmpV3Priv7", "SnmpV3Priv7")
+        self.hidden("/routing bgp connection add tcp-md5-key=BgpMd5Secret", "BgpMd5Secret")
+        self.hidden(" standby 1 authentication text HsrpSecret1", "HsrpSecret1")
+
 
 if __name__ == "__main__":
     unittest.main()

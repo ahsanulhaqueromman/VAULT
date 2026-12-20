@@ -125,6 +125,22 @@ class FortinetDriverTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ssh_client.fetch_config(dev)
 
+    def test_cisco_small_empty_stub_running_config_raises(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        from unittest import mock
+        from infrastructure.backups import ssh_client
+
+        @contextmanager
+        def fake_session(*_a, **_kw):
+            yield SimpleNamespace(conn=SimpleNamespace(base_prompt="R1"), vendor=ssh_client.get_vendor("cisco_ios"))
+
+        dev = SimpleNamespace(ip="10.0.0.1", device_type="cisco_ios", command="")
+        with mock.patch.object(ssh_client, "open_session", fake_session), \
+                mock.patch.object(ssh_client, "run_command", return_value="Building configuration...\nCurrent configuration : 32 bytes\n!\nend"):
+            with self.assertRaises(ValueError):
+                ssh_client.fetch_config(dev)
+
 
 if __name__ == "__main__":
     unittest.main()

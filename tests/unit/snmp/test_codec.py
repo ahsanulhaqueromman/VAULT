@@ -109,6 +109,17 @@ class CodecTests(unittest.TestCase):
         with self.assertRaises(codec.SnmpCodecError):
             codec.parse_response(v1)
 
+    def test_oversized_integer_and_repr_hides_community(self):
+        with self.assertRaises(codec.SnmpCodecError):
+            codec._decode_value(codec.TAG_TIMETICKS, b"\x01\x00\x00\x00\x00")
+        with self.assertRaises(codec.SnmpCodecError):
+            codec._decode_value(codec.TAG_INTEGER, b"\x01" * 9)
+        resp = codec.SnmpResponse(1, "top-secret-comm", 1, 0, 0, [])
+        self.assertNotIn("top-secret-comm", repr(resp))
+        from domain.snmp.entities import SnmpTarget
+        tgt = SnmpTarget(ip="10.0.0.1", port=161, community="top-secret-comm")
+        self.assertNotIn("top-secret-comm", repr(tgt))
+
 
 if __name__ == "__main__":
     unittest.main()

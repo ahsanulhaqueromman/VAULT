@@ -11,11 +11,16 @@ So a folder belongs to the device ADDRESS that saved into it first:
 The second device gets "<hostname>_<its address>". An owner that is no longer in the inventory (the device
 was deleted or moved to a new address) hands the folder over.
 """
+import hashlib
+
 NAME_MAX = 100
 
 
 def address_suffix(ip):
-    return "_" + "".join(ch if ch.isalnum() else "_" for ch in ip)
+    suffix = "_" + "".join(ch if ch.isalnum() else "_" for ch in ip)
+    if len(suffix) >= NAME_MAX:
+        return "_" + hashlib.sha256(ip.encode("utf-8", "replace")).hexdigest()[:16]
+    return suffix
 
 
 def folder_for(wanted, device_ip, owner_ip, owner_in_inventory):
@@ -23,4 +28,4 @@ def folder_for(wanted, device_ip, owner_ip, owner_in_inventory):
     if not owner_ip or owner_ip == device_ip or not owner_in_inventory:
         return wanted[:NAME_MAX]
     suffix = address_suffix(device_ip)
-    return wanted[:NAME_MAX - len(suffix)] + suffix
+    return wanted[:max(0, NAME_MAX - len(suffix))] + suffix

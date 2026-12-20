@@ -371,7 +371,7 @@ def is_physical_interface(if_type: int, name: str, descr: str) -> bool:
     for cand in cands:
         if any(cand.startswith(p) for p in _VIRTUAL_NAME_PREFIXES) or _VIRTUAL_SHORT_RE.match(cand):
             return False
-        if "." in cand or "serviceinstance" in cand or "bridge-domain" in cand:
+        if ("." in cand and " " not in cand) or "serviceinstance" in cand or "bridge-domain" in cand:
             return False
     return True
 
@@ -770,6 +770,8 @@ def parse_fortinet_psu(sensor_names: dict, sensor_alarms: dict) -> tuple:
     for idx in _sorted_idx(sensor_names):
         name = decode_text(sensor_names.get(idx), 48)
         if not re.search(r"\bpsu?\d*\b|power", name, re.I):
+            continue
+        if re.search(r"\b(?:temp|temperature|fan|volt|voltage|curr|current|rpm|dts)\b|\b\d+(?:\.\d+)?\s*(?:v|mv|a|ma|w|c)\b", name, re.I):
             continue
         if idx not in sensor_alarms or not is_valid_val(sensor_alarms.get(idx)):
             continue

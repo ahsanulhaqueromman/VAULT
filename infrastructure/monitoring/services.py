@@ -26,6 +26,7 @@ IS_WIN = platform.system() == "Windows"
 _CACHE_LOCK = threading.Lock()
 LIVE_PING_TTL = 3.5      # seconds: multiple open tabs share one live probe without flooding devices
 _LIVE_LOCK = threading.Lock()
+_LIVE_SEM = threading.Semaphore(4)
 _LIVE_RECENT = {}        # str(device_id) -> (monotonic_ts, {"up": bool, "ms": float | None})
 
 
@@ -65,7 +66,7 @@ def ping_host(ip, timeout_ms=None, attempts=None):
         # Windows may return exit code 0 for some unreachable responses; require TTL/HLIM (or timed IPv6 reply).
         low = output.lower()
         time_match = re.search(r"time[=<]\s*([\d.]+)\s*ms", output, re.I)
-        if "ttl=" in low or "hlim=" in low or (IS_WIN and ":" in ip and rc == 0 and time_match):
+        if "ttl=" in low or "hlim=" in low or (IS_WIN and rc == 0 and time_match and (":" in ip or "reply from" in low)):
             return {"up": True, "ms": float(time_match.group(1)) if time_match else None}
         if attempt + 1 < attempts:
             import time
@@ -354,7 +355,12 @@ def ping_devices(wanted_ids=()):
         from django.conf import settings
         live_timeout_ms = max(250, min(int(getattr(settings, "PING_TIMEOUT_MS", 1000)), 1000))
         pairs = devices.id_ip_pairs(stale_ids)
-        results = ping_many([ip for _, ip in pairs], recheck=False, timeout_ms=live_timeout_ms, attempts=1)
+        if not _LIVE_SEM.acquire(timeout=2):
+            return cached_out
+        try:
+            results = ping_many([ip for _, ip in pairs], recheck=False, timeout_ms=live_timeout_ms, attempts=1)
+        finally:
+            _LIVE_SEM.release()
         fresh_out = {str(i): r for (i, _), r in zip(pairs, results)}
         if LIVE_PING_TTL > 0 and fresh_out:
             recorded_at = time.monotonic()
@@ -379,6 +385,7 @@ def ping_monitor_tick():
             cache.delete(FAILS_KEY)
             cache.delete(DOWN_SINCE_KEY)
         return
+    sweep_start = time.monotonic()
     raw = ping_many([ip for _, ip in inventory])
     interval = int(getattr(settings, "PING_SECONDS", 60) or 60)
     # Same rule as the Device Inventory page: a device that was online is reported offline only after
@@ -389,13 +396,25 @@ def ping_monitor_tick():
         fails = cache.get(FAILS_KEY) or {}
         results = [_apply_ping_sample(str(device_id), r, previous, fails)
                    for (device_id, _), r in zip(inventory, raw)]
-        keep = max(180, interval * 3)
+        keep = max(180, interval * 3, int(time.monotonic() - sweep_start) + interval * 2)
         cache.set(FAILS_KEY, {str(i): fails.get(str(i), 0) for i, _ in inventory}, keep * 10)
         # The browser reads this full result instead of pinging every device on each page load.
         current = {str(i): r for (i, _), r in zip(inventory, results)}
         cache.set(LATEST_KEY, current, keep)
         _record_transitions_locked(cache, previous, current, keep)
-    times = [r["ms"] for r in results if r["up"] and r["ms"] is not None]
-    PingHistory.objects.create(total=len(inventory), up=sum(1 for r in results if r["up"]),
-                               avg_ms=round(sum(times) / len(times), 1) if times else None)
-    PingHistory.objects.filter(ts__lt=timezone.now() - timedelta(days=7)).delete()
+    try:
+        from django.db import close_old_connections, connections
+        close_old_connections()
+    except ImportError:
+        close_old_connections = connections = None
+    try:
+        times = [r["ms"] for r in results if r["up"] and r["ms"] is not None]
+        PingHistory.objects.create(total=len(inventory), up=sum(1 for r in results if r["up"]),
+                                   avg_ms=round(sum(times) / len(times), 1) if times else None)
+        PingHistory.objects.filter(ts__lt=timezone.now() - timedelta(days=7)).delete()
+    finally:
+        if connections is not None:
+            try:
+                connections.close_all()
+            except Exception:
+                pass

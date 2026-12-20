@@ -4,7 +4,7 @@ import threading
 
 from django.core.management.base import BaseCommand
 
-from config.background import start_background, stop_background
+from config.background import graceful_shutdown, start_background, stop_background
 
 
 class Command(BaseCommand):
@@ -24,3 +24,4 @@ class Command(BaseCommand):
         start_background()
         self.stdout.write("Background scheduler running. Press Ctrl+C to stop.")
         stop.wait()
+        graceful_shutdown()

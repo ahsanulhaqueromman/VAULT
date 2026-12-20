@@ -45,7 +45,7 @@ def read_text(path):
     return path.read_text(encoding="utf-8", errors="replace")
 
 
-_STAMP = re.compile(r"_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})$")
+_STAMP = re.compile(r"_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?:_\d+)?$")
 
 
 def _snapshot_datetime(path):
@@ -288,6 +288,9 @@ def publish_staged(staged):
             candidate = staged.final.parent / f"{stem}_{n}.txt"
             n += 1
         except OSError:
+            while candidate.exists():
+                candidate = staged.final.parent / f"{stem}_{n}.txt"
+                n += 1
             os.replace(staged.tmp, candidate)
             staged.final = candidate
             staged.rel = candidate.relative_to(dev_root).as_posix()
@@ -351,7 +354,7 @@ def _prune(name):
                 if parent == dev_folder or parent == root():
                     break
                 try:
-                    if any(parent.rglob("*.txt")):
+                    if any(parent.rglob("*.txt")) or any(parent.rglob("*.part")):
                         break
                     shutil.rmtree(parent)
                 except OSError:
@@ -555,7 +558,7 @@ def delete_file(path):
         if parent == device_root or parent == root():
             break
         try:
-            if any(parent.rglob("*.txt")):
+            if any(parent.rglob("*.txt")) or any(parent.rglob("*.part")):
                 break
             shutil.rmtree(parent)
         except OSError:
@@ -588,7 +591,7 @@ def prune_older_than(cutoff, removed_from=None):
                 if parent == folder or parent == root():
                     break
                 try:
-                    if any(parent.rglob("*.txt")):
+                    if any(parent.rglob("*.txt")) or any(parent.rglob("*.part")):
                         break
                     shutil.rmtree(parent)
                 except OSError:

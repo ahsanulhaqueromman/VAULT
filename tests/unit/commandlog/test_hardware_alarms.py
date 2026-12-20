@@ -94,6 +94,18 @@ class NotAnAlarmTests(unittest.TestCase):
         self.assertEqual(p("Power supply 1: unable to recover from voltage fault"), ("power", "1", "raise"))
         self.assertEqual(p("System temperature sensor: cannot clear alarm"), ("temperature", "", "raise"))
 
+    def test_threshold_params_changed_to_fallback_and_noise_filters(self):
+        self.assertEqual(
+            p("hwCPUUtilizationRisingAlarm (Current=92%, OverloadThreshold=80%, RestoreThreshold=70%)"),
+            ("cpu", "", "raise"),
+        )
+        self.assertEqual(
+            p("Power supply 1 failed, power redundancy changed to non-redundant"),
+            ("power", "1", "raise"),
+        )
+        self.assertIsNone(hw.parse("Failed to remove temp file /var/tmp/x"))
+        self.assertIsNone(hw.parse("%SFF8472-4-THRESHOLD_VIOLATION: Te1/1/1 DOM high temperature"))
+
 
 class RingingTests(unittest.TestCase):
     def test_only_unsilenced_power_fan_temperature(self):

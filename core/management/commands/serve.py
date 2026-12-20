@@ -7,7 +7,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.core.wsgi import get_wsgi_application
 
-from config.background import graceful_shutdown, start_background
+from config.background import graceful_shutdown, start_background, stop_background
 
 
 class Command(BaseCommand):
@@ -31,8 +31,8 @@ class Command(BaseCommand):
                 if shutting_down.is_set():
                     return
                 shutting_down.set()
-                graceful_shutdown()
-                raise SystemExit(0)
+                stop_background()
+                raise KeyboardInterrupt()
 
             for sig in (signal.SIGTERM, signal.SIGINT):
                 try:
@@ -47,7 +47,13 @@ class Command(BaseCommand):
             extra = dict(trusted_proxy="127.0.0.1", trusted_proxy_count=1,
                          trusted_proxy_headers={"x-forwarded-for", "x-forwarded-proto", "x-forwarded-host"},
                          clear_untrusted_proxy_headers=True)
-        serve(get_wsgi_application(), host=opts["host"], port=opts["port"], threads=opts["threads"],
-              max_request_body_size=3 * 1024 * 1024,
-              ident="",                 # no "Server: waitress" header: do not tell visitors what runs here
-              **extra)
+        try:
+            serve(get_wsgi_application(), host=opts["host"], port=opts["port"], threads=opts["threads"],
+                  max_request_body_size=3 * 1024 * 1024,
+                  ident="",                 # no "Server: waitress" header: do not tell visitors what runs here
+                  **extra)
+        except (KeyboardInterrupt, SystemExit):
+            pass
+        finally:
+            if not opts["no_background"]:
+                graceful_shutdown()

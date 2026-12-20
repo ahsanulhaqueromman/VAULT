@@ -51,6 +51,13 @@ class FramingTests(unittest.TestCase):
         )
         self.assertEqual(rest, b"2026-12-18T10:00:01Z partial")
 
+    def test_partial_iso_separator_and_cisco_seq_without_space(self):
+        self.assertEqual(split_frames(b"2026-12-20T"), ([], b"2026-12-20T"))
+        self.assertEqual(split_frames(b"2026-12-20 "), ([], b"2026-12-20 "))
+        frames, rest = split_frames(b"000042:*Nov 24 10:00:00: %SYS-5-CONFIG_I: ok\n")
+        self.assertEqual(frames, [b"000042:*Nov 24 10:00:00: %SYS-5-CONFIG_I: ok"])
+        self.assertEqual(rest, b"")
+
     def test_receiver_storm_alarm_bypass_tcp_ttl_and_alert_dedup(self):
         import os
         import sys

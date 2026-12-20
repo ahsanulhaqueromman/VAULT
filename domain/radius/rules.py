@@ -11,14 +11,14 @@ from domain.shared.errors import ValidationError
 # a device may need several pairs.
 PROFILES = {
     "super-admin": [
-        ("Cisco-AVPair", "+=", "shell:priv-lvl=15"),
+        ("Cisco-AVPair", ":=", "shell:priv-lvl=15"),
         ("Huawei-Exec-Privilege", ":=", "15"),
         ("Mikrotik-Group", ":=", "full"),
         ("Juniper-Local-User-Name", ":=", "super-user"),
         ("Fortinet-Group-Name", ":=", "super_admin"),
     ],
     "read-write": [
-        ("Cisco-AVPair", "+=", "shell:priv-lvl=7"),
+        ("Cisco-AVPair", ":=", "shell:priv-lvl=7"),
         # Huawei: 0 visit, 1 monitor, 2 configuration, 3 management (3 = almost everything), so
         # "limited changes" is level 2. Super-admin 15 is capped to 3 on switches whose NAS Clients type
         # is "Huawei (levels 0-3)" by the dbms_huawei_levels FreeRADIUS policy.
@@ -28,7 +28,7 @@ PROFILES = {
         ("Fortinet-Group-Name", ":=", "rw_admin"),
     ],
     "read-only": [
-        ("Cisco-AVPair", "+=", "shell:priv-lvl=1"),
+        ("Cisco-AVPair", ":=", "shell:priv-lvl=1"),
         ("Huawei-Exec-Privilege", ":=", "1"),
         ("Mikrotik-Group", ":=", "read"),
         ("Juniper-Local-User-Name", ":=", "read-only"),

@@ -32,7 +32,10 @@ MIKROTIK_ACTIONS = {"add", "remove", "set", "unset", "edit", "enable", "disable"
 # "export file=name" / "print file=name" (or MikroTik abbreviated f= / fi= / fil=) write a file to device storage: not a read
 WRITES_FILE = re.compile(r"(?i)(?:^|\s)(?:to-)?file\s*=")
 _MIKROTIK_ABBREV_FILE = re.compile(r"(?i)(?:^|\s)(?:to-)?f(?:i(?:l(?:e)?)?)?\s*=")
-_PEM_FILTER_WORDS = re.compile(r"(?i)(?:\b(?:begin|end|private)\b|-----)")
+_PEM_FILTER_WORDS = re.compile(r"(?i)(?:\b(?:begin|end|private|key|rsa|ec|dsa|openssh|snmp|community)\b|---)")
+_MIKROTIK_SHOW_SENSITIVE = re.compile(
+    r"(?i)(?:^|\s)sh(?:o(?:w(?:-s(?:e(?:n(?:s(?:i(?:t(?:i(?:v(?:e)?)?)?)?)?)?)?)?)?)?)?(?:\s|$)"
+)
 
 
 def command_problem(cmd):
@@ -56,6 +59,8 @@ def command_problem(cmd):
         and _MIKROTIK_ABBREV_FILE.search(cmd)
     ):
         return "may not write a file on the device (file=)"
+    if (cmd.lstrip().startswith("/") or re.search(r"(?i)^\s*export\b", cmd)) and _MIKROTIK_SHOW_SENSITIVE.search(cmd):
+        return "contains a command word that can change or disrupt the device"
     parts = [p.strip() for p in cmd.split("|")]
     for extra in parts[1:]:
         words = extra.lower().split()
@@ -68,8 +73,10 @@ def command_problem(cmd):
         rest_text = " ".join(words[1:])
         if words[0] in ("exclude", "except") and _PEM_FILTER_WORDS.search(rest_text):
             return "may not filter out PEM key markers"
+        if words[0] in ("grep", "egrep") and any(w.startswith("/") or ".." in w for w in words[1:]):
+            return "may not pass file paths to grep"
         if words[0] in ("grep", "egrep") and any(
-            w == "-v" or w.startswith("-v") or w == "--invert-match" for w in words[1:]
+            re.fullmatch(r"-[a-z]*v[a-z]*", w) or w == "--invert-match" for w in words[1:]
         ) and _PEM_FILTER_WORDS.search(rest_text):
             return "may not filter out PEM key markers"
     for segment in parts:

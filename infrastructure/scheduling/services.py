@@ -8,6 +8,7 @@ from datetime import datetime
 from datetime import timezone as dt_timezone
 
 from django.conf import settings
+from django.db import close_old_connections
 from django.utils import timezone
 
 from domain.scheduling import rules
@@ -18,6 +19,15 @@ from infrastructure.shared.db_locks import advisory_xact_lock
 
 _RETRY_LOCK = threading.Lock()
 _RETRY_ADVISORY_KEY = 0x5641554C54525459   # "VAULTRTY" in hex
+_LAST_LOG_TRIM = 0.0
+_LOG_TRIM_INTERVAL_S = 3600.0
+
+
+def _safe_float(value, default=0.0):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
 
 
 @contextmanager
@@ -60,11 +70,15 @@ def scheduler_tick():
     from infrastructure.backups.services import trim_log_table
     from infrastructure.devices import queries as devices
 
+    global _LAST_LOG_TRIM
     values = all_settings()
     if rules.retention_months(values.get("log_retention_months")) > 0:
-        # keep the log table from growing forever, but never below ~6 weeks of nightly runs: with 20,000 devices
-        # a fixed 20,000 rows held less than one night (the Dashboard chart and Activity Logs lost their history)
-        trim_log_table(max(20000, devices.device_count() * 45))
+        mono = time.monotonic()
+        if _LAST_LOG_TRIM == 0.0 or (mono - _LAST_LOG_TRIM) >= _LOG_TRIM_INTERVAL_S:
+            # keep the log table from growing forever, but never below ~6 weeks of nightly runs: with 20,000 devices
+            # a fixed 20,000 rows held less than one night (the Dashboard chart and Activity Logs lost their history)
+            trim_log_table(max(20000, devices.device_count() * 45))
+            _LAST_LOG_TRIM = mono
     # Recover database state from a prior process crash before deciding what to run.
     from infrastructure.backups.backup_jobs import close_stale_jobs
     close_stale_jobs()
@@ -98,11 +112,12 @@ def scheduler_tick():
                     updates["pending_retry_after"] = "0"
                 put_settings(updates)
         # Only devices whose back-off has passed (offline ones: every RECONNECT_RETRY_SECONDS).
-        candidates = [d for d in candidates if float((info.get(str(d.id)) or {}).get("next", 0)) <= now]
+        candidates = [d for d in candidates if _safe_float((info.get(str(d.id)) or {}).get("next", 0)) <= now]
         # Recheck only the due devices concurrently (default every 60 seconds).
         # Never open SSH until ICMP is successful; the backup job performs a fresh
         # preflight immediately before SSH to avoid racing a device power-off.
         ping_results = ping_many([device.ip for device in candidates], recheck=False) if candidates else []
+        close_old_connections()
         retry_devices = [device for device, result in zip(candidates, ping_results) if result.get("up")]
         if retry_devices:
             job_id = start_job(retry_devices, "retry-after-reconnect")
@@ -180,7 +195,7 @@ def change_backup_tick():
         return
     saved = {ip: ts.timestamp() for ip, ts in saved_at.items()}
     good = {ip: ts.timestamp() for ip, ts in newest_good_backups(changes.keys()).items()}
-    tried = rules.prune_tried({ip: float(t) for ip, t in get_json_dict(CHANGE_TRIED_KEY).items()}, now)
+    tried = rules.prune_tried({ip: _safe_float(t) for ip, t in get_json_dict(CHANGE_TRIED_KEY).items()}, now)
     due = rules.change_backups_due(changes, good, tried, now, since, saved)
     by_ip = {d.ip: d for d in devices.devices_with_ips(due)}      # only devices in Device Inventory
     targets = [by_ip[ip] for ip in due if ip in by_ip][:rules.CHANGE_MAX_DEVICES]

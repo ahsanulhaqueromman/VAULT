@@ -128,14 +128,17 @@ def disabled_but_accepted(hours=24):
         return []
     try:
         _login_columns()                              # also reads the database clock offset
-        off = (AuditLog.objects.filter(action="user.disable", target__in=names)
-               .order_by().values("target").annotate(at=Max("created_at")))
-        off = {r["target"]: _db_clock(r["at"]) for r in off if r["at"]}
+        lower_names = sorted({n.lower() for n in names})
+        from django.db.models.functions import Lower
+        off = (AuditLog.objects.annotate(target_lower=Lower("target"))
+               .filter(action="user.disable", target_lower__in=lower_names)
+               .order_by().values("target_lower").annotate(at=Max("created_at")))
+        off = {r["target_lower"]: _db_clock(r["at"]) for r in off if r["at"]}
         if not off:
             return []
         cutoff = _db_clock(datetime.now(dt_tz.utc) - timedelta(hours=int(hours)))
         sql = ("SELECT username, MAX(authdate), COUNT(*) FROM radpostauth WHERE reply = 'Access-Accept' "
-               "AND username = ANY(%s) AND authdate >= %s GROUP BY username")
+               "AND LOWER(BTRIM(username)) = ANY(%s) AND authdate >= %s GROUP BY username")
         with connections[DB].cursor() as cur:
             cur.execute(sql, [sorted(off), cutoff])
             rows = cur.fetchall()
@@ -146,7 +149,7 @@ def disabled_but_accepted(hours=24):
     local = lambda t: dj_tz.localtime(t) if getattr(t, "tzinfo", None) is not None else t
     return [{"username": u, "count": n,
              "last": local(t).strftime("%d %b %Y, %I:%M %p") if hasattr(t, "strftime") else str(t or "")}
-            for u, t, n in rows if t is not None and not _before(t, off.get(u))]
+            for u, t, n in rows if t is not None and not _before(t, off.get((u or "").strip().lower()))]
 
 
 def roles_by_nasname():
@@ -541,7 +544,12 @@ def limit_violations(hours=24):
     # a login accepted BEFORE the user's devices were last changed was allowed then (e.g. "All devices"
     # until an hour ago): only a login after the change can break the current limit
     changed = _last_user_change({u for u, _, _, _ in rows})
-    rows = [r for r in rows if not _before(r[2], changed.get((r[0] or "").strip().lower()))]
+    nas_changed = _last_nas_change({ip for _, ip, _, _ in rows})
+    rows = [
+        r for r in rows
+        if not _before(r[2], changed.get((r[0] or "").strip().lower()))
+        and not _before(r[2], nas_changed.get((r[1] or "").strip()))
+    ]
     from django.utils import timezone as dj_tz
     name_of = device_namer()
     local = lambda t: dj_tz.localtime(t) if getattr(t, "tzinfo", None) is not None else t   # timestamptz is UTC
@@ -561,6 +569,17 @@ def _last_user_change(usernames):
             .filter(action__in=("user.create", "user.update"), target_lower__in=lower_names)
             .order_by().values("target_lower").annotate(at=Max("created_at")))
     return {r["target_lower"]: _db_clock(r["at"]) for r in rows if r["at"]}
+
+
+def _last_nas_change(nas_ips):
+    """{nas_ip: when the NAS role/type was last updated (RADIUS admin log), in the database clock}."""
+    from django.db.models import Max
+    ips = {(ip or "").strip() for ip in nas_ips if (ip or "").strip()}
+    if not ips:
+        return {}
+    rows = (AuditLog.objects.filter(action="nas.update", target__in=ips)
+            .order_by().values("target").annotate(at=Max("created_at")))
+    return {r["target"]: _db_clock(r["at"]) for r in rows if r["at"]}
 
 
 def _before(login_at, changed_at):

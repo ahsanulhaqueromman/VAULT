@@ -26,7 +26,7 @@ PREVIEW_LINES = 8                               # changed lines shown per change
 MAX_CHANGES = 200                               # per device, newest kept
 
 
-_STAMP = re.compile(r"_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})$")
+_STAMP = re.compile(r"_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?:_\d+)?$")
 
 
 def _when(path):
@@ -154,8 +154,10 @@ def _device_part(folder, stamp, start, end):
     before = [i for i in dated if times[i] < start]
     inside = tuple(i for i in dated if times[i] >= start)
     key = (before[-1] if before else -1, inside, dated[-1] if dated else -1)
-    if key in parts_by_key:
-        return parts_by_key[key]
+    with _PARTS_LOCK:
+        cached_part = parts_by_key.get(key)
+    if cached_part is not None:
+        return cached_part
     part = _build_part(folder, files, times, dated, before, inside)
     with _PARTS_LOCK:
         cur = _PARTS.get(folder.name)

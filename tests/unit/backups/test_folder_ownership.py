@@ -22,6 +22,12 @@ class FolderOwnershipTests(unittest.TestCase):
         self.assertEqual(len(name), NAME_MAX)
         self.assertTrue(name.endswith("_10_0_0_2"))
 
+    def test_long_fqdn_never_exceeds_name_max(self):
+        fqdn = "a" * 120 + ".example.net"
+        name = folder_for("Core-SW", fqdn, "10.0.0.1", True)
+        self.assertLessEqual(len(name), NAME_MAX)
+        self.assertTrue(name.startswith("Core-SW_"))
+
 
 if __name__ == "__main__":
     unittest.main()
