@@ -305,7 +305,7 @@ PING_SECONDS = max(0, env_int("DBMS_PING_SECONDS", 100)) # low-load full-invento
 PING_WORKERS = max(1, min(env_int("DBMS_PING_WORKERS", 20), 64))   # ping_many() scales up for big inventories
 PING_TIMEOUT_MS = max(250, min(env_int("DBMS_PING_TIMEOUT_MS", 1000), 5000))
 PING_ATTEMPTS = max(1, min(env_int("DBMS_PING_ATTEMPTS", 1), 3))
-SNMP_WORKERS = max(1, min(env_int("DBMS_SNMP_WORKERS", 16), 64))
+SNMP_WORKERS = max(1, min(env_int("DBMS_SNMP_WORKERS", 5), 64))
 SLOW_DEVICES = env_flag("DBMS_SLOW_DEVICES")          # more patient CLI handling for old switches
 # ---- patient backups (docs/architecture/BACKUP_RELIABILITY.md) ----
 # Reading a configuration: keep waiting while the device sends data; give up only after it was SILENT for

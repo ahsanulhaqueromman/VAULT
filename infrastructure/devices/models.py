@@ -17,6 +17,8 @@ class Device(models.Model):
     last_status = models.CharField(max_length=20, blank=True)
     last_run = models.DateTimeField(null=True, blank=True)
     maintenance_until = models.DateTimeField(null=True, blank=True, db_index=True)
+    # One reading time per device avoids rewriting every port after unchanged sweeps.
+    ports_polled_at = models.DateTimeField(null=True, blank=True)
     schedule_override = models.BooleanField(default=False)
     schedule_days = models.CharField(max_length=100, default="1,15")
     schedule_time = models.CharField(max_length=5, default="02:00")

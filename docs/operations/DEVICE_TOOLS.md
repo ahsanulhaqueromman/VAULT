@@ -1,6 +1,13 @@
 # Device operations
 
-Apply migration `devices.0003_device_operations` with `python manage.py migrate` during the normal release. Refresh static assets and restart the web and worker processes together. There is no SNMP sweep or backup during migration.
+Apply the device migrations through `devices.0004_port_poll_time` with `python manage.py migrate` during the normal release. Refresh static assets and restart the web and worker processes together. There is no SNMP sweep or backup during migration.
+
+## Polling load and deployment checks
+
+* Background inventory sweeps use five concurrent workers by default. An explicit `DBMS_SNMP_WORKERS` value takes precedence. Each result is processed as it arrives. Unchanged inventory readings advance the device timestamp without replacing the port rows.
+* Manual **Poll SNMP** requests allow up to three active reads per web process. Requests for the same device share a ten-second cooldown after a poll. A busy response returns HTTP 429 and `Retry-After`. The default cache is local to each process, so multiple web processes have independent limits. Live port refreshes and scheduled polls have separate limits.
+* Run `python manage.py check --deploy` with the deployment settings to review SSH host key checks, password display, remote setup and allowed device networks. Warnings leave the settings unchanged. Verify that the management addresses of all devices are covered before narrowing `DBMS_ALLOWED_NETWORKS`.
+* To check server load after a release, compare a complete sweep and a scheduled backup with a previous run of similar size. Look at device CPU, SNMP timeouts, backup duration and database writes.
 
 ## Search ports
 

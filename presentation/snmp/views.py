@@ -1,4 +1,7 @@
 """SNMPv2c HTTP views: /api/snmp/* endpoints."""
+import threading
+
+from django.core.cache import cache
 from django.http import JsonResponse
 
 from config import container
@@ -8,6 +11,18 @@ from domain.racks.rules import MAX_ITEM_PORTS
 from presentation.shared.audit import record_audit
 from presentation.shared.notifications import clear_notif_cache
 from presentation.snmp import serializers
+
+
+_MANUAL_POLL_LIMIT = 3
+_POLL_COOLDOWN_SECONDS = 10
+_active_polls = set()
+_poll_lock = threading.Lock()
+
+
+def _busy():
+    response = JsonResponse({"error": "SNMP poll busy or recently completed. Retry in 10 seconds."}, status=429)
+    response["Retry-After"] = str(_POLL_COOLDOWN_SECONDS)
+    return response
 
 
 @api(GET="operator", POST="admin")
@@ -72,8 +87,21 @@ def device_snmp(request, device_id):
 @api(POST="operator")
 def device_poll(request, device_id):
     """Trigger an immediate read-only SNMPv2c inventory + uptime poll for one device."""
-    uc = container.snmp()
-    cfg = uc.poll_device(device_id)
+    # Bound manual inventory reads separately from periodic sweeps and cached live reads.
+    key = f"snmp:manual-poll:{device_id}"
+    with _poll_lock:
+        if device_id in _active_polls or len(_active_polls) >= _MANUAL_POLL_LIMIT:
+            return _busy()
+        _active_polls.add(device_id)
+    try:
+        if not cache.add(key, True, timeout=_POLL_COOLDOWN_SECONDS):
+            return _busy()
+        uc = container.snmp()
+        cfg = uc.poll_device(device_id)
+        cache.set(key, True, timeout=_POLL_COOLDOWN_SECONDS)
+    finally:
+        with _poll_lock:
+            _active_polls.discard(device_id)
     default_prof = uc.default_profile()
     record_audit(
         request,
@@ -97,7 +125,7 @@ def device_live(request, device_id):
     fresh = request.GET.get("fresh") == "1"
     uc = container.snmp()
     res = uc.live_device(device_id, fresh=fresh)
-    if fresh:
+    if fresh and not res.get("cached"):
         record_audit(
             request,
             "snmp.device.live",

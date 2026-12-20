@@ -68,7 +68,10 @@ def search_ports(text, offset):
                            Q(device__name__icontains=text) | Q(device__ip__icontains=text))
     page = list(records.order_by("device_id", "index").values(
         "device_id", "device__name", "device__ip", "name", "description", "admin", "oper",
-        "rx", "rx_at", "polled_at")[offset:offset+51])
+        "rx", "rx_at", "polled_at", "device__ports_polled_at")[offset:offset+51])
+    for row in page:
+        # Older installations have only per-port timestamps until the next successful poll.
+        row["polled_at"] = row.pop("device__ports_polled_at") or row["polled_at"]
     return {"rows": page[:50], "more": len(page) > 50,
             "indexed": ports.values("device_id").distinct().count(), "total": Device.objects.count()}
 
@@ -77,26 +80,41 @@ def search_ports(text, offset):
 def update_ports(device_id, ip, ports, at, *, live=False):
     if not ports:
         return
-    if not Device.objects.select_for_update().filter(pk=device_id, ip=ip).exists():
-        return
+    device = Device.objects.select_for_update().only("ports_polled_at").filter(pk=device_id, ip=ip).first()
+    if device is None or (device.ports_polled_at and device.ports_polled_at > at):
+        return False
     existing = PortReading.objects.filter(device_id=device_id)
-    if existing.filter(polled_at__gt=at).exists():
-        return
-    old = {p.index: p for p in existing.filter(rx__isnull=False)} if not live else {}
-    rows = {}
-    for port in ports:
-        name = (port.name or port.descr or str(port.index))[:255].replace("\x00", "")
-        previous = old.get(port.index)
+    old = {p.index: p for p in existing}
+    if device.ports_polled_at is None and any(p.polled_at > at for p in old.values()):
+        return False
+
+    # IF-MIB indexes are unique on a device. A port can be renamed or removed.
+    added, changed = [], []
+    fields = ("name", "description", "admin", "oper", "rx", "rx_at")
+    for index, port in {p.index: p for p in ports}.items():
+        previous = old.pop(index, None)
+        name = (port.name or port.descr or str(index))[:255].replace("\x00", "")
+        description = (port.alias or (port.descr if port.descr != name else ""))[:1024].replace("\x00", "")
         rx = port.rx_power_dbm
         rx_at = at if rx is not None else None
-        if previous and previous.name == name and rx is None:
+        if not live and previous and previous.name == name and rx is None:
             rx, rx_at = previous.rx, previous.rx_at
-        rows[port.index] = PortReading(
-            device_id=device_id, index=port.index, name=name,
-            description=(port.alias or (port.descr if port.descr != name else ""))[:1024].replace("\x00", ""),
-            admin=port.admin_status, oper=port.oper_status, rx=rx, rx_at=rx_at, polled_at=at)
-    existing.delete()
-    PortReading.objects.bulk_create(rows.values(), batch_size=500)
+        values = (name, description, port.admin_status, port.oper_status, rx, rx_at)
+        if previous and all(getattr(previous, key) == value for key, value in zip(fields, values)):
+            continue
+        row = previous or PortReading(device_id=device_id, index=index)
+        for key, value in zip(fields, values):
+            setattr(row, key, value)
+        row.polled_at = at
+        (changed if previous else added).append(row)
+
+    if old:
+        existing.filter(pk__in=[p.pk for p in old.values()]).delete()
+    if added:
+        PortReading.objects.bulk_create(added, batch_size=500)
+    if changed:
+        PortReading.objects.bulk_update(changed, [*fields, "polled_at"], batch_size=100)
+    Device.objects.filter(pk=device_id).update(ports_polled_at=at)
     return True
 
 

@@ -685,7 +685,7 @@ Settings live in `/opt/vault/.env`; [.env.example](.env.example) documents every
 | `DBMS_MAX_WORKERS` | `50` | Maximum parallel SSH sessions (up to 200) |
 | `DBMS_SESSION_MINUTES` | `15` | Idle sign-out time |
 | `DBMS_PING_SECONDS` | `300` (from `.env.example`) | Reachability monitor interval in seconds (`0` turns it off) |
-| `DBMS_SNMP_WORKERS` | `16` | Maximum parallel SNMPv2c polling workers (1 to 64) |
+| `DBMS_SNMP_WORKERS` | `5` | Maximum parallel SNMPv2c polling workers (1 to 64) |
 | `DBMS_ALLOWED_NETWORKS` | not set (any address) | SSH, ping and SNMPv2c only to these networks, e.g. `10.0.0.0/8` |
 | `SYSLOG_PORT` | `514` | Port (TCP and UDP) of the Session Log syslog receiver (run `deploy/maintenance/enable_syslog.sh` after a change) |
 | `DBMS_SYSLOG_UDP` | `1` | `0` stops listening on UDP, once every device sends its syslog over TCP |

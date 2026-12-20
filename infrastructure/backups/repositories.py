@@ -330,7 +330,11 @@ def finalize_backup(staged):
     """Checksum, day metadata and pruning for a snapshot that is already committed."""
     path = staged.final
     # SHA-256 sidecar for later integrity checks (hidden from the UI: versions() only lists *.txt).
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    checksum = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(65536), b""):
+            checksum.update(block)
+    digest = checksum.hexdigest()
     _write_text_atomic(path.with_suffix(path.suffix + ".sha256"), f"{digest}  {path.name}\n")
     write_run_metadata(path.parent, status="SUCCESS", backup_at=staged.when,
                        last_change_at=staged.when.strftime(DT_FORMAT), last_change_file=staged.rel,

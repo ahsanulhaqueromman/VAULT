@@ -68,7 +68,7 @@ class DjangoDeviceRepository:
                 if reset_backup:
                     from django.utils import timezone
                     from infrastructure.devices.models import PortReading, Replacement
-                    fields.update(last_status="", last_run=None, maintenance_until=None)
+                    fields.update(last_status="", last_run=None, maintenance_until=None, ports_polled_at=None)
                     PortReading.objects.filter(device_id=device.id).delete()
                     Replacement.objects.filter(device_id=device.id, acknowledged_at=None).update(
                         acknowledged_at=timezone.now())

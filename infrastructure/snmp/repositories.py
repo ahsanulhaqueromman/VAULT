@@ -185,7 +185,7 @@ class DjangoSnmpRepository:
                     event = Replacement.objects.create(device=device, ip=device.ip, previous=prev.serial_number,
                                                        current=cfg.serial_number, detected_at=cfg.last_poll_at)
                     PortReading.objects.filter(device=device).delete()
-                    DeviceRow.objects.filter(pk=device.pk).update(last_status="", last_run=None)
+                    DeviceRow.objects.filter(pk=device.pk).update(last_status="", last_run=None, ports_polled_at=None)
                     transaction.on_commit(lambda: operations.dispatch_replacement(event.pk), robust=True)
                 operations.update_ports(device.pk, device.ip, snapshot.interfaces, cfg.last_poll_at)
             row, _ = DeviceSnmpRow.objects.update_or_create(device_id=cfg.device_id, defaults=defaults)

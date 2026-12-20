@@ -3,7 +3,8 @@ import logging
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from itertools import islice
 
 from django.conf import settings
 from django.db import close_old_connections, connections
@@ -35,6 +36,22 @@ def _build_use_cases():
     )
 
 
+def _poll_results(poll, targets, workers):
+    """Keep at most one pending snapshot per worker, even for large inventories."""
+    targets = iter(targets)
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="dbms-snmp") as pool:
+        pending = {pool.submit(poll, item) for item in islice(targets, workers)}
+        while pending and not sys.is_finalizing():
+            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            while done:
+                yield done.pop().result()
+                if sys.is_finalizing():
+                    return
+                item = next(targets, None)
+                if item is not None:
+                    pending.add(pool.submit(poll, item))
+
+
 def snmp_poll_tick():
     """Run one periodic SNMPv2c inventory + uptime sweep when enabled in System Settings."""
     if sys.is_finalizing():
@@ -62,7 +79,7 @@ def snmp_poll_tick():
             return
         cfgs = uc.repo.list_device_snmp([d_id for d_id, _ in targets])
         client = UdpSnmpClient()
-        workers = max(1, min(int(getattr(settings, "SNMP_WORKERS", 16)), len(targets)))
+        workers = max(1, min(int(settings.SNMP_WORKERS), len(targets)))
 
         def _poll_one(pair):
             device_id, target = pair
@@ -75,15 +92,13 @@ def snmp_poll_tick():
             except Exception as exc:
                 return device_id, None, str(exc)
 
-        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="dbms-snmp") as pool:
-            results = list(pool.map(_poll_one, targets))
         close_old_connections()
 
         targets_by_id = {d_id: target for d_id, target in targets}
         health_on = get_setting("snmp_health_alert") != "0"
         reboot_on = get_setting("snmp_reboot_alert") != "0"
         quiet = device_queries.maintenance_ids()
-        for device_id, snap, err in results:
+        for device_id, snap, err in _poll_results(_poll_one, targets, workers):
             if sys.is_finalizing():
                 break
             try:

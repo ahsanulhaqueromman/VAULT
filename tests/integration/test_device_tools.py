@@ -150,6 +150,35 @@ class DeviceToolsTests(TestCase):
         self.poll("new")
         self.assertFalse(PortReading.objects.exists())
 
+    def test_unchanged_poll_updates_search_time_without_port_writes(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        ports = parse_interfaces({"name": {"1": b"Gi0/1", "2": b"Gi0/2"}})
+        now = timezone.now()
+        operations.update_ports(self.pk, self.device.ip, ports, now)
+        later = now + timedelta(minutes=15)
+        with CaptureQueriesContext(connection) as captured:
+            operations.update_ports(self.pk, self.device.ip, ports, later)
+        writes = [q["sql"] for q in captured if PortReading._meta.db_table in q["sql"]
+                  and q["sql"].startswith(("DELETE", "UPDATE", "INSERT"))]
+        self.assertEqual(writes, [])
+        self.assertEqual(operations.search_ports("Gi0", 0)["rows"][0]["polled_at"], later)
+        self.assertFalse(operations.update_ports(self.pk, self.device.ip, ports[:1], now))
+        self.assertEqual(PortReading.objects.count(), 2)
+
+    def test_index_delta_keeps_ids_and_removes_only_missing_ports(self):
+        first = parse_interfaces({"name": {"1": b"A", "2": b"B", "3": b"C"}})
+        second = parse_interfaces({"name": {"1": b"A", "2": b"new", "4": b"D"}})
+        now = timezone.now()
+        operations.update_ports(self.pk, self.device.ip, first, now)
+        original = dict(PortReading.objects.values_list("index", "pk"))
+        operations.update_ports(self.pk, self.device.ip, second, now + timedelta(minutes=1))
+        saved = {p.index: p for p in PortReading.objects.all()}
+        self.assertEqual(set(saved), {1, 2, 4})
+        self.assertEqual(saved[1].pk, original[1])
+        self.assertEqual((saved[2].pk, saved[2].name), (original[2], "new"))
+        self.assertEqual(saved[4].name, "D")
+
     def test_live_rx_is_timestamped_and_not_reassigned_to_another_interface(self):
         from dataclasses import replace
         ports = parse_interfaces({"name": {"1": b"Gi0/0"}})
