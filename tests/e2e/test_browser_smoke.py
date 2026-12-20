@@ -77,7 +77,29 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(self.page.locator("html").get_attribute("data-theme"), "dark")
         self.assert_no_page_errors()
 
-    def test_device_port_filters_separate_down_disabled_and_other_states(self):
+    def test_dashboard_views_and_port_search(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        self.page.locator("#dashStatus").wait_for(state="visible")
+        self.assertEqual(self.page.locator('#dashboard a[href$="#add"]').count(), 0)
+        self.page.locator("#dashPorts").click()
+        self.assertTrue(self.page.locator("#portsDialog").is_visible())
+        self.page.keyboard.press("Escape")
+
+        self.page.locator("#kpis [data-hardware]").click()
+        self.assertTrue(self.page.locator("#hardwareView").is_visible())
+        self.page.set_viewport_size({"width": 360, "height": 800})
+        for view in ("backupView", "systemView", "networkTrends"):
+            button = self.page.locator(f'.network-tabs [aria-controls="{view}"]')
+            button.click()
+            self.assertEqual(button.get_attribute("aria-pressed"), "true")
+            self.assertEqual(self.page.locator(".network-view:visible").count(), 1)
+            self.assertTrue(self.page.locator(f"#{view}").is_visible())
+            self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.page.locator("#trendMetric").select_option("latency")
+        self.assertIn("Average ping", self.page.locator("#upSub").inner_text())
+        self.assert_no_page_errors()
+
+    def test_device_port_down_includes_admin_down_and_preserves_status(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         states = [("up", "up"), ("up", "down"), ("down", "down"), ("up", "unknown"),
                   ("up", "testing"), ("up", "dormant"), ("up", "notPresent"), ("up", "lowerLayerDown")]
@@ -112,14 +134,17 @@ class BrowserSmokeTests(unittest.TestCase):
             heading = self.page.locator(f"#snmpIfTableWrap th:nth-child({column})").bounding_box()
             cell = rows.first.locator(f"td:nth-child({column})").bounding_box()
             self.assertAlmostEqual(heading["x"], cell["x"], delta=1)
-        for key, expected in [("up", ["up"]), ("down", ["down", "down"]), ("disabled", ["admin down"]),
+        self.assertEqual(self.page.locator('[data-if-flt="disabled"]').count(), 0)
+        self.assertEqual(self.page.locator('[data-if-flt="down"]').inner_text(), "Down (3)")
+        self.assertIn("1 Up / 3 Down / 4 Other", self.page.locator(".snmp-ports-card .snmp-title").inner_text())
+        for key, expected in [("up", ["up"]), ("down", ["down", "admin down", "down"]),
                               ("other", ["unknown", "testing", "dormant", "notPresent"])]:
             chip = self.page.locator(f'[data-if-flt="{key}"]')
             chip.click()
             self.assertEqual(chip.get_attribute("aria-pressed"), "true")
             self.assertCountEqual(rows.locator("td:nth-child(3)").all_text_contents(), expected)
-            if key == "disabled":
-                self.assertEqual(rows.locator("td:nth-child(4)").text_content(), "down")
+            if key == "down":
+                self.assertEqual(rows.locator("td:nth-child(4)").all_text_contents(), ["down"] * 3)
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.assert_no_page_errors()
 

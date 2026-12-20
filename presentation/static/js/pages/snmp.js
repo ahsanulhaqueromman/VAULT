@@ -521,12 +521,12 @@
   }
 
   function portGroup(r) {
-    if (r.admin_status === "down") return "disabled";
+    if (r.admin_status === "down") return "down";
     const protocol = portProtocol(r);
     return protocol === "up" || protocol === "down" ? protocol : "other";
   }
 
-  const stateFilters = {up: "Up", down: "Down", disabled: "Admin down", other: "Other"};
+  const stateFilters = {up: "Up", down: "Down", other: "Other"};
 
   function filteredInterfaces(effFilter, hasPhys) {
     if (!liveState || !liveState.interfaces) return [];
@@ -610,7 +610,7 @@
       const optCnt = all.filter(r => r.tx_power_dbm != null || r.rx_power_dbm != null).length;
       const hasPhys = phys.length > 0;
       const effFilter = ((ifFilter === "physical" && !hasPhys) || (ifFilter === "optical" && optCnt === 0)) ? "all" : ifFilter;
-      const counts = {up: 0, down: 0, disabled: 0, other: 0};
+      const counts = {up: 0, down: 0, other: 0};
       for (const row of hasPhys ? phys : all) counts[portGroup(row)]++;
       const groups = Object.keys(stateFilters).filter(k => k === "up" || k === "down" || counts[k] || k === effFilter);
       const summary = groups.map(k => `${fmtNum(counts[k])} ${stateFilters[k]}`).join(" / ");
