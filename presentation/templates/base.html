@@ -17,7 +17,7 @@
 <meta name="theme-color" content="#090e18" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/png" href="{% static 'img/bdren-logo.png' %}">
 <link rel="preload" href="{% static 'fonts/inter-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="{% static 'css/app.css' %}?v=1345">
+<link rel="stylesheet" href="{% static 'css/app.css' %}?v=1346">
 <script src="{% static 'js/core/transition.js' %}?v=125"></script>
 </head>
 <body class="r-{{ request.user.role }}" data-user-id="{{ request.user.id }}" data-alarm-sound="{% static 'sounds/hardware-alarm.mp3' %}" data-page="{% if denied %}denied{% else %}{{ page.key }}{% endif %}" data-idle-timeout-ms="{{ session_idle_ms|default:900000 }}"{% if session_remember %} data-session-remember="1"{% endif %}{% if device_id %} data-device-id="{{ device_id }}"{% endif %}{% if denied %} data-denied="1"{% endif %}>
@@ -100,7 +100,7 @@
 <script src="{% static 'js/core/alarm.js' %}?v=129" defer></script>
 <script src="{% static 'js/core/notifications.js' %}?v=134" defer></script>
 <script src="{% static 'js/pages/dashboard.js' %}?v=159" defer></script>
-<script src="{% static 'js/pages/devices.js' %}?v=150" defer></script>
+<script src="{% static 'js/pages/devices.js' %}?v=151" defer></script>
 <script src="{% static 'js/pages/racks.js' %}?v=120" defer></script>
 <script src="{% static 'js/core/backup-jobs.js' %}?v=130" defer></script>
 <script src="{% static 'js/pages/backups.js' %}?v=139" defer></script>

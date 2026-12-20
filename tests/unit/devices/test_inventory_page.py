@@ -89,6 +89,54 @@ class InventoryPageTests(unittest.TestCase):
         self.assertEqual(([d.ip for d in page["rows"]], page["counts"]["online"]), (["10.0.0.2"], 1))
         self.assertIsNone(DeviceUseCases(FakeRepo(), FakeBox(), None).inventory_page()["counts"]["online"])
 
+    def test_build_device_hw_alarms_merges_snmp_and_syslog_by_priority(self):
+        import sys
+        from unittest import mock
+        fake_utils = mock.MagicMock(fmt_dt=lambda v: "2026-12-20 10:00:00" if v else "")
+        with mock.patch.dict(sys.modules, {"core.utils": fake_utils}):
+            sys.modules.pop("presentation.devices.serializers", None)
+            from presentation.devices import serializers
+
+            d1 = dev(1, "10.180.1.19", "DR-LF-02", kind="huawei")
+            d2 = dev(2, "10.180.1.18", "DR-LF-01", kind="huawei")
+            snmp = {
+                1: {
+                    "psu_alert_open": True,
+                    "psu_on": 1,
+                    "psu_total": 2,
+                    "psu_detail": "PWR1: ON, PWR2: DOWN",
+                    "temp_alert_open": True,
+                    "temperature_c": 78,
+                    "temperature_detail": "MPU: 78°C",
+                    "cpu_alert_open": True,
+                    "cpu_percent": 92,
+                    "reboot_open": True,
+                }
+            }
+            syslog = [
+                {"device_ip": "10.180.1.19", "kind": "power", "label": "Power supply PWR2", "text": "removed"},
+                {"device_ip": "10.180.1.19", "kind": "fan", "label": "Fan 1", "text": "Fan 1 failed"},
+                {"device_ip": "10.180.1.99", "kind": "fan", "label": "Fan 2", "text": "other device"},
+            ]
+            res = serializers.build_device_hw_alarms([d1, d2], snmp, syslog)
+            self.assertNotIn(2, res)
+            self.assertEqual([a["kind"] for a in res[1]], ["power", "fan", "temperature", "cpu", "reboot"])
+            self.assertEqual(res[1][0]["label"], "PSU")
+            self.assertEqual(res[1][0]["severity"], "critical")
+            self.assertIn("PWR1: ON, PWR2: DOWN", res[1][0]["detail"])
+            self.assertIn("Power supply PWR2: removed", res[1][0]["detail"])
+            self.assertEqual(res[1][2]["label"], "Temp 78°C")
+            self.assertEqual(res[1][3]["label"], "CPU 92%")
+            self.assertEqual(res[1][4]["label"], "Reboot")
+
+            # Disabled switches suppress SNMP alerts while keeping syslog alarms
+            off = serializers.build_device_hw_alarms([d1], snmp, syslog, health_enabled=False, reboot_enabled=False)
+            self.assertEqual([a["kind"] for a in off[1]], ["power", "fan"])
+
+            # Backward-compatible serializer includes hw_alarms only when passed
+            self.assertNotIn("hw_alarms", serializers.device_json(d2))
+            self.assertEqual(serializers.device_json(d1, hw_alarms=res[1])["hw_alarms"], res[1])
+
 
 if __name__ == "__main__":
     unittest.main()

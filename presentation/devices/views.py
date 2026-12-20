@@ -41,7 +41,26 @@ def devices(request):
         found = data.pop("found")
         if g.get("ids_only") == "1":
             return JsonResponse({"ids": [d.id for d in found]})
-        data["rows"] = [serializers.device_json(d) for d in data["rows"]]
+        page_rows = data["rows"]
+        page_ids = [d.id for d in page_rows]
+        snmp_map, health_on, reboot_on = {}, True, True
+        if page_ids:
+            try:
+                snmp_uc = container.snmp()
+                health_on = snmp_uc._health_alerts_enabled()
+                reboot_on = snmp_uc._reboot_alerts_enabled()
+                if health_on or reboot_on:
+                    snmp_map = snmp_uc.summaries_for_devices(page_ids)
+            except Exception:
+                snmp_map = {}
+        try:
+            syslog_rows = container.session_log().hardware_alarms(limit=500)["rows"] if page_rows else []
+        except Exception:
+            syslog_rows = []
+        alarms_by_id = serializers.build_device_hw_alarms(
+            page_rows, snmp_map, syslog_rows, health_enabled=health_on, reboot_enabled=reboot_on
+        )
+        data["rows"] = [serializers.device_json(d, hw_alarms=alarms_by_id.get(d.id, [])) for d in page_rows]
         return JsonResponse(data)
     data, actor = parse_json(request), actor_of(request)
     container.snmp().validate_profile_id(data.get("snmp_profile_id"))

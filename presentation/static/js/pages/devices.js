@@ -12,6 +12,26 @@ const VENDOR_LOGO={Cisco:"cisco.svg",Huawei:"huawei.svg",Juniper:"juniper.svg",M
 const brandMark=t=>{const g=vInfo(t).group||t;if(VENDOR_LOGO[g])return `<img src="/static/img/vendors/${VENDOR_LOGO[g]}" alt="${esc(g)} logo" loading="lazy">`;const marks={Cisco:"cisco",Huawei:"H",Juniper:"J",BDCOM:"BD", "V-SOL":"VS", "TP-Link Omada":"TP",MikroTik:"M",Arista:"A",HPE:"HPE",Fortinet:"F",Other:"SSH"};return marks[g]||esc(String(g).slice(0,3).toUpperCase())};
 /* the line under the device name: a reachability dot and the address the backups connect to (the vendor is the logo) */
 const addrLine=d=>`<span class="vt addr ${devBad(d)?"st-bad":"st-ok"}" data-vid="${d.id}" title="${esc(vInfo(d.device_type).label)}"><span>${esc(d.ip)}<span class="port">:${d.port}</span></span></span>`;
+const HW_IC={
+  power:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.2 1.8 3.5 9h4l-.7 5.2L12.5 7h-4l.7-5.2Z"/></svg>',
+  fan:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.4 14 13H2L8 2.4Z"/><path d="M8 6.5v2.8M8 11.2h.01"/></svg>',
+  temperature:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 9.2V3.8a1.5 1.5 0 0 0-3 0v5.4a2.8 2.8 0 1 0 3 0Z"/></svg>',
+  cpu:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6.5 1.8v2.2M9.5 1.8v2.2M6.5 12v2.2M9.5 12v2.2M1.8 6.5H4M1.8 9.5H4M12 6.5h2.2M12 9.5h2.2"/></svg>',
+  reboot:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 8a5.2 5.2 0 1 0 1.5-3.7L2.8 5.8"/><path d="M2.8 2.8v3h3"/></svg>'
+};
+function hwAlarmBadges(d){
+  const list=Array.isArray(d.hw_alarms)?d.hw_alarms:[];
+  if(!list.length)return "";
+  const id=Number(d.id),shown=list.slice(0,2),extra=list.slice(2);
+  const chips=shown.map(a=>{
+    const sev=a.severity==="critical"?"critical":"warning";
+    const tip=a.detail||a.label||"Hardware alarm";
+    const ic=HW_IC[a.kind]||HW_IC.fan;
+    return `<a class="hw-chip is-${sev}" href="/devices/${id}#snmp" title="${esc(tip)}" aria-label="${esc(tip)}">${ic}<span>${esc(a.label)}</span></a>`;
+  }).join("");
+  const more=extra.length?`<a class="hw-chip is-more" href="/devices/${id}#snmp" title="${esc(extra.map(a=>a.detail||a.label).join(" | "))}" aria-label="${extra.length} more hardware alarms">+${extra.length}</a>`:"";
+  return `<span class="dv-hw">${chips}${more}</span>`;
+}
 /* `devs` = the FULL inventory, shared with global search, Backups, Settings and the backup bar: they load it
    themselves when it is empty. The Device Inventory table does not use it: the server searches, filters, sorts and
    pages (GET /api/devices?page=...), so the browser holds only the rows on screen, even with 20,000 devices. */
@@ -56,7 +76,7 @@ function drawDevices(){
   const list=devRows,total=devMeta.total,any=devMeta.counts.all,bar=pagerBar("devices",devMeta);
   morph($("#devList"),total?`<div class="mcheck"><label class="ck"><input type="checkbox" id="allM"> Select all on this page</label></div><div class="tbl cards"><table class="dt"><thead><tr><th class="c"><input type="checkbox" id="all" aria-label="Select all"></th>${th("name","Device")}${th("ping","Ping","ctr")}<th class="usr ctr">User</th><th class="added-by ctr">Added by</th>${th("status","Backup status","ctr")}${th("when","Last backup","ctr")}<th class="ac">Action</th></tr></thead><tbody>`+
   list.map(d=>`<tr data-key="${d.id}" class="${d.last_status==="FAILED"?"bad":""}"><td class="c"><input type="checkbox" class="sel" value="${d.id}"${selected.has(d.id)?" checked":""} aria-label="Select ${esc(d.ip)}"></td>
-   <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div><a class="dv-a" href="/devices/${Number(d.id)}">${d.name?`<span class="dn">${esc(d.name)}</span>`:'<span class="none">Awaiting first backup</span>'}</a><span class="sub">${addrLine(d)}</span></div></div></td>
+   <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div><div class="dv-head"><a class="dv-a" href="/devices/${Number(d.id)}">${d.name?`<span class="dn">${esc(d.name)}</span>`:'<span class="none">Awaiting first backup</span>'}</a>${hwAlarmBadges(d)}</div><span class="sub">${addrLine(d)}</span></div></div></td>
    <td class="ping pg ctr" data-id="${d.id}" data-morph-skip></td>
    <td class="usr ctr" data-l="User">${esc(d.username||"-")}</td>
    <td class="added-by ctr" data-l="Added by" title="${esc(d.created_at||"")}">${esc(d.created_by||"Unknown")}</td>
