@@ -1,5 +1,5 @@
 """Devices - ports: what the use cases need from the outside world. Infrastructure implements them."""
-from typing import Iterable, Optional, Protocol
+from typing import ContextManager, Iterable, Optional, Protocol
 
 from domain.devices.entities import Device, SavedLogin
 
@@ -13,7 +13,9 @@ class DeviceRepository(Protocol):
 
     def existing_ips(self) -> set: ...
 
-    def save(self, device: Device) -> Device: ...                 # insert (id None) or update; returns with id
+    def edit(self, device_id: int) -> ContextManager[Device]: ...  # locked device, atomic inventory + SNMP changes
+
+    def save(self, device: Device, *, reset_backup: bool = False) -> Device: ...
 
     def delete(self, device_id: int) -> None: ...
 
@@ -25,13 +27,13 @@ class DeviceRepository(Protocol):
 
     def set_login(self, ids: Iterable[int], username: str, password: str) -> int: ...   # password encrypted
 
-    def record_backup_status(self, device_id: int, status: str, name: str = "") -> None: ...
+    def record_backup_status(self, device_id: int, status: str, name: str = "", *, expected_ip=None) -> None: ...
 
 
 class InitialBackup(Protocol):
-    """Back up newly added devices at once (or queue them behind a running job)."""
+    """Back up saved devices at once or queue them behind a running job."""
 
-    def start(self, device_ids: list, started_by: str): ...      # -> job id, "queued" or None
+    def start(self, device_ids: list, started_by: str, *, edited: bool = False): ...
 
 
 class DeviceDirectory(Protocol):

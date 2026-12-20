@@ -10,9 +10,10 @@ from domain.shared.errors import Conflict, NotFound, OperationFailed, Validation
 
 
 class DeviceUseCases:
-    def __init__(self, repo, box, initial_backup, pings=None):
+    def __init__(self, repo, box, initial_backup, pings=None, snmp=None):
         """pings: the ping monitor (latest() -> {"<id>": {"up", "ms"}} or None); used by inventory_page."""
         self.repo, self.box, self.initial_backup, self.pings = repo, box, initial_backup, pings
+        self.snmp = snmp
 
     # ---------- reads ----------
     def list_by_ip(self):
@@ -76,14 +77,23 @@ class DeviceUseCases:
         data = rules.validate(payload)
         rules.require_basics(data)
         self._unique(data.ip, exclude_id=device_id)
-        device = self.get(device_id)
-        if data.password is None:
-            rules.check_saved_login(credential_id, actor)
-        rules.check_move(device, data, actor)
-        device.apply(data, self.box)
-        if data.password is None:
-            self._use_saved_login(device, credential_id)
-        return self.repo.save(device)
+        with self.repo.edit(device_id) as device:
+            if data.password is None:
+                rules.check_saved_login(credential_id, actor)
+            rules.check_move(device, data, actor)
+            reset_snapshot = device.ip != data.ip or payload.get("hardware_replaced") is True
+            device.apply(data, self.box)
+            if data.password is None:
+                self._use_saved_login(device, credential_id)
+            if reset_snapshot:
+                device.last_status, device.last_run = "", None
+            saved = self.repo.save(device, reset_backup=reset_snapshot)
+            if self.snmp is not None:
+                if "snmp_profile_id" in payload:
+                    self.snmp.assign_device_profile(device_id, payload["snmp_profile_id"])
+                if reset_snapshot:
+                    self.snmp.reset_device_snapshot(device_id)
+            return saved
 
     def delete(self, device_id):
         """Remove one device (its backup files stay on disk). Returns it, for the audit text."""
@@ -123,11 +133,11 @@ class DeviceUseCases:
             existing.add(ip)
         return ImportResult(created=created, skipped=skipped)
 
-    def start_initial_backup(self, devices, actor):
-        """Back up new devices at once. Returns (job id / "queued" / None, "started" | "queued" | "not_needed")."""
+    def start_save_backup(self, devices, actor, *, edited=False):
+        """Dispatch after the save commits so the worker reads the new connection settings."""
         if not devices:
             return None, "not_needed"
-        job = self.initial_backup.start([d.id for d in devices], actor.username)
+        job = self.initial_backup.start([d.id for d in devices], actor.username, edited=edited)
         if not job:
             return None, "not_needed"
         return job, "queued" if job == "queued" else "started"

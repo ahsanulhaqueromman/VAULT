@@ -23,7 +23,8 @@ from domain.backups.job_summary import summarize
 GOOD = ("SUCCESS", "UNCHANGED")
 LOG_PERIODS = {"24H": 1, "7D": 7, "30D": 30, "90D": 90}
 JOB_REASONS = {"manual": "Manual backup", "manual-force": "Manual backup (forced SSH)", "scheduled": "Scheduled backup",
-               "device-added": "New device", "device-added-queue": "New device (queued)",
+               "device-added": "New device", "device-edited": "Device edited",
+               "device-added-queue": "Inventory save (queued)",
                "initial-rollout": "Initial rollout", "retry-after-reconnect": "Retry after reconnect",
                "config-change": "Configuration change"}
 

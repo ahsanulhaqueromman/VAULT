@@ -4,6 +4,7 @@ Views only read the request, call a use case (config.container.devices()), recor
 answer. Rules live in domain/devices, actions in application/devices, storage in infrastructure/devices.
 """
 import csv
+import logging
 
 from django.conf import settings
 from django.http import HttpResponse, JsonResponse
@@ -15,6 +16,7 @@ from core.api import ApiError, actor_of, api
 from core.utils import csv_safe, fmt_dt_ampm, parse_json
 from presentation.devices import serializers
 
+logger = logging.getLogger("dbms")
 
 
 def _int(value, default):
@@ -41,12 +43,13 @@ def devices(request):
         if not want_ids_only:
             try:
                 snmp_uc = container.snmp()
-                snmp_health = snmp_uc.open_health_alerts(limit=500)["rows"]
-                snmp_reboots = snmp_uc.open_reboots(limit=500)["rows"]
+                # Priority is computed before paging. A dashboard-sized slice would hide older alarms.
+                snmp_health = snmp_uc.open_health_alerts(limit=None)["rows"]
+                snmp_reboots = snmp_uc.open_reboots(limit=None)["rows"]
             except Exception:
                 snmp_health, snmp_reboots = [], []
             try:
-                syslog_rows = container.session_log().hardware_alarms(limit=500)["rows"]
+                syslog_rows = container.session_log().hardware_alarms(limit=None, with_names=False)["rows"]
             except Exception:
                 syslog_rows = []
         hw_by_id, hw_by_ip, snmp_map = serializers.problem_severity_maps(snmp_health, snmp_reboots, syslog_rows)
@@ -72,7 +75,7 @@ def devices(request):
     device = container.devices().add(data, data.get("credential_id"), actor)
     if data.get("snmp_profile_id") not in (None, "", 0, "0"):
         container.snmp().assign_device_profile(device.id, data.get("snmp_profile_id"))
-    job, state = container.devices().start_initial_backup([device], actor)
+    job, state = container.devices().start_save_backup([device], actor)
     record_audit(request, "device.add", device.label, "Device created; initial backup queued")
     return JsonResponse({"ok": True, "id": device.id, "device": serializers.device_json(device), "initial_backup": state, "job": job})
 
@@ -88,15 +91,19 @@ def device_detail(request, pk):
     data = parse_json(request)
     if "snmp_profile_id" in data:
         container.snmp().validate_profile_id(data.get("snmp_profile_id"))
-    old_device = container.devices().get(pk)
-    device = container.devices().update(pk, data, data.get("credential_id"), actor_of(request))
-    if "snmp_profile_id" in data:
-        container.snmp().assign_device_profile(device.id, data.get("snmp_profile_id"))
-    if device.ip != old_device.ip:
-        container.snmp().reset_device_uptime(device.id)
-        clear_notif_cache()
-    record_audit(request, "device.update", device.label, "Device inventory/settings updated")
-    return JsonResponse({"ok": True})
+    actor = actor_of(request)
+    devices_uc = container.devices()
+    device = devices_uc.update(pk, data, data.get("credential_id"), actor)
+    # The edit is committed. A dispatch error must not prompt a second save of the same changes.
+    try:
+        job, state = devices_uc.start_save_backup([device], actor, edited=True)
+    except Exception:
+        logger.exception("Could not dispatch backup after editing device %s", pk)
+        job, state = None, "failed"
+    clear_notif_cache()
+    action = "Hardware replacement" if data.get("hardware_replaced") is True else "Device updated"
+    record_audit(request, "device.update", device.label, f"{action}, backup {state}")
+    return JsonResponse({"ok": True, "backup": state, "job": job})
 
 
 @api(POST="admin")
@@ -133,7 +140,7 @@ def import_devices(request):
     if data.get("snmp_profile_id") not in (None, "", 0, "0"):
         for device in created:
             container.snmp().assign_device_profile(device.id, data.get("snmp_profile_id"))
-    job, state = container.devices().start_initial_backup(created, actor)
+    job, state = container.devices().start_save_backup(created, actor)
     for device in created:
         record_audit(request, "device.add", device.label, "Device created by bulk import; initial backup queued")
     record_audit(request, "device.bulk_import", "device inventory",

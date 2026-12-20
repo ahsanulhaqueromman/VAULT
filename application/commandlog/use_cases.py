@@ -161,11 +161,12 @@ class SessionLogUseCases:
         return self.store.dismiss_note(note)
 
     # ---------- hardware alarms (power supply, fan, temperature, CPU) read from the devices' syslog ----------
-    def hardware_alarms(self, limit=50):
+    def hardware_alarms(self, limit=50, *, with_names=True):
         """Open alarms, newest first, each with its device's name and what it is about:
         {"count": all open, "rows": [{id, device_ip, name, kind, part, label, text, first_at, last_at, count}]}."""
         rows, total = self.store.open_alarms(limit)
-        name_of = self.namer() if rows else None
+        # Inventory already has the names. Avoid an extra fleet lookup and a RADIUS dependency.
+        name_of = self.namer() if rows and with_names else lambda ip: ""
         return {"count": total,
                 "rows": [{**r, "name": name_of(r["device_ip"]), "label": hardware_alarms.label(r["kind"], r["part"]),
                           "severity": hardware_alarms.SEVERITY.get(r["kind"], "warning")} for r in rows]}

@@ -4,6 +4,7 @@ from django.db.models import Count, F, Max, Q, Sum
 
 from domain.shared.errors import Conflict
 from domain.snmp.entities import DeviceSnmp, SnmpProfile
+from infrastructure.devices.models import Device as DeviceRow
 from infrastructure.racks.models import RackItem
 from infrastructure.snmp.models import DeviceSnmp as DeviceSnmpRow
 from infrastructure.snmp.models import SnmpProfile as SnmpProfileRow
@@ -124,7 +125,7 @@ class DjangoSnmpRepository:
             qs = qs.filter(device_id__in=ids)
         return {row.device_id: _to_device_entity(row) for row in qs}
 
-    def save_device_snmp(self, cfg):
+    def save_device_snmp(self, cfg, *, expected_ip=None):
         defaults = {
             "enabled": cfg.enabled,
             "profile_id": cfg.profile_id,
@@ -160,7 +161,13 @@ class DjangoSnmpRepository:
             ),
             "reboot_ack_at": cfg.reboot_ack_at,
         }
-        row, _ = DeviceSnmpRow.objects.update_or_create(device_id=cfg.device_id, defaults=defaults)
+        with transaction.atomic():
+            # A sweep can finish after Device Edit has already reset this device's snapshot.
+            if expected_ip is not None and not DeviceRow.objects.select_for_update().filter(
+                pk=cfg.device_id, ip=expected_ip
+            ).exists():
+                raise Conflict("Device address changed during polling. Refresh and try again.")
+            row, _ = DeviceSnmpRow.objects.update_or_create(device_id=cfg.device_id, defaults=defaults)
         if row.profile_id:
             prof = SnmpProfileRow.objects.filter(pk=row.profile_id).values_list("name", flat=True).first()
             cfg.profile_name = prof or ""

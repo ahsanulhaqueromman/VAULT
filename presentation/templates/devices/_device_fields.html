@@ -17,5 +17,9 @@
   <label>Custom command (optional)<input name="command" maxlength="500" spellcheck="false" placeholder="Leave empty to use the vendor default"></label>
   <label>SNMPv2c profile (optional)<select name="snmp_profile_id"><option value="">Use default SNMP profile</option></select></label>
 
-  {% if mode == "edit" %}<label class="ck w" data-group hidden><input type="checkbox"><span></span></label>{% endif %}
+  {% if mode == "edit" %}
+  <label class="ck w" data-group hidden><input type="checkbox"><span></span></label>
+  <label class="ck w"><input type="checkbox" name="hardware_replaced"><span>Hardware replaced at the same IP. Clear the previous SNMP readings and backup status.</span></label>
+  <small class="w">Saving starts a backup or queues it if another job is running. Saved files and SSH host keys are kept.</small>
+  {% endif %}
   <div class="act"><button class="b" type="button" data-close>Cancel</button><button class="b p" type="submit">Save</button></div>

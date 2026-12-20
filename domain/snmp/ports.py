@@ -21,11 +21,11 @@ class SnmpRepository(Protocol):
 
     def list_device_snmp(self, device_ids: Optional[Iterable[int]] = None) -> dict: ...   # {device_id: DeviceSnmp}
 
-    def save_device_snmp(self, cfg: DeviceSnmp) -> DeviceSnmp: ...
+    def save_device_snmp(self, cfg: DeviceSnmp, *, expected_ip: Optional[str] = None) -> DeviceSnmp: ...
 
-    def list_open_reboots(self, limit: int = 10) -> tuple: ...        # (rows, total_count)
+    def list_open_reboots(self, limit: Optional[int] = 10) -> tuple: ...        # None returns all
 
-    def list_open_health_alerts(self, limit: int = 10) -> tuple: ...  # (rows, total_count)
+    def list_open_health_alerts(self, limit: Optional[int] = 10) -> tuple: ...
 
     def fleet_summary(self, limit: int = 5) -> dict: ...
 

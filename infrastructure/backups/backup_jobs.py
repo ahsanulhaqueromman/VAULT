@@ -142,7 +142,7 @@ def _start_guard():
 
 
 def drop_queued_ids(ids):
-    """Remove `ids` from the new-device backup queue under the start guard so concurrent additions are kept."""
+    """Remove deleted devices from the inventory backup queue under the start guard."""
     remove = {int(i) for i in ids}
     if not remove:
         return
@@ -157,22 +157,30 @@ def start_job(devices, reason="", started_by=""):
     if not devices:
         return None
     with _start_guard():
-        if reason == "device-added":
-            # A new device's first backup waits only for a job that is running now (not for the retry
-            # queue, which may hold devices that stay offline for days).
+        if reason in ("device-added", "device-edited"):
+            # Repeated saves during one job need only one backup of the latest settings.
             if job_running():
                 queued = list(dict.fromkeys([*get_id_list(_QUEUE_KEY), *[d.id for d in devices]]))
                 put_settings({_QUEUE_KEY: json.dumps(queued)})
                 return "queued"
         elif job_running():
             return None
+        if reason == "device-added-queue":
+            # A save can race the scheduler between reading the queue and taking this lock.
+            from infrastructure.devices import queries
+            waiting = set(get_id_list(_QUEUE_KEY))
+            devices = queries.devices_with_pks([d.id for d in devices if d.id in waiting])
+            if not devices:
+                return None
         job = BackupJob.objects.create(id=uuid.uuid4().hex[:8], total=len(devices),
                                        device_ids=[int(d.id) for d in devices], reason=str(reason)[:40],
                                        started_by=str(started_by or "")[:150])
-        if reason == "device-added-queue":
+        if reason in ("device-added-queue", "device-edited"):
             started = {int(d.id) for d in devices}
-            remaining = [i for i in get_id_list(_QUEUE_KEY) if i not in started]
-            put_settings({_QUEUE_KEY: json.dumps(remaining)})
+            queued = get_id_list(_QUEUE_KEY)
+            remaining = [i for i in queued if i not in started]
+            if remaining != queued:
+                put_settings({_QUEUE_KEY: json.dumps(remaining)})
         _beat(job.pk)
         # Backup Jobs page: keep the last 200 jobs. Only the newest 20 keep every device result; older ones
         # keep their summary (counts, time, failed devices), which is all the page shows.

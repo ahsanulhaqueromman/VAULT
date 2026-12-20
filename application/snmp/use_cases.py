@@ -137,24 +137,24 @@ class SnmpUseCases:
             return 0
         return fn(self.cpu_threshold())
 
-    def reset_device_uptime(self, device_id):
-        """Clear saved uptime/reboot baseline (e.g., when a device's IP changes to a replacement host)."""
+    def reset_device_snapshot(self, device_id):
+        """Keep only the operator's polling settings when the address changes."""
+        self._invalidate_live(device_id)
         cfg = self.repo.get_device_snmp(device_id)
         if cfg is None:
-            self._invalidate_live(device_id)
             return None
-        cfg.uptime_cs = None
-        cfg.reboot_detected_at = None
-        cfg.reboot_prev_uptime_cs = None
-        cfg.reboot_ack_at = None
-        self._invalidate_live(device_id)
-        return self.repo.save_device_snmp(cfg)
+        return self.repo.save_device_snmp(DeviceSnmp(
+            device_id=device_id, enabled=cfg.enabled, profile_id=cfg.profile_id,
+            profile_name=cfg.profile_name, community_override=cfg.community_override,
+            port_override=cfg.port_override,
+        ))
 
     def assign_device_profile(self, device_id, profile_id):
         """Lightweight hook for Device Add/Edit/Import forms. Empty profile_id leaves default inheritance."""
         if profile_id in (None, "", 0, "0"):
             existing = self.repo.get_device_snmp(device_id)
             if existing is not None and existing.profile_id is not None:
+                self._invalidate_live(device_id)
                 existing.profile_id = None
                 existing.profile_name = ""
                 self.repo.save_device_snmp(existing)
@@ -167,6 +167,8 @@ class SnmpUseCases:
         if prof is None:
             raise ValidationError("Selected SNMP profile no longer exists", field="snmp_profile_id")
         cfg = self.repo.get_device_snmp(device_id) or DeviceSnmp(device_id=device_id)
+        if cfg.profile_id != prof.id:
+            self._invalidate_live(device_id)
         cfg.profile_id = prof.id
         cfg.profile_name = prof.name
         return self.repo.save_device_snmp(cfg)
@@ -223,8 +225,8 @@ class SnmpUseCases:
         try:
             snapshot = self.client.poll_inventory(target)
         except Exception as exc:
-            return self.record_poll_result(device_id, error=str(exc))
-        return self.record_poll_result(device_id, snapshot=snapshot)
+            return self.record_poll_result(device_id, error=str(exc), expected_ip=target.ip)
+        return self.record_poll_result(device_id, snapshot=snapshot, expected_ip=target.ip)
 
     def due_targets(self):
         """[(device_id, SnmpTarget)] for all enabled devices with a valid SNMPv2c community."""
@@ -244,7 +246,7 @@ class SnmpUseCases:
                 targets.append((dev.id, target))
         return targets
 
-    def record_poll_result(self, device_id, snapshot=None, error=""):
+    def record_poll_result(self, device_id, snapshot=None, error="", *, expected_ip=None):
         now = self.clock()
         cfg = self.repo.get_device_snmp(device_id) or DeviceSnmp(device_id=device_id)
         if snapshot is not None:
@@ -300,7 +302,7 @@ class SnmpUseCases:
             cfg.last_poll_at = now
             cfg.last_status = "FAILED"
             cfg.last_error = str(error or "SNMP poll failed")[:255]
-        return self.repo.save_device_snmp(cfg)
+        return self.repo.save_device_snmp(cfg, expected_ip=expected_ip)
 
     # ---------- on-demand live interfaces & LLDP/CDP neighbors ----------
     def _invalidate_live(self, device_id):
@@ -317,24 +319,26 @@ class SnmpUseCases:
                 self._live_inflight[device_id] = lock
             return lock
 
-    def live_device(self, device_id, fresh=False):
-        device = self.devices.get_device(device_id)
+    def _cached_live(self, device, fresh):
         now_mono = time.monotonic()
         with self._live_lock:
-            entry = self._live_cache.get(device_id)
-            if not fresh and entry and (now_mono - entry["ts"]) < LIVE_CACHE_TTL_S:
+            entry = self._live_cache.get(device.id)
+            if not entry or entry["ip"] != device.ip:
+                return None
+            if not fresh and (now_mono - entry["ts"]) < LIVE_CACHE_TTL_S:
                 return {**entry["data"], "cached": True}
-            if fresh and entry and entry.get("fresh_ts") and (now_mono - entry["fresh_ts"]) < LIVE_REFRESH_COOLDOWN_S:
+            if fresh and entry.get("fresh_ts") and (now_mono - entry["fresh_ts"]) < LIVE_REFRESH_COOLDOWN_S:
                 return {**entry["data"], "cached": True}
 
+    def live_device(self, device_id, fresh=False):
+        device = self.devices.get_device(device_id)
+        cached = self._cached_live(device, fresh)
+        if cached:
+            return cached
         with self._lock_for_live(device_id):
-            now_mono = time.monotonic()
-            with self._live_lock:
-                entry = self._live_cache.get(device_id)
-                if not fresh and entry and (now_mono - entry["ts"]) < LIVE_CACHE_TTL_S:
-                    return {**entry["data"], "cached": True}
-                if fresh and entry and entry.get("fresh_ts") and (now_mono - entry["fresh_ts"]) < LIVE_REFRESH_COOLDOWN_S:
-                    return {**entry["data"], "cached": True}
+            cached = self._cached_live(device, fresh)
+            if cached:
+                return cached
 
             cfg, target = self._target_for_device(device)
             if cfg is not None and not cfg.enabled:
@@ -358,7 +362,7 @@ class SnmpUseCases:
                 latest_cfg = self.repo.get_device_snmp(device_id) or cfg
                 latest_cfg.port_count = port_count
                 latest_cfg.ports_up = ports_up
-                self.repo.save_device_snmp(latest_cfg)
+                self.repo.save_device_snmp(latest_cfg, expected_ip=target.ip)
 
             data = {
                 "interfaces": interfaces,
@@ -376,6 +380,7 @@ class SnmpUseCases:
                     oldest_key = min(self._live_cache, key=lambda k: self._live_cache[k]["ts"])
                     self._live_cache.pop(oldest_key, None)
                 self._live_cache[device_id] = {
+                    "ip": target.ip,
                     "ts": now_store,
                     "fresh_ts": now_store if fresh else None,
                     "data": data,

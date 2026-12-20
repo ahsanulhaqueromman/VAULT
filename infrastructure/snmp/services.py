@@ -87,8 +87,8 @@ def snmp_poll_tick():
                 break
             try:
                 prev = cfgs.get(device_id)
-                saved = uc.record_poll_result(device_id, snapshot=snap, error=err)
-                target = targets_by_id.get(device_id)
+                target = targets_by_id[device_id]
+                saved = uc.record_poll_result(device_id, snapshot=snap, error=err, expected_ip=target.ip)
                 label = saved.sys_name or (target.ip if target else f"device-{device_id}")
                 ip = target.ip if target else ""
                 if health_on:

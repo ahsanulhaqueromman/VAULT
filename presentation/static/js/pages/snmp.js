@@ -512,6 +512,13 @@
     return { label, tag, tone, title, desc: alias };
   }
 
+  // IF-MIB provides administrative intent and operational state, not a separate line-protocol reading.
+  function portProtocol(r) {
+    if (r.admin_status === "down") return "down";
+    if (["lowerLayerDown", "notPresent", "dormant"].includes(r.oper_status)) return "down";
+    return r.oper_status || "unknown";
+  }
+
   function filteredInterfaces(effFilter, hasPhys) {
     if (!liveState || !liveState.interfaces) return [];
     const q = ifQuery.trim().toLowerCase();
@@ -519,8 +526,8 @@
       if (effFilter === "physical" && !r.is_physical) return false;
       if (effFilter === "logical" && r.is_physical) return false;
       if (effFilter === "optical" && r.tx_power_dbm == null && r.rx_power_dbm == null) return false;
-      if (effFilter === "up" && ((hasPhys && !r.is_physical) || r.oper_status !== "up")) return false;
-      if (effFilter === "down" && ((hasPhys && !r.is_physical) || r.oper_status === "up")) return false;
+      if (effFilter === "up" && ((hasPhys && !r.is_physical) || portProtocol(r) !== "up")) return false;
+      if (effFilter === "down" && ((hasPhys && !r.is_physical) || portProtocol(r) === "up")) return false;
       const fmt = formatInterface(r);
       if (!q) return true;
       return [fmt.label, fmt.tag, r.name, r.descr, r.alias, r.mac].some(v => String(v || "").toLowerCase().includes(q));
@@ -536,14 +543,17 @@
     }
     const pg = typeof paginate === "function" ? paginate("snmpPorts", allRows) : { rows: allRows, bar: "" };
     return `<div class="tbl stack snmp-tbl"><table>
-      <thead><tr><th>Interface</th><th>Description</th><th class="ctr">Admin</th><th class="ctr">Oper</th><th>Speed</th><th>TX / RX Power</th></tr></thead>
+      <thead><tr><th>Interface</th><th>Description</th><th class="ctr">Status</th><th class="ctr">Protocol</th><th>Speed</th><th>TX / RX Power</th></tr></thead>
       <tbody>${pg.rows.map(r => {
         const fmt = formatInterface(r);
+        const protocol = portProtocol(r);
+        const status = r.admin_status === "down" ? "admin down" : protocol;
+        const tone = protocol === "up" ? "ok" : protocol === "down" ? "bad" : "idle";
         return `<tr>
           <td class="m snmp-if-cell" title="${esc(fmt.title)}"><b>${esc(fmt.label)}</b>${fmt.tag ? ` <span class="snmp-if-tag tone-${fmt.tone}">${esc(fmt.tag)}</span>` : ""}</td>
           <td>${fmt.desc ? esc(fmt.desc) : '<span class="snmp-if-empty">—</span>'}</td>
-          <td class="ctr">${tightPill(r.admin_status === "up" ? "ok" : "idle", r.admin_status)}</td>
-          <td class="ctr">${tightPill(r.oper_status === "up" ? "ok" : "bad", r.oper_status)}</td>
+          <td class="ctr" title="ifAdminStatus: ${esc(r.admin_status || "unknown")}">${tightPill(status === "admin down" ? "idle" : tone, status)}</td>
+          <td class="ctr" title="ifOperStatus: ${esc(r.oper_status || "unknown")}">${tightPill(tone, protocol)}</td>
           <td class="m">${esc(fmtSpeed(r.speed_mbps))}</td>
           <td class="m snmp-opt-cell">${opticalCellHTML(r)}</td>
         </tr>`;
@@ -591,9 +601,9 @@
       const optCnt = all.filter(r => r.tx_power_dbm != null || r.rx_power_dbm != null).length;
       const hasPhys = phys.length > 0;
       const effFilter = ((ifFilter === "physical" && !hasPhys) || (ifFilter === "optical" && optCnt === 0)) ? "all" : ifFilter;
-      const physUp = phys.filter(r => r.oper_status === "up").length;
+      const physUp = phys.filter(r => portProtocol(r) === "up").length;
       const physDown = phys.length - physUp;
-      const upCnt = hasPhys ? physUp : all.filter(r => r.oper_status === "up").length;
+      const upCnt = hasPhys ? physUp : all.filter(r => portProtocol(r) === "up").length;
       const downCnt = (hasPhys ? phys.length : all.length) - upCnt;
       rightMeta = tightPill("info", `Physical: ${fmtNum(physUp)} Up / ${fmtNum(physDown)} Down`);
 

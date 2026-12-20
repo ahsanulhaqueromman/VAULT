@@ -132,8 +132,7 @@ def scheduler_tick():
             put_settings({"pending_retry_after": str(time.time() + settings.RECONNECT_RETRY_SECONDS)})
         pending_ids = sorted(kept_ids)
 
-    # If failed devices are still offline, do not block newly added devices.
-    # Run their first backup after any reachable failed devices had priority.
+    # Back up added or edited devices once the running job and any due retries finish.
     queued_ids = get_json_list("queued_backup_device_ids")
     if queued_ids:
         from infrastructure.backups.backup_jobs import drop_queued_ids

@@ -58,6 +58,7 @@ jobs:
       - name: Run unit and architecture tests
         run: |
           python -m unittest discover -s tests/unit -t .
+          python manage.py test tests.integration
           python manage.py check_architecture
       - name: Prepare database and test accounts
         run: |

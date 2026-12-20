@@ -1,5 +1,6 @@
 """Devices use cases against in-memory fakes:  python -m unittest discover -s tests/unit -t ."""
 import unittest
+from unittest.mock import Mock
 
 from application.devices.use_cases import DeviceUseCases
 from domain.devices.entities import Device
@@ -120,11 +121,27 @@ class DeviceUseCaseTests(unittest.TestCase):
 
     def test_initial_backup(self):
         d = self.uc.add(payload(), None, ADMIN)
-        self.assertEqual(self.uc.start_initial_backup([d], ADMIN), ("job-1", "started"))
-        self.assertEqual(self.backup.calls, [([d.id], "admin")])
-        self.assertEqual(self.uc.start_initial_backup([], ADMIN), (None, "not_needed"))
+        self.assertEqual(self.uc.start_save_backup([d], ADMIN), ("job-1", "started"))
+        self.assertEqual(self.backup.calls, [([d.id], "admin", False)])
+        self.assertEqual(self.uc.start_save_backup([], ADMIN), (None, "not_needed"))
         self.backup.job = "queued"
-        self.assertEqual(self.uc.start_initial_backup([d], ADMIN)[1], "queued")
+        self.assertEqual(self.uc.start_save_backup([d], ADMIN)[1], "queued")
+
+    def test_address_change_and_same_ip_replacement_clear_old_readings(self):
+        self.uc.snmp = Mock()
+        d = self.uc.add(payload(), None, ADMIN)
+        self.uc.record_backup_status(d.id, "SUCCESS")
+        self.uc.update(d.id, payload(name="renamed"), None, ADMIN)
+        self.assertEqual(self.repo.get(d.id).last_status, "SUCCESS")
+        self.uc.snmp.reset_device_snapshot.assert_not_called()
+        self.uc.snmp.assign_device_profile.assert_not_called()
+        for change in ({"hardware_replaced": True}, {"ip": "10.0.0.13"}):
+            self.uc.record_backup_status(d.id, "SUCCESS")
+            self.uc.update(d.id, payload(**change), None, ADMIN)
+            stored = self.repo.get(d.id)
+            self.assertEqual((stored.last_status, stored.last_run), ("", None))
+            self.uc.snmp.reset_device_snapshot.assert_called_once_with(d.id)
+            self.uc.snmp.reset_mock()
 
     # ---- saved logins ----
     def test_credential_groups_group_by_username_and_password(self):

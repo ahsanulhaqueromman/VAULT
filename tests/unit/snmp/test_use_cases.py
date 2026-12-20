@@ -90,7 +90,9 @@ class FakeSnmpRepo:
         wanted = set(device_ids)
         return {k: copy.deepcopy(v) for k, v in self.dev_snmp.items() if k in wanted}
 
-    def save_device_snmp(self, cfg):
+    def save_device_snmp(self, cfg, *, expected_ip=None):
+        if expected_ip is not None and self.devices.get_device(cfg.device_id).ip != expected_ip:
+            raise Conflict("Device address changed during polling")
         if cfg.profile_id and cfg.profile_id in self.profiles:
             cfg.profile_name = self.profiles[cfg.profile_id].name
         else:
@@ -692,10 +694,32 @@ class SnmpUseCaseTests(unittest.TestCase):
         self.assertEqual(self.uc.open_health_alerts()["count"], 0)
         self.assertEqual(self.uc.open_reboots()["count"], 0)
 
-        self.uc.reset_device_uptime(1)
+        self.uc.reset_device_snapshot(1)
         reset_cfg = self.repo.get_device_snmp(1)
+        self.assertFalse(reset_cfg.enabled)
         self.assertIsNone(reset_cfg.uptime_cs)
         self.assertIsNone(reset_cfg.reboot_detected_at)
+
+    def test_replacement_forgets_old_hardware_but_keeps_polling_settings(self):
+        profile = self.uc.create_profile({"name": "office", "community": "test"})
+        self.uc.update_device_snmp(1, {"enabled": True, "profile_id": profile.id,
+                                      "community_override": "custom", "port_override": 1161})
+        self.uc.live_device(1)
+        snap = SnmpSnapshot(model_name="old", serial_number="abc", os_version="v1", port_count=48,
+                            uptime_cs=500000, psu_total=2, psu_on=1, temperature_c=88, cpu_percent=99)
+        old = self.uc.record_poll_result(1, snap)
+        self.assertTrue(old.has_health_alert)
+        old_ip = self.devs.by_id[1].ip
+        self.devs.by_id[1].ip = "10.252.0.42"
+        cfg = self.uc.reset_device_snapshot(1)
+        self.assertEqual((cfg.profile_id, cfg.community_override, cfg.port_override), (profile.id, "enc:custom", 1161))
+        self.assertEqual((cfg.last_poll_at, cfg.last_status, cfg.uptime_cs), (None, "", None))
+        self.assertEqual((cfg.model_name, cfg.serial_number, cfg.os_version, cfg.port_count), ("", "", "", 0))
+        self.assertFalse(cfg.has_health_alert)
+        self.assertFalse(self.uc.live_device(1)["cached"])
+        with self.assertRaises(Conflict):
+            self.uc.record_poll_result(1, snap, expected_ip=old_ip)
+        self.assertEqual(self.uc.open_health_alerts()["count"], 0)
 
 
 if __name__ == "__main__":

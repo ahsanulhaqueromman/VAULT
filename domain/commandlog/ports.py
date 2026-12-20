@@ -30,7 +30,7 @@ class SessionLogStore(Protocol):
 
     # open hardware alarms, newest first: ([{id, device_ip, kind, part, text, first_at, last_at, count}], total);
     # ([], 0) while System Settings > Hardware alarms is off
-    def open_alarms(self, limit: int) -> tuple: ...
+    def open_alarms(self, limit: Optional[int]) -> tuple: ...
 
     def dismiss_alarm(self, alarm_id: int, username: str) -> Optional[dict]: ...   # {device_ip, kind, part} or None
 

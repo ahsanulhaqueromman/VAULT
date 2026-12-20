@@ -289,7 +289,13 @@ async function loadCreds(){
       f.selectedCred=null;f.credRequest=(f.credRequest||0)+1;frm.elements.credential_id.value="";
     }
   });
-  frm.onsubmit=e=>{e.preventDefault();submitDevice(f)};
+  frm.onsubmit=async e=>{
+    e.preventDefault();
+    const save=frm.querySelector('button[type="submit"]');
+    if(save.disabled)return;
+    save.disabled=true;
+    try{await submitDevice(f)}finally{save.disabled=false}
+  };
   frm.addEventListener("click",e=>{if(e.target.classList.contains("eye")&&e.target.closest(".pwwrap")?.querySelector("[name=password]"))revealSavedPassword(f,e)});
   if(mode==="add"){
     /* a pasted list (one IP per line, e.g. from Excel) would lose its line breaks in a one-line field: turn them into commas */
@@ -345,11 +351,16 @@ async function openDeviceForm(mode,d,prefill=null){
     const def=snmpProfs.find(p=>p.is_default);
     e.snmp_profile_id.innerHTML=`<option value="">${def?`Use default (${esc(def.name)})`:"Use default SNMP profile"}</option>`+
       snmpProfs.map(p=>`<option value="${p.id}">${esc(p.name)} (UDP ${p.port})</option>`).join("");
-    e.snmp_profile_id.value="";
+    const profile=e.snmp_profile_id;
+    const missing=d&&(!devSnmp||!Object.hasOwn(devSnmp,"profile_id")||
+      (devSnmp.profile_id!=null&&!snmpProfs.some(p=>p.id===devSnmp.profile_id)));
+    // Disabled controls are omitted from FormData, preserving the stored profile on a failed read.
+    profile.disabled=!!missing;
+    if(missing)profile.innerHTML='<option value="">Profile unavailable (keep current)</option>';
+    else profile.value=devSnmp?.profile_id==null?"":String(devSnmp.profile_id);
   }
   if(d){
     for(const k of["ip","name","port","username","command"])if(e[k])e[k].value=d[k]??"";
-    if(e.snmp_profile_id&&devSnmp&&devSnmp.profile_id)e.snmp_profile_id.value=String(devSnmp.profile_id);
     const first=[...e.vendor.options].find(o=>groupOf(o.value)===groupOf(d.device_type));
     if(first)e.vendor.value=first.value;
     const g=creds.find(c=>c.ids.includes(d.id));   /* the saved login this device uses */
@@ -379,10 +390,16 @@ async function submitDevice(f){
     if(f.mode==="edit"){
       const all=f.frm.querySelector("[data-group] input").checked&&f.groupIds.length;
       if(all&&(!b.username||(!b.password&&!b.credential_id))){const el=b.username?f.frm.elements.password:f.frm.elements.username;setFieldError(el,"To apply the login to the other devices, choose a saved username or type a username and password.");return el.focus()}
-      await api("/api/devices/"+f.editId,J("PUT",b));
+      b.hardware_replaced=f.frm.elements.hardware_replaced.checked;
+      const saved=await api("/api/devices/"+f.editId,J("PUT",b));
       if(all){await api("/api/credentials/apply",J("POST",{ids:f.groupIds,username:b.username,password:b.password,credential_id:b.password?"":b.credential_id}));msg=`The device and ${f.groupIds.length} other device${f.groupIds.length===1?"":"s"} with the same login were updated.`;opt={title:"Devices updated"}}
       else{msg="The device details were saved.";opt={title:"Device updated"}}
-      sound="ok";
+      if(saved.backup==="started"){
+        msg+=" Backup started.";
+        if(saved.job)trackJob(saved.job);
+      }else if(saved.backup==="queued")msg+=" Backup queued behind the running job.";
+      else{msg+=" Backup could not start. Check Backup Jobs.";opt.type="warning"}
+      sound=opt.type==="warning"?"warn":"ok";
     }
     else if(splitIps(b.ip).length>1){
       /* several addresses in the one IP field: add them all with the same type and login */

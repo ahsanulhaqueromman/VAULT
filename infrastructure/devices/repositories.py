@@ -2,11 +2,13 @@
 
 The only place that turns Device rows into domain entities and back. Use cases never see a model.
 """
-from django.db import IntegrityError
+from contextlib import contextmanager
+
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from domain.devices.entities import Device, SavedLogin
-from domain.shared.errors import Conflict
+from domain.shared.errors import Conflict, NotFound
 from infrastructure.devices.models import Device as DeviceRow
 
 FIELDS = ("name", "ip", "device_type", "port", "username", "password", "secret", "command", "last_status",
@@ -47,14 +49,25 @@ class DjangoDeviceRepository:
     def existing_ips(self):
         return set(DeviceRow.objects.values_list("ip", flat=True))
 
-    def save(self, device):
+    @contextmanager
+    def edit(self, device_id):
+        with transaction.atomic():
+            row = DeviceRow.objects.select_for_update().filter(pk=device_id).first()
+            if row is None:
+                raise NotFound("Device not found")
+            yield to_entity(row)
+
+    def save(self, device, *, reset_backup=False):
         values = {f: getattr(device, f) for f in FIELDS}
         try:
             if device.id is None:
                 row = DeviceRow.objects.create(created_by_id=device.created_by_id, **values)
                 device.id, device.created_at = row.pk, row.created_at
             else:
-                DeviceRow.objects.filter(pk=device.id).update(**{f: values[f] for f in EDITABLE_FIELDS})
+                fields = {f: values[f] for f in EDITABLE_FIELDS}
+                if reset_backup:
+                    fields.update(last_status="", last_run=None)
+                DeviceRow.objects.filter(pk=device.id).update(**fields)
         except IntegrityError:
             raise Conflict("A device with this IP address already exists", field="ip")
         return device
@@ -80,8 +93,11 @@ class DjangoDeviceRepository:
     def set_login(self, ids, username, password):
         return DeviceRow.objects.filter(id__in=list(ids)).update(username=username, password=password)
 
-    def record_backup_status(self, device_id, status, name=""):
+    def record_backup_status(self, device_id, status, name="", *, expected_ip=None):
         fields = {"last_status": status, "last_run": timezone.now()}
         if name:
             fields["name"] = name
-        DeviceRow.objects.filter(pk=device_id).update(**fields)
+        rows = DeviceRow.objects.filter(pk=device_id)
+        if expected_ip is not None:
+            rows = rows.filter(ip=expected_ip)
+        rows.update(**fields)
