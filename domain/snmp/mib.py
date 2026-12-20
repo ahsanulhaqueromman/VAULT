@@ -78,6 +78,7 @@ OID_HW_DEV_PSU_STATUS = "1.3.6.1.4.1.2011.2.23.1.9.1.2.1.2"    # HUAWEI-LswDEVM-
 OID_HW_ENT_OPER_STATUS = "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.2"  # HUAWEI-ENTITY-EXTENT-MIB hwEntityOperStatus
 OID_JNX_OP_DESCR = "1.3.6.1.4.1.2636.3.1.13.1.5"
 OID_JNX_OP_STATE = "1.3.6.1.4.1.2636.3.1.13.1.6"
+OID_JNX_FRU_STATE = "1.3.6.1.4.1.2636.3.1.15.1.8"              # JUNIPER-MIB::jnxFruState (2=empty, 3=present, 6=online, 8=offline, 10=standby)
 OID_MT_PSU1 = "1.3.6.1.4.1.14988.1.1.3.15.0"
 OID_MT_PSU2 = "1.3.6.1.4.1.14988.1.1.3.16.0"
 OID_MT_GAUGE_NAME = "1.3.6.1.4.1.14988.1.1.3.100.1.2"
@@ -610,6 +611,35 @@ def _clean_detail_label(label) -> str:
     return _DETAIL_COMMA_RE.sub(" · ", str(label).strip())
 
 
+_ABSENT_PSU_TEXT_RE = re.compile(
+    r"\b(?:not\s+present|notpresent|absent|not\s+installed|not[- ]?install|uninstalled|empty(?:\s+(?:bay|slot|psu))?|no\s+power\s+supply)\b|^(?:none|n/a|empty)$",
+    re.I,
+)
+
+
+def _is_absent_psu_text(*texts) -> bool:
+    for raw in texts:
+        t = str(raw or "").strip()
+        if t and _ABSENT_PSU_TEXT_RE.search(t):
+            return True
+    return False
+
+
+def _entity_slot_has_hw(idx, ent_models, ent_serials) -> bool:
+    for tbl in (ent_models, ent_serials):
+        if tbl and idx in tbl:
+            txt = decode_text(tbl.get(idx), 64).strip()
+            if txt and not _is_absent_psu_text(txt):
+                return True
+    return False
+
+
+def _has_entity_hw_info(indices, ent_models, ent_serials) -> bool:
+    if not (ent_models or ent_serials):
+        return False
+    return any(_entity_slot_has_hw(idx, ent_models, ent_serials) for idx in indices)
+
+
 def _format_psu_result(entries) -> tuple:
     """entries: list of (label, is_on) -> (psu_total, psu_on, psu_detail)."""
     if not entries:
@@ -627,23 +657,44 @@ def parse_cisco_envmon_psu(descrs: dict, states: dict) -> tuple:
         st = _int_val(states.get(idx), 0)
         if st <= 0 or st == 5:
             continue
-        label = decode_text(descrs.get(idx), 48) or f"PSU-{idx}"
+        raw_desc = decode_text(descrs.get(idx), 48)
+        if st != 1 and _is_absent_psu_text(raw_desc):
+            continue
+        label = raw_desc or f"PSU-{idx}"
         entries.append((label, st == 1))
     return _format_psu_result(entries)
 
 
-def parse_cisco_fru_psu(oper_states: dict, ent_descrs: dict = None, ent_classes: dict = None) -> tuple:
+def parse_cisco_fru_psu(
+    oper_states: dict,
+    ent_descrs: dict = None,
+    ent_classes: dict = None,
+    ent_models: dict = None,
+    ent_serials: dict = None,
+    ent_names: dict = None,
+) -> tuple:
     """CISCO-ENTITY-FRU-CONTROL-MIB cefcFRUPowerStatusTable: 2=on(ON), others=fault (filtered to class 6 PSUs when known)."""
     ent_descrs = ent_descrs or {}
+    ent_names = ent_names or {}
     filter_class6 = bool(ent_classes and any(_int_val(v, 0) == 6 for v in ent_classes.values()))
-    entries = []
+    cand_idxs = []
     for idx in _sorted_idx(oper_states):
         if filter_class6 and _int_val(ent_classes.get(idx), 0) != 6:
             continue
-        st = _int_val(oper_states.get(idx), 0)
-        if st <= 0:
+        if _int_val(oper_states.get(idx), 0) <= 0:
             continue
-        label = decode_text(ent_descrs.get(idx), 48) or f"PSU-{idx}"
+        cand_idxs.append(idx)
+    has_hw = _has_entity_hw_info(cand_idxs, ent_models, ent_serials)
+    entries = []
+    for idx in cand_idxs:
+        st = _int_val(oper_states.get(idx), 0)
+        descr = decode_text(ent_descrs.get(idx), 48)
+        name = decode_text(ent_names.get(idx), 48)
+        if st != 2 and _is_absent_psu_text(descr, name):
+            continue
+        if st in (1, 3, 4) and has_hw and not _entity_slot_has_hw(idx, ent_models, ent_serials):
+            continue
+        label = descr or name or f"PSU-{idx}"
         entries.append((label, st == 2))
     return _format_psu_result(entries)
 
@@ -657,6 +708,8 @@ def parse_huawei_psu(
     pwr_states: dict = None,
     pwr_present: dict = None,
     pwr_descrs: dict = None,
+    ent_models: dict = None,
+    ent_serials: dict = None,
 ) -> tuple:
     """Huawei PSU status from hwPwrStatusTable, hwEntityOperStatus (class 6), or hwdevMPowerStatus."""
     if pwr_states:
@@ -664,13 +717,15 @@ def parse_huawei_psu(
         pwr_descrs = pwr_descrs or {}
         raw_rows = []
         for idx in _sorted_idx(pwr_states):
-            if idx in pwr_present and _int_val(pwr_present.get(idx), 1) == 2:
+            if idx in pwr_present and is_valid_val(pwr_present.get(idx)) and _int_val(pwr_present.get(idx), 1) != 1:
                 continue
             st = _int_val(pwr_states.get(idx), 0)
             if st <= 0 or st == 4:
                 continue
             raw_desc = pwr_descrs.get(idx)
             desc = decode_text(raw_desc, 48) if isinstance(raw_desc, (bytes, bytearray)) else ""
+            if st not in (1, 3) and _is_absent_psu_text(desc):
+                continue
             raw_rows.append((idx, st, desc))
         if raw_rows:
             desc_counts = {}
@@ -693,15 +748,21 @@ def parse_huawei_psu(
         ent_classes = ent_classes or {}
         ent_descrs = ent_descrs or {}
         ent_names = ent_names or {}
-        ent_rows = []
+        cand_rows = []
         for idx in _sorted_idx(ent_oper):
             if _int_val(ent_classes.get(idx), 0) != 6:
                 continue
             st = _int_val(ent_oper.get(idx), 0)
             if st <= 1 or st == 19:
                 continue
-            name = decode_text(ent_names.get(idx), 48)
-            descr = decode_text(ent_descrs.get(idx), 48)
+            cand_rows.append((idx, st, decode_text(ent_names.get(idx), 48), decode_text(ent_descrs.get(idx), 48)))
+        has_hw = _has_entity_hw_info([r[0] for r in cand_rows], ent_models, ent_serials)
+        ent_rows = []
+        for idx, st, name, descr in cand_rows:
+            if st not in (3, 11, 15, 16) and _is_absent_psu_text(name, descr):
+                continue
+            if st in (2, 4) and has_hw and not _entity_slot_has_hw(idx, ent_models, ent_serials):
+                continue
             ent_rows.append((idx, st, name, descr))
         if ent_rows:
             descr_counts = _descr_counts(r[3] for r in ent_rows)
@@ -724,16 +785,21 @@ def parse_huawei_psu(
     return 0, 0, ""
 
 
-def parse_juniper_psu(descrs: dict, states: dict) -> tuple:
+def parse_juniper_psu(descrs: dict, states: dict, fru_states: dict = None) -> tuple:
     """JUNIPER-MIB jnxOperatingTable: power supplies/PEM/PSM/PSU (2=running/5=fullSpeed/7=standby=ON, 3/4/6=fault, 1=unknown skip)."""
+    fru_states = fru_states or {}
     entries = []
     for idx in _sorted_idx(states):
         descr = decode_text(descrs.get(idx), 64)
         is_psu = idx.startswith("2.") or bool(re.search(r"\b(pem|psm|psu)\b|power\s+supply", descr, re.I))
         if not is_psu:
             continue
+        if idx in fru_states and _int_val(fru_states.get(idx), 0) == 2:
+            continue
         st = _int_val(states.get(idx), 0)
         if st <= 1:
+            continue
+        if st not in (2, 5, 7) and _is_absent_psu_text(descr):
             continue
         entries.append((descr or f"PEM-{idx}", st in (2, 5, 7)))
     return _format_psu_result(entries)
@@ -764,8 +830,9 @@ def parse_mikrotik_psu(psu1, psu2, gauge_names: dict = None, gauge_vals: dict = 
     return _format_psu_result(entries)
 
 
-def parse_fortinet_psu(sensor_names: dict, sensor_alarms: dict) -> tuple:
+def parse_fortinet_psu(sensor_names: dict, sensor_alarms: dict, sensor_vals: dict = None) -> tuple:
     """FORTINET-FORTIGATE-MIB fgHwSensorTable: entries matching ps/psu/power (0=ON, 1=fault)."""
+    sensor_vals = sensor_vals or {}
     entries = []
     for idx in _sorted_idx(sensor_names):
         name = decode_text(sensor_names.get(idx), 48)
@@ -777,11 +844,20 @@ def parse_fortinet_psu(sensor_names: dict, sensor_alarms: dict) -> tuple:
             continue
         alarm = _int_val(sensor_alarms.get(idx), -1)
         if alarm >= 0:
+            if alarm != 0 and _is_absent_psu_text(name, decode_text(sensor_vals.get(idx), 48)):
+                continue
             entries.append((name, alarm == 0))
     return _format_psu_result(entries)
 
 
-def parse_hpe_psu(ent_classes: dict, err_states: dict, ent_descrs: dict = None, ent_names: dict = None) -> tuple:
+def parse_hpe_psu(
+    ent_classes: dict,
+    err_states: dict,
+    ent_descrs: dict = None,
+    ent_names: dict = None,
+    ent_models: dict = None,
+    ent_serials: dict = None,
+) -> tuple:
     """HPE Comware HH3C-ENTITY-EXT-MIB hh3cEntityExtErrorStatus joined with entPhysicalClass == 6."""
     ent_descrs = ent_descrs or {}
     ent_names = ent_names or {}
@@ -792,7 +868,11 @@ def parse_hpe_psu(ent_classes: dict, err_states: dict, ent_descrs: dict = None, 
         st = _int_val(err_states.get(idx), 0)
         if st <= 1 or st == 4:
             continue
-        rows.append((idx, st, decode_text(ent_names.get(idx), 48), decode_text(ent_descrs.get(idx), 48)))
+        name = decode_text(ent_names.get(idx), 48)
+        descr = decode_text(ent_descrs.get(idx), 48)
+        if st != 2 and _is_absent_psu_text(name, descr):
+            continue
+        rows.append((idx, st, name, descr))
     if not rows:
         return 0, 0, ""
     descr_counts = _descr_counts(r[3] for r in rows)
@@ -827,18 +907,33 @@ def parse_bdcom_psu(status_val) -> tuple:
     return 0, 0, ""
 
 
-def parse_entity_state_psu(ent_classes: dict, oper_states: dict, ent_descrs: dict = None, ent_names: dict = None) -> tuple:
+def parse_entity_state_psu(
+    ent_classes: dict,
+    oper_states: dict,
+    ent_descrs: dict = None,
+    ent_names: dict = None,
+    ent_models: dict = None,
+    ent_serials: dict = None,
+) -> tuple:
     """RFC 4268 ENTITY-STATE-MIB entStateOper joined with entPhysicalClass == 6 (3=enabled, 2=disabled, 1=unknown)."""
     ent_descrs = ent_descrs or {}
     ent_names = ent_names or {}
-    rows = []
+    cand_rows = []
     for idx in _sorted_idx(oper_states):
         if _int_val(ent_classes.get(idx), 0) != 6:
             continue
         st = _int_val(oper_states.get(idx), 0)
         if st <= 1:
             continue
-        rows.append((idx, st, decode_text(ent_names.get(idx), 48), decode_text(ent_descrs.get(idx), 48)))
+        cand_rows.append((idx, st, decode_text(ent_names.get(idx), 48), decode_text(ent_descrs.get(idx), 48)))
+    has_hw = _has_entity_hw_info([r[0] for r in cand_rows], ent_models, ent_serials)
+    rows = []
+    for idx, st, name, descr in cand_rows:
+        if st != 3 and _is_absent_psu_text(name, descr):
+            continue
+        if st == 2 and has_hw and not _entity_slot_has_hw(idx, ent_models, ent_serials):
+            continue
+        rows.append((idx, st, name, descr))
     if not rows:
         return 0, 0, ""
     descr_counts = _descr_counts(r[3] for r in rows)

@@ -742,6 +742,101 @@ class MibParserTests(unittest.TestCase):
             (2, 1, "PS1: ON, PS2: DOWN"),
         )
 
+    def test_empty_psu_slots_hidden_while_installed_faults_warn_all_vendors(self):
+        # Cisco EnvMon: notPresent (5) and absent description skipped; installed fault warns
+        self.assertEqual(
+            mib.parse_cisco_envmon_psu(
+                {"1": b"PS1", "2": b"PS2 Not Present", "3": b"PS3"},
+                {"1": 1, "2": 6, "3": 3},
+            ),
+            (2, 1, "PS1: ON, PS3: DOWN"),
+        )
+
+        # Cisco FRU: empty bay (offEnvOther=1 with blank model/serial) skipped -> 1/1 ON
+        self.assertEqual(
+            mib.parse_cisco_fru_psu(
+                oper_states={"10": 2, "11": 1},
+                ent_descrs={"10": b"PSU-A", "11": b"PSU-B"},
+                ent_classes={"10": 6, "11": 6},
+                ent_models={"10": b"PWR-C1-350WAC", "11": b""},
+                ent_serials={"10": b"SN100", "11": b""},
+            ),
+            (1, 1, "PSU-A: ON"),
+        )
+        # Cisco FRU: installed fault (offEnvPower=5 or failed=8) warns -> 1/2 ON
+        self.assertEqual(
+            mib.parse_cisco_fru_psu(
+                oper_states={"10": 2, "11": 5},
+                ent_descrs={"10": b"PSU-A", "11": b"PSU-B"},
+                ent_classes={"10": 6, "11": 6},
+                ent_models={"10": b"PWR-C1-350WAC", "11": b"PWR-C1-350WAC"},
+                ent_serials={"10": b"SN100", "11": b"SN101"},
+            ),
+            (2, 1, "PSU-A: ON, PSU-B: DOWN"),
+        )
+        # Cisco FRU: device reporting no model/serial at all still reports faults
+        self.assertEqual(
+            mib.parse_cisco_fru_psu(
+                oper_states={"10": 2, "11": 1},
+                ent_descrs={"10": b"PSU-A", "11": b"PSU-B"},
+                ent_classes={"10": 6, "11": 6},
+            ),
+            (2, 1, "PSU-A: ON, PSU-B: DOWN"),
+        )
+
+        # Huawei hwPwrStatusTable: present=2 or 0 skipped; present=1 & state=2 warns
+        self.assertEqual(
+            mib.parse_huawei_psu(
+                pwr_states={"0.1": 1, "0.2": 2, "0.3": 2, "0.4": 2},
+                pwr_present={"0.1": 1, "0.2": 2, "0.3": 0, "0.4": 1},
+                pwr_descrs={"0.1": b"PWR1", "0.2": b"PWR2", "0.3": b"PWR3", "0.4": b"PWR4"},
+            ),
+            (2, 1, "PWR1: ON, PWR4: DOWN"),
+        )
+        # Huawei hwEntityOperStatus: empty bay offline/disabled with blank model/serial skipped
+        self.assertEqual(
+            mib.parse_huawei_psu(
+                ent_classes={"10": 6, "11": 6, "12": 6},
+                ent_oper={"10": 3, "11": 4, "12": 2},
+                ent_names={"10": b"PWR1", "11": b"PWR2", "12": b"PWR3"},
+                ent_models={"10": b"PAC600S12-CB", "11": b"", "12": b"PAC600S12-CB"},
+                ent_serials={"10": b"HW01", "11": b"", "12": b"HW03"},
+            ),
+            (2, 1, "PWR1: ON, PWR3: DOWN"),
+        )
+
+        # Juniper: jnxFruState=2 (empty) skipped; installed offline (8) / present (3) with fault warns
+        self.assertEqual(
+            mib.parse_juniper_psu(
+                descrs={"2.1.0.0": b"PEM 0", "2.2.0.0": b"PEM 1", "2.3.0.0": b"PEM 2"},
+                states={"2.1.0.0": 2, "2.2.0.0": 6, "2.3.0.0": 6},
+                fru_states={"2.1.0.0": 6, "2.2.0.0": 2, "2.3.0.0": 8},
+            ),
+            (2, 1, "PEM 0: ON, PEM 2: DOWN"),
+        )
+
+        # Fortinet: fgHwSensorEntValue="Not Present" skipped; installed PSU alarm warns
+        self.assertEqual(
+            mib.parse_fortinet_psu(
+                {"1": b"PS1", "2": b"PS2", "3": b"PS3"},
+                {"1": 0, "2": 1, "3": 1},
+                sensor_vals={"1": b"OK", "2": b"Not Present", "3": b"Failed"},
+            ),
+            (2, 1, "PS1: ON, PS3: DOWN"),
+        )
+
+        # Arista / Generic ENTITY-STATE-MIB: empty bay disabled with blank model/serial skipped; installed disabled warns
+        self.assertEqual(
+            mib.parse_entity_state_psu(
+                ent_classes={"1": 6, "2": 6, "3": 6},
+                oper_states={"1": 3, "2": 2, "3": 2},
+                ent_names={"1": b"PSU1", "2": b"PSU2", "3": b"PSU3"},
+                ent_models={"1": b"PWR-500AC", "2": b"", "3": b"PWR-500AC"},
+                ent_serials={"1": b"AR01", "2": b"", "3": b"AR03"},
+            ),
+            (2, 1, "PSU1: ON, PSU3: DOWN"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
