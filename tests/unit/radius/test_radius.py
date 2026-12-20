@@ -321,19 +321,23 @@ class AuditTests(unittest.TestCase):
         self.assertNotIn("COUNT(*) = 0", active_text)
         self.assertIn("%{User-Name}", active_text)
         self.assertIn("%{%{Stripped-User-Name}:-%{User-Name}}", active_text)
-        self.assertIn("%{%{Packet-Src-IP-Address}:-%{Packet-Src-IP-v6-Address}}", active_text)
+        self.assertIn("%{%{Packet-Src-IP-Address}:-%{Packet-Src-IPv6-Address}}", active_text)
         self.assertIn("'%{User-Name}' = '' THEN 'deny'", active_text)
         self.assertIn("LOWER(username)", active_text)
-        self.assertIn("nasname IN ('*', '%{%{Packet-Src-IP-Address}:-%{Packet-Src-IP-v6-Address}}')", active_text)
+        self.assertIn("nasname IN ('*', '%{%{Packet-Src-IP-Address}:-%{Packet-Src-IPv6-Address}}')", active_text)
         self.assertIn("GROUP BY username", active_text)
         self.assertIn("BOOL_AND(allowed)", active_text)
         self.assertIn('!= "ok"', active_text)
 
     def test_radius_policies_handle_ipv6_and_cisco_replace_operator(self):
         root = Path(__file__).resolve().parents[3] / "deploy" / "radius"
-        expr = "%{%{Packet-Src-IP-Address}:-%{Packet-Src-IP-v6-Address}}"
+        expr = "%{%{Packet-Src-IP-Address}:-%{Packet-Src-IPv6-Address}}"
         for name in ("dbms_device_limit", "dbms_huawei_levels", "dbms_dynamic_clients", "postauth_query.pl"):
-            self.assertIn(expr, (root / name).read_text(encoding="utf-8"), name)
+            content = (root / name).read_text(encoding="utf-8")
+            self.assertIn(expr, content, name)
+            self.assertNotIn("Packet-Src-IP-v6-Address", content, name)
+            self.assertNotIn("LIKE '%", content, name)
+        self.assertIn("strpos(nasname, '/') > 0", (root / "dbms_huawei_levels").read_text(encoding="utf-8"))
         self.assertIn("nasname::inet >>=", (root / "dbms_huawei_levels").read_text(encoding="utf-8"))
         for level, attrs in rules.PROFILES.items():
             for attr, op, _val in attrs:

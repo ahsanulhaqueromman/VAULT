@@ -13,7 +13,7 @@
 
 dbms_huawei_levels {
 	if (&reply:Huawei-Exec-Privilege && (&reply:Huawei-Exec-Privilege > 3)) {
-		if ("%{sql:SELECT COUNT(*) FROM nas WHERE type = 'huawei-3' AND (nasname = '%{%{Packet-Src-IP-Address}:-%{Packet-Src-IP-v6-Address}}' OR (nasname LIKE '%/%' AND nasname::inet >>= '%{%{Packet-Src-IP-Address}:-%{Packet-Src-IP-v6-Address}}'::inet))}" != "0") {
+		if ("%{sql:SELECT COUNT(*) FROM nas WHERE type = 'huawei-3' AND (nasname = '%{%{Packet-Src-IP-Address}:-%{Packet-Src-IPv6-Address}}' OR (strpos(nasname, '/') > 0 AND nasname::inet >>= '%{%{Packet-Src-IP-Address}:-%{Packet-Src-IPv6-Address}}'::inet))}" != "0") {
 			update reply {
 				&Huawei-Exec-Privilege := 3
 			}
