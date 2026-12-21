@@ -25,6 +25,16 @@ def _busy():
     return response
 
 
+@api(GET="viewer")
+def unpolled_devices(request):
+    """Subsequent pages of the dashboard list. Never initiates a poll."""
+    try:
+        page, size = int(request.GET.get("page", 1)), int(request.GET.get("size", 10))
+    except ValueError:
+        page, size = 1, 10
+    return JsonResponse(container.snmp().unpolled_devices(page, size))
+
+
 @api(GET="operator", POST="admin")
 def profiles(request):
     """GET: list SNMPv2c profile metadata (no community strings). POST: create profile."""

@@ -154,6 +154,13 @@ class FakeSnmpRepo:
             )
         return out, len(open_rows)
 
+    def unpolled_devices(self, page, size):
+        rows = [{"id": d.id, "name": d.name, "ip": d.ip} for d in self.devices.devices_by_id()
+                if not (cfg := self.dev_snmp.get(d.id)) or (cfg.enabled and not cfg.last_status)]
+        pages = max(1, -(-len(rows) // size))
+        page = min(page, pages)
+        return {"rows": rows[(page-1)*size:page*size], "total": len(rows), "page": page, "pages": pages, "size": size}
+
     def fleet_summary(self, limit=5):
         polled_rows = [c for c in self.dev_snmp.values() if c.enabled and c.last_status]
         ok_rows = [c for c in polled_rows if c.last_status == "OK"]
@@ -577,6 +584,15 @@ class SnmpUseCaseTests(unittest.TestCase):
         )
         cfg = self.uc.poll_device(1)
         self.assertFalse(cfg.temp_alert_open)
+
+    def test_fleet_overview_separates_no_poll_from_failed_attempts(self):
+        self.uc.record_poll_result(2, error="Timeout")
+        summary = self.uc.fleet_overview()
+        self.assertEqual(summary["failed"], 1)
+        self.assertEqual(summary["unpolled"]["total"], 1)
+        self.assertEqual(summary["unpolled"]["rows"], [{"id": 1, "name": "core-sw-01", "ip": "10.252.0.10"}])
+        self.uc.record_poll_result(1, snapshot=SnmpSnapshot())
+        self.assertEqual(self.uc.fleet_overview()["unpolled"]["total"], 0)
 
     def test_fleet_overview_aggregates_psu_cpu_temp_and_ports(self):
         self.uc.create_profile({"name": "Default-RO", "community": "def-comm", "is_default": True})

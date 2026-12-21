@@ -2,6 +2,7 @@
 import threading
 import time
 
+from domain.devices.rules import PAGE_SIZES
 from domain.shared.errors import Conflict, NotFound, OperationFailed, ValidationError
 from domain.snmp import rules
 from domain.snmp.entities import DeviceSnmp, SnmpProfile, SnmpTarget
@@ -463,7 +464,11 @@ class SnmpUseCases:
         return {"count": total, "rows": rows}
 
     def fleet_overview(self, limit=5):
-        return self.repo.fleet_summary(limit)
+        return {**self.repo.fleet_summary(limit), "unpolled": self.unpolled_devices()}
+
+    def unpolled_devices(self, page=1, size=10):
+        """A bounded page of devices with no recorded SNMP inventory poll."""
+        return self.repo.unpolled_devices(max(1, page), size if size in PAGE_SIZES else PAGE_SIZES[0])
 
     def health_notice(self):
         data = self.open_health_alerts(limit=5)

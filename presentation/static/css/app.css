@@ -1544,12 +1544,14 @@ button.cmd-user:focus-visible{outline:2px solid var(--blue);outline-offset:2px;b
 }
 
 /* ---------- Dashboard: Needs attention / Recent configuration changes lists ---------- */
-#dashboard .card>.title{margin-bottom:10px;flex-wrap:nowrap;align-items:flex-start}
-#dashboard .card>.title>.link{flex:none;white-space:nowrap;margin-top:2px}
-#dashboard .card>.title h3{margin:0}
-#dashboard h4{display:flex;align-items:center;justify-content:space-between;margin:6px 0 4px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
-#dashboard h4 b{font-size:13px;letter-spacing:0}
-#dashboard h4 b.r{color:var(--bad)}
+#dashboard .card>.title{margin-bottom:14px;gap:6px 12px;align-items:flex-start}
+#dashboard .card>.title>div:first-child{flex-basis:auto}
+#dashboard .card>.title>.link{max-width:100%;margin-top:-3px;padding-inline:2px}
+#dashboard h2{margin:0;font-size:16px;font-weight:650;letter-spacing:-.018em;line-height:1.4}
+#dashboard h3::before{display:none}
+#dashboard h3{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;justify-content:space-between;margin:6px 0 4px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+#dashboard h3 b{font-size:13px;letter-spacing:0}
+#dashboard h3 b.r{color:var(--bad)}
 .dl{list-style:none;margin:0 0 8px;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:2px}
 .dl a{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;min-height:44px;padding:7px 10px;border-radius:10px;color:var(--ink);text-decoration:none;transition:background .15s var(--ease)}
 .dl a:hover,.dl a:focus-visible{background:var(--soft)}
@@ -1702,7 +1704,7 @@ select{height:38px;min-height:38px;padding:0 30px 0 11px;font-size:13.5px;line-h
 }
 
 /* ---- Dashboard: Backup age and Response time ---- */
-#dashboard h4 b.r.w{color:var(--warn)}
+#dashboard h3 b.r.w{color:var(--warn)}
 .ag-ok{--c:var(--ok)}.ag-info{--c:var(--info)}.ag-warn{--c:var(--warn)}.ag-bad{--c:var(--bad)}.ag-idle{--c:var(--idle)}
 .age{margin-bottom:10px}
 .age-top{display:flex;align-items:baseline;gap:8px;margin-bottom:10px}
@@ -1842,7 +1844,6 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 @media (pointer:coarse),(max-width:760px){.b,.pager .b{min-height:44px}.x,.hw-x,.alarm-fold{width:44px;height:44px}}
 .rv-ok{color:var(--ok)!important}
 .rv-all{margin-left:auto;font-size:12.5px;font-weight:600}
-.rv-all+b{margin-left:10px}
 
 
 /* ---- Ringing hardware alarm (core/alarm.js): red panel on every screen until silenced ---- */
@@ -2503,7 +2504,7 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 #dashSnmp .dash-snmp-kpis{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:14px}
 .dash-snmp-lists{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;padding-top:4px}
 .dash-snmp-col{min-width:0}
-.dash-snmp-col h4{margin:0 0 6px}
+.dash-snmp-col h3{margin:0 0 6px}
 
 @media (max-width:1380px){
   .snmp-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}

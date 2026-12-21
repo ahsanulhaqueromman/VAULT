@@ -1,4 +1,5 @@
 """SNMPv2c Django ORM repositories and Rack hardware sync adapter."""
+from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Max, Q, Sum
 
@@ -247,6 +248,18 @@ class DjangoSnmpRepository:
             for r in qs[:limit]
         ]
         return rows, total
+
+    def unpolled_devices(self, page, size):
+        # Devices using the default profile may have no SNMP row until their first poll.
+        # A failed poll is still an attempt. Explicitly disabled devices are out of scope.
+        devices = (
+            DeviceRow.objects.filter(Q(snmp__isnull=True) | Q(snmp__enabled=True, snmp__last_status=""))
+            .order_by("name", "ip", "id").values("id", "name", "ip")
+        )
+        pager = Paginator(devices, size)
+        current = pager.get_page(page)
+        return {"rows": list(current), "total": pager.count, "page": current.number,
+                "pages": pager.num_pages, "size": size}
 
     def fleet_summary(self, limit=5):
         qs = DeviceSnmpRow.objects.filter(enabled=True).exclude(last_status="")

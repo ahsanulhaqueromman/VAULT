@@ -81,6 +81,8 @@ class BrowserSmokeTests(unittest.TestCase):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         self.page.locator("#dashStatus").wait_for(state="visible")
         self.assertEqual(self.page.locator('#dashboard a[href$="#add"]').count(), 0)
+        self.assertTrue(self.page.locator('.network-actions a[href="/devices"]').is_visible())
+        self.assertTrue(self.page.locator('.network-actions a[href="/backups#search"]').is_visible())
         self.assertTrue(self.page.locator("#sshCard").is_visible())
         self.assertLess(self.page.locator("#sshCard").bounding_box()["y"],
                         self.page.locator("#attention").bounding_box()["y"])
@@ -100,9 +102,40 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.page.locator("#trendMetric").select_option("latency")
         self.assertIn("Average ping", self.page.locator("#upSub").inner_text())
-        for target in ("dashSnmp", "age", "rtt"):
+        self.assertTrue(self.page.locator("#rtt").is_visible())
+        self.assertNotIn("Ping latency (P95)", self.page.locator("#networkReadings").inner_text())
+        for target in ("dashSnmp", "age", "snmpUnpolled"):
             self.page.locator(f'#networkReadings button[aria-controls="{target}"]').first.click()
             self.assertTrue(self.page.locator(f"#{target}").is_visible())
+        self.assertTrue(self.page.locator("#hardwareView").is_visible())
+        self.assertTrue(self.page.locator("#snmpUnpolled").inner_text())
+        self.assert_no_page_errors()
+
+    def test_unpolled_devices_can_be_opened_from_the_dashboard(self):
+        rows = [{"id": i, "name": f"sw-{i}", "ip": f"192.0.2.{i}"} for i in range(1, 12)]
+        first = {"rows": rows[:10], "total": 11, "page": 1, "pages": 2, "size": 10}
+
+        def dashboard(route):
+            response = route.fetch()
+            data = response.json()
+            data["snmp"]["unpolled"] = first
+            data["total"] = 11
+            route.fulfill(response=response, json=data)
+
+        self.page.route("**/api/dashboard", dashboard)
+        self.page.route("**/api/snmp/unpolled?*", lambda route: route.fulfill(
+            json={**first, "page": 2, "rows": rows[10:]}))
+        self.page.set_viewport_size({"width": 375, "height": 812})
+        self.sign_in(VIEWER_USERNAME, VIEWER_PASSWORD)
+        tile = self.page.locator('#networkReadings [aria-controls="snmpUnpolled"]')
+        self.assertIn("11 devices", tile.inner_text())
+        self.assertIn("sw-1", tile.inner_text())
+        tile.press("Enter")
+        first_device = self.page.locator('#snmpUnpolled a[href="/devices/1#snmp"]')
+        self.assertIn("192.0.2.1", first_device.inner_text())
+        self.page.locator('#snmpUnpolled [data-pg="2"]').click()
+        self.page.locator('#snmpUnpolled a[href="/devices/11#snmp"]').wait_for()
+        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.assert_no_page_errors()
 
     def test_device_port_down_includes_admin_down_and_preserves_status(self):
@@ -288,6 +321,8 @@ class BrowserSmokeTests(unittest.TestCase):
         self.page.set_viewport_size({"width": 390, "height": 844})
         self.sign_in(VIEWER_USERNAME, VIEWER_PASSWORD)
         self.assertEqual(self.page.locator("#sshCard").count(), 0)
+        self.assertEqual(self.page.locator('.network-actions a[href="/devices"]').count(), 0)
+        self.assertTrue(self.page.locator('.network-actions a[href="/backups#search"]').is_visible())
 
         menu_button = self.page.locator("#menuBtn")
         menu_button.click()

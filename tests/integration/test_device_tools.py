@@ -46,6 +46,26 @@ class DeviceToolsTests(TestCase):
             self.pk, SnmpSnapshot(serial_number=serial, interfaces=ports, model_name="router"),
             expected_ip=self.device.ip)
 
+    def test_dashboard_unpolled_devices_and_viewer_pagination(self):
+        devices = [
+            Device.objects.create(ip=f"192.0.2.{n}", name=f"sw-{n}", device_type="cisco_ios")
+            for n in range(11, 25)
+        ]
+        DeviceSnmp.objects.create(device=devices[0], enabled=False)
+        DeviceSnmp.objects.create(device=devices[1], last_status="OK", last_poll_at=timezone.now())
+        DeviceSnmp.objects.create(device=devices[2], last_status="FAILED", last_poll_at=timezone.now())
+        DeviceSnmp.objects.create(device=devices[3], enabled=True)
+        first = self.snmp.fleet_overview()["unpolled"]
+        self.assertEqual((first["total"], first["pages"], len(first["rows"])), (12, 2, 10))
+        self.client.force_login(self.viewer)
+        url = "/api/snmp/unpolled"
+        second = self.client.get(url, {"page": 2}, secure=True).json()
+        rows = first["rows"] + second["rows"]
+        self.assertEqual(rows, [{"id": d.pk, "name": d.name, "ip": d.ip} for d in [self.device, *devices[3:]]])
+        self.assertEqual(self.client.get(url, {"size": 999}, secure=True).json(), first)
+        self.assertEqual(self.client.get(url, {"page": "bad"}, secure=True).json(), first)
+        self.assertEqual(self.client.post(url, secure=True).status_code, 405)
+
     def test_personal_favourites_are_idempotent_and_removed_with_device(self):
         for _ in range(2):
             self.assertEqual(self.post(views.pin_device, {"enabled": True}, self.viewer).status_code, 200)
