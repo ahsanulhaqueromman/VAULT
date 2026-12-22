@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from domain.shared.errors import Unavailable
 from infrastructure.monitoring import services
-from infrastructure.monitoring.cache_keys import FAILS_KEY, LATEST_KEY
+from infrastructure.monitoring.cache_keys import DOWN_SINCE_KEY, FAILS_KEY, LATEST_KEY
 from infrastructure.monitoring.models import PingHistory
 
 
@@ -93,6 +93,9 @@ class PingMonitor:
 
     def fail_sweeps(self):
         return {int(k): n for k, n in (cache.get(FAILS_KEY) or {}).items()}
+
+    def down_since(self):
+        return {int(k): ts for k, ts in (cache.get(DOWN_SINCE_KEY) or {}).items()}
 
     def offline_alerts(self):
         return services.offline_notification_state()

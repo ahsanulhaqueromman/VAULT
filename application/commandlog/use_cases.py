@@ -227,12 +227,19 @@ class SessionLogUseCases:
             logger.warning("Break-glass: %s device login(s) without RADIUS", new)
         return new
 
-    def break_glass(self, limit=50):
-        """Open break-glass logins, newest first: {"count": all open, "rows": [{id, device_ip, name, username,
-        source_ip, at}]}."""
-        rows, total = self.store.open_break_glass(limit)
-        name_of = self.namer() if rows else None
-        return {"count": total, "rows": [{**r, "name": name_of(r["device_ip"])} for r in rows]}
+    def break_glass(self, limit=50, *, separate_users=()):
+        """Open logins, newest first. The dashboard can request a second, independently limited group."""
+        rows, total = self.store.open_break_glass(limit, exclude_users=separate_users)
+        separate, count = self.store.open_break_glass(limit, only_users=separate_users) if separate_users else ([], 0)
+        name_of = self.namer() if rows or separate else None
+
+        def named(items):
+            return [{**r, "name": name_of(r["device_ip"])} for r in items]
+
+        result = {"count": total, "rows": named(rows)}
+        if separate_users:
+            result["separate"] = {"users": separate_users, "count": count, "rows": named(separate)}
+        return result
 
     def break_glass_notice(self):
         """The top-bar notification card (None when there is nothing open)."""

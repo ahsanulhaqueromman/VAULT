@@ -57,16 +57,23 @@ class DashboardUseCases:
                 down = [pk for pk in down if pk not in quiet]
             down_devs = self.devices.devices_with_pks(down) if down else []
             offline_count = len(down_devs)
-            fails = self.pings.fail_sweeps()
-            offline = [{"id": d.id, "name": d.name, "ip": d.ip,
-                        "down_s": rules.down_for(fails.get(d.id, 0), self.ping_seconds)}
-                       for d in down_devs[:rules.SHOW]]
+            if down_devs:
+                fails, since, now = self.pings.fail_sweeps(), self.pings.down_since(), self.clock()
+                # Prefer the actual transition time. Older caches may only have the failed sweep count.
+                for d in down_devs:
+                    duration = rules.down_for(fails.get(d.id, 0), self.ping_seconds)
+                    started = (datetime.fromtimestamp(since[d.id], now.tzinfo) if d.id in since else
+                               now - timedelta(seconds=duration) if duration else None)
+                    offline.append({"id": d.id, "name": d.name, "ip": d.ip, "down_s": duration, "ts": started})
+                offline.sort(key=lambda r: (r["ts"] is not None, r["ts"], r["id"]), reverse=True)
+                offline = offline[:rules.SHOW]
         failing = self.devices.failing_devices()
         shown = failing[:rules.SHOW]
         why = self.backups.last_failure_messages([d["ip"] for d in shown])
         failed = [{"id": d["id"], "name": d["name"], "ip": d["ip"], "ts": d["last_run"],
                    "message": (why.get(d["ip"]) or "")[:160]} for d in shown]
-        return {"offline": offline, "offline_count": offline_count, "failed": failed, "failed_count": len(failing),
+        return {"limit": rules.SHOW, "offline": offline, "offline_count": offline_count,
+                "failed": failed, "failed_count": len(failing),
                 "retry_count": self.backups.retry_count(), "hardware": self.hardware_alarms(),
                 "review": self.changes_to_review(), "reboots": self.snmp_reboots(),
                 "snmp_health": self.snmp_health()}
@@ -76,7 +83,7 @@ class DashboardUseCases:
         if self.snmp is None:
             return None
         try:
-            return self.snmp.open_health_alerts(rules.SHOW)
+            return self.snmp.open_health_alerts(rules.SHOW, newest_first=True)
         except Exception:
             logger.info("Dashboard: SNMP PSU/CPU health unavailable", exc_info=True)
             return None
@@ -128,12 +135,16 @@ class DashboardUseCases:
         """Device logins that did not go through RADIUS (a local account), not yet acknowledged; device_id links one
         to its device. None when they cannot be read."""
         try:
-            data = self.session_log.break_glass(rules.SHOW)
+            data = self.session_log.break_glass(rules.SHOW, separate_users=rules.SEPARATE_LOCAL_ACCOUNTS)
         except Exception:
             logger.info("Dashboard: break-glass logins unavailable", exc_info=True)
             return None
-        ids = {d.ip: d.id for d in self.devices.devices_with_ips({r["device_ip"] for r in data["rows"]})}
-        return {"count": data["count"], "rows": [{**r, "device_id": ids.get(r["device_ip"])} for r in data["rows"]]}
+        groups = (data, data["separate"])
+        ips = {r["device_ip"] for group in groups for r in group["rows"]}
+        ids = {d.ip: d.id for d in self.devices.devices_with_ips(ips)}
+        for group in groups:
+            group["rows"] = [{**r, "device_id": ids.get(r["device_ip"])} for r in group["rows"]]
+        return data
 
     def recent_changes(self):
         """The newest saved configuration changes, linked to their device when it still exists."""

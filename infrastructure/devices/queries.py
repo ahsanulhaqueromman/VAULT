@@ -5,7 +5,7 @@ Everything handed out is plain data - domain Device entities, dicts, tuples or n
 so a caller cannot save, delete or lazily query through what it was given. The devices feature itself uses
 DjangoDeviceRepository (repositories.py).
 """
-from django.db.models import Q
+from django.db.models import F, Q
 
 from domain.shared.errors import NotFound
 from infrastructure.devices.models import Device as DeviceRow
@@ -52,7 +52,8 @@ def device_names(pk_list):
 def failing_devices():
     """Devices whose latest backup attempt FAILED (current state), newest first - for the notifications centre."""
     from infrastructure.devices.operations import maintained
-    return list(DeviceRow.objects.filter(last_status="FAILED").exclude(pk__in=maintained()).order_by("-last_run")
+    return list(DeviceRow.objects.filter(last_status="FAILED").exclude(pk__in=maintained())
+                .order_by(F("last_run").desc(nulls_last=True), "-id")
                 .values("id", "name", "ip", "last_status", "last_run"))
 
 

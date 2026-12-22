@@ -19,7 +19,7 @@
 {% include "components/_web_app.html" %}
 <link rel="preload" href="{% static 'fonts/inter-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{% static 'css/app.css' %}?v=1351">
-<link rel="stylesheet" href="{% static 'css/workspace.css' %}?v=6">
+<link rel="stylesheet" href="{% static 'css/workspace.css' %}?v=8">
 <script src="{% static 'js/core/transition.js' %}?v=125"></script>
 </head>
 <body class="r-{{ request.user.role }}" data-user-id="{{ request.user.id }}" data-alarm-sound="{% static 'sounds/hardware-alarm.mp3' %}" data-page="{% if denied %}denied{% else %}{{ page.key }}{% endif %}" data-idle-timeout-ms="{{ session_idle_ms|default:900000 }}"{% if session_remember %} data-session-remember="1"{% endif %}{% if device_id %} data-device-id="{{ device_id }}"{% endif %}{% if denied %} data-denied="1"{% endif %}>
@@ -104,11 +104,11 @@
 <script src="{% static 'js/core/alarm.js' %}?v=129" defer></script>
 <script src="{% static 'js/core/notifications.js' %}?v=134" defer></script>
 <script src="{% static 'js/pages/device-tools.js' %}?v=1" defer></script>
-<script src="{% static 'js/pages/dashboard.js' %}?v=165" defer></script>
+<script src="{% static 'js/pages/dashboard.js' %}?v=166" defer></script>
 <script src="{% static 'js/pages/devices.js' %}?v=156" defer></script>
 <script src="{% static 'js/pages/racks.js' %}?v=122" defer></script>
 <script src="{% static 'js/core/backup-jobs.js' %}?v=130" defer></script>
-<script src="{% static 'js/pages/backups.js' %}?v=143" defer></script>
+<script src="{% static 'js/pages/backups.js' %}?v=145" defer></script>
 <script src="{% static 'js/pages/logs.js' %}?v=128" defer></script>
 <script src="{% static 'js/pages/users.js' %}?v=132" defer></script>
 <script src="{% static 'js/pages/settings.js' %}?v=147" defer></script>

@@ -94,6 +94,9 @@ class Pings:
     def fail_sweeps(self):
         return {2: 5}
 
+    def down_since(self):
+        return {}
+
 
 class Radius:
     def __init__(self, down=False):
@@ -145,8 +148,9 @@ class SessionLog:
                                       "first_at": NOW, "last_at": NOW}][:limit]}
 
 
-    def break_glass(self, limit):
-        return {"count": 1, "rows": [{"id": 4, "device_ip": "10.0.0.1", "name": "sw1", "username": "admin",
+    def break_glass(self, limit, *, separate_users):
+        return {"separate": {"users": separate_users, "rows": [], "count": 0},
+                "count": 1, "rows": [{"id": 4, "device_ip": "10.0.0.1", "name": "sw1", "username": "admin",
                                       "source_ip": "192.0.2.9", "at": NOW}]}
 
 
@@ -154,7 +158,7 @@ class BrokenAlarms(SessionLog):
     def hardware_alarms(self, limit):
         raise RuntimeError("database down")
 
-    def break_glass(self, limit):
+    def break_glass(self, limit, *, separate_users):
         raise RuntimeError("database down")
 
 
@@ -339,6 +343,16 @@ class UseCaseTests(unittest.TestCase):
         self.assertEqual([(r["label"], r["id"], r["device_id"]) for r in hw["rows"]],
                          [("Power supply 1", 7, 2), ("CPU", 8, None)])     # id stays the alarm's (Dismiss)
         self.assertIsNone(make(session_log=BrokenAlarms()).hardware_alarms())   # unreadable: the card still works
+
+    def test_newest_offline_devices_selected_before_limiting(self):
+        uc = make(latest={str(i): {"up": False} for i in range(1, 10)})
+        uc.devices.rows = [SimpleNamespace(id=i, name=f"sw{i}", ip=f"10.0.0.{i}") for i in range(1, 10)]
+        uc.pings.down_since = lambda: {i: NOW.timestamp() - (10 - i) * 60 for i in range(3, 10)}
+        att = uc.attention()
+        self.assertEqual(att["offline_count"], 9)
+        self.assertEqual([r["id"] for r in att["offline"]], [9, 8, 7, 6, 5, 2])
+        self.assertEqual(att["offline"][0]["ts"], NOW - timedelta(minutes=1))
+        self.assertEqual(att["offline"][-1]["ts"], NOW - timedelta(minutes=5))
 
     def test_logins_without_radius_only_for_administrators(self):
         bg = make().dashboard(show_internals=True)["break_glass"]

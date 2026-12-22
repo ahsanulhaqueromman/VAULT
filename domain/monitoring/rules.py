@@ -2,6 +2,7 @@
 thinned out, and how devices are counted per vendor and per last result. Pure Python."""
 GB = 1024 ** 3
 SHOW = 6                # rows per Dashboard list; the card says how many more there are
+SEPARATE_LOCAL_ACCOUNTS = ("_OPS_", "_SYSTEM_", "eca")
 CHART_POINTS = 288      # uptime chart: a 640-pixel line needs no more; a 60 s sweep writes 1,440 a day
 RESULTS = ("SUCCESS", "UNCHANGED", "FAILED")
 

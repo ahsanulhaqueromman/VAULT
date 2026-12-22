@@ -161,10 +161,17 @@ class DjangoSessionLogStore:
     def record_break_glass(self, rows):
         return services.record_break_glass(rows)
 
-    def open_break_glass(self, limit):
+    def open_break_glass(self, limit, *, only_users=(), exclude_users=()):
         if not services.break_glass_on():           # System Settings > Login without RADIUS is off: none shown
             return [], 0
         rows = BreakGlassLogin.objects.filter(acknowledged_at__isnull=True)
+        # Split before counting and limiting so a busy account cannot crowd out other logins.
+        if only_users or exclude_users:
+            rows = rows.alias(account=Lower("username"))
+            if only_users:
+                rows = rows.filter(account__in=[u.lower() for u in only_users])
+            if exclude_users:
+                rows = rows.exclude(account__in=[u.lower() for u in exclude_users])
         return ([{"id": r.id, "device_ip": r.device_ip, "username": r.username, "source_ip": r.source_ip,
                   "at": r.at} for r in rows[:limit]], rows.count())
 

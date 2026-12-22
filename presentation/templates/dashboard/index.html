@@ -37,6 +37,16 @@
             <select id="alertFilter" aria-label="Filter alerts" hidden></select>
           </div>
           <div id="attention" role="group" aria-label="Current alerts"><div class="loading-block" role="status">Checking devices…</div></div>
+          <div id="alertActions"></div>
+          {% if page_urls.users %}
+          <details id="localLogins" hidden>
+            <summary>
+              <span>Local logins without RADIUS<small id="localAccounts"></small></span>
+              <strong id="localCount"></strong>
+            </summary>
+            <div id="localRows"></div>
+          </details>
+          {% endif %}
         </section>
         <div id="deviceWatch" role="group" aria-label="Pinned devices and notices" hidden></div>
       </div>

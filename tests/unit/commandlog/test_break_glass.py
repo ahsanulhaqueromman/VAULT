@@ -33,10 +33,12 @@ class Store(MemoryStore):
         self.recorded.extend(rows)
         return len(rows)
 
-    def open_break_glass(self, limit):
+    def open_break_glass(self, limit, *, only_users=(), exclude_users=()):
         if not self.on:
             return [], 0
         rows = [{k: r[k] for k in ("id", "device_ip", "username", "source_ip", "at")} for r in self.recorded]
+        rows = [r for r in rows if (not only_users or r["username"] in only_users)
+                and r["username"] not in exclude_users]
         return rows[:limit], len(rows)
 
     def acknowledge_break_glass(self, row_id, username):

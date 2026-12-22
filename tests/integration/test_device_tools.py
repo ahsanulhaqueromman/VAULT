@@ -2,6 +2,7 @@
 import json
 import tempfile
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ from domain.snmp.mib import parse_interfaces
 from infrastructure.accounts.models import User
 from infrastructure.backups import repositories as storage
 from infrastructure.backups.services import backup_device
+from infrastructure.commandlog.models import BreakGlassLogin
 from infrastructure.devices import operations, queries
 from infrastructure.devices.models import Device, Favourite, PortReading, Replacement
 from infrastructure.snmp.models import DeviceSnmp
@@ -32,7 +34,7 @@ class DeviceToolsTests(TestCase):
         self.snmp = container.snmp()
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        override = self.settings(BACKUP_DIR=temp.name, KEEP_VERSIONS=10)
+        override = self.settings(BACKUP_DIR=Path(temp.name), KEEP_VERSIONS=10)
         override.enable()
         self.addCleanup(override.disable)
 
@@ -45,6 +47,43 @@ class DeviceToolsTests(TestCase):
         return self.snmp.record_poll_result(
             self.pk, SnmpSnapshot(serial_number=serial, interfaces=ports, model_name="router"),
             expected_ip=self.device.ip)
+
+    @patch("application.commandlog.use_cases.SessionLogUseCases.active_sessions", return_value=[])
+    @patch("infrastructure.monitoring.adapters.RadiusAccess.summary", return_value={})
+    @patch("infrastructure.commandlog.store.DjangoRadiusLogins.namer", return_value=lambda ip: "edge")
+    def test_dashboard_local_logins_split_before_counting_and_limiting(self, _namer, _summary, _sessions):
+        now = timezone.now()
+        users = ["_OPS_", "_SYSTEM_", "eca", "_ops_", "ECA", "_system_", "eca", "admin", "eca-admin", "_OPS_2"]
+        for i, name in enumerate(users):
+            BreakGlassLogin.objects.create(event_id=i+1, username=name, device_ip=self.device.ip,
+                                           at=now-timedelta(minutes=i))
+        admin = User.objects.create(username="noc", role="admin")
+        self.client.force_login(admin)
+        bg = self.client.get("/api/dashboard", secure=True).json()["break_glass"]
+        self.assertEqual(bg["count"], 3)
+        self.assertEqual([r["username"] for r in bg["rows"]], users[7:])
+        local = bg["separate"]
+        self.assertEqual(local["count"], 7)
+        self.assertEqual([r["username"] for r in local["rows"]], users[:6])
+        self.assertEqual((local["rows"][0]["at"], local["rows"][0]["device_id"]), (fmt_dt(now), self.pk))
+        self.assertEqual(container.session_log().break_glass()["count"], 10)
+        ack = self.client.post(f"/api/break-glass/{local['rows'][0]['id']}/acknowledge", {},
+                               content_type="application/json", secure=True)
+        self.assertEqual(ack.status_code, 200)
+        self.assertEqual(container.monitoring().break_glass()["separate"]["count"], 6)
+        self.client.force_login(self.viewer)
+        self.assertIsNone(self.client.get("/api/dashboard", secure=True).json()["break_glass"])
+
+    def test_dashboard_health_uses_latest_polls_without_changing_other_lists(self):
+        now = timezone.now()
+        DeviceSnmp.objects.create(device=self.device, enabled=True, psu_alert_open=True, last_poll_at=now-timedelta(days=1))
+        for i in range(7):
+            device = Device.objects.create(ip=f"192.0.2.{20+i}", name=f"sw{i}", device_type="cisco_ios")
+            DeviceSnmp.objects.create(device=device, enabled=True, cpu_alert_open=True, last_poll_at=now-timedelta(minutes=i))
+        newest = container.monitoring().snmp_health()
+        self.assertEqual(newest["count"], 8)
+        self.assertEqual([r["name"] for r in newest["rows"]], [f"sw{i}" for i in range(6)])
+        self.assertEqual(self.snmp.open_health_alerts()["rows"][0]["device_id"], self.pk)
 
     def test_dashboard_unpolled_devices_and_viewer_pagination(self):
         devices = [
