@@ -40,6 +40,8 @@ class PingMonitor(Protocol):
 
     def fail_sweeps(self) -> dict: ...                            # {device id: failed sweeps in a row}
 
+    def down_since(self) -> dict: ...                             # {device id: first observed down, Unix seconds}
+
 
 class RadiusAccess(Protocol):
     def summary(self, hours: int) -> dict: ...                    # device logins + "violations"; Unavailable if down

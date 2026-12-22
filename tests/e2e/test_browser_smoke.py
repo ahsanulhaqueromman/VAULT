@@ -1,6 +1,6 @@
 import os
 import unittest
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import sync_playwright
 
@@ -111,6 +111,44 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertTrue(self.page.locator("#snmpUnpolled").inner_text())
         self.assert_no_page_errors()
 
+    def test_latest_six_alerts_and_separate_local_logins(self):
+        def device(n):
+            return {"id": n, "name": f"sw-{n}", "ip": f"192.0.2.{n}", "ts": f"2026-12-21 09:{n:02}:00"}
+
+        def login(n, user):
+            row = device(n)
+            return {**row, "device_id": n, "device_ip": row["ip"], "username": user, "at": row["ts"]}
+
+        def dashboard(route):
+            response = route.fetch()
+            data = response.json()
+            data.update(total=20, unsaved=None, attention={
+                "offline": [device(9), device(1)], "offline_count": 2,
+                "failed": [device(i) for i in (8, 6, 4, 3, 2)], "failed_count": 5,
+                "reboots": {"count": 1, "rows": [{**device(5), "device_id": 5, "reboot_detected_at": device(5)["ts"]}]},
+            }, break_glass={"count": 1, "rows": [login(7, "admin")], "separate": {
+                "users": ["_OPS_", "_SYSTEM_", "eca"], "count": 89, "rows": [login(i, "_OPS_") for i in range(16, 10, -1)]}})
+            route.fulfill(response=response, json=data)
+
+        self.page.route("**/api/dashboard", dashboard)
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        rows = self.page.locator("#attention li a")
+        self.assertEqual([a.get_attribute("href") for a in rows.all()],
+                         ["/devices/9", "/devices/8", "/devices/7", "/devices/6", "/devices/5#snmp", "/devices/4"])
+        self.assertIn("6 of 9 open", self.page.locator("#dashStatus").inner_text())
+        self.assertNotIn("_OPS_", self.page.locator("#attention").inner_text())
+        self.assertIn("89 open", self.page.locator("#localCount").inner_text())
+        self.page.locator("#localLogins summary").click()
+        self.assertEqual(self.page.locator("#localRows [data-bg-ack]").count(), 6)
+        self.page.locator("#alertFilter").select_option("Backups")
+        self.assertEqual(rows.count(), 5)
+        self.page.locator("#alertFilter").select_option("Access")
+        self.assertEqual(rows.count(), 1)
+        self.assertIn("admin", rows.first.inner_text())
+        self.page.set_viewport_size({"width": 320, "height": 720})
+        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assert_no_page_errors()
+
     def test_unpolled_devices_can_be_opened_from_the_dashboard(self):
         rows = [{"id": i, "name": f"sw-{i}", "ip": f"192.0.2.{i}"} for i in range(1, 12)]
         first = {"rows": rows[:10], "total": 11, "page": 1, "pages": 2, "size": 10}
@@ -136,6 +174,53 @@ class BrowserSmokeTests(unittest.TestCase):
         self.page.locator('#snmpUnpolled [data-pg="2"]').click()
         self.page.locator('#snmpUnpolled a[href="/devices/11#snmp"]').wait_for()
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assert_no_page_errors()
+
+    def test_device_backup_header_compares_previous_and_selected_versions(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        files = [{"file": f"2026/12/{day}/Core_{day}.txt", "time": f"2026-12-{day} 12:30:00", "size": 1500}
+                 for day in (21, 20, 18, 17)]
+        fixtures = {
+            "/api/devices/1": {"id": 1, "name": "Core", "ip": "192.0.2.1", "device_type": "cisco_ios"},
+            "/api/backup-tree/1": {"device": "Core", "years": []},
+            "/api/backups/Core": files[:1],
+            "/api/snmp/devices/1": {"enabled": False},
+            "/api/snmp/devices/1/live": {"interfaces": []},
+        }
+        for path in fixtures:
+            self.page.route(f"**{path}", lambda route: route.fulfill(json=fixtures[urlparse(route.request.url).path]))
+        self.page.route("**/api/diff/Core?*", lambda route: route.fulfill(
+            content_type="text/plain", body="--- older\n+++ newer\n-old\n+new"))
+        self.page.goto(f"{BASE_URL}/devices/1")
+        quick = self.page.locator("#dpGroup h3 #dpCompare")
+        quick.wait_for()
+        self.assertTrue(quick.is_disabled())
+        self.assertTrue(self.page.locator("#dpCompareHint").is_visible())
+
+        def compare(button, older, newer):
+            with self.page.expect_request("**/api/diff/Core?*") as req:
+                button.click()
+            self.assertEqual(parse_qs(urlparse(req.value.url).query),
+                             {"a": [files[older]["file"]], "b": [files[newer]["file"]]})
+            self.assertEqual(self.page.locator("#vBody .l.a").inner_text(), "+new")
+            self.assertEqual(self.page.locator("#vBody .l.r").inner_text(), "-old")
+            self.page.locator("#vClose").click()
+
+        fixtures["/api/backups/Core"] = files[:2]
+        self.page.reload()
+        compare(quick, 1, 0)
+        self.assertEqual(self.page.locator("#dpChooseVersions").count(), 0)
+        fixtures["/api/backups/Core"] = files
+        self.page.set_viewport_size({"width": 320, "height": 720})
+        self.page.reload()
+        self.page.locator("#dpChooseVersions").click()
+        self.page.locator("#dpNewer").select_option("1")
+        self.assertEqual(self.page.locator("#dpOlder option").count(), 2)
+        self.page.locator("#dpOlder").select_option("3")
+        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        compare(self.page.locator("#dpCompareForm button"), 3, 1)
+        self.page.locator("#dpNewer").press("Escape")
+        self.assertTrue(self.page.locator("#dpCompareForm").is_hidden())
         self.assert_no_page_errors()
 
     def test_device_port_down_includes_admin_down_and_preserves_status(self):
@@ -248,21 +333,37 @@ class BrowserSmokeTests(unittest.TestCase):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         self.page.set_viewport_size({"width": 320, "height": 720})
         latest = {"file": "core.txt", "size": 500, "time": "2026-01-01 12:00:00"}
-        data = [{"name": "Core", "count": 1, "latest": latest}]
+        data = [{"name": "Core", "count": 2, "latest": latest, "previous": "prev.txt"},
+                {"name": "Empty", "count": 0, "device_id": 2}]
         self.page.route("**/api/backups", lambda route: route.fulfill(json=data))
+        self.page.route("**/api/backups/Core", lambda route: route.fulfill(json=[latest, {**latest, "file": "prev.txt"}]))
         self.page.goto(f"{BASE_URL}/backups#search")
         self.page.locator("#cfgQ").wait_for()
         self.assertFalse(self.page.locator("#folderPanel").is_visible())
         self.page.locator('[aria-controls="folderPanel"]').click()
-        self.page.locator(".folder-actions [data-a=view]").wait_for()
+        self.page.locator("#bkList [data-a=view]").wait_for()
+        self.assertEqual(self.page.locator("#backups h1").inner_text(), "Configuration Backups")
+        self.assertIn("core.txt", self.page.locator("#bkList .row .n").inner_text())
+        self.assertTrue(self.page.locator("#bkList [data-a=diff]").is_visible())
+        self.assertTrue(self.page.locator("#delBk").is_visible())
+        self.assertTrue(self.page.locator("#bkDlSel").is_visible())
+        self.assertTrue(self.page.locator("#bkDlSel").is_disabled())
+        self.assertTrue(self.page.locator('.bksel[value="Empty"]').is_disabled())
+        self.page.locator("#bkAll").check()
+        self.assertTrue(self.page.locator("#bkDlSel").is_enabled())
+        self.assertFalse(self.page.locator('.bksel[value="Empty"]').is_checked())
         download = self.page.locator('a[href="/api/download-all"]')
-        self.assertEqual(download.inner_text(), "Latest Backup Zip")
+        self.assertEqual(download.inner_text(), "Download latest of all (zip)")
         self.assertTrue(download.is_visible())
         self.assertEqual(self.page.get_by_role("button", name="Verify", exact=True).count(), 0)
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
-        self.assertFalse(self.page.locator("[data-a=delall]").is_visible())
-        self.page.locator(".folder-more").click()
         self.assertTrue(self.page.locator("[data-a=delall]").is_visible())
+        older = self.page.locator("#bkList [data-a=more]")
+        older.click()
+        self.page.locator(".older .n").wait_for()
+        self.assertIn("prev.txt", self.page.locator(".older .n").inner_text())
+        older.click()
+        self.assertEqual(older.inner_text(), "Show older versions (1)")
         self.page.locator('[aria-controls="cfgForm"]').click()
         self.assertTrue(self.page.url.endswith("#search"))
         self.page.goto(f"{BASE_URL}/reports")

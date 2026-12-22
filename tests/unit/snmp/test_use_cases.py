@@ -123,14 +123,15 @@ class FakeSnmpRepo:
             )
         return out, len(open_rows)
 
-    def list_open_health_alerts(self, limit=10):
+    def list_open_health_alerts(self, limit=10, *, newest_first=False):
         open_rows = [
             c for c in self.dev_snmp.values()
             if c.enabled and (c.psu_alert_open or c.cpu_alert_open or c.temp_alert_open)
         ]
-        open_rows.sort(
-            key=lambda c: (not c.psu_alert_open, not c.temp_alert_open, -(c.cpu_percent or 0))
-        )
+        if newest_first:
+            open_rows.sort(key=lambda c: (c.last_poll_at is not None, c.last_poll_at, c.device_id), reverse=True)
+        else:
+            open_rows.sort(key=lambda c: (not c.psu_alert_open, not c.temp_alert_open, -(c.cpu_percent or 0)))
         out = []
         for c in open_rows[:limit]:
             d = self.devices.by_id.get(c.device_id)

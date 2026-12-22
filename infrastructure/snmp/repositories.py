@@ -203,7 +203,7 @@ class DjangoSnmpRepository:
             .filter(enabled=True, reboot_detected_at__isnull=False)
             .exclude(device__in=operations.maintained())
             .filter(Q(reboot_ack_at__isnull=True) | Q(reboot_ack_at__lt=F("reboot_detected_at")))
-            .order_by("-reboot_detected_at")
+            .order_by("-reboot_detected_at", "-device_id")
         )
         total = qs.count()
         rows = [
@@ -219,14 +219,17 @@ class DjangoSnmpRepository:
         ]
         return rows, total
 
-    def list_open_health_alerts(self, limit=10):
+    def list_open_health_alerts(self, limit=10, *, newest_first=False):
         qs = (
             DeviceSnmpRow.objects.select_related("device")
             .filter(enabled=True)
             .exclude(device__in=operations.maintained())
             .filter(Q(psu_alert_open=True) | Q(cpu_alert_open=True) | Q(temp_alert_open=True))
-            .order_by("-psu_alert_open", "-temp_alert_open", F("cpu_percent").desc(nulls_last=True), "-last_poll_at")
         )
+        if newest_first:
+            qs = qs.order_by(F("last_poll_at").desc(nulls_last=True), "-device_id")
+        else:
+            qs = qs.order_by("-psu_alert_open", "-temp_alert_open", F("cpu_percent").desc(nulls_last=True), "-last_poll_at")
         total = qs.count()
         rows = [
             {

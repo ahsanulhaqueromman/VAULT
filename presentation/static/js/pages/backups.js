@@ -9,7 +9,7 @@ const FOLDER_IC='<svg class="bk-ic" width="15" height="15" viewBox="0 0 24 24" f
 function backupActions(d,f,prev){
   return `<button class="link" ${bkAttr("view",d,f.file)}>View</button>
     <a class="link op" href="/api/backups/${encodeURIComponent(d)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a>
-    ${prev?`<button class="link" ${bkAttr("diff",d,f.file)} data-p="${esc(prev)}" title="Compare with previous version">Compare</button>`:""}`;
+    ${prev?`<button class="link" ${bkAttr("diff",d,f.file)} data-p="${esc(prev)}">Compare with previous</button>`:""}`;
 }
 function bkRow(d,f,prev,latest){
   return `<div class="row"><span class="n">${esc(f.name||f.file)}${latest?' <span class="tag">Latest</span>':""}</span><span class="t">${esc(fmtBdDateTime(f.time))} &middot; ${(f.size/1024).toFixed(1)} KB</span>
@@ -25,7 +25,7 @@ const bkVisible=()=>{const q=($("#bkSearch")?.value||"").trim().toLocaleLowerCas
 async function loadBackups(){
   try{
     bkData=await api("/api/backups");
-    [...selBk].forEach(n=>{if(!bkData.some(d=>d.name===n))selBk.delete(n)});
+    [...selBk].forEach(n=>{if(!bkData.some(d=>d.name===n&&d.count>0))selBk.delete(n)});
     renderBackups();
   }catch(err){
     $("#bkList").innerHTML=errorState("Could not load the backups",err);
@@ -34,7 +34,7 @@ async function loadBackups(){
 async function renderDeviceTree(tree, box){
   box.innerHTML='<div class="row">Loading dated folders…</div>';
   try{
-    if(!tree.years.length){box.innerHTML='<div class="empty"><b>No backup folders yet</b>Back up this device to create its first folder. Scheduled backups add a folder on each scheduled date.</div>';return}
+    if(!tree.years.length){box.innerHTML='<div class="row"><span class="t">No dated folders yet. The first backup creates a folder.</span></div>';return}
     // Year > short Month > Day hierarchy.
     const monthNames=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
     const normalizedYears=tree.years.map(y=>{
@@ -88,22 +88,16 @@ function renderBackups(){
   const focusBar=bkFocus?`<div class="row" style="background:var(--soft);border:1px solid var(--line);border-radius:8px;margin-bottom:12px;padding:10px 16px;gap:10px;align-items:center"><span>Showing backups of only <b>${esc(bkFocus)}</b></span><span class="sp"></span><button type="button" class="b" data-a="unfocus">Show all devices</button></div>`:"";
   $("#bkList").innerHTML=focusBar+(filtered.length?g.map(d=>{
     const f=d.count?d.latest:null, older=Math.max(0,(d.count||0)-1);
-    const info=f?`${d.count} version${d.count===1?"":"s"} &middot; Latest ${esc(fmtBdDateTime(f.time))}`:"No configuration backup saved yet.";
+    const info=f?`${d.count} saved version${d.count===1?"":"s"} &middot; last backup ${esc(fmtBdDateTime(f.time))}`:"No configuration backup saved yet.";
     return `<div class="group">
-      <h3><input type="checkbox" class="bksel op" value="${esc(d.name)}"${selBk.has(d.name)?" checked":""} aria-label="Select ${esc(d.name)}">
+      <h3><input type="checkbox" class="bksel op" value="${esc(d.name)}"${selBk.has(d.name)?" checked":""}${f?"":" disabled"} aria-label="Select ${esc(d.name)}">
         <button class="link tree-open" ${bkAttr("tree",d.name,"")}>${FOLDER_IC}${esc(d.name)}</button>
         <span>${info}</span>
-        ${f?`<button type="button" class="link folder-more" aria-label="Latest file details and actions for ${esc(d.name)}" aria-expanded="false">&#8943;</button>`:""}
+        ${f?`<button type="button" class="link d adm" ${bkAttr("delall",d.name,"")}>Delete all versions</button>`:""}
       </h3>
-      ${f?`<div class="row folder-details" hidden>
-        <span class="n">${esc(f.name||f.file)}</span><span class="t">${(f.size/1024).toFixed(1)} KB</span>
-        <span class="adm"><button class="link d" ${bkAttr("del",d.name,f.file)}>Delete latest</button>
-        <button class="link d" ${bkAttr("delall",d.name,"")}>Delete all versions</button></span>
-      </div>
-      <div class="row folder-actions">${backupActions(d.name,f,d.previous)}
-        ${older?`<button class="link" ${bkAttr("more",d.name,"")} data-n="${older}" aria-expanded="false">Older (${older})</button>`:""}
-      </div>`:""}
+      ${f?bkRow(d.name,f,d.previous,true):""}
       <div class="older"></div><div class="device-tree" data-tree="${esc(d.name)}" hidden></div>
+      ${older?`<div class="row"><button class="link" ${bkAttr("more",d.name,"")} data-n="${older}" aria-expanded="false">Show older versions (${older})</button></div>`:""}
     </div>`;
   }).join("")+bar
   :(bkData.length?`<div class="empty"><b>No matching backups</b>Try another device name or backup date.</div>`:`<div class="empty"><b>No devices yet</b>Add a device first, then its dated backup folders will appear here.<div class="empty-act"><a class="b p" href="/devices">Go to Device Inventory</a></div></div>`));
@@ -199,19 +193,12 @@ if(cfgForm){
 /* show or hide the older versions of one device (the list is fetched only the first time it is opened) */
 async function toggleOlder(btn,d){
   const box=btn.closest(".group").querySelector(".older"),n=btn.dataset.n;
-  if(box.innerHTML){box.innerHTML="";btn.textContent=`Older (${n})`;btn.setAttribute("aria-expanded","false");return}
+  if(box.innerHTML){box.innerHTML="";btn.textContent=`Show older versions (${n})`;btn.setAttribute("aria-expanded","false");return}
   const files=await api("/api/backups/"+encodeURIComponent(d));
   box.innerHTML=files.slice(1).map((f,i)=>bkRow(d,f,files[i+2]?files[i+2].file:"",false)).join("");
-  btn.textContent="Hide older";btn.setAttribute("aria-expanded","true");
+  btn.textContent="Hide older versions";btn.setAttribute("aria-expanded","true");
 }
 function bkClick(e){
-  const more=e.target.closest(".folder-more");
-  if(more){
-    const panel=more.closest(".group").querySelector(".folder-details");
-    panel.hidden=!panel.hidden;
-    more.setAttribute("aria-expanded",String(!panel.hidden));
-    return;
-  }
   const b=e.target.closest("button[data-a]");if(!b)return;
   const {a,d,f,p}=Object.assign({},b.dataset);
   if(a==="tree"){
@@ -242,7 +229,6 @@ function updBk(){
   {const v=bkVisible().filter(d=>d.count>0);$("#bkAll").checked=!!v.length&&v.every(d=>selBk.has(d.name))}
   ["#bkDlSel","#bkDlAll","#bkDelSel"].forEach(i=>$(i).disabled=!n);
   $("#bkBar").hidden=!bkData.length;
-  $("#bkBar").classList.toggle("has-selection",n>0);
 }
 $o("#bkList").addEventListener("change",e=>{if(!e.target.classList.contains("bksel"))return;e.target.checked?selBk.add(e.target.value):selBk.delete(e.target.value);updBk()});
 $o("#bkAll").onchange=e=>{bkVisible().filter(d=>d.count>0).forEach(d=>e.target.checked?selBk.add(d.name):selBk.delete(d.name));renderBackups()};
@@ -281,6 +267,55 @@ $o("#delBk").onclick=async()=>{let r;if(await confirmAction({title:"Delete ALL b
    dated folder tree, older versions). The page is opened with openDevice(id) (helpers.js). */
 /* bytes -> "47.1 KB" / "3.2 MB" / "1.4 GB" */
 function dpBytes(n){const u=["B","KB","MB","GB"];let i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return (i?n.toFixed(1):n)+" "+u[i]}
+/* Device backups arrive newest first. Use saved files only, skipping dates with no new configuration. */
+function deviceCompareControls(folder,files){
+  const [latest,previous]=files;
+  const action=previous?`${bkAttr("diff",folder,latest.file)} data-p="${esc(previous.file)}"`:
+    'disabled aria-describedby="dpCompareHint"';
+  return `<span class="dp-compare">
+    ${previous?"":'<span id="dpCompareHint">Requires 2 saved versions</span>'}
+    <button class="b" type="button" id="dpCompare" ${action}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 7h17l-4-4m5 14H4l4 4"/>
+      </svg>Compare with previous
+    </button>
+    ${files.length>2?`<button class="b" type="button" id="dpChooseVersions" aria-label="Choose two versions to compare" title="Choose two versions to compare" aria-controls="dpCompareForm" aria-expanded="false">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </button>`:""}
+  </span>`;
+}
+function initDeviceComparison(folder,files){
+  const toggle=$("#dpChooseVersions");
+  if(!toggle)return;
+  const form=$("#dpCompareForm"),newer=$("#dpNewer"),older=$("#dpOlder");
+  const option=(file,index)=>{
+    const label=fmtBdDateTime(file.time,true)||file.name||file.file;
+    const opt=new Option(`${index===0?"Latest · ":""}${label} · v${files.length-index}`,String(index));
+    opt.title=file.file;
+    return opt;
+  };
+  function updateOlder(){
+    const start=Number(newer.value)+1;
+    older.replaceChildren(...files.slice(start).map((file,i)=>option(file,start+i)));
+  }
+  toggle.onclick=()=>{
+    if(!newer.length){
+      newer.replaceChildren(...files.slice(0,-1).map(option));
+      updateOlder();
+    }
+    form.hidden=!form.hidden;
+    toggle.setAttribute("aria-expanded",String(!form.hidden));
+    if(!form.hidden)newer.focus();
+  };
+  newer.onchange=updateOlder;
+  form.onkeydown=e=>{
+    if(e.key==="Escape"){toggle.click();toggle.focus()}
+  };
+  form.onsubmit=e=>{
+    e.preventDefault();
+    if(Number(older.value)>Number(newer.value))diffFile(folder,files[older.value].file,files[newer.value].file);
+  };
+}
 async function loadDevicePage(id){
   devPageId=id;
   window._dpHasBackups=false;
@@ -303,7 +338,7 @@ async function loadDevicePage(id){
     const tree=await api("/api/backup-tree/"+id),folder=tree.device;
     const files=await api("/api/backups/"+E(folder));      /* newest first */
     if(devPageId!==id)return;
-    const latest=files[0],prev=files[1];
+    const latest=files[0];
     window._dpHasBackups=files.length>0;
     if(cntEl){cntEl.textContent=fmtNum(files.length);cntEl.hidden=!files.length}
     $("#dpKpis").innerHTML=
@@ -317,11 +352,17 @@ async function loadDevicePage(id){
     const onSnmpTab=document.getElementById("dpTabBackups")?.hidden;
     $("#dpDelAll").hidden=!files.length||!!onSnmpTab;$("#dpDelAll").dataset.a="delall";$("#dpDelAll").dataset.d=folder;$("#dpDelAll").dataset.f="";
     const older=files.length-1;
-    let latestRow=files.length?bkRow(folder,latest,prev?prev.file:"",true):`<div class="row"><span class="t">No configuration backup saved yet.</span></div>`;
+    let latestRow=files.length?bkRow(folder,latest,"",true):`<div class="row"><span class="t">No configuration backup saved yet.</span></div>`;
     if(latest&&isUnread(latest.file)){latestRow=latestRow.replace('class="row"','class="row latest-blink"').replace('<span class="tag">','<span class="tag blink-tag">')}
-    $("#dpGroup").innerHTML=`<div class="group"><h3><span class="tree-open tree-open-lbl">${FOLDER_IC}${esc(folder)}</span><span>${files.length} saved version${files.length===1?"":"s"}${latest?` &middot; last backup ${esc(fmtBdDateTime(latest.time))}`:""}</span></h3>`+
+    $("#dpGroup").innerHTML=`<div class="group"><h3><span class="tree-open tree-open-lbl">${FOLDER_IC}${esc(folder)}</span><span>${files.length} saved version${files.length===1?"":"s"}${latest?` &middot; last backup ${esc(fmtBdDateTime(latest.time))}`:""}</span>${deviceCompareControls(folder,files)}</h3>`+
+      (files.length>2?`<form id="dpCompareForm" aria-label="Compare saved backups" hidden>
+        <label>Newer version<select id="dpNewer"></select></label>
+        <label>Older version<select id="dpOlder"></select></label>
+        <button class="b p" type="submit">Compare versions</button>
+      </form>`:"")+
       latestRow+`<div class="older"></div><div class="device-tree" id="dpTree"></div>`+
       (older>0?`<div class="row"><button class="link" ${bkAttr("more",folder,"")} data-n="${older}">Show older versions (${older})</button></div>`:"")+`</div>`;
+    initDeviceComparison(folder,files);
     await renderDeviceTree(tree,$("#dpTree"));
     /* every year/month folder starts CLOSED and stays closed until the user opens it */
     const tbox=$("#dpTree");tbox.querySelectorAll("details").forEach(x=>x.open=false);

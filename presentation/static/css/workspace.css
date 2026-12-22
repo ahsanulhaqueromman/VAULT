@@ -141,52 +141,64 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 #ssh .session-device,#ssh .session-activity{text-align:right}
 #ssh .session-activity em{font-style:normal;color:var(--warn)}
 
-/* The alert list scrolls independently, with group counts next to their labels. */
+/* Latest alerts and the separate local login list. */
 .overview-panels{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:var(--dash-gap);margin-bottom:var(--dash-gap)}
 .device-priorities{display:flex;flex-direction:column;gap:var(--dash-gap);min-width:0}
 .device-priorities .attention-panel{flex:auto}
 #dashboard .overview-panels .card{display:flex;flex-direction:column;margin:0;padding:0;min-width:0}
-#attention{container-type:inline-size;overflow-wrap:anywhere;overflow:auto;max-height:340px;scrollbar-width:thin;flex:auto}
+#attention,#localRows{container-type:inline-size;overflow-wrap:anywhere;overflow:auto;max-height:385px;scrollbar-width:thin}
+#attention{flex:auto}
 @container (min-width:761px){
   .overview-panels:has(#sshCard){grid-template-rows:auto 1fr}
   .overview-panels:has(#sshCard) .device-priorities{grid-row:span 2}
   #attention{flex-basis:0;min-height:205px;max-height:none}
+  #attention:has(li:nth-child(6)){min-height:350px}
   .device-priorities #deviceWatch{max-height:165px}
 }
-#attention [data-issue]{padding:8px var(--dash-pad) 4px}
-#attention [data-issue]:has(~[data-issue]:not([hidden])){border-bottom:1px solid var(--line)}
-#attention h3{margin:0;justify-content:start;letter-spacing:.045em;font-size:11.5px}
-#attention h3 b{
-  min-width:21px;padding:1px 6px;line-height:1.5;text-align:center;border-radius:6px;
-  background:var(--bad-bg);font-size:12px;font-variant-numeric:tabular-nums
+#alertActions:not(:empty){
+  display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center;padding:4px calc(var(--dash-pad) - 6px);
+  border-top:1px solid var(--line)
 }
-#attention h3 b.w{background:var(--warn-bg)}
-#attention .rv-all{order:1}
-#attention .dl{margin:0;gap:0}
-#attention .dl a{padding:7px 6px;gap:10px;line-height:1.45}
-#attention .dl .nm em{font-style:normal;color:var(--mute)}
-#attention .dl .nm :is(span,b){white-space:normal;overflow-wrap:anywhere}
-#attention .dl .nm b{font-size:13.5px}
-#attention .dl .when{font-size:12px}
-#attention .dl .dot{width:8px;height:8px}
+#alertActions .link{white-space:normal;text-align:left;font-size:12px}
+#localLogins{border-top:1px solid var(--line)}
+#localLogins summary{
+  display:flex;align-items:center;gap:10px;padding:10px var(--dash-pad);cursor:pointer;
+  font-size:13px;font-weight:600;list-style:none
+}
+#localLogins summary::-webkit-details-marker{display:none}
+#localLogins summary::after{
+  content:"";width:7px;height:7px;border:solid var(--mute);border-width:0 1.5px 1.5px 0;
+  transform:rotate(45deg);margin:0 2px 3px;flex:none
+}
+#localLogins[open] summary::after{transform:rotate(225deg);margin-block:3px 0}
+#localLogins summary:hover,#localLogins[open] summary{background:var(--soft)}
+#localLogins summary:focus-visible{outline-offset:-3px}
+#localAccounts{display:block;color:var(--mute);font:12px var(--mono);margin-top:3px}
+#localCount{margin-left:auto;background:var(--bad-bg);color:var(--bad);border-radius:99px;font-size:12px;padding:3px 9px;white-space:nowrap}
+#localRows .dl-note{margin:8px var(--dash-pad) 0}
+.attention-panel .dl{margin:0;gap:0;padding:0 var(--dash-pad)}
+.attention-panel .dl li+li{border-top:1px solid var(--line)}
+.attention-panel .dl a{padding:9px 4px;gap:10px;line-height:1.45}
+.attention-panel .dl .nm em{font-style:normal;color:var(--mute)}
+.attention-panel .dl .nm :is(span,b){white-space:normal;overflow-wrap:anywhere}
+.attention-panel .dl .nm b{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;font-size:13.5px}
+.issue-label{font:550 11.5px/1.45 var(--font);color:var(--mute);background:var(--soft);border-radius:5px;padding:1px 5px}
+.attention-panel .dl .when{font-size:12px}
+.attention-panel .dl .dot{width:8px;height:8px}
 #attention .dl .dot.warn{background:var(--warn-solid);box-shadow:0 0 0 3px var(--warn-bg)}
 #attention .dl .dot.bad{box-shadow:0 0 0 3px var(--bad-bg)}
 #attention .allgood{padding:26px 10px;gap:5px}
 #attention .allgood i{border-radius:50%;height:50px;width:50px;background-size:24px}
 #attention:has(.allgood){display:grid;place-items:center}
-#attention .hw-x{border:1px solid var(--line);font-size:17px}
-#attention .hw-x:hover{background:var(--soft);border-color:var(--line-2)}
+.attention-panel .hw-x{border:1px solid var(--line);font-size:17px}
+.attention-panel .hw-x:hover{background:var(--soft);border-color:var(--line-2)}
 #attention .rv-ok{background:var(--ok-bg);border-color:transparent}
 #attention .rv-ok:hover{border-color:var(--ok)}
-@container (min-width:501px){
-  #attention [data-issue]{padding-block:12px 6px}
-  #attention .dl a{padding-block:10px}
-}
 @container (max-width:500px){
-  #attention .dl a:not(:has(.tagx.bad)){grid-template-columns:auto minmax(0,1fr);row-gap:3px}
-  #attention .dl .when:not(:has(.tagx.bad)){grid-column:2;text-align:left;max-width:none;white-space:normal}
+  .attention-panel .dl a:not(:has(.tagx.bad)){grid-template-columns:auto minmax(0,1fr);row-gap:3px}
+  .attention-panel .dl .when:not(:has(.tagx.bad)){grid-column:2;text-align:left;max-width:none;white-space:normal}
   #attention .dl .when .chg-bk{max-width:100%;margin-left:0}
-  #attention .dl .dot{align-self:start;margin-top:6px}
+  .attention-panel .dl .dot{align-self:start;margin-top:6px}
 }
 
 /* Backup run and schedule */
@@ -386,21 +398,46 @@ main .tbl .pill{font-weight:600}
 #reports .export-menu>div .b{border:0;justify-content:flex-start;min-height:40px;width:100%;box-shadow:none}
 #reports .export-menu>div a:first-of-type{border-top:1px solid var(--line)}
 #reports .title .tacts .export-menu summary{width:100%}
-.backup-more summary{list-style:none;cursor:pointer;font-size:20px;width:42px;padding:0}
-.backup-more #delBk{position:absolute;top:calc(100% + 6px);right:0;background:var(--panel);width:max-content;box-shadow:var(--shadow-lg);z-index:5}
-#folderPanel .backup-search{max-width:650px;flex-wrap:nowrap;margin-bottom:8px}
+body[data-page="backups"]{
+  background-image:url("../img/backup-network.svg"),radial-gradient(ellipse at 75% 0%,rgb(79 116 226 / 5%),transparent 55%);
+  background-attachment:fixed
+}
+#backups>.title{align-items:flex-end}
+#backups>.title h1{font-size:clamp(23px,2.05vw,27px)}
+#backups>.title .b{box-shadow:var(--shadow)}
+#folderPanel .backup-search{max-width:650px;flex-wrap:nowrap;margin-bottom:14px}
 #folderPanel .backup-search input{flex:1 1 auto;min-width:0}
 #folderPanel .backup-search .b{width:auto;flex:none}
-#folderPanel #bkBar:not(.has-selection){background:none;border:0;padding:0 4px;min-height:38px;margin-bottom:8px}
-#folderPanel #bkBar:not(.has-selection) :is(button,.sp){display:none}
-#bkList .group h3{background:var(--panel);padding-block:7px}
-#bkList .folder-more{margin-left:auto;min-width:40px;min-height:40px;color:var(--mute);font-size:20px}
-#bkList .folder-more[aria-expanded=true]{color:var(--blue);background:var(--soft)}
-#bkList .folder-details{background:var(--soft)}
-#bkList .folder-actions{padding-block:4px;gap:4px 14px}
-#bkList .folder-actions [data-a=more]{margin-left:auto}
+#bkBar .b{white-space:normal}
+#bkBar .b:disabled{opacity:.5}
+#bkList .group h3 [data-a=delall]{margin-left:auto}
+#bkList .group h3 .bk-ic{color:#e9a433;fill:#ffca59;stroke-width:1}
+#bkList .group>:is(h3,.row):has(+.older:empty+.device-tree[hidden]:last-child){border-bottom:0}
+#bkList .older:empty{display:none}
+#bkList .group>.row{padding-block:8px}
+#bkList .group .row .n .tag{display:inline-block}
 
 #devpage [data-snmp-jump]{min-height:38px}
+#dpGroup .tree-open-lbl{min-width:0;overflow-wrap:anywhere}
+#dpGroup h3>.dp-compare{display:flex;align-items:center;flex-wrap:wrap;row-gap:6px;margin-left:auto;padding:0}
+#dpCompareHint{margin-right:10px;font-size:12px}
+#dpCompare,#dpChooseVersions{min-height:34px;font-size:13px;padding:6px 11px;color:var(--blue)}
+#dpCompare:disabled{opacity:1;color:var(--mute);background:var(--soft);border-color:var(--line);cursor:not-allowed}
+#dpCompare:has(+button){border-radius:8px 0 0 8px}
+#dpChooseVersions{border-left:0;border-radius:0 8px 8px 0;padding-inline:9px}
+#dpChooseVersions[aria-expanded=true]{background:var(--info-bg)}
+#dpChooseVersions[aria-expanded=true] svg{transform:rotate(180deg)}
+#dpCompareForm{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;padding:14px 16px;border-bottom:1px solid var(--line);background:var(--soft)}
+#dpCompareForm label{flex:1 1 250px;min-width:0}
+#dpCompareForm select{width:100%;min-width:0;font-size:13px}
+#dpCompareForm .b{min-height:40px}
+@media(max-width:760px){
+  #dpGroup h3>.dp-compare{flex-basis:100%;margin:4px 0 0}
+  #dpCompareHint{flex-basis:100%}
+  #dpCompare,#dpChooseVersions,#dpCompareForm .b,#dpCompareForm select{min-height:44px}
+  #dpCompare,#dpCompareForm .b{flex:auto}
+  #dpChooseVersions{min-width:44px}
+}
 #devpage .snmp-ports-card{scroll-margin-top:calc(var(--bar-h) + 12px)}
 #bkList .tree-open{max-width:100%;white-space:normal;text-align:left;overflow-wrap:anywhere}
 #bkList .group .row{row-gap:6px}
@@ -419,10 +456,10 @@ main .tbl .pill{font-weight:600}
   main>section>.title{gap:10px}
   main>section>.title p{font-size:13px}
   main .card{padding:15px}
-  main .title:is(.inventory-head,.backups-head){display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin-bottom:14px}
-  main .title:is(.inventory-head,.backups-head)>div:first-child{flex:1 1 auto;min-width:0}
-  main .title:is(.inventory-head,.backups-head) .tacts{display:flex;flex:none;width:auto;gap:7px}
-  main .title:is(.inventory-head,.backups-head) .tacts .b{width:auto;min-height:42px;padding:0 11px}
+  main .title.inventory-head{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;margin-bottom:14px}
+  main .title.inventory-head>div:first-child{flex:1 1 auto;min-width:0}
+  main .title.inventory-head .tacts{display:flex;flex:none;width:auto;gap:7px}
+  main .title.inventory-head .tacts .b{width:auto;min-height:42px;padding:0 11px}
   .inventory-head p{display:none}
   #devices .inventory-head .tacts #addBtn{display:inline-flex;background:var(--primary);color:white;border-color:var(--primary)}
   #devices .inventory-head .tacts #addBtn::before{content:"+"}
@@ -455,9 +492,9 @@ main .tbl .pill{font-weight:600}
   #bkList .group h3{padding:6px 12px 11px;gap:2px 8px}
   #bkList .group h3>span{font-size:12px;padding-left:0}
   #bkList .group h3 .tree-open{flex:1;min-width:0}
-  #bkList .group .folder-actions{padding-block:4px;justify-content:space-between;gap:4px}
-  #bkList .folder-actions .link{font-size:13px}
-  #bkList .folder-actions [data-a=more]{margin:0}
+  #backups .title .tacts .b{height:auto;padding:9px 8px}
+  .r-operator #backups .title .tacts{grid-template-columns:1fr}
+  #bkBar .b{padding:8px;height:auto;min-height:44px}
   #reports .title .tacts{display:flex;flex-wrap:nowrap}
   #reports .title .tacts>*{flex:1}
   #rkCapTier.rk-seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
@@ -467,7 +504,6 @@ main .tbl .pill{font-weight:600}
   #bkList .group .row .link{padding-inline:3px;min-height:38px}
   #bkList .group .row .n{font-size:12px}
   #bkList .group .row .t{font-size:12px}
-  #bkBar.has-selection .b{white-space:normal}
   #rkBar .search{flex:1 1 160px}
   #rkBar #rkDirBtn{min-height:42px}
   .settings-jump select{flex:1;min-height:44px}

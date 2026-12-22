@@ -47,7 +47,7 @@ class SessionLogStore(Protocol):
 
     def record_break_glass(self, rows: list) -> int: ...        # how many were new
 
-    def open_break_glass(self, limit: int) -> tuple: ...        # ([{id, device_ip, username, source_ip, at}], total)
+    def open_break_glass(self, limit: int, *, only_users: tuple = (), exclude_users: tuple = ()) -> tuple: ...
 
     def acknowledge_break_glass(self, row_id: int, username: str) -> Optional[dict]: ...   # {device_ip, username}
 

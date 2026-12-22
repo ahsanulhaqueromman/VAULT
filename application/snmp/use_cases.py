@@ -457,10 +457,10 @@ class SnmpUseCases:
         except Exception:
             return True
 
-    def open_health_alerts(self, limit=10):
+    def open_health_alerts(self, limit=10, *, newest_first=False):
         if not self._health_alerts_enabled():
             return {"count": 0, "rows": []}
-        rows, total = self.repo.list_open_health_alerts(limit)
+        rows, total = self.repo.list_open_health_alerts(limit, newest_first=newest_first)
         return {"count": total, "rows": rows}
 
     def fleet_overview(self, limit=5):

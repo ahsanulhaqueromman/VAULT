@@ -131,7 +131,8 @@ function lineChart(ping,latency){
 }
 /* one device row: coloured dot, name + IP (and the reason), time on the right; opens the device page */
 const devRow=(d,kind,right,why,extra="",hash="")=>{const label=esc(d.name||d.ip),href=d.id?`/devices/${Number(d.id)}${hash}`:"/devices";
-  return `<li><a href="${href}"><i class="dot ${kind}" aria-hidden="true"></i><span class="nm"><b>${label}</b><span>${d.name?esc(d.ip):""}${why?`${d.name?" · ":""}<em title="${esc(why)}">${esc(why)}</em>`:""}</span></span><span class="when">${right}</span></a>${extra}</li>`};
+  const issue=d.issue?`<span class="issue-label">${esc(d.issue)}</span>`:"";
+  return `<li><a href="${href}"><i class="dot ${kind}" aria-hidden="true"></i><span class="nm"><b>${label}${issue}</b><span>${d.name?esc(d.ip):""}${why?`${d.name?" · ":""}<em title="${esc(why)}">${esc(why)}</em>`:""}</span></span><span class="when">${right}</span></a>${extra}</li>`};
 const more=(n,shown,href,what)=>n>shown?`<a class="dl-more" href="${href}">+ ${fmtNum(n-shown)} more ${what}</a>`:"";
 /* 3700 -> "1 h 1 m"; seconds as a short duration */
 const ago=s=>s<90?"1 min":s<3600?Math.round(s/60)+" min":s<86400?Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" m":Math.floor(s/86400)+" d "+Math.floor(s%86400/3600)+" h";
@@ -163,21 +164,21 @@ function rttHTML(r,monitorOn){
 function hwRow(r,canDismiss){
   const why=r.label+(r.count>1?` · ${fmtNum(r.count)} times`:"")+(r.silenced?` · silenced${r.silenced_by?` by ${r.silenced_by}`:""}`:"")+(r.text?` · ${r.text}`:"");
   const extra=canDismiss?`<button class="hw-x" type="button" data-hw-dismiss="${r.id}" data-hw-what="${esc(r.label)} on ${esc(r.name||r.device_ip)}" title="Dismiss: use when the device will not say it is fine again" aria-label="Dismiss the ${esc(r.label)} alarm on ${esc(r.name||r.device_ip)}">×</button>`:"";
-  return devRow({id:r.device_id,name:r.name,ip:r.device_ip},r.severity==="critical"?"bad":"warn",
-    `<span title="Since ${esc(fmtBdDateTime(r.first_at))}, last ${esc(fmtBdDateTime(r.last_at))}">${esc(fmtBdDateTime(r.first_at))}</span>`,why,extra);
+  return devRow({id:r.device_id,name:r.name,ip:r.device_ip,issue:r.issue},r.severity==="critical"?"bad":"warn",
+    `<span title="Since ${esc(fmtBdDateTime(r.first_at))}, last ${esc(fmtBdDateTime(r.last_at))}">${esc(fmtBdDateTime(r.last_at))}</span>`,why,extra);
 }
 /* one login that did not go through RADIUS (a local account on the device): who, from where, when;
    administrators acknowledge it once they know why */
 function bgRow(r){
   const extra=`<button class="hw-x" type="button" data-bg-ack="${r.id}" data-bg-what="${esc(r.username)} on ${esc(r.name||r.device_ip)}" title="Acknowledge: you know why this login happened" aria-label="Acknowledge the login of ${esc(r.username)} on ${esc(r.name||r.device_ip)}">×</button>`;
-  return devRow({id:r.device_id,name:r.name,ip:r.device_ip},"bad",esc(fmtBdDateTime(r.at)),
+  return devRow({id:r.device_id,name:r.name,ip:r.device_ip,issue:r.issue},"bad",esc(fmtBdDateTime(r.at)),
     `Local account ${r.username}`+(r.source_ip?` from ${r.source_ip}`:""),extra);
 }
 /* one saved configuration change nobody has reviewed: when, what changed and who (Session Log);
    operators open the diff and mark it reviewed */
 function rvRow(r,can){
   const extra=`<span class="rv-acts"><button class="link" type="button" data-rv-diff data-d="${esc(r.name)}" data-a="${esc(r.previous)}" data-b="${esc(r.file)}">Diff</button>${can?`<button class="hw-x rv-ok" type="button" data-rv-ok="${r.id}" title="Mark reviewed" aria-label="Mark the change on ${esc(r.name||r.ip)} reviewed">✓</button>`:""}</span>`;
-  return devRow({id:r.device_id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.at)),
+  return devRow({id:r.device_id,name:r.name,ip:r.ip,issue:r.issue},"warn",esc(fmtBdDateTime(r.at)),
     r.what+(r.changed_by?` · by ${r.changed_by}`:""),extra);
 }
 /* backup on configuration change: when this changed device is backed up, and why then (domain/scheduling/rules.py) */
@@ -193,7 +194,7 @@ function changeBackupTag(b){
 function rbRow(r,canAck){
   const detail=(r.prev_uptime_text?`Prev uptime ${r.prev_uptime_text}`:"Uptime reset")+(r.uptime_text?` → now ${r.uptime_text}`:"");
   const extra=canAck?`<button class="hw-x rv-ok" type="button" data-rb-ack="${r.device_id}" title="Acknowledge reboot" aria-label="Acknowledge reboot on ${esc(r.name||r.ip)}">✓</button>`:"";
-  return devRow({id:r.device_id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.reboot_detected_at)),detail,extra,"#snmp");
+  return devRow({id:r.device_id,name:r.name,ip:r.ip,issue:r.issue},"warn",esc(fmtBdDateTime(r.reboot_detected_at)),detail,extra,"#snmp");
 }
 /* one SNMP Power Supply, CPU, or High Temperature alert */
 function snmpHealthRow(r){
@@ -202,7 +203,7 @@ function snmpHealthRow(r){
   if(r.cpu_alert_open&&r.cpu_percent!=null)tags.push(`CPU ${r.cpu_percent}%`);
   if(r.temp_alert_open&&r.temperature_c!=null)tags.push(`Temp ${r.temperature_c}°C`);
   const detail=tags.join(" · ")+(r.psu_detail&&r.psu_alert_open?` · ${r.psu_detail}`:(r.temperature_detail&&r.temp_alert_open?` · ${r.temperature_detail}`:""));
-  return devRow({id:r.device_id,name:r.name,ip:r.ip},(r.psu_alert_open||r.temp_alert_open)?"bad":"warn",r.last_poll_at?esc(fmtBdDateTime(r.last_poll_at)):"",detail,"","#snmp");
+  return devRow({id:r.device_id,name:r.name,ip:r.ip,issue:r.issue},(r.psu_alert_open||r.temp_alert_open)?"bad":"warn",r.last_poll_at?esc(fmtBdDateTime(r.last_poll_at)):"",detail,"","#snmp");
 }
 function snmpOverviewHTML(s,totalDevices){
   if(!s||!s.polled)return "";
@@ -238,41 +239,82 @@ function snmpOverviewHTML(s,totalDevices){
     <div class="dash-snmp-col"><h3><span>CPU &amp; PSU watch</span></h3>${busyRows?`<ul class="dl">${busyRows}</ul>`:noData("No CPU or PSU telemetry yet")}</div>
   </div>`:""}`;
 }
-function filterDashboardAlerts(){
-  const group=$("#alertFilter").value;
-  document.querySelectorAll("#attention [data-issue]").forEach(el=>el.hidden=!!group&&el.dataset.issue!==group);
-  $("#attention").scrollTop=0;
-}
-$("#alertFilter")?.addEventListener("change",filterDashboardAlerts);
-function refreshAlertFilter(){
-  const filter=$("#alertFilter"),previous=filter.value;
-  const groups=[...new Set(Array.from(document.querySelectorAll("#attention [data-issue]"),el=>el.dataset.issue))];
-  const options=['',...groups];
-  if(options.join()!==Array.from(filter.options,opt=>opt.value).join()){
-    filter.replaceChildren(...options.map(name=>new Option(name||"All alerts",name)));
-    filter.value=groups.length>1&&groups.includes(previous)?previous:"";
+// Each source supplies its newest rows and full open count. Filter before taking
+// the latest six so a busy group cannot make the other filters disappear.
+function renderAlertPanel(d){
+  const a=d.attention,bg=d.break_glass,local=bg?.separate;
+  const filter=$("#alertFilter"),status=$("#dashStatus"),limit=a?.limit||6;
+  const separate=$("#localLogins");
+  if(separate){
+    separate.hidden=!local?.count;
+    if(!local?.count)separate.open=false;
+    $("#localAccounts").textContent=local?.users.join(" · ")||"";
+    $("#localCount").textContent=local?.count?`${fmtNum(local.count)} open`:"";
+    const hint=local?.count>limit?`<p class="dl-note">Latest ${limit} logins</p>`:"";
+    setHTML("#localRows",local?.count?`${hint}<ul class="dl hw-l">${local.rows.slice(0,limit).map(bgRow).join("")}</ul>`:"");
   }
-  filter.hidden=groups.length<2;
-  const scroll=$("#attention").scrollTop;
-  filterDashboardAlerts();
-  $("#attention").scrollTop=scroll;
-}
-function attentionHTML(a,bg){
-  if(!a)return noData("No data");
-  const add=(group,html)=>parts.push(`<div data-issue="${group}">${html}</div>`);
-  const parts=[],hw=a.hardware,rv=a.review,rb=a.reboots,sh=a.snmp_health;
-  if(a.offline.length)add("Network",`<h3><span>Offline now</span><b class="r">${fmtNum(a.offline_count)}</b></h3><ul class="dl">${a.offline.map(d=>devRow(d,"bad",`<span class="tagx bad">${d.down_s?"Down "+ago(d.down_s):"Offline"}</span>`)).join("")}</ul>${more(a.offline_count,a.offline.length,"/devices?filter=offline","offline")}`);
-  if(bg&&bg.count)add("Access",`<h3><span>Logins without RADIUS</span><b class="r">${fmtNum(bg.count)}</b></h3><ul class="dl hw-l">${bg.rows.map(bgRow).join("")}</ul>${bg.count>bg.rows.length?`<p class="dl-note">+ ${fmtNum(bg.count-bg.rows.length)} more logins without RADIUS.</p>`:""}`);
-  if(hw&&hw.count)add("Hardware",`<h3><span>Hardware alarms</span><b class="r">${fmtNum(hw.count)}</b></h3><ul class="dl hw-l">${hw.rows.map(r=>hwRow(r,hw.can_dismiss)).join("")}</ul>${hw.count>hw.rows.length?`<p class="dl-note">+ ${fmtNum(hw.count-hw.rows.length)} more hardware alarms.</p>`:""}`);
-  if(sh&&sh.count)add("Hardware",`<h3><span>Hardware health</span><b class="r">${fmtNum(sh.count)}</b></h3><ul class="dl">${sh.rows.map(snmpHealthRow).join("")}</ul>${sh.count>sh.rows.length?`<p class="dl-note">+ ${fmtNum(sh.count-sh.rows.length)} more hardware health alerts.</p>`:""}`);
-  if(rb&&rb.count)add("Hardware",`<h3><span>Unexpected reboots</span>${rb.can_ack&&rb.count>1?`<button class="link rv-all" type="button" data-rb-all="${rb.count}">Acknowledge all</button>`:""}<b class="r w">${fmtNum(rb.count)}</b></h3><ul class="dl hw-l">${rb.rows.map(r=>rbRow(r,rb.can_ack)).join("")}</ul>${rb.count>rb.rows.length?`<p class="dl-note">+ ${fmtNum(rb.count-rb.rows.length)} more unexpected reboots.</p>`:""}`);
-  if(rv&&rv.count)add("Backups",`<h3><span>Changes to review</span>${rv.can_review&&rv.count>1?`<button class="link rv-all" type="button" data-rv-all="${rv.count}">Mark all reviewed</button>`:""}<b class="r w">${fmtNum(rv.count)}</b></h3><ul class="dl hw-l">${rv.rows.map(r=>rvRow(r,rv.can_review)).join("")}</ul>${rv.count>rv.rows.length?`<p class="dl-note">+ ${fmtNum(rv.count-rv.rows.length)} more changes to review.</p>`:""}`);
-  if(a.failed.length)add("Backups",`<h3><span>Last backup failed</span><b class="r">${fmtNum(a.failed_count)}</b></h3><ul class="dl">${a.failed.map(d=>devRow(d,"bad",d.ts?esc(fmtBdDateTime(d.ts)):"",d.message)).join("")}</ul>${more(a.failed_count,a.failed.length,"/devices?filter=failed","failed")}`);
-  const u=a.unsaved;
-  if(u&&u.count)add("Backups",`<h3><span>Changed since the last backup</span><b class="r w">${fmtNum(u.count)}</b></h3><ul class="dl">${u.rows.map(r=>devRow({id:r.id,name:r.name,ip:r.ip},"warn",esc(fmtBdDateTime(r.ts))+changeBackupTag(r.backup),"by "+r.user)).join("")}</ul><p class="dl-note">${u.rows.some(r=>r.backup)?"Changed since the last good backup. Backup on configuration change takes a new one at the time shown.":"Changed since the last good backup."}</p>`);
-  if(a.retry_count)add("Backups",`<p class="dl-note">${fmtNum(a.retry_count)} device${a.retry_count===1?"":"s"} will be retried automatically. <a class="link" href="/jobs">Backup Jobs</a></p>`);
-  if(!parts.length)return `<div class="allgood"><i aria-hidden="true"></i><b>No active alerts</b><span>${a.offline_count==null?"No recent ping data.":"No issues reported by current checks."}</span></div>`;
-  return parts.join("");
+
+  const sources=[];
+  function add(group,issue,data,time,draw,action=""){
+    if(data?.count)sources.push({group,issue,...data,time,draw,action});
+  }
+  if(a){
+    const hw=a.hardware,rv=a.review,rb=a.reboots;
+    add("Network","Offline now",{rows:a.offline,count:a.offline_count},"ts",
+      r=>devRow(r,"bad",`<span class="tagx bad">${r.down_s?"Down "+ago(r.down_s):"Offline"}</span>`),
+      a.offline_count>1?`<a class="link" href="/devices?filter=offline">All offline (${fmtNum(a.offline_count)})</a>`:"");
+    add("Access","Login without RADIUS",bg,"at",bgRow);
+    add("Hardware","Hardware alarm",hw,"last_at",r=>hwRow(r,hw.can_dismiss));
+    add("Hardware","Hardware health",a.snmp_health,"last_poll_at",snmpHealthRow);
+    add("Hardware","Unexpected reboot",rb,"reboot_detected_at",r=>rbRow(r,rb.can_ack),
+      rb?.can_ack&&rb.count>1?`<button class="link" type="button" data-rb-all="${rb.count}">Acknowledge all reboots (${fmtNum(rb.count)})</button>`:"");
+    add("Backups","Change to review",rv,"at",r=>rvRow(r,rv.can_review),
+      rv?.can_review&&rv.count>1?`<button class="link" type="button" data-rv-all="${rv.count}">Mark all reviewed (${fmtNum(rv.count)})</button>`:"");
+    add("Backups","Last backup failed",{rows:a.failed,count:a.failed_count},"ts",
+      r=>devRow(r,"bad",esc(fmtBdDateTime(r.ts)),r.message),
+      a.failed_count>1?`<a class="link" href="/devices?filter=failed">All failed backups (${fmtNum(a.failed_count)})</a>`:"");
+    add("Backups","Changed since backup",d.unsaved,"ts",
+      r=>devRow(r,"warn",esc(fmtBdDateTime(r.ts))+changeBackupTag(r.backup),"by "+r.user));
+  }
+
+  const options=[new Option("All alerts","")];
+  for(const group of new Set(sources.map(s=>s.group))){
+    const members=sources.filter(s=>s.group===group);
+    const count=members.reduce((sum,s)=>sum+s.count,0);
+    options.push(new Option(`${group} (${fmtNum(count)})`,group));
+    if(members.length>1&&count>limit){
+      for(const s of members)options.push(new Option(`${s.issue} (${fmtNum(s.count)})`,s.issue));
+    }
+  }
+  const previous=filter.value;
+  if(options.some((opt,i)=>opt.text!==filter.options[i]?.text)||filter.length!==options.length){
+    filter.replaceChildren(...options);
+    filter.value=options.some(opt=>opt.value===previous)?previous:"";
+  }
+  filter.hidden=options.length<=2;
+
+  function drawAlerts(){
+    const selected=filter.value;
+    const active=sources.filter(s=>!selected||s.group===selected||s.issue===selected);
+    const count=active.reduce((sum,s)=>sum+s.count,0);
+    const items=active.flatMap(s=>s.rows.map(r=>({source:s,row:r,at:r[s.time]||""})));
+    // API times are all Bangladesh-local YYYY-MM-DD HH:MM:SS. Undated rows sort last.
+    items.sort((x,y)=>x.at===y.at?0:x.at>y.at?-1:1);
+    const latest=items.slice(0,limit);
+    const rows=latest.map(({source,row})=>source.draw({...row,issue:source.issue})).join("");
+    const actions=active.map(s=>s.action).filter(Boolean);
+    const retries=a?.retry_count&&(!selected||selected==="Backups"||selected==="Last backup failed");
+    if(retries)actions.push(`<a class="link" href="/jobs">${fmtNum(a.retry_count)} scheduled for automatic retry</a>`);
+    const empty=!a?noData("No data"):`<div class="allgood"><i aria-hidden="true"></i><b>${local?.count?"No other active alerts":"No active alerts"}</b><span>${a.offline_count==null?"No recent ping data.":"No issues reported by current checks."}</span></div>`;
+    setHTML("#attention",rows?`<ul class="dl hw-l">${rows}</ul>`:empty);
+    setHTML("#alertActions",actions.join(""));
+    status.className="dash-status "+(count?"bad":!d.total||!a||local?.count?"idle":"ok");
+    status.textContent=count?`${count>limit?"Latest "+limit+" of ":""}${fmtNum(count)} open`:
+      !a?"Unavailable":!d.total?"No devices":local?.count?"0 other alerts":"All clear";
+    status.hidden=false;
+  }
+  filter.onchange=()=>{drawAlerts();$("#attention").scrollTop=0};
+  drawAlerts();
 }
 /* Changes to review: open the diff, mark one or all reviewed (operators) */
 document.addEventListener("click",async e=>{
@@ -558,18 +600,11 @@ function renderDashboard(d){
   if(wasRunning&&!d.job_running&&!manualJob)sfx.play("done");wasRunning=d.job_running;
   setHTML("#dashBackup",backupOverview(d));
   setHTML("#kpis",networkStats(d));
-  const att=d.attention;if(att)att.unsaved=d.unsaved;
   setHTML("#age",ageHTML(d.age,d.total));
   if(d.rtt)d.rtt.slow_ms=d.slow_ms||200;
   setHTML("#rtt",rttHTML(d.rtt,d.ping_seconds));
   setHTML("#networkReadings",monitoringDetails(d));
-  setHTML("#attention",attentionHTML(att,d.break_glass));
-  refreshAlertFilter();
-  const st=$("#dashStatus");
-  if(st){const issues=att?(att.offline_count||0)+(att.failed_count||0)+(d.unsaved?d.unsaved.count:0)+(att.hardware?att.hardware.count:0)+(att.snmp_health?att.snmp_health.count:0)+(att.reboots?att.reboots.count:0)+(d.break_glass?d.break_glass.count:0)+(att.review?att.review.count:0):0;
-    st.className="dash-status "+(!d.total||!att?"idle":issues?"bad":"ok");
-    st.textContent=!d.total?"No devices":!att?"Unavailable":issues?`${fmtNum(issues)} open`:"All clear";
-    st.hidden=false;}
+  renderAlertPanel(d);
   setHTML("#dashSnmp",snmpOverviewHTML(d.snmp,d.total)||noData("No hardware readings yet"));
   unpolledFirst=d.snmp?.unpolled;
   renderUnpolled();

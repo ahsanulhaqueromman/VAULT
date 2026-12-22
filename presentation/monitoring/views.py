@@ -34,7 +34,8 @@ def dashboard(request):
     """Numbers for the Dashboard graphs: backups per day, uptime history, vendors, next scheduled run."""
     data = monitoring.dashboard(show_internals=request.user.has_role("admin"))
     data["ping"] = [{**p, "ts": fmt_dt(p["ts"])} for p in data["ping"]]
-    data["attention"]["failed"] = [{**f, "ts": fmt_dt(f["ts"])} for f in data["attention"]["failed"]]
+    for key in ("offline", "failed"):
+        data["attention"][key] = [{**r, "ts": fmt_dt(r["ts"])} for r in data["attention"][key]]
     hw = data["attention"]["hardware"]
     if hw:
         hw["rows"] = [{**r, "first_at": fmt_dt(r["first_at"]), "last_at": fmt_dt(r["last_at"])} for r in hw["rows"]]
@@ -63,7 +64,8 @@ def dashboard(request):
     if sh:
         sh["rows"] = [{**r, "last_poll_at": fmt_dt(r.get("last_poll_at"))} for r in sh["rows"]]
     if data["break_glass"]:
-        data["break_glass"]["rows"] = [{**r, "at": fmt_dt(r["at"])} for r in data["break_glass"]["rows"]]
+        for group in (data["break_glass"], data["break_glass"]["separate"]):
+            group["rows"] = [{**r, "at": fmt_dt(r["at"])} for r in group["rows"]]
     if data["unsaved"]:
         data["unsaved"]["rows"] = [{**r, "ts": fmt_dt(r["ts"]),
                                     "backup": {**r["backup"], "at": fmt_dt(r["backup"]["at"])} if r.get("backup") else None}
