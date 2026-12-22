@@ -42,6 +42,7 @@ jobs:
       - name: Check the pinned packages for known vulnerabilities
         run: |
           python -m pip install --upgrade pip pip-audit
-          # paramiko 4.0.0 is held on purpose for old devices: its SHA-1 advisory is accepted (AUDIT_REPORT.md, S10)
+          # Accepted exceptions: Paramiko 4.0.0 for old devices (S10) and Pillow's unused ImageMath path (S12).
           pip-audit --strict --progress-spinner off -r requirements.txt -r requirements-e2e.txt \
-            --ignore-vuln GHSA-r374-rxx8-8654 --ignore-vuln PYSEC-2026-2858
+            --ignore-vuln GHSA-r374-rxx8-8654 --ignore-vuln PYSEC-2026-2858 \
+            --ignore-vuln CVE-2026-137940
