@@ -44,16 +44,31 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 #dashboard{
   --dash-gap:16px;
   --dash-pad:clamp(14px,1.4vw,22px);
+  --r:16px;
+  --shadow:0 1px 3px rgb(12 36 78 / 4%),0 5px 18px rgb(12 36 78 / 3%);
   font-variant-numeric:tabular-nums;
   container-type:inline-size
 }
-.network-head,.network-actions,.panel-head,.run-label,.run-links{
+.network-actions,.panel-head,.run-label,.run-links{
   display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap
 }
-.network-head{margin-bottom:calc(var(--dash-gap) + 4px)}
-.network-head h1{font-size:clamp(22px,2vw,28px);letter-spacing:-.04em;margin:0;line-height:1.2}
-.network-head>div:first-child{min-width:0}
+.network-head{
+  position:relative;isolation:isolate;overflow:hidden;display:grid;gap:16px;
+  margin-bottom:var(--dash-gap);padding:20px clamp(18px,2.1vw,32px);
+  border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);
+  background:linear-gradient(100deg,var(--panel) 18%,light-dark(#f2f7ff,#14243d) 53%,light-dark(#dbeaff,#193057))
+}
+.dash-skyline{
+  --sun:light-dark(#ffca84,#c4defd);--distant:light-dark(#bfd5f5,#264977);--mid:light-dark(#95b9ed,#2b5689);
+  --city:light-dark(#6b98db,#3a6a9d);--near:light-dark(#396aaf,#0e1e39);--window:light-dark(#f6fbff,#bcd6f7);
+  --river:light-dark(#9fc6fb,#345784);--beacon:light-dark(#e67b33,#ffc675);
+  position:absolute;inset:auto 0 0 auto;z-index:-1;pointer-events:none;width:min(52%,540px);height:auto;
+  mask-image:linear-gradient(90deg,transparent,#000 28%)
+}
+.network-head h1{font-size:clamp(23px,2vw,29px);letter-spacing:-.04em;margin:0;line-height:1.22;min-width:0;overflow-wrap:anywhere}
+.dash-intro{max-width:62%;min-width:0}
 .dash-heading{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.dash-name{color:var(--blue)}
 #alertsJump{
   display:inline-flex;align-items:center;gap:8px;min-height:30px;padding:4px 12px;
   color:var(--bad);background:var(--bad-bg);border:1px solid color-mix(in srgb,var(--bad) 18%,transparent);
@@ -61,12 +76,18 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 }
 #alertsJump::after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-top:-3px}
 #alertsJump:hover{border-color:currentColor}
-.network-head .dash-upd{margin:5px 0 0;color:var(--mute);font-size:13px;white-space:normal;text-wrap:balance}
-.network-actions .b{gap:7px;min-height:40px;background-color:var(--panel)}
+.dash-context{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 12px;margin-top:5px;font-size:13.5px;color:var(--mute)}
+.dash-context .dash-upd{font-size:12px;white-space:normal}
+#dashBrief:empty{display:none}
+#dashBrief:not(:empty)+.dash-upd{border-left:1px solid var(--line-2);padding-left:12px}
+.network-actions{justify-content:flex-start;gap:9px}
+.network-actions .b{gap:7px;min-height:38px;background-color:var(--panel);font-size:13px;border-radius:10px}
 .network-actions .b.p{background-color:var(--primary)}
-.network-actions svg{stroke-linecap:round;stroke-linejoin:round}
+.network-actions svg{stroke-linecap:round;stroke-linejoin:round;flex:none}
+#dashRefresh{width:38px;padding:0;margin:0}
+#dashRefresh span{display:none}
 #dashRefresh[aria-busy=true] svg{visibility:hidden}
-#dashRefresh[aria-busy=true]::after{position:absolute;left:15px}
+#dashRefresh[aria-busy=true]::after{position:absolute;left:calc(50% - 7px)}
 
 /* Keep the value, its denominator and the status on distinct lines from the icon. */
 #kpis{grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--dash-gap);margin-bottom:var(--dash-gap)}
@@ -87,14 +108,15 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 .network-stat.issue{--accent:var(--bad)}
 .network-stat.pending{--accent:var(--warn)}
 .network-stat.healthy{--accent:var(--ok)}
-.network-stat:is(:hover,:focus-visible){border-color:var(--accent);box-shadow:var(--shadow-lg);text-decoration:none;color:var(--ink)}
+.network-stat:is(:hover,:focus-visible){border-color:color-mix(in srgb,var(--meter,var(--primary)) 45%,var(--line));box-shadow:0 5px 16px rgb(24 62 126 / 10%);text-decoration:none;color:var(--ink)}
 .stat-icon{
   display:grid;place-items:center;width:32px;height:32px;border-radius:9px;
   color:var(--meter,var(--accent));background:color-mix(in srgb,currentColor 10%,var(--panel))
 }
 .stat-icon svg{width:17px;height:17px}
 .stat-title{grid-column:2/-1;grid-row:1;padding-right:20px;font-size:14px;font-weight:600;letter-spacing:-.015em}
-.stat-arrow{grid-column:3;grid-row:1;justify-self:end;color:var(--mute)}
+.stat-arrow{grid-column:3;grid-row:1;justify-self:end;color:var(--mute);opacity:.7}
+.network-stat:is(:hover,:focus-visible) .stat-arrow{opacity:1}
 .stat-body{grid-column:1/-1;display:grid;gap:4px;align-self:start;min-width:0}
 .stat-body:has(+.stat-gauge){grid-column:1/3}
 .stat-gauge{
@@ -113,7 +135,7 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 .network-stat.inventory{
   --accent:#fff;color:white;border-color:transparent;
   background:url(../img/dashboard-network.svg) right bottom / auto 84% no-repeat,
-    linear-gradient(115deg,#17387e,#245adc) border-box
+    linear-gradient(120deg,#173d8e,#2358d3 68%,#3779ed) border-box
 }
 .network-stat.inventory .stat-icon{background:rgb(255 255 255 / 16%)}
 .network-stat.inventory .stat-arrow,.network-stat.inventory .stat-note{color:#e0ecff}
@@ -162,13 +184,12 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 #ssh .session-device,#ssh .session-activity{text-align:right}
 #ssh .session-activity em{font-style:normal;color:var(--warn)}
 
-/* Latest alerts and the separate local login list. */
+/* Latest alerts */
 .overview-panels{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:var(--dash-gap);margin-bottom:var(--dash-gap)}
 .device-priorities,.monitoring-panels,.trend-stack{display:flex;flex-direction:column;gap:var(--dash-gap);min-width:0}
 .device-priorities .attention-panel,.monitoring-card,.trend-stack .card{flex:auto}
 #dashboard .overview-panels .card{display:flex;flex-direction:column;margin:0;padding:0;min-width:0}
-#attention,#localRows{container-type:inline-size;overflow-wrap:anywhere;overflow:auto;max-height:385px;scrollbar-width:thin}
-#attention{flex:auto}
+#attention{container-type:inline-size;overflow-wrap:anywhere;overflow:auto;max-height:385px;scrollbar-width:thin;flex:auto}
 @container (min-width:761px){
   #attention{flex-basis:0;min-height:205px;max-height:none}
   #attention:has(li:nth-child(6)){min-height:350px}
@@ -179,22 +200,6 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
   border-top:1px solid var(--line)
 }
 #alertActions .link{white-space:normal;text-align:left;font-size:12px}
-#localLogins{border-top:1px solid var(--line)}
-#localLogins summary{
-  display:flex;align-items:center;gap:10px;padding:10px var(--dash-pad);cursor:pointer;
-  font-size:13px;font-weight:600;list-style:none
-}
-#localLogins summary::-webkit-details-marker{display:none}
-#localLogins summary::after{
-  content:"";width:7px;height:7px;border:solid var(--mute);border-width:0 1.5px 1.5px 0;
-  transform:rotate(45deg);margin:0 2px 3px;flex:none
-}
-#localLogins[open] summary::after{transform:rotate(225deg);margin-block:3px 0}
-#localLogins summary:hover,#localLogins[open] summary{background:var(--soft)}
-#localLogins summary:focus-visible{outline-offset:-3px}
-#localAccounts{display:block;color:var(--mute);font:12px var(--mono);margin-top:3px}
-#localCount{margin-left:auto;background:var(--bad-bg);color:var(--bad);border-radius:99px;font-size:12px;padding:3px 9px;white-space:nowrap}
-#localRows .dl-note{margin:8px var(--dash-pad) 0}
 .attention-panel .dl{margin:0;gap:0;padding:0 var(--dash-pad)}
 .attention-panel .dl li+li{border-top:1px solid var(--line)}
 .attention-panel .dl a{padding:9px 4px;gap:10px;line-height:1.45}
@@ -295,12 +300,18 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 .trend-summary strong{font-size:25px;font-weight:700;letter-spacing:-.04em;color:var(--ink);line-height:1.2}
 .trend-summary :empty{display:none}
 #trendRange{margin-left:auto;white-space:pre-wrap}
-#chUp{padding:0 var(--dash-pad) 14px;display:grid;align-items:center;flex:auto;min-height:165px}
-#chUp svg{display:block;max-height:245px}
-#networkTrends .ax,#chUp .ax{font-size:16px}
+#chUp{position:relative;padding:0 var(--dash-pad) 14px;display:grid;align-items:center;flex:auto;min-height:165px}
+#chUp svg{display:block;max-height:245px;cursor:crosshair;touch-action:pan-y;border-radius:6px}
+#networkTrends .ax,#chUp .ax{font-size:14px}
 #networkTrends .gl,#chUp .gl{stroke-dasharray:4 5}
 #chUp .ln{stroke:var(--blue);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;filter:none}
-#chUp .trend-point:is(:hover,:focus-visible){fill:var(--blue);stroke:var(--panel);stroke-width:2}
+.trend-tip{
+  position:absolute;top:12%;left:var(--dash-pad);pointer-events:none;display:grid;gap:3px;padding:10px 13px;
+  border:1px solid var(--line);border-radius:11px;box-shadow:0 6px 20px rgb(10 32 70 / 13%);
+  font-size:11.5px;line-height:1.4;color:var(--mute);background:var(--panel)
+}
+.trend-tip.right{left:auto;right:var(--dash-pad)}
+.trend-tip b{font-size:17px;letter-spacing:-.03em;color:var(--blue)}
 #networkTrends .ch-pt:hover{opacity:.8}
 #rtt .rtt-st small{white-space:normal}
 #rtt .rtt-st span{font-size:12px}
@@ -327,6 +338,11 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 /* Use available content width so that opening the sidebar also reflows the grid. */
 @container (max-width:970px){
   .overview-panels{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+  .network-head{padding:17px 19px;gap:13px}
+  .dash-skyline{width:49%}
+  .dash-intro{max-width:70%}
+  .dash-context{font-size:13px}
+  .dash-heading{gap:8px}
   .network-actions{gap:8px}
   .network-actions .b{padding-inline:10px}
   .network-actions .action-detail{display:none}
@@ -356,14 +372,20 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
   #dashboard .qa:has(>:nth-child(4):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @container (max-width:760px){
+  .network-head{padding:16px;gap:13px}
+  .dash-intro{max-width:none}
+  .dash-skyline{width:44%;opacity:.85}
+  .dash-context{max-width:65%;display:grid;gap:3px}
+  #dashBrief:not(:empty)+.dash-upd{padding-left:0;border:0}
   .overview-panels,#dashboard .network-view .grid2{grid-template-columns:minmax(0,1fr)}
   #kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   #kpis .sk{min-height:110px}
   .network-stat strong{font-size:26px}
   .network-stat .of{font-size:14px}
   .stat-note{font-size:12px}
-  .network-actions{width:100%;flex-wrap:nowrap;gap:6px}
-  .network-actions .b{flex:auto;min-height:44px}
+  .network-actions{flex-wrap:nowrap;gap:6px}
+  .network-actions .b{min-height:44px}
+  .network-actions #dashRefresh{flex:none;width:44px}
   .network-tabs{gap:6px}
   .network-tabs button{flex:auto;font-size:13px;padding-inline:3px}
   .run-links .link{min-height:44px}
@@ -371,10 +393,18 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
   #dashboard .qa{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   #dashboard .qa small{display:none}
 }
+@container (max-width:670px){
+  .dash-skyline{display:none}
+  .dash-context{max-width:none}
+  .network-actions .b{flex:auto}
+}
 @container (max-width:560px){
+  .network-head{padding:14px 12px}
+  .dash-context{font-size:12.5px}
+  .dash-heading{gap:6px 10px}
+  #alertsJump{padding:3px 9px;min-height:28px;font-size:11.5px}
   .network-actions .b{padding:4px 6px;font-size:12px;gap:4px}
-  .network-actions #dashRefresh{flex:none;width:44px;padding:0}
-  #dashRefresh span,.network-tabs svg{display:none}
+  .network-tabs svg{display:none}
   .network-head h1{font-size:21px}
   .network-head .dash-upd{font-size:12px}
   .panel-head{padding-block:8px}
@@ -389,8 +419,10 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
   #dashboard .qa-i b{font-size:12.5px}
   #dashboard .qa-ic{width:26px;height:30px}
 }
-@container (max-width:365px){
+@container (max-width:415px){
   .network-actions a svg,.network-actions #dashPorts svg{display:none}
+}
+@container (max-width:365px){
   .network-stat{padding:10px}
   .stat-title{font-size:12px}
   .stat-icon{width:20px;height:22px;border-radius:6px}
@@ -402,7 +434,10 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
   #dashboard .qa-i{padding:10px;gap:6px}
 }
 @container (max-width:335px){
-  .network-actions{gap:4px}
+  .network-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .network-actions #dashRefresh{width:auto}
+  #dashRefresh span{display:inline}
+  .network-actions:has(>:nth-child(3):last-child) #dashRefresh{grid-column:1/-1}
   .network-actions .b{padding-inline:3px;white-space:normal;line-height:1.25}
   .network-stat{grid-template-columns:minmax(0,1fr)}
   .stat-title{grid-column:1/-1}

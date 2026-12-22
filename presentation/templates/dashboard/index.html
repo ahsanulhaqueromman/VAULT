@@ -2,15 +2,19 @@
 {% block content %}
 <section id="dashboard">
     <header class="network-head">
-      <div>
+      {% include "dashboard/_skyline.html" %}
+      <div class="dash-intro">
         <div class="dash-heading">
-          <h1>Dashboard</h1>
+          <h1><span class="sr-only">Dashboard. </span><span id="dashGreeting">Welcome</span>, <span class="dash-name">{{ request.user.username }}</span></h1>
           <a href="#alertsPanel" id="alertsJump" hidden></a>
         </div>
-        <p id="dashUpd" class="dash-upd" role="status">Loading status&hellip;</p>
+        <div class="dash-context">
+          <span id="dashBrief"></span>
+          <span id="dashUpd" class="dash-upd" role="status">Loading status&hellip;</span>
+        </div>
       </div>
       <div class="network-actions" role="group" aria-label="Network tools">
-        <button class="b" id="dashPorts" type="button" aria-label="Find ports">
+        <button class="b p" id="dashPorts" type="button" aria-label="Find ports">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
           <span>Find ports</span>
         </button>
@@ -24,7 +28,7 @@
           <span>Back up<span class="action-detail"> devices</span></span>
         </a>
         {% endif %}
-        <button class="b p" aria-label="Refresh dashboard" id="dashRefresh" type="button">
+        <button class="b" aria-label="Refresh dashboard" title="Refresh dashboard" id="dashRefresh" type="button">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 10a9 9 0 1 0-1 7M21 4v6h-6"/></svg>
           <span>Refresh</span>
         </button>
@@ -56,15 +60,6 @@
           </div>
           <div id="attention" role="group" aria-label="Current alerts"><div class="loading-block" role="status">Checking devices…</div></div>
           <div id="alertActions"></div>
-          {% if page_urls.users %}
-          <details id="localLogins" hidden>
-            <summary>
-              <span>Local logins without RADIUS<small id="localAccounts"></small></span>
-              <strong id="localCount"></strong>
-            </summary>
-            <div id="localRows"></div>
-          </details>
-          {% endif %}
         </section>
         <div id="deviceWatch" role="group" aria-label="Pinned devices and notices" hidden></div>
       </div>

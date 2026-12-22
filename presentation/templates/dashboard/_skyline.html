@@ -1,0 +1,53 @@
+<svg class="dash-skyline" viewBox="0 0 560 164" preserveAspectRatio="xMaxYMax meet" fill="none" aria-hidden="true" focusable="false">
+  <defs>
+    <radialGradient id="skyGlow">
+      <stop stop-color="var(--sun)" stop-opacity=".6"/>
+      <stop offset="1" stop-color="var(--sun)" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="var(--river)" stop-opacity=".5"/>
+      <stop offset="1" stop-color="var(--river)"/>
+    </linearGradient>
+    <pattern id="cityWindows" width="7" height="7" patternUnits="userSpaceOnUse">
+      <path d="M1 1h3v3H1z" fill="var(--window)"/>
+    </pattern>
+    <g id="skyTree" fill="currentColor">
+      <path d="M-1 0v-9h2V0z"/>
+      <circle cy="-11" r="6"/><circle cx="4" cy="-7" r="4"/><circle cx="-4" cy="-7" r="4"/>
+    </g>
+  </defs>
+  <circle cx="212" cy="83" r="92" fill="url(#skyGlow)"/>
+  <circle cx="212" cy="83" r="31" fill="var(--sun)"/>
+  <path d="M67 60h71m-44-6h31m115-7h48m-39 4h17m100-20h43m-36-5h17m119 12h50" stroke="var(--window)" stroke-width="3" stroke-linecap="round" opacity=".75"/>
+  <path d="M130 43q6-1 9 4 2-5 8-6m-29-9q4 0 6 3 2-4 6-4m177 14q4 0 7 4 1-4 6-4" stroke="var(--city)" stroke-width="1.6" stroke-linecap="round"/>
+  <path fill="var(--distant)" d="M0 134v-18h75V97h12v12h7V88h15v9h5v-8h8V73h16v30h9V92h12v12h18v6h10v-8h8v13h35v-9h11v-8h9v6h8V83h14V67h11v19h10v14h9V81h10V70h20V55h11v43h6V76h15v12h9V67h16v28h12V53h20v44h19V75h27V45h13v13h19v30h44V69h22v65z"/>
+  <path fill="var(--mid)" d="M0 134v-18h31v-9h13V89h12v8h10V83h16v30h22V99h12v16h30v9h24v10zm264 0v-22h21V94h16v18h12V91h16V77h16v32h8V65l18-7v42h8V81h20V67h15V48l16 5v18h7V56h14v34h15V80h18v-9h12v25h13V49h27v31h24v54z"/>
+  <path fill="url(#cityWindows)" opacity=".68" d="M355 69h13v29h-13zm62-14h11v13h-11zm95-1h21v44h-21z"/>
+  <g stroke="var(--city)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M455 105l11-70 11 70zm4-22 14-12-12-12 9-9m3 33-14-12 12-12-9-9M466 36V23"/>
+    <path d="M454 22a15 15 0 0 0 0 17m24-17a15 15 0 0 1 0 17m-19-14a9 9 0 0 0 0 11m14-11a9 9 0 0 1 0 11" opacity=".7"/>
+  </g>
+  <circle cx="466" cy="30" r="3.5" fill="var(--beacon)"/>
+  <path fill="var(--city)" d="M302 134v-25h28V94h23v11h18V72l16-6 14 6v35h12V91h14V80h9v-5h10v5h6v26h19V95h16V68l21-6v45h12V87h23V55h17v79z"/>
+  <path fill="url(#cityWindows)" opacity=".75" d="M375 77h22v32h-22zm57 7h16v22h-16zm59-12h14v32h-14zm33 19h14v22h-14z"/>
+  <g color="var(--near)">
+    <path fill="currentColor" d="M0 134v-16l80-4 36 8 25 12zm296 0 55-13h34l38-7h53l45-8h39v28z"/>
+    <use href="#skyTree" x="88" y="119"/><use href="#skyTree" x="104" y="123"/>
+    <use href="#skyTree" x="407" y="119"/><use href="#skyTree" x="419" y="117"/>
+    <use href="#skyTree" x="485" y="116"/><use href="#skyTree" x="516" y="112"/><use href="#skyTree" x="545" y="109"/>
+  </g>
+  <path d="M0 134h560v30H0z" fill="url(#water)"/>
+  <path d="M60 137h94m-44 6h47m167-5h68m-82 5h40m103-4h96m-66 4h47m-247 10h44m49 5h43" stroke="var(--city)" opacity=".48" stroke-linecap="round"/>
+  <path d="M180 136h68m-58 4h49m-37 4h39m-60 5h34m-8 6h27m-39 5h20" stroke="var(--sun)" stroke-width="2.5" stroke-linecap="round"/>
+  <g stroke="var(--near)" stroke-linejoin="round">
+    <path d="M85 115l62-54 65 54m-111 0 46-49 49 49m-79 0 30-44 33 44m-48 0 15-39 17 39M228 115l63-65 67 65m-114 0 47-59 51 59m-82 0 31-53 35 53m-51 0 16-47 18 47" stroke-width="1.25" opacity=".85"/>
+    <path d="M143 134l4-78 4 78m136 0 4-90 4 90" stroke-width="3"/>
+    <path d="M68 116h319" stroke-width="4"/>
+    <path d="M68 112h319M84 112v5m302-5v5"/>
+    <path d="M101 118v14m119-14v16m119-16v14" stroke-width="5"/>
+  </g>
+  <g fill="var(--near)">
+    <path d="M396 149q23 3 47-1l-8 6h-31zM408 148v-5h20l6 5zM422 143v-9l8 9z"/>
+    <rect x="106" y="108" width="13" height="4" rx="1"/><rect x="306" y="109" width="8" height="3" rx="1"/>
+  </g>
+</svg>
