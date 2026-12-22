@@ -57,6 +57,7 @@ on the devices, to read another folder's files, or to inject SQL, shell commands
 | S9 | Low | `X-Forwarded-For` is believed from 127.0.0.1 | Only a program on the server itself can use it; run no unknown services there |
 | S10 | Low | paramiko 4.0.0 accepts SHA-1 RSA signatures (GHSA-r374-rxx8-8654 / PYSEC-2026-2858) | Held on purpose: paramiko 5 removed the SHA-1 key exchanges and `ssh-rsa` host keys, so old Cisco / Huawei devices could no longer be backed up. Host keys are pinned per device and backups run over the management network. pip-audit skips both identifiers of this one advisory (`.github/workflows/security.yml`); move to paramiko 5 once no device needs SHA-1 |
 | S11 | Low | On Python 3.10 (Ubuntu 22.04) only Pillow 12.x installs, which has published image-parsing advisories fixed in Pillow 13 (Python 3.11+) | VAULT gives Pillow only its own logo (`summary_report.py`), never an uploaded or downloaded image. Python 3.11+ servers get Pillow 13. To close it: run VAULT on Python 3.11 or newer (Ubuntu 24.04, Debian 12) |
+| S12 | Low | Pillow 13.0.0 can crash in `ImageMath` integer division/modulo for specific crafted images (CVE-2026-137940) | VAULT does not use `ImageMath`; ReportLab embeds only its own static logo. No patched Pillow release is available yet. pip-audit skips this CVE only until Pillow fixes it (`.github/workflows/security.yml`). |
 
 ## Checks for the server
 
