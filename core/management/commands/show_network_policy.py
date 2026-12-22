@@ -2,13 +2,18 @@
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from core.netguard import _networks
+from core.netguard import _networks, inventory_mode
 
 
 class Command(BaseCommand):
-    help = "Show which device management networks VAULT is allowed to SSH to."
+    help = "Show the SSH, SNMP and ping destination policy."
 
     def handle(self, *args, **options):
+        if inventory_mode():
+            self.stdout.write("Policy: live Device Inventory. Only saved IPs and hostnames are allowed. "
+                              "An empty inventory allows no destinations.")
+            self.stdout.write(f"Offline reconnect retry: {settings.RECONNECT_RETRY_SECONDS} seconds")
+            return
         try:
             networks = _networks()
         except ValueError as exc:

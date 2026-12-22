@@ -26,14 +26,14 @@ class InventoryPolicyTests(unittest.TestCase):
         self.env.write_bytes(self.original)
         self.backups = self.env.parent / "private"
 
-    def run_policy(self, states, apply=True):
+    def run_policy(self, states, apply=True, inventory=False):
         responses = [json.dumps(s) if isinstance(s, dict) else s for s in states]
         manage = Mock(side_effect=responses)
         metadata = Mock(st_mode=stat.S_IFREG | 0o640, st_uid=0, st_gid=42)
         with patch.object(policy, "BACKUPS", self.backups), patch.object(Path, "lstat", return_value=metadata), \
                 patch.object(os, "fchown", create=True) as owner, patch.object(os, "fchmod", create=True) as mode, \
                 contextlib.redirect_stdout(io.StringIO()) as output:
-            policy.restrict(self.env, manage, apply)
+            policy.restrict(self.env, manage, apply, inventory)
         self.assertNotIn("10.0.0.", output.getvalue())
         self.assertNotIn("OTHER", output.getvalue())
         if owner.called:
@@ -55,6 +55,16 @@ class InventoryPolicyTests(unittest.TestCase):
         self.run_policy([self.state, self.expected], apply=False)
         self.assertEqual(self.env.read_bytes(), self.original)
         self.assertFalse(self.backups.exists())
+
+    def test_live_policy_migrates_a_matching_snapshot_without_loosening_manual_limits(self):
+        live = dict(self.state, networks=["inventory"])
+        self.run_policy([live])
+        self.assertEqual(self.env.read_bytes(), self.original)
+        with self.assertRaises(ValueError):
+            self.run_policy([dict(self.state, networks=["10.0.0.0/8"])], inventory=True)
+        self.env.write_bytes(policy.updated_env(self.original, self.entries))
+        self.run_policy([self.expected, live, live, ""], inventory=True)
+        self.assertEqual(self.env.read_bytes(), self.original + b"DBMS_ALLOWED_NETWORKS=inventory\r\n")
 
     def test_reject_unsafe_or_incomplete_inventory_and_existing_restrictions(self):
         for change in (dict(hosts=[]), dict(hosts=["router.example"]), dict(hosts=["10.0.0.4/24"]),

@@ -6,14 +6,20 @@ Presentation gets an instance from the composition root (config/container.py).
 """
 from domain.devices import rules
 from domain.devices.entities import CredentialGroup, Device, ImportResult
-from domain.shared.errors import Conflict, NotFound, OperationFailed, ValidationError
+from domain.shared.errors import Conflict, NotFound, OperationFailed, PermissionDenied, ValidationError
 
 
 class DeviceUseCases:
-    def __init__(self, repo, box, initial_backup, pings=None, snmp=None):
+    def __init__(self, repo, box, initial_backup, pings=None, snmp=None, inventory_policy=None):
         """pings: the ping monitor (latest() -> {"<id>": {"up", "ms"}} or None); used by inventory_page."""
         self.repo, self.box, self.initial_backup, self.pings = repo, box, initial_backup, pings
         self.snmp = snmp
+        self.inventory_policy = inventory_policy
+
+    def _authorize_destination(self, actor):
+        if self.inventory_policy and self.inventory_policy() and not actor.is_admin:
+            raise PermissionDenied("Only an administrator can add or change a device address "
+                                   "when Device Inventory controls network access.")
 
     # ---------- reads ----------
     def list_by_ip(self):
@@ -61,6 +67,7 @@ class DeviceUseCases:
     # ---------- add / edit / delete ----------
     def add(self, payload, credential_id, actor):
         """Add one device (the IP must be unique). A saved login is used only by an administrator."""
+        self._authorize_destination(actor)
         data = rules.validate(payload)
         rules.require_basics(data)
         if data.password is None:
@@ -78,6 +85,8 @@ class DeviceUseCases:
         rules.require_basics(data)
         self._unique(data.ip, exclude_id=device_id)
         with self.repo.edit(device_id) as device:
+            if device.ip != data.ip:
+                self._authorize_destination(actor)
             if data.password is None:
                 rules.check_saved_login(credential_id, actor)
             rules.check_move(device, data, actor)
@@ -109,6 +118,7 @@ class DeviceUseCases:
 
     def import_lines(self, payload, lines, credential_id, actor):
         """One device per pasted line ("ip" or "ip name"), all with the same settings."""
+        self._authorize_destination(actor)
         base = rules.validate(payload)
         if not base.device_type:
             raise ValidationError("Choose the device type", field="device_type")

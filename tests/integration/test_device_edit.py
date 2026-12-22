@@ -2,7 +2,7 @@
 import json
 from unittest.mock import patch
 
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone
 
 from config import container
@@ -81,6 +81,7 @@ class DeviceEditTests(TestCase):
         self.assertEqual(self.thread.call_args.kwargs["args"][1][0].name, "latest")
         self.assertEqual(get_id_list("queued_backup_device_ids"), [])
 
+    @override_settings(ALLOWED_DEVICE_NETWORKS=["10.0.0.0/24"])
     def test_old_ip_results_cannot_repopulate_the_new_address(self):
         old = container.devices().get(self.device.pk)
         self.edit(ip="10.0.0.2")

@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from application.snmp.use_cases import SnmpUseCases
 from core.alerts import send_alert
+from core.netguard import batch_policy
 from infrastructure.devices import queries as device_queries
 from infrastructure.scheduling.selectors import get_setting
 from infrastructure.scheduling.services import put_settings
@@ -78,7 +79,7 @@ def snmp_poll_tick():
         if not targets:
             return
         cfgs = uc.repo.list_device_snmp([d_id for d_id, _ in targets])
-        client = UdpSnmpClient()
+        client = UdpSnmpClient(policy=batch_policy(target.ip for _, target in targets))
         workers = max(1, min(int(settings.SNMP_WORKERS), len(targets)))
 
         def _poll_one(pair):

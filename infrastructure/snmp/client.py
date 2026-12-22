@@ -29,8 +29,11 @@ def _oid_tuple(oid: str) -> tuple:
 class UdpSnmpClient:
     """Synchronous UDP SNMPv2c client (pure stdlib socket + domain.snmp.codec)."""
 
+    def __init__(self, *, policy=None):
+        self.policy = policy
+
     def _resolve_pinned(self, host: str) -> str:
-        pinned = resolve_allowed_host(host)
+        pinned = resolve_allowed_host(host, policy=self.policy)
         if pinned is None:
             raise ValidationError("Target address is invalid or disallowed by network policy", field="ip")
         return pinned

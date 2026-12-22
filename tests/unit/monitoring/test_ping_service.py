@@ -41,7 +41,7 @@ def _with_services(cache_obj, ping_seconds=300, ping_timeout_ms=1500, ping_attem
     devices_mod = mock.MagicMock()
     devices_mod.id_ip_pairs.return_value = list(pairs)
     netguard_mod = mock.MagicMock()
-    netguard_mod.resolve_ping_target.side_effect = lambda ip: ip
+    netguard_mod.resolve_ping_target.side_effect = lambda ip, **kwargs: ip
 
     fake = {
         "django": mock.MagicMock(),

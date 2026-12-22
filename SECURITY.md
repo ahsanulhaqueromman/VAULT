@@ -29,7 +29,7 @@ cd ~/BdREN-VAULT && git pull && sudo bash deploy/install.sh
 | Sessions | Idle sign-out after 15 minutes (`DBMS_SESSION_MINUTES`); the session ends when the browser closes |
 | Authorisation | Viewer / Operator / Administrator, checked on the server for every page and API call. RADIUS / AAA, user management and reusing saved device logins are administrator-only; an Operator who changes a device's address or SSH port must type its password again |
 | Device passwords | Encrypted with Fernet; the key is `data/secret.key` on the server only. Never sent to a browser unless `DBMS_REVEAL_PASSWORDS=1` |
-| Device access | Backups send read-only commands only (allow-list); SSH host keys are remembered and a changed key is refused. `DBMS_ALLOWED_NETWORKS` limits SSH and ping to your management networks |
+| Device access | Backups use read-only commands. SSH host keys are remembered and a changed key is refused. SSH, SNMP and ping follow Device Inventory by default. Only administrators can add or change destinations in this mode. Set explicit management CIDRs in `DBMS_ALLOWED_NETWORKS` for network boundaries independent of inventory changes. |
 | Saved configurations | SHA-256 checksum per version; files owned by the `vault` service user. Passwords, SNMP communities and RADIUS / TACACS+ / IKE keys are hidden from non-administrators in views, comparisons, downloads and reports |
 | RADIUS user passwords | At least 8 characters. Never stored in clear text: SHA-512-crypt (`Crypt-Password`, 5000 rounds) for PAP and the NT hash (`NT-Password`) for MS-CHAPv2, which MikroTik needs. CHAP is not supported |
 | RADIUS shared secrets | 24 random characters when generated, at least 12 when typed; hidden until **Show** or **Copy**, and revealing one is logged |

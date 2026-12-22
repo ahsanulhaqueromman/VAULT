@@ -1,10 +1,9 @@
-"""Resolve SSH / ping targets and reject destinations the server must never connect to.
+"""Resolve SSH, SNMP and ping targets and reject destinations the server must never connect to.
 
 Always refused: loopback, link-local, multicast, unspecified and reserved addresses.
-Optional allow-list: when DBMS_ALLOWED_NETWORKS is set (comma-separated networks, for example
-10.0.0.0/8,198.51.100.0/24), a device is used only when EVERY address it resolves to lies inside
-one of them. Unset = any ordinary address is allowed. DNS is resolved once and the chosen
-address is pinned for the SSH connection.
+By default the exact IP or hostname must be in Device Inventory. A manual CIDR policy
+instead requires EVERY resolved address to fall in the configured networks.
+DNS is resolved once and the chosen address is pinned for the connection.
 """
 import ipaddress
 import logging
@@ -81,27 +80,63 @@ def _parse_networks(entries):
     return _Networks(entries)
 
 
+def inventory_mode():
+    from django.conf import settings
+    entries = settings.ALLOWED_DEVICE_NETWORKS
+    return len(entries) == 1 and entries[0] == "inventory"
+
+
+def _inventory_hosts(hosts):
+    from django.conf import settings
+    from django.utils.module_loading import import_string
+    return import_string(settings.DEVICE_INVENTORY_LOOKUP)(hosts)
+
+
+class _Inventory:
+    """An empty inventory denies every destination. Never cache membership between operations."""
+
+    def __init__(self, hosts=None):
+        self.hosts = hosts
+
+    def contains(self, host):
+        return host in (self.hosts if self.hosts is not None else _inventory_hosts([host]))
+
+
 def _networks():
     """Reuse the parsed policy across polling and backup workers. Invalid entries raise ValueError."""
     from django.conf import settings
-    return _parse_networks(tuple(getattr(settings, "ALLOWED_DEVICE_NETWORKS", ())))
+    if inventory_mode():
+        return _Inventory()
+    return _parse_networks(tuple(settings.ALLOWED_DEVICE_NETWORKS))
 
 
-def resolve_allowed_host(host):
+def batch_policy(hosts):
+    """One database read in the caller, no database connections in the network worker pool."""
+    if inventory_mode():
+        return _Inventory(_inventory_hosts(list(hosts)))
+    return None
+
+
+def resolve_allowed_host(host, *, policy=None):
     """Return a pinned destination IP, or None for an invalid, special-use or not-allowed address."""
+    try:
+        networks = policy if policy is not None else _networks()
+    except ValueError:
+        logger.error("Invalid CIDR entry in ALLOWED_DEVICE_NETWORKS; refusing all hosts")
+        return None
+    if isinstance(networks, _Inventory):
+        if not _valid_host_input(host) or not networks.contains(host):
+            return None  # refuse even a DNS lookup for names outside the inventory
+    elif not isinstance(networks, _Networks):
+        return None
     addresses = _resolve(host)
     if not addresses:
         return None
     unwrapped = [u for a in addresses for u in _unwrap_ips(a)]
     if any(_forbidden(address) for address in unwrapped):
         return None
-    try:
-        networks = _networks()
-    except ValueError:
-        logger.error("Invalid CIDR entry in ALLOWED_DEVICE_NETWORKS; refusing all hosts")
-        return None                      # a broken allow-list must not silently allow everything
     actual = [a.ipv4_mapped if a.version == 6 and a.ipv4_mapped else a for a in addresses]
-    if networks and not all(networks.allows(a) for a in actual):
+    if isinstance(networks, _Networks) and networks and not all(networks.allows(a) for a in actual):
         return None
     return str(actual[0]).split("%", 1)[0]
 
@@ -116,7 +151,7 @@ def may_ping(host):
     except ValueError:
         return False                     # a broken allow-list must not silently allow everything
     if networks:
-        return resolve_allowed_host(host) is not None
+        return resolve_allowed_host(host, policy=networks) is not None
     if not _valid_host_input(host):
         return False
     low = host.strip().rstrip(".").lower()
@@ -131,16 +166,16 @@ def may_ping(host):
     return not any(_forbidden(a) for a in unwrapped)
 
 
-def resolve_ping_target(host):
+def resolve_ping_target(host, *, policy=None):
     """Target to hand to ping/fping, or None when refused.
 
     With DBMS_ALLOWED_NETWORKS set, resolves once and returns the pinned IP (preventing DNS rebinding
     between check and ping). Without an allow-list, validates without DNS lookup and returns `host`.
     """
     try:
-        networks = _networks()
+        networks = policy if policy is not None else _networks()
     except ValueError:
         return None
     if networks:
-        return resolve_allowed_host(host)
+        return resolve_allowed_host(host, policy=networks)
     return host if may_ping(host) else None

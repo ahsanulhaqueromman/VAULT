@@ -1,6 +1,6 @@
-"""Preview or stage an exact device allow-list on an installed VAULT server.
+"""Preview or stage a device allow-list on an installed VAULT server.
 
-Run with sudo python3 -I deploy/maintenance/restrict_device_networks.py [--apply].
+Use --inventory to migrate a matching legacy snapshot to live Device Inventory.
 Only the service account loads Django. No device connections or service restarts.
 """
 import argparse
@@ -23,7 +23,7 @@ BACKUPS = Path("/var/backups/vault")
 PROBE = """
 import ipaddress, json, sys
 from django.conf import settings
-from core.netguard import resolve_allowed_host, resolve_ping_target
+from core import netguard
 from infrastructure.devices.repositories import DjangoDeviceRepository
 from infrastructure.backups.models import BackupJob
 
@@ -31,13 +31,16 @@ candidate = json.load(sys.stdin)
 if candidate is not None:
     settings.ALLOWED_DEVICE_NETWORKS = candidate  # this one-off preview process only
 hosts = sorted(DjangoDeviceRepository().existing_ips())
+options = {}
+if settings.ALLOWED_DEVICE_NETWORKS == ["inventory"] and hasattr(netguard, "batch_policy"):
+    options["policy"] = netguard.batch_policy(hosts)
 blocked = 0
 for host in hosts:
     try:
         ipaddress.ip_address(host)
     except ValueError:
         continue
-    if not resolve_allowed_host(host) or not resolve_ping_target(host):
+    if not netguard.resolve_allowed_host(host, **options) or not netguard.resolve_ping_target(host, **options):
         blocked += 1
 print(json.dumps(dict(hosts=hosts, networks=settings.ALLOWED_DEVICE_NETWORKS,
                       blocked=blocked, busy=BackupJob.objects.filter(finished=False).exists())))
@@ -95,7 +98,7 @@ def replace_env(path, expected, content, metadata):
         staged.unlink(missing_ok=True)
 
 
-def restrict(path, manage, apply):
+def restrict(path, manage, apply, inventory=False):
     def probe(candidate=None):
         return json.loads(manage("shell", "--no-imports", "-c", PROBE, input=json.dumps(candidate)))
 
@@ -104,17 +107,21 @@ def restrict(path, manage, apply):
         raise ValueError("Expected a regular root-owned .env with mode 0640 or stricter.")
     original = path.read_bytes()
     state = probe()
+    if state["networks"] == ["inventory"]:
+        print("Live Device Inventory is already configured. No settings changed.")
+        return
     entries = plan(state)
-    if state["networks"] == entries:
+    if state["networks"] == entries and not inventory:
         print("The exact policy is already configured.")
         return
-    if any(ipaddress.ip_network(n, strict=False).prefixlen for n in state["networks"]):
+    if state["networks"] != entries and any(ipaddress.ip_network(n, strict=False).prefixlen for n in state["networks"]):
         raise ValueError("An explicit network policy exists. Review it manually before changing it.")
-    updated = updated_env(original, entries)
+    candidate = ["inventory"] if inventory else entries
+    updated = updated_env(original, candidate)
     if apply and state["busy"]:
         raise ValueError("An unfinished backup exists. Wait for it to complete.")
-    expected = dict(state, networks=entries)
-    if probe(entries) != expected:
+    expected = dict(state, networks=candidate)
+    if probe(candidate) != expected:
         raise ValueError("Inventory changed or the proposed policy could not be verified.")
     print(f"Checked {len(state['hosts'])} devices for SSH, SNMP and ping. {len(entries)} exact IPs.")
     if not apply:
@@ -144,6 +151,7 @@ def restrict(path, manage, apply):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true", help="Back up and atomically update the installed .env")
+    parser.add_argument("--inventory", action="store_true", help="Switch a matching snapshot to live inventory")
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.error("Run with sudo.")
@@ -171,7 +179,7 @@ def main():
             raise ValueError("Could not read the installed inventory. Check the database and service account.")
         return result.stdout
 
-    restrict(app / ".env", manage, args.apply)
+    restrict(app / ".env", manage, args.apply, args.inventory)
 
 
 if __name__ == "__main__":

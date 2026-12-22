@@ -250,7 +250,13 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
 
         if _stopped(abort):
             return _stopped_result(device, label)
-        from infrastructure.devices.models import Replacement
+        from core.netguard import inventory_mode
+        from infrastructure.devices.models import Device, Replacement
+        # A queued SSH task can outlive the preflight ping. Check the row again without
+        # re-resolving DNS or sending credentials to an address reassigned to another device.
+        if inventory_mode() and not Device.objects.filter(pk=device.id, ip=device.ip).exists():
+            return _result(device, label, Status.FAILED, message="Device address changed or was removed. "
+                           + NOTHING_SAVED, offline=False, failure="permanent")
         replacement = Replacement.objects.filter(
             device_id=device.id, ip=device.ip
         ).order_by("-id").first()
