@@ -12,6 +12,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 from domain.accounts.entities import ROLE_LABELS
 from domain.devices.vendors import vendor_menu, vendor_meta
 
+from core.netguard import inventory_mode
 from core.pages import BY_KEY, DEVICE_PAGE, HOME, menu_for, page_urls, url_of
 
 def _render_page(request, page, status=200, **extra):
@@ -23,6 +24,7 @@ def _render_page(request, page, status=200, **extra):
         "page_urls": page_urls(request.user),
         "vmeta": vendor_meta(),
         "vendor_menu": vendor_menu(),      # Device type list in the Add / Edit device pop-ups
+        "can_set_device_address": request.user.has_role("admin" if inventory_mode() else "operator"),
         "role_label": ROLE_LABELS.get(request.user.role, request.user.role),
         "session_idle_ms": settings.SESSION_MINUTES * 60 * 1000,
         "session_remember": bool(request.session.get("_remember")),

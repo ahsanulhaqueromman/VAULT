@@ -4,6 +4,8 @@ from ipaddress import ip_network
 from django.conf import settings
 from django.core.checks import Tags, Warning, register
 
+from core.netguard import inventory_mode
+
 
 @register(Tags.security, deploy=True)
 def device_protection(app_configs, **kwargs):
@@ -20,6 +22,8 @@ def device_protection(app_configs, **kwargs):
         warnings.append(Warning("Initial administrator setup allows remote access.",
                                 hint="Turn off DBMS_SETUP_FROM_ANYWHERE after provisioning.",
                                 id="vault.W003"))
+    if inventory_mode():
+        return warnings  # membership is enforced at connection time, including for an empty inventory
     try:
         networks = [ip_network(value, strict=False) for value in settings.ALLOWED_DEVICE_NETWORKS]
     except ValueError:
@@ -28,7 +32,6 @@ def device_protection(app_configs, **kwargs):
     else:
         if not networks or any(net.prefixlen == 0 for net in networks):
             warnings.append(Warning("Device destinations are not restricted to specific management networks.",
-                                    hint="Review DBMS_ALLOWED_NETWORKS. On Linux preview exact inventory IPs with "
-                                         "sudo python3 -I deploy/maintenance/restrict_device_networks.py",
+                                    hint="Use DBMS_ALLOWED_NETWORKS=inventory or specify management CIDRs.",
                                     id="vault.W005"))
     return warnings

@@ -109,12 +109,14 @@ def monitoring():
 @lru_cache(maxsize=1)
 def devices():
     from application.devices.use_cases import DeviceUseCases
+    from core.netguard import inventory_mode
     from infrastructure.devices.initial_backup import JobRunnerInitialBackup
     from infrastructure.devices.repositories import DjangoDeviceRepository
     from infrastructure.monitoring.adapters import PingMonitor
     from infrastructure.shared.secret_box import FernetSecretBox
     return DeviceUseCases(repo=DjangoDeviceRepository(), box=FernetSecretBox(),
-                          initial_backup=JobRunnerInitialBackup(), pings=PingMonitor(), snmp=snmp())
+                          initial_backup=JobRunnerInitialBackup(), pings=PingMonitor(), snmp=snmp(),
+                          inventory_policy=inventory_mode)
 
 
 @lru_cache(maxsize=1)

@@ -367,7 +367,7 @@ RADIUS / AAA, User Management and System Settings are for administrators; see [R
 | Role | Can do |
 |---|---|
 | **Viewer** | See devices, backups, reports, jobs and logs; cannot change anything or open saved configurations |
-| **Operator** | Viewer rights, plus add and edit devices and run backups (typing the device password; saved logins are for administrators) |
+| **Operator** | Viewer rights, plus edit devices and run backups. Adding devices and changing their addresses require an administrator in live inventory mode. Saved logins are for administrators. |
 | **Administrator** | Everything, including deleting, RADIUS / AAA, users and settings |
 
 <p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
@@ -686,7 +686,7 @@ Settings live in `/opt/vault/.env`; [.env.example](.env.example) documents every
 | `DBMS_SESSION_MINUTES` | `15` | Idle sign-out time |
 | `DBMS_PING_SECONDS` | `300` (from `.env.example`) | Reachability monitor interval in seconds (`0` turns it off) |
 | `DBMS_SNMP_WORKERS` | `5` | Maximum parallel SNMPv2c polling workers (1 to 64) |
-| `DBMS_ALLOWED_NETWORKS` | not set (any address) | SSH, ping and SNMPv2c only to these networks, e.g. `10.0.0.0/8` |
+| `DBMS_ALLOWED_NETWORKS` | `inventory` | SSH, ping and SNMPv2c follow the saved IPs and hostnames. Explicit CIDRs select manual mode. [Deployment and migration](docs/operations/DEPLOY.md#restrict-device-destinations-vaultw005) |
 | `SYSLOG_PORT` | `514` | Port (TCP and UDP) of the Session Log syslog receiver (run `deploy/maintenance/enable_syslog.sh` after a change) |
 | `DBMS_SYSLOG_UDP` | `1` | `0` stops listening on UDP, once every device sends its syslog over TCP |
 | `DBMS_FORCE_HTTPS` | set by installer with HTTPS | Redirects to HTTPS; also turns on secure cookies and HSTS |

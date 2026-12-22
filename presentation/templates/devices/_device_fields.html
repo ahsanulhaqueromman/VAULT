@@ -5,7 +5,7 @@
   <label class="w">IP address<input name="ip" required autocomplete="off" spellcheck="false" data-label="IP address" placeholder="192.168.1.1 or several, comma-separated"><small class="ipnote" data-ipcount hidden></small></label>
   <label>Name (optional)<input name="name" maxlength="100" placeholder="Read from the device hostname"></label>
   {% else %}
-  <label>IP address<input name="ip" required autocomplete="off" spellcheck="false" maxlength="253" placeholder="192.168.1.1"></label>
+  <label>IP address<input name="ip" required autocomplete="off" spellcheck="false" maxlength="253" placeholder="192.168.1.1"{% if not can_set_device_address %} readonly{% endif %}>{% if not can_set_device_address %}<small>Only administrators can change the device address.</small>{% endif %}</label>
   <label>Name (optional)<input name="name" maxlength="100" placeholder="Read from the device hostname"></label>
   {% endif %}
   <label>Device type (vendor)<select name="vendor">{% for key, name in vendor_menu %}<option value="{{ key }}">{{ name }}</option>{% endfor %}</select></label>

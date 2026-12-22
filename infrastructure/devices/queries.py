@@ -78,6 +78,11 @@ def id_ip_pairs(ids=None):
     return list(rows.values_list("id", "ip"))
 
 
+def inventory_destinations(hosts):
+    """Read only the matching addresses. A sweep shares this result across its network workers."""
+    return frozenset(DeviceRow.objects.filter(ip__in=hosts).order_by().values_list("ip", flat=True))
+
+
 def device_count():
     return DeviceRow.objects.count()
 

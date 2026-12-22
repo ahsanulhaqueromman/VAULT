@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from infrastructure.scheduling.services import put_settings, update_retry_queue
 from infrastructure.scheduling.selectors import get_id_list, get_setting, retry_info
-from core.netguard import resolve_allowed_host
+from core.netguard import batch_policy, resolve_allowed_host
 from infrastructure.shared.db_locks import advisory_xact_lock
 
 from infrastructure.backups import ssh_client
@@ -236,11 +236,11 @@ def _update_job(job_id, **fields):
     return False
 
 
-def _preflight_task(device):
+def _preflight_task(device, policy=None):
     """Resolve + ping ONE device (runs in the ping pool, so the SSH pool never waits for it)."""
     from infrastructure.monitoring.services import ping_host      # looked up at call time (tests patch it there)
     try:
-        target = resolve_allowed_host(device.ip)
+        target = resolve_allowed_host(device.ip, policy=policy)
         return {"approved_ip": target, "ping": ping_host(target) if target else {"up": False, "ms": None}}
     except Exception:
         return {"approved_ip": None, "ping": {"up": False, "ms": None}}
@@ -333,6 +333,7 @@ def _run_pass(job_id, batch, reason, workers, ping_workers, force, record, stall
     using an SSH worker. Explicit "Force SSH" skips the ping step.
     Returns "" (done), "cancelled" (Stop backup) or "stalled" (no device finished for stall_limit seconds:
     the remaining sessions hang; they are recorded and the pass stops waiting for them)."""
+    policy = None if force else batch_policy(device.ip for device in batch)
     ssh_pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="dbms-ssh")
     pre_pool = ThreadPoolExecutor(max_workers=ping_workers, thread_name_prefix="dbms-pre")
     stopped = ""
@@ -342,7 +343,7 @@ def _run_pass(job_id, batch, reason, workers, ping_workers, force, record, stall
             if force:
                 pending[ssh_pool.submit(_backup_task, device, reason, None, abort)] = ("ssh", device)
             else:
-                pending[pre_pool.submit(_preflight_task, device)] = ("pre", device)
+                pending[pre_pool.submit(_preflight_task, device, policy)] = ("pre", device)
 
         last_progress = last_beat = last_stop_check = time.monotonic()
         while pending:

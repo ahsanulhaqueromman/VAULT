@@ -13,6 +13,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from functools import partial
 
 from django.utils import timezone
 
@@ -184,18 +185,19 @@ def ping_many(ips, recheck=True, timeout_ms=None, attempts=None):
     """
     if not ips:
         return []
-    from core.netguard import resolve_ping_target
+    from core.netguard import batch_policy, resolve_ping_target
+    resolve = partial(resolve_ping_target, policy=batch_policy(ips))
     host_idx = [i for i, ip in enumerate(ips) if not _is_ip_literal(ip)]
     if len(host_idx) > 1:
         targets = [None] * len(ips)
         for i, ip in enumerate(ips):
             if _is_ip_literal(ip):
-                targets[i] = resolve_ping_target(ip)
+                targets[i] = resolve(ip)
         with ThreadPoolExecutor(max_workers=min(16, len(host_idx)), thread_name_prefix="dbms-dns") as pool:
-            for i, resolved in zip(host_idx, pool.map(resolve_ping_target, [ips[i] for i in host_idx])):
+            for i, resolved in zip(host_idx, pool.map(resolve, [ips[i] for i in host_idx])):
                 targets[i] = resolved
     else:
-        targets = [resolve_ping_target(ip) for ip in ips]
+        targets = [resolve(ip) for ip in ips]
     allowed_targets = [t for t in targets if t is not None]
     checked = iter(_ping_targets(allowed_targets, recheck, timeout_ms=timeout_ms, attempts=attempts)
                    if allowed_targets else [])

@@ -95,7 +95,7 @@ function drawDevices(){
    <td class="added-by ctr" data-l="Added by" title="${esc(d.created_at||"")}">${esc(d.created_by||"Unknown")}</td>
    <td class="st ctr">${pill(d.last_status)}</td><td class="when ctr" data-l="Last backup" title="${esc(d.last_run||"")}">${fmtWhen(d.last_run)}</td>
    <td class="acts"><button type="button" class="menu-btn" data-id="${d.id}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${esc(d.ip)}"><span>Action</span> <i aria-hidden="true">&#9662;</i></button></td></tr>`).join("")+`</tbody></table></div>`+bar
-  :`<div class="empty"><b>${any?"No matching devices":"No devices yet"}</b>${any?"Try a different search or filter.":"Add a device: one IP adds one device, several IPs separated by commas add them all."}${any?"":emptyAct("Add device","#addBtn")}</div>`);
+  :`<div class="empty"><b>${any?"No matching devices":"No devices yet"}</b>${any?"Try a different search or filter.":$("#addBtn")?"Enter one IP or a comma-separated list of IPs.":"No devices have been added."}${!any&&$("#addBtn")?emptyAct("Add device","#addBtn"):""}</div>`);
   updSel();
   paintPing();
   pingVisibleSoon();
@@ -518,9 +518,7 @@ moreMenu.addEventListener("keydown",e=>{
 document.addEventListener("click",e=>{if(!e.target.closest(".more"))setMore(false)});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!moreMenu.hidden){setMore(false);moreBtn.focus()}});
 
-$o("#addBtn").onclick=()=>openDeviceForm("add");
-/* the Dashboard's "Add device" quick action opens /devices#add: open the pop-up straight away (operators and
-   administrators; the API checks the role again), then drop the #add so a reload does not open it twice */
-if(PAGE==="devices"&&location.hash==="#add"){history.replaceState(null,"",location.pathname+location.search);if(!document.body.classList.contains("r-viewer"))openDeviceForm("add")}
+$("#addBtn")?.addEventListener("click",()=>openDeviceForm("add"));
+if(PAGE==="devices"&&location.hash==="#add"){history.replaceState(null,"",location.pathname+location.search);$("#addBtn")?.click()}
 window.editDev=id=>openDeviceForm("edit",devRows.find(d=>d.id===id));
 window.openDeviceForm=openDeviceForm;

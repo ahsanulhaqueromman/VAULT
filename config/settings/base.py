@@ -334,7 +334,9 @@ SETUP_FROM_ANYWHERE = env_flag("DBMS_SETUP_FROM_ANYWHERE")
 REVEAL_SAVED_PASSWORDS = env_flag("DBMS_REVEAL_PASSWORDS", False)
 # Optional allow-list of management networks (comma-separated, e.g. 10.0.0.0/8,198.51.100.0/24).
 # When set, SSH and ping go only to addresses inside it. Unset = any ordinary address (see core/netguard.py).
-ALLOWED_DEVICE_NETWORKS = env_list("DBMS_ALLOWED_NETWORKS")
+# No hand-maintained CIDRs are needed on an inventory-managed installation.
+ALLOWED_DEVICE_NETWORKS = env_list("DBMS_ALLOWED_NETWORKS") or ["inventory"]
+DEVICE_INVENTORY_LOOKUP = "infrastructure.devices.queries.inventory_destinations"
 # Recheck offline scheduled devices every 60 seconds by default (minimum 60 seconds).
 RECONNECT_RETRY_SECONDS = max(60, min(env_int("DBMS_RECONNECT_RETRY_SECONDS", 60), 86400))
 # 1 = remember each device's SSH host key on first contact and refuse a changed key (detects MITM).

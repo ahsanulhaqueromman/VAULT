@@ -48,35 +48,44 @@ documentation-only network. The installer checks the server's own settings.
 
 ## Restrict device destinations (vault.W005)
 
-An empty `DBMS_ALLOWED_NETWORKS` or a /0 entry triggers this warning. Review Device Inventory for
-unexpected devices, including offline ones. Pause inventory edits until the next service restart.
-From a VAULT checkout or the installed directory, preview the policy on the server.
+With `DBMS_ALLOWED_NETWORKS` unset, blank or set to `inventory`, the installed application uses
+Device Inventory as its destination list. Review existing devices and administrator accounts before
+upgrading. After the normal update, no additional command or restart is needed for inventory edits.
+This setting has no effect on website access.
+
+* Administrators can add, import, move and delete destinations. Operators can edit other details and
+  run backups. Only saved IPs and hostnames are eligible. An empty inventory allows no connections.
+* Each new SSH, ping or SNMP operation reads the saved targets. Polling workers share one list per
+  sweep. An ongoing sweep can finish with its original list. SSH checks the current ID and address
+  again after preflight. Existing sessions are not interrupted.
+* A saved DNS name follows its current DNS answers. VAULT checks all answers for special-use
+  addresses and pins the chosen IP for that connection. Prefer literal IPs for a fixed destination.
+* Explicit CIDRs remain in manual mode, independent of inventory edits. A /0 still triggers
+  `vault.W005`. Keep manual limits if the site needs a fixed management boundary.
+
+To check the active mode in a newly started process, use the installed directory and service account.
 
 ```bash
-sudo python3 -I deploy/maintenance/restrict_device_networks.py
+cd /opt/vault
+sudo -u vault -H .venv/bin/python manage.py show_network_policy
 ```
 
-The script finds the installed directory and account through `vault.service`. It reads device IPs as
-that account and tests the SSH, SNMP and ping destination rules without contacting devices. Check the
-reported count. Each IPv4 gets a /32 and each IPv6 a /128. Empty inventories, hostnames, blocked
-addresses, existing scoped policies and oversized lists require manual review. For DNS names, review
-all expected addresses with the network owner before setting management CIDRs manually.
+### Migrate a previous exact IP snapshot
 
-When backups are idle, stage the verified list in the installed `.env`.
+Only use this step if you previously applied the static snapshot script and now want live updates.
+Install the new code first. Pause inventory edits, preview the switch, check the device count and
+apply while backups are idle. The script verifies policy coverage without contacting devices.
 
 ```bash
-sudo python3 -I deploy/maintenance/restrict_device_networks.py --apply
+sudo python3 -I deploy/maintenance/restrict_device_networks.py --inventory
+sudo python3 -I deploy/maintenance/restrict_device_networks.py --inventory --apply
 ```
 
-This saves a root-only copy under `/var/backups/vault/`, checks the inventory again in a fresh
-process and runs `manage.py check --deploy`. Failed verification restores the original settings.
-The running service keeps its old settings until the next restart. A normal update already restarts
-VAULT. Otherwise, during a maintenance window with no active backup, run `sudo systemctl restart vault`.
-Allow for a brief monitoring gap. Check the next ping and SNMP readings and a test backup.
-
-This list is a snapshot. Review `DBMS_ALLOWED_NETWORKS` when adding, removing or renumbering devices.
-Authorize new IPs explicitly and restart during maintenance before relying on them. To undo the change,
-restore the previous `DBMS_ALLOWED_NETWORKS` entry from the private backup and restart when idle.
+The script refuses a mismatched snapshot or an existing scoped network policy. Review such settings
+manually before choosing `DBMS_ALLOWED_NETWORKS=inventory`. The script saves a private copy under
+`/var/backups/vault/` and restores it if verification fails. A change of mode requires a one-time
+`sudo systemctl restart vault` during maintenance. Allow for a brief monitoring gap. Verify the next
+ping, SNMP readings and a test backup. To undo the change, restore the prior setting and restart when idle.
 
 ## Backup account on the devices
 
