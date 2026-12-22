@@ -14,8 +14,30 @@ const DASH_EXTRA=[
 ];
 async function loadDashCard([sel,get,draw,what]){try{setHTML(sel,draw(await get()))}catch(e){setHTML(sel,errorState(what,e))}}
 const dhakaClock=(seconds=false)=>new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Dhaka",hour:"2-digit",minute:"2-digit",second:seconds?"2-digit":undefined}).format(new Date());
+function dashboardGreeting(now){
+  const hour=Number(new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",hour:"2-digit",hourCycle:"h23"}).format(now));
+  return hour<5?"Welcome back":hour<12?"Good morning":hour<17?"Good afternoon":"Good evening";
+}
+function dashboardBrief(d){
+  const a=d.attention;
+  if(!d.total)return "Your network overview will appear when devices are added.";
+  if(!a)return "Device alerts are unavailable.";
+  const offline=a.offline_count,failed=a.failed_count;
+  if(offline||failed){
+    const issues=[];
+    if(offline)issues.push(`${fmtNum(offline)} device${offline===1?" is":"s are"} offline`);
+    if(failed)issues.push(`${fmtNum(failed)} backup${failed===1?"":"s"} failed`);
+    return issues.join(" and ")+".";
+  }
+  if(d.job_running)return "A backup is in progress.";
+  const last=d.ping_seconds&&d.ping.at(-1);
+  if(!d.ping_seconds)return "Ping monitoring is off.";
+  if(!last?.total)return "Waiting for the first ping results.";
+  return `${fmtNum(last.up)} of ${fmtNum(last.total)} devices responded to the last ping.`;
+}
 async function loadDashboard(manual){
   clearTimeout(dashTimer);
+  $("#dashGreeting").textContent=dashboardGreeting(new Date());
   const btn=$o("#dashRefresh");if(manual===true)setBusy(btn,true);
   const extras=visibleDashCards().map(loadDashCard);
   extras.push(deviceTools.refresh());
@@ -26,10 +48,13 @@ async function loadDashboard(manual){
     if(sessionRequest===sshRequest)updateSessions(d.ssh,d.health?.syslog);
     renderDashboard(d);
     const ping=d.ping_seconds&&d.ping.at(-1)?.ts;
-    $("#dashUpd").textContent="Updated "+dhakaClock()+(ping?" \u00b7 Last ping "+dashboardTime(ping):"");
+    const updated=dhakaClock(),lastPing=ping&&dashboardTime(ping);
+    $("#dashBrief").textContent=dashboardBrief(d);
+    $("#dashUpd").textContent="Updated "+updated+(lastPing&&lastPing!==updated?" · Last ping "+lastPing:"");
   }
   catch(e){
     if(sessionRequest===sshRequest)updateSessions(null);
+    $("#dashBrief").textContent="";
     $("#dashUpd").textContent="Refresh failed. Data may be stale.";
     toast(e.message,{type:"error",title:"Dashboard could not refresh"});
   }
@@ -96,17 +121,17 @@ function renderNetworkTrend(){
   $("#upSub").textContent=(latency?"Average ping":"Average reachability")+" · Last 24 hours"+(dashboardInterval?"":" · Monitor off");
   $("#trendRange").textContent=readings.length>1?
     `Low ${Math.min(...readings).toFixed(1)}${unit}   High ${Math.max(...readings).toFixed(1)}${unit}`:"";
-  setHTML("#chUp",readings.length?lineChart(dashboardPing,latency,values,readings):
-    noData(dashboardInterval?"Waiting for the first ping reading":"Ping monitoring is off"));
+  if(readings.length)drawLineChart(dashboardPing,latency,values,readings);
+  else setHTML("#chUp",noData(dashboardInterval?"Waiting for the first ping reading":"Ping monitoring is off"));
 }
 $("#trendMetric")?.addEventListener("change",renderNetworkTrend);
-function lineChart(ping,latency,values,readings){
+function drawLineChart(ping,latency,values,readings){
   const W=640,H=212,L=74,B=34,T=16,n=ping.length;
   const max=latency?4*Math.ceil(Math.max(1,...readings)/4):100;
   const step=latency?max/4:Math.max(1,Math.ceil((100-Math.min(...readings))/4));
   const x=i=>L+(n>1?i/(n-1):.5)*(W-L-10);
   const y=v=>T+(H-T-B)*(max-v)/(4*step);
-  let g="",line="",points="",startX;
+  let g="",line="",startX;
   for(let i=0;i<=4;i++){
     const v=max-i*step;
     g+=`<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" class="gl"/><text x="${L-6}" y="${y(v)+5}" class="ax" text-anchor="end">${v}${latency?"":"%"}</text>`;
@@ -121,21 +146,60 @@ function lineChart(ping,latency,values,readings){
     const end=!Number.isFinite(values[i+1]);
     if(end){
       g+=`<path d="${line}L${px} ${H-B} L${startX} ${H-B}Z" class="area" style="fill:url(#trendFill)"/><path d="${line}" class="ln" pathLength="1"/>`;
+      g+=`<circle cx="${px}" cy="${py}" r="5" fill="var(--blue)" stroke="var(--panel)" stroke-width="2"/>`;
       line="";
     }
-    const description=esc(`${bdClock(p.ts)}: ${p.up}/${p.total} online${p.avg_ms!=null?", avg "+p.avg_ms+" ms":""}`);
-    points+=`<circle cx="${px}" cy="${py}" r="${end?4:6}" fill="${end?"var(--blue)":"transparent"}" class="trend-point" tabindex="${end?0:-1}" aria-label="${description}"><title>${description}</title></circle>`;
   });
   const ticks=n<9?[0,Math.floor(n/2),n-1]:[0,1,2,3,4].map(i=>Math.round(i*(n-1)/4));
   for(const i of new Set(ticks)){
     const minor=n>=9&&(i===ticks[1]||i===ticks[3]);
     g+=`<text x="${x(i)}" y="${H-7}" class="ax${minor?" minor-tick":""}" text-anchor="${n===1?"middle":i===0?"start":i===n-1?"end":"middle"}">${esc(bdClock(ping[i].ts))}</text>`;
   }
-  const desc=latency?`Average ping, last reading ${readings.at(-1)} ms`:`Reachability, last reading ${Math.round(readings.at(-1))}%`;
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${desc}" style="width:100%;height:auto">
+  const label=latency?"Average ping":"Reachability";
+  setHTML("#chUp",`<svg viewBox="0 0 ${W} ${H}" tabindex="0" role="slider" aria-label="${label} by time"
+      aria-valuemin="0" aria-valuemax="${n-1}" aria-valuenow="${n-1}" style="width:100%;height:auto">
     <defs><linearGradient id="trendFill" x2="0" y2="1">
       <stop stop-color="var(--blue)" stop-opacity=".24"/><stop offset="1" stop-color="var(--blue)" stop-opacity=".01"/>
-    </linearGradient></defs>${g}${points}</svg>`;
+    </linearGradient></defs>${g}
+    <g class="trend-marker" visibility="hidden">
+      <line y1="${T}" y2="${H-B}" stroke="var(--blue)" stroke-dasharray="4 4"/>
+      <circle r="6" fill="var(--blue)" stroke="var(--panel)" stroke-width="2.5"/>
+    </g></svg><div class="trend-tip" aria-hidden="true" hidden></div>`);
+
+  const chart=$("#chUp svg"),marker=$("#chUp .trend-marker"),tip=$("#chUp .trend-tip");
+  let index=n-1;
+  function inspect(i,visible=true){
+    index=Math.max(0,Math.min(n-1,i));
+    const p=ping[index],value=values[index],known=Number.isFinite(value);
+    const reading=known?(latency?value+" ms":value.toFixed(1)+"%"):"No reading";
+    const detail=p.total?`${fmtNum(p.up)} of ${fmtNum(p.total)} online`:"";
+    chart.setAttribute("aria-valuenow",index);
+    chart.setAttribute("aria-valuetext",[fmtBdDateTime(p.ts),reading,detail].filter(Boolean).join(", "));
+    tip.hidden=!visible;
+    marker.setAttribute("visibility",visible?"visible":"hidden");
+    if(!visible)return;
+    marker.setAttribute("transform",`translate(${x(index)} 0)`);
+    const dot=marker.querySelector("circle");
+    dot.setAttribute("r",known?6:0);
+    if(known)dot.setAttribute("cy",y(value));
+    tip.innerHTML=`<span>${esc(bdClock(p.ts))}</span><b>${esc(reading)}</b>${detail}`;
+    tip.classList.toggle("right",x(index)<W/2);
+  }
+  function point(e){
+    const px=new DOMPoint(e.clientX,e.clientY).matrixTransform(chart.getScreenCTM().inverse()).x;
+    const next=Math.round((px-L)/(W-L-10)*(n-1));
+    if(next!==index||tip.hidden)inspect(next);
+  }
+  inspect(index,false);
+  chart.onpointerdown=chart.onpointermove=point;
+  chart.onpointerleave=e=>{if(e.pointerType!=="touch")inspect(index,false)};
+  chart.onfocus=()=>inspect(index);
+  chart.onblur=()=>inspect(index,false);
+  chart.onkeydown=e=>{
+    const target={ArrowLeft:index-1,ArrowRight:index+1,ArrowUp:index+1,ArrowDown:index-1,Home:0,End:n-1}[e.key];
+    if(target!=null){e.preventDefault();inspect(target)}
+    if(e.key==="Escape")inspect(index,false);
+  };
 }
 /* one device row: coloured dot, name + IP (and the reason), time on the right; opens the device page */
 const devRow=(d,kind,right,why,extra="",hash="")=>{const label=esc(d.name||d.ip),href=d.id?`/devices/${Number(d.id)}${hash}`:"/devices";
@@ -251,17 +315,8 @@ function snmpOverviewHTML(s,totalDevices){
 // Each source supplies its newest rows and full open count. Filter before taking
 // the latest six so a busy group cannot make the other filters disappear.
 function renderAlertPanel(d){
-  const a=d.attention,bg=d.break_glass,local=bg?.separate;
+  const a=d.attention,bg=d.break_glass;
   const filter=$("#alertFilter"),status=$("#dashStatus"),limit=a?.limit||6;
-  const separate=$("#localLogins");
-  if(separate){
-    separate.hidden=!local?.count;
-    if(!local?.count)separate.open=false;
-    $("#localAccounts").textContent=local?.users.join(" · ")||"";
-    $("#localCount").textContent=local?.count?`${fmtNum(local.count)} open`:"";
-    const hint=local?.count>limit?`<p class="dl-note">Latest ${limit} logins</p>`:"";
-    setHTML("#localRows",local?.count?`${hint}<ul class="dl hw-l">${local.rows.slice(0,limit).map(bgRow).join("")}</ul>`:"");
-  }
 
   const sources=[];
   function add(group,issue,data,time,draw,action=""){
@@ -272,6 +327,7 @@ function renderAlertPanel(d){
     add("Network","Offline now",{rows:a.offline,count:a.offline_count},"ts",
       r=>devRow(r,"bad",`<span class="tagx bad">${r.down_s?"Down "+ago(r.down_s):"Offline"}</span>`),
       a.offline_count>1?`<a class="link" href="/devices?filter=offline">All offline (${fmtNum(a.offline_count)})</a>`:"");
+    // The API already separates the three routine local accounts before counting and paging.
     add("Access","Login without RADIUS",bg,"at",bgRow);
     add("Hardware","Hardware alarm",hw,"last_at",r=>hwRow(r,hw.can_dismiss));
     add("Hardware","Hardware health",a.snmp_health,"last_poll_at",snmpHealthRow);
@@ -286,7 +342,7 @@ function renderAlertPanel(d){
       r=>devRow(r,"warn",esc(fmtBdDateTime(r.ts))+changeBackupTag(r.backup),"by "+r.user));
   }
 
-  const open=sources.reduce((sum,source)=>sum+source.count,local?.count||0);
+  const open=sources.reduce((sum,source)=>sum+source.count,0);
   const jump=$("#alertsJump");
   jump.hidden=!open;
   jump.textContent=open?`${fmtNum(open)} alert${open===1?"":"s"}`:"";
@@ -319,12 +375,12 @@ function renderAlertPanel(d){
     const retries=a?.retry_count&&(!selected||selected==="Backups"||selected==="Last backup failed");
     if(retries)actions.push(`<a class="link" href="/jobs">${fmtNum(a.retry_count)} scheduled for automatic retry</a>`);
     const empty=!a?noData("Alert data unavailable"):!d.total?noData("Device alerts will appear here once monitoring starts."):
-      `<div class="allgood"><i aria-hidden="true"></i><b>${local?.count?"No other active alerts":"No active alerts"}</b><span>${a.offline_count==null?"No recent ping data.":"No issues reported by current checks."}</span></div>`;
+      `<div class="allgood"><i aria-hidden="true"></i><b>No active alerts</b><span>${a.offline_count==null?"No recent ping data.":"No issues reported by current checks."}</span></div>`;
     setHTML("#attention",rows?`<ul class="dl hw-l">${rows}</ul>`:empty);
     setHTML("#alertActions",actions.join(""));
-    status.className="dash-status "+(count?"bad":!d.total||!a||local?.count?"idle":"ok");
+    status.className="dash-status "+(count?"bad":!d.total||!a?"idle":"ok");
     status.textContent=count?`${count>limit?"Latest "+limit+" of ":""}${fmtNum(count)} open`:
-      !a?"Unavailable":!d.total?"No devices":local?.count?"0 other alerts":"All clear";
+      !a?"Unavailable":!d.total?"No devices":"All clear";
     status.hidden=false;
   }
   filter.onchange=()=>{drawAlerts();$("#attention").scrollTop=0};

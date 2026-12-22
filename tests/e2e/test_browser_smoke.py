@@ -111,7 +111,9 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertTrue(self.page.locator("#snmpUnpolled").inner_text())
         self.assert_no_page_errors()
 
-    def test_latest_six_alerts_and_separate_local_logins(self):
+    def test_latest_six_alerts_exclude_routine_local_logins(self):
+        routine_only = False
+
         def device(n):
             return {"id": n, "name": f"sw-{n}", "ip": f"192.0.2.{n}", "ts": f"2026-12-21 09:{n:02}:00"}
 
@@ -131,8 +133,12 @@ class BrowserSmokeTests(unittest.TestCase):
                 "failed": [{**device(i), "message": "Timed out. Raise DBMS_COMMAND_TIMEOUT if needed."}
                            for i in (8, 6, 4, 3, 2)], "failed_count": 5,
                 "reboots": {"count": 1, "rows": [{**device(5), "device_id": 5, "reboot_detected_at": device(5)["ts"]}]},
-            }, break_glass={"count": 1, "rows": [login(7, "admin")], "separate": {
-                "users": ["_OPS_", "_SYSTEM_", "eca"], "count": 89, "rows": [login(i, "_OPS_") for i in range(16, 10, -1)]}})
+            }, break_glass={"count": 1, "rows": [login(7, "eca-admin")], "separate": {
+                "users": ["_OPS_", "_SYSTEM_", "eca"], "count": 143,
+                "rows": [login(16, "_OPS_"), login(15, "_SYSTEM_"), login(14, "eca")]}})
+            if routine_only:
+                data["attention"] = {"offline_count": 0, "failed_count": 0}
+                data["break_glass"].update(count=0, rows=[])
             route.fulfill(response=response, json=data)
 
         self.page.route("**/api/dashboard", dashboard)
@@ -140,7 +146,17 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(self.page.locator("#trendAverage").inner_text(), "85.0%")
         self.page.locator("#trendMetric").select_option("latency")
         self.assertEqual(self.page.locator("#trendAverage").inner_text(), "11.0 ms")
-        self.assertEqual(self.page.locator("#alertsJump").inner_text(), "98 alerts")
+        chart = self.page.locator("#chUp [role=slider]")
+        chart.press("Home")
+        self.assertIn("8 ms", chart.get_attribute("aria-valuetext"))
+        chart.press("ArrowRight")
+        self.assertIn("No reading", self.page.locator(".trend-tip").inner_text())
+        chart.press("End")
+        self.assertIn("14 ms", self.page.locator(".trend-tip").inner_text())
+        chart.press("Escape")
+        self.assertTrue(self.page.locator(".trend-tip").is_hidden())
+        self.assertEqual(self.page.locator("#alertsJump").inner_text(), "9 alerts")
+        self.assertEqual(self.page.locator("#dashBrief").inner_text(), "2 devices are offline and 5 backups failed.")
         self.page.locator("#alertsJump").click()
         self.assertIn("Timed out.", self.page.locator("#attention").inner_text())
         self.assertNotIn("DBMS_COMMAND_TIMEOUT", self.page.locator("#attention").inner_text())
@@ -148,17 +164,22 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual([a.get_attribute("href") for a in rows.all()],
                          ["/devices/9", "/devices/8", "/devices/7", "/devices/6", "/devices/5#snmp", "/devices/4"])
         self.assertIn("6 of 9 open", self.page.locator("#dashStatus").inner_text())
-        self.assertNotIn("_OPS_", self.page.locator("#attention").inner_text())
-        self.assertIn("89 open", self.page.locator("#localCount").inner_text())
-        self.page.locator("#localLogins summary").click()
-        self.assertEqual(self.page.locator("#localRows [data-bg-ack]").count(), 6)
+        self.assertEqual(self.page.locator("#localLogins").count(), 0)
+        self.assertNotIn("_OPS_", self.page.locator("#alertsPanel").inner_text())
         self.page.locator("#alertFilter").select_option("Backups")
         self.assertEqual(rows.count(), 5)
         self.page.locator("#alertFilter").select_option("Access")
         self.assertEqual(rows.count(), 1)
-        self.assertIn("admin", rows.first.inner_text())
+        self.assertIn("eca-admin", rows.first.inner_text())
+        self.assertEqual(self.page.locator("#attention [data-bg-ack]").count(), 1)
         self.page.set_viewport_size({"width": 320, "height": 720})
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        routine_only = True
+        self.page.locator("#dashRefresh").click()
+        self.page.locator("#dashStatus").filter(has_text="All clear").wait_for()
+        self.assertTrue(self.page.locator("#alertsJump").is_hidden())
+        self.assertTrue(self.page.locator("#alertFilter").is_hidden())
+        self.assertIn("No active alerts", self.page.locator("#attention").inner_text())
         self.assert_no_page_errors()
 
     def test_unpolled_devices_can_be_opened_from_the_dashboard(self):
