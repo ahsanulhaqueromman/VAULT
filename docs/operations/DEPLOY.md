@@ -34,8 +34,7 @@ Errors fail verification. Warnings appear in the terminal and installer log. To 
 too, run `sudo VAULT_STRICT_DEPLOY=1 bash deploy/install.sh`. A failed final check returns a nonzero exit
 status and leaves the installed services running. It does not trigger a rollback.
 
-On a new server, `vault.W005` means the device network list is missing or unrestricted. Check the device
-inventory before setting `DBMS_ALLOWED_NETWORKS` in the installed `.env`. Resolve HTTPS warnings by checking
+For `vault.W005`, see [restrict device destinations](#restrict-device-destinations-vaultw005). Resolve HTTPS warnings by checking
 the reverse proxy and TLS settings. Restart affected services after changing settings. To repeat strict
 verification without reinstalling, use the installed directory and service account (defaults shown).
 
@@ -46,6 +45,38 @@ sudo -u vault -H .venv/bin/python manage.py check --deploy --fail-level WARNING
 
 The Security workflow runs the strict check on Python 3.10 and 3.12 with a simulated HTTPS site and a
 documentation-only network. The installer checks the server's own settings.
+
+## Restrict device destinations (vault.W005)
+
+An empty `DBMS_ALLOWED_NETWORKS` or a /0 entry triggers this warning. Review Device Inventory for
+unexpected devices, including offline ones. Pause inventory edits until the next service restart.
+From a VAULT checkout or the installed directory, preview the policy on the server.
+
+```bash
+sudo python3 -I deploy/maintenance/restrict_device_networks.py
+```
+
+The script finds the installed directory and account through `vault.service`. It reads device IPs as
+that account and tests the SSH, SNMP and ping destination rules without contacting devices. Check the
+reported count. Each IPv4 gets a /32 and each IPv6 a /128. Empty inventories, hostnames, blocked
+addresses, existing scoped policies and oversized lists require manual review. For DNS names, review
+all expected addresses with the network owner before setting management CIDRs manually.
+
+When backups are idle, stage the verified list in the installed `.env`.
+
+```bash
+sudo python3 -I deploy/maintenance/restrict_device_networks.py --apply
+```
+
+This saves a root-only copy under `/var/backups/vault/`, checks the inventory again in a fresh
+process and runs `manage.py check --deploy`. Failed verification restores the original settings.
+The running service keeps its old settings until the next restart. A normal update already restarts
+VAULT. Otherwise, during a maintenance window with no active backup, run `sudo systemctl restart vault`.
+Allow for a brief monitoring gap. Check the next ping and SNMP readings and a test backup.
+
+This list is a snapshot. Review `DBMS_ALLOWED_NETWORKS` when adding, removing or renumbering devices.
+Authorize new IPs explicitly and restart during maintenance before relying on them. To undo the change,
+restore the previous `DBMS_ALLOWED_NETWORKS` entry from the private backup and restart when idle.
 
 ## Backup account on the devices
 

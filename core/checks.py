@@ -28,6 +28,7 @@ def device_protection(app_configs, **kwargs):
     else:
         if not networks or any(net.prefixlen == 0 for net in networks):
             warnings.append(Warning("Device destinations are not restricted to specific management networks.",
-                                    hint="Review the inventory before narrowing DBMS_ALLOWED_NETWORKS.",
+                                    hint="Review DBMS_ALLOWED_NETWORKS. On Linux preview exact inventory IPs with "
+                                         "sudo python3 -I deploy/maintenance/restrict_device_networks.py",
                                     id="vault.W005"))
     return warnings
