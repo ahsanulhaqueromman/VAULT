@@ -90,20 +90,37 @@ class DeviceToolsTests(TestCase):
             Device.objects.create(ip=f"192.0.2.{n}", name=f"sw-{n}", device_type="cisco_ios")
             for n in range(11, 25)
         ]
-        DeviceSnmp.objects.create(device=devices[0], enabled=False)
+        DeviceSnmp.objects.create(device=devices[0], enabled=False, last_status="FAILED")
         DeviceSnmp.objects.create(device=devices[1], last_status="OK", last_poll_at=timezone.now())
-        DeviceSnmp.objects.create(device=devices[2], last_status="FAILED", last_poll_at=timezone.now())
+        DeviceSnmp.objects.create(device=devices[2], last_status="FAILED", last_poll_at=timezone.now()-timedelta(hours=1))
         DeviceSnmp.objects.create(device=devices[3], enabled=True)
-        first = self.snmp.fleet_overview()["unpolled"]
-        self.assertEqual((first["total"], first["pages"], len(first["rows"])), (12, 2, 10))
+        DeviceSnmp.objects.create(device=devices[-1], last_status="FAILED", last_poll_at=timezone.now())
+        summary = self.snmp.fleet_overview()
+        first = summary["unpolled"]
+        self.assertEqual(summary["failed"], 2)
+        self.assertEqual((first["total"], first["pages"], len(first["rows"])), (13, 2, 10))
         self.client.force_login(self.viewer)
         url = "/api/snmp/unpolled"
         second = self.client.get(url, {"page": 2}, secure=True).json()
         rows = first["rows"] + second["rows"]
-        self.assertEqual(rows, [{"id": d.pk, "name": d.name, "ip": d.ip} for d in [self.device, *devices[3:]]])
+        failed = [devices[-1], devices[2]]
+        expected = [*failed, self.device, *devices[3:-1]]
+        self.assertEqual(rows, [{"id": d.pk, "name": d.name, "ip": d.ip, "poll_failed": d in failed} for d in expected])
         self.assertEqual(self.client.get(url, {"size": 999}, secure=True).json(), first)
         self.assertEqual(self.client.get(url, {"page": "bad"}, secure=True).json(), first)
         self.assertEqual(self.client.post(url, secure=True).status_code, 405)
+
+    def test_dashboard_only_failed_poll_identifies_device_until_recovery(self):
+        self.client.force_login(self.viewer)
+        self.snmp.record_poll_result(self.pk, error="Timeout")
+        data = self.client.get("/api/dashboard", secure=True).json()["snmp"]
+        self.assertEqual((data["failed"], data["unpolled"]["total"]), (1, 1))
+        self.assertEqual(data["unpolled"]["rows"], [
+            {"id": self.pk, "name": self.device.name, "ip": self.device.ip, "poll_failed": True},
+        ])
+        self.snmp.record_poll_result(self.pk, snapshot=SnmpSnapshot())
+        data = self.client.get("/api/dashboard", secure=True).json()["snmp"]
+        self.assertEqual((data["failed"], data["unpolled"]["total"]), (0, 0))
 
     def test_personal_favourites_are_idempotent_and_removed_with_device(self):
         for _ in range(2):

@@ -467,7 +467,7 @@ class SnmpUseCases:
         return {**self.repo.fleet_summary(limit), "unpolled": self.unpolled_devices()}
 
     def unpolled_devices(self, page=1, size=10):
-        """A bounded page of devices with no recorded SNMP inventory poll."""
+        """Devices with a failed latest poll or no recorded SNMP inventory poll."""
         return self.repo.unpolled_devices(max(1, page), size if size in PAGE_SIZES else PAGE_SIZES[0])
 
     def health_notice(self):

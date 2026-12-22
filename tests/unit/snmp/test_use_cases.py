@@ -156,8 +156,13 @@ class FakeSnmpRepo:
         return out, len(open_rows)
 
     def unpolled_devices(self, page, size):
-        rows = [{"id": d.id, "name": d.name, "ip": d.ip} for d in self.devices.devices_by_id()
-                if not (cfg := self.dev_snmp.get(d.id)) or (cfg.enabled and not cfg.last_status)]
+        rows = []
+        for d in self.devices.devices_by_id():
+            cfg = self.dev_snmp.get(d.id)
+            if cfg and (not cfg.enabled or cfg.last_status not in ("", "FAILED")):
+                continue
+            rows.append({"id": d.id, "name": d.name, "ip": d.ip, "poll_failed": bool(cfg and cfg.last_status == "FAILED")})
+        rows.sort(key=lambda r: (not r["poll_failed"], r["name"], r["ip"], r["id"]))
         pages = max(1, -(-len(rows) // size))
         page = min(page, pages)
         return {"rows": rows[(page-1)*size:page*size], "total": len(rows), "page": page, "pages": pages, "size": size}
@@ -586,14 +591,21 @@ class SnmpUseCaseTests(unittest.TestCase):
         cfg = self.uc.poll_device(1)
         self.assertFalse(cfg.temp_alert_open)
 
-    def test_fleet_overview_separates_no_poll_from_failed_attempts(self):
+    def test_fleet_overview_shows_failed_polls_first_and_clears_recovered_devices(self):
         self.uc.record_poll_result(2, error="Timeout")
         summary = self.uc.fleet_overview()
         self.assertEqual(summary["failed"], 1)
-        self.assertEqual(summary["unpolled"]["total"], 1)
-        self.assertEqual(summary["unpolled"]["rows"], [{"id": 1, "name": "core-sw-01", "ip": "10.252.0.10"}])
+        self.assertEqual(summary["unpolled"]["total"], 2)
+        self.assertEqual(summary["unpolled"]["rows"], [
+            {"id": 2, "name": "dist-sw-02", "ip": "10.252.0.11", "poll_failed": True},
+            {"id": 1, "name": "core-sw-01", "ip": "10.252.0.10", "poll_failed": False},
+        ])
         self.uc.record_poll_result(1, snapshot=SnmpSnapshot())
-        self.assertEqual(self.uc.fleet_overview()["unpolled"]["total"], 0)
+        summary = self.uc.fleet_overview()
+        self.assertEqual((summary["failed"], summary["unpolled"]["total"]), (1, 1))
+        self.uc.record_poll_result(2, snapshot=SnmpSnapshot())
+        summary = self.uc.fleet_overview()
+        self.assertEqual((summary["failed"], summary["unpolled"]["total"]), (0, 0))
 
     def test_fleet_overview_aggregates_psu_cpu_temp_and_ports(self):
         self.uc.create_profile({"name": "Default-RO", "community": "def-comm", "is_default": True})

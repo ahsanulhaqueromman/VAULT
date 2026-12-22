@@ -1,7 +1,7 @@
 """SNMPv2c Django ORM repositories and Rack hardware sync adapter."""
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Max, Q, Sum
+from django.db.models import Case, Count, F, Max, Q, Sum, When
 
 from domain.racks.rules import MAX_ITEM_PORTS
 from domain.shared.errors import Conflict
@@ -254,10 +254,12 @@ class DjangoSnmpRepository:
 
     def unpolled_devices(self, page, size):
         # Devices using the default profile may have no SNMP row until their first poll.
-        # A failed poll is still an attempt. Explicitly disabled devices are out of scope.
+        # Put the latest failures first so the dashboard preview identifies a failed device.
         devices = (
-            DeviceRow.objects.filter(Q(snmp__isnull=True) | Q(snmp__enabled=True, snmp__last_status=""))
-            .order_by("name", "ip", "id").values("id", "name", "ip")
+            DeviceRow.objects.filter(Q(snmp__isnull=True) | Q(snmp__enabled=True, snmp__last_status__in=("", "FAILED")))
+            .annotate(poll_failed=Case(When(snmp__last_status="FAILED", then=True), default=False))
+            .order_by("-poll_failed", F("snmp__last_poll_at").desc(nulls_last=True), "name", "ip", "id")
+            .values("id", "name", "ip", "poll_failed")
         )
         pager = Paginator(devices, size)
         current = pager.get_page(page)
