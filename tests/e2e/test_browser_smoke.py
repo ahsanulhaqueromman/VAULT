@@ -481,8 +481,9 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assert_no_page_errors()
 
     def test_busy_header_and_long_notification_list_fit_small_screens(self):
-        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        # Set the preference before navigation so the first resize cannot interrupt a login transition.
         self.page.emulate_media(reduced_motion="reduce")
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         items = [{"title": f"Device {i} offline", "detail": "Offline for 10 minutes",
                   "page": "devices", "severity": "critical"} for i in range(12)]
         self.page.route("**/api/notifications*", lambda route: route.fulfill(json={"items": items}))
