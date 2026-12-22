@@ -74,8 +74,8 @@ def setup(request):
     if not container.accounts().needs_setup():
         return redirect("login")
     if not settings.SETUP_FROM_ANYWHERE and not _is_local(request):
-        return HttpResponseForbidden("First-time setup is only allowed on the server PC itself. "
-                                     "Open http://127.0.0.1:8000/setup there, or run: python manage.py createsuperuser")
+        return HttpResponseForbidden("First-time setup is only available on the VAULT server. "
+                                     "Ask your administrator to create the first account there.")
     error, username = "", ""
     if request.method == "POST":
         username = request.POST.get("username", "").strip()

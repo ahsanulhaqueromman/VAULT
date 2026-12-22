@@ -1,6 +1,4 @@
 {% extends "base.html" %}
-{# Authentication Audit (/radius/audit): a summary of the device logins in a period and every login, with the
-   device and the address it came from (admin changes: Activity Logs). Data: pages/radius.js (loadRadAudit) #}
 {% block content %}
 <section id="radius-audit">
     <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Device logins: who, where from, and which failed." %}</div>

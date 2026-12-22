@@ -88,22 +88,27 @@ function donut(st,total){
 let dashboardPing=[],dashboardInterval=0;
 function renderNetworkTrend(){
   const latency=$("#trendMetric").value==="latency";
-  const label=latency?"Average ping (ms)":"Devices online (%)";
-  $("#upSub").textContent=label+" \u00b7 Last 24 hours"+(dashboardInterval?"":" (monitor off)");
-  setHTML("#chUp",lineChart(dashboardPing,latency));
+  const values=dashboardPing.map(p=>latency?p.avg_ms:p.total?100*p.up/p.total:null);
+  const readings=values.filter(Number.isFinite);
+  const unit=latency?" ms":"%";
+  const average=readings.length?readings.reduce((sum,n)=>sum+n,0)/readings.length:null;
+  $("#trendAverage").textContent=average==null?"":average.toFixed(1)+unit;
+  $("#upSub").textContent=(latency?"Average ping":"Average reachability")+" · Last 24 hours"+(dashboardInterval?"":" · Monitor off");
+  $("#trendRange").textContent=readings.length>1?
+    `Low ${Math.min(...readings).toFixed(1)}${unit}   High ${Math.max(...readings).toFixed(1)}${unit}`:"";
+  setHTML("#chUp",readings.length?lineChart(dashboardPing,latency,values,readings):
+    noData(dashboardInterval?"Waiting for the first ping reading":"Ping monitoring is off"));
 }
 $("#trendMetric")?.addEventListener("change",renderNetworkTrend);
-function lineChart(ping,latency){
-  const values=ping.map(p=>latency?p.avg_ms:p.total?100*p.up/p.total:null);
-  const readings=values.filter(Number.isFinite);
-  if(!readings.length)return noData(dashboardInterval?"No readings available yet":"Ping monitoring is off");
-  const W=640,H=232,L=latency?86:76,B=36,T=18,n=ping.length;
+function lineChart(ping,latency,values,readings){
+  const W=640,H=212,L=74,B=34,T=16,n=ping.length;
   const max=latency?4*Math.ceil(Math.max(1,...readings)/4):100;
-  const x=i=>L+(n>1?i/(n-1):.5)*(W-L-7);
-  const y=v=>T+(H-T-B)*(1-v/max);
+  const step=latency?max/4:Math.max(1,Math.ceil((100-Math.min(...readings))/4));
+  const x=i=>L+(n>1?i/(n-1):.5)*(W-L-10);
+  const y=v=>T+(H-T-B)*(max-v)/(4*step);
   let g="",line="",points="",startX;
   for(let i=0;i<=4;i++){
-    const v=max*i/4;
+    const v=max-i*step;
     g+=`<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" class="gl"/><text x="${L-6}" y="${y(v)+5}" class="ax" text-anchor="end">${v}${latency?"":"%"}</text>`;
   }
   // Break the line where a sweep had no measurement.
@@ -121,12 +126,15 @@ function lineChart(ping,latency){
     const description=esc(`${bdClock(p.ts)}: ${p.up}/${p.total} online${p.avg_ms!=null?", avg "+p.avg_ms+" ms":""}`);
     points+=`<circle cx="${px}" cy="${py}" r="${end?4:6}" fill="${end?"var(--blue)":"transparent"}" class="trend-point" tabindex="${end?0:-1}" aria-label="${description}"><title>${description}</title></circle>`;
   });
-  const ticks=n<3?[0,n-1]:[0,Math.floor(n/2),n-1];
-  for(const i of new Set(ticks))g+=`<text x="${x(i)}" y="${H-7}" class="ax" text-anchor="${n===1?"middle":i===0?"start":i===n-1?"end":"middle"}">${esc(bdClock(ping[i].ts))}</text>`;
+  const ticks=n<9?[0,Math.floor(n/2),n-1]:[0,1,2,3,4].map(i=>Math.round(i*(n-1)/4));
+  for(const i of new Set(ticks)){
+    const minor=n>=9&&(i===ticks[1]||i===ticks[3]);
+    g+=`<text x="${x(i)}" y="${H-7}" class="ax${minor?" minor-tick":""}" text-anchor="${n===1?"middle":i===0?"start":i===n-1?"end":"middle"}">${esc(bdClock(ping[i].ts))}</text>`;
+  }
   const desc=latency?`Average ping, last reading ${readings.at(-1)} ms`:`Reachability, last reading ${Math.round(readings.at(-1))}%`;
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${desc}" style="width:100%;height:auto">
     <defs><linearGradient id="trendFill" x2="0" y2="1">
-      <stop stop-color="var(--blue)" stop-opacity=".2"/><stop offset="1" stop-color="var(--blue)" stop-opacity=".02"/>
+      <stop stop-color="var(--blue)" stop-opacity=".24"/><stop offset="1" stop-color="var(--blue)" stop-opacity=".01"/>
     </linearGradient></defs>${g}${points}</svg>`;
 }
 /* one device row: coloured dot, name + IP (and the reason), time on the right; opens the device page */
@@ -150,7 +158,7 @@ function ageHTML(x,total){
 }
 /* Response time: median, 95th percentile, how many are slow, and the slowest devices */
 function rttHTML(r,monitorOn){
-  if(!r)return noData(monitorOn?"Waiting for the first ping check.":"The ping monitor is off: set DBMS_PING_SECONDS in .env to turn it on.");
+  if(!r)return noData(monitorOn?"Waiting for the first ping check.":"Ping monitoring is off.");
   if(!r.answered)return noData("No device answered the last ping check.");
   const st=(l,v,c,s)=>`<div><small>${l}</small><strong class="${c}">${v}</strong><span>${s}</span></div>`;
   const mx=Math.max(1,...r.slowest.map(d=>d.ms));
@@ -272,12 +280,16 @@ function renderAlertPanel(d){
     add("Backups","Change to review",rv,"at",r=>rvRow(r,rv.can_review),
       rv?.can_review&&rv.count>1?`<button class="link" type="button" data-rv-all="${rv.count}">Mark all reviewed (${fmtNum(rv.count)})</button>`:"");
     add("Backups","Last backup failed",{rows:a.failed,count:a.failed_count},"ts",
-      r=>devRow(r,"bad",esc(fmtBdDateTime(r.ts)),r.message),
+      r=>devRow(r,"bad",esc(fmtBdDateTime(r.ts)),r.message&&backupMessage(r.message)),
       a.failed_count>1?`<a class="link" href="/devices?filter=failed">All failed backups (${fmtNum(a.failed_count)})</a>`:"");
     add("Backups","Changed since backup",d.unsaved,"ts",
       r=>devRow(r,"warn",esc(fmtBdDateTime(r.ts))+changeBackupTag(r.backup),"by "+r.user));
   }
 
+  const open=sources.reduce((sum,source)=>sum+source.count,local?.count||0);
+  const jump=$("#alertsJump");
+  jump.hidden=!open;
+  jump.textContent=open?`${fmtNum(open)} alert${open===1?"":"s"}`:"";
   const options=[new Option("All alerts","")];
   for(const group of new Set(sources.map(s=>s.group))){
     const members=sources.filter(s=>s.group===group);
@@ -306,7 +318,8 @@ function renderAlertPanel(d){
     const actions=active.map(s=>s.action).filter(Boolean);
     const retries=a?.retry_count&&(!selected||selected==="Backups"||selected==="Last backup failed");
     if(retries)actions.push(`<a class="link" href="/jobs">${fmtNum(a.retry_count)} scheduled for automatic retry</a>`);
-    const empty=!a?noData("No data"):`<div class="allgood"><i aria-hidden="true"></i><b>${local?.count?"No other active alerts":"No active alerts"}</b><span>${a.offline_count==null?"No recent ping data.":"No issues reported by current checks."}</span></div>`;
+    const empty=!a?noData("Alert data unavailable"):!d.total?noData("Device alerts will appear here once monitoring starts."):
+      `<div class="allgood"><i aria-hidden="true"></i><b>${local?.count?"No other active alerts":"No active alerts"}</b><span>${a.offline_count==null?"No recent ping data.":"No issues reported by current checks."}</span></div>`;
     setHTML("#attention",rows?`<ul class="dl hw-l">${rows}</ul>`:empty);
     setHTML("#alertActions",actions.join(""));
     status.className="dash-status "+(count?"bad":!d.total||!a||local?.count?"idle":"ok");
@@ -410,7 +423,7 @@ function activityHTML(all){
   const {rows,gone}=dashVisible("activity",all,actKey);
   if(!rows.length)return noData(gone?"No new backup results":"No backup activity recorded yet");
   return `<ul class="dl hw-l">${rows.map(r=>`<li><a href="/logs"><i class="dot ${LOG_DOT[r.status]||""}" aria-hidden="true"></i><span class="nm"><b>${esc(r.name||r.ip||"Unnamed device")}</b><span>${r.name?esc(r.ip):""}</span>
-    <small>${esc(LABEL[r.status]||"Not run")}${r.status==="FAILED"&&r.message?" · "+esc(r.message):""}</small></span><span class="when">${esc(fmtBdDateTime(r.ts))}</span></a>${dashX("activity",actKey(r),r.name||r.ip)}</li>`).join("")}</ul>`;
+    <small>${esc(LABEL[r.status]||"Not run")}${r.status==="FAILED"&&r.message?" · "+esc(backupMessage(r.message)):""}</small></span><span class="when">${esc(fmtBdDateTime(r.ts))}</span></a>${dashX("activity",actKey(r),r.name||r.ip)}</li>`).join("")}</ul>`;
 }
 /* System events (administrators): the four newest entries of the audit trail; who did what to which target.
    The trail never records secrets; its free-text details are not shown here. */
@@ -503,7 +516,7 @@ function backupOverview(d) {
   ].filter(Boolean);
   return `<div class="run-summary">
     <div class="run-ring" style="--good:${percent(good)}%;--done:${percent(good+failed)}%">
-      <strong>${total?Math.floor(percent(good))+"%":"&mdash;"}</strong><small>Successful</small>
+      <strong>${total?dashboardPercent(percent(good)):"&mdash;"}</strong><small>${total?"Successful":"No results"}</small>
     </div>
     <div class="run-info">
       <b>${!job?"No runs yet":job.finished?"Last run":"In progress"}</b>
@@ -526,13 +539,17 @@ const dashboardIcons={
   power:"M13 2 4 14h7l-1 8 10-13h-8z",
   backups:"M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12l3 3 5-6"
 };
-function networkStat(icon,label,value,note,tone,href){
+// A partial run must never be labelled 100% successful.
+const dashboardPercent=p=>(p>=100?100:Math.min(99,Math.round(p)))+"%";
+function networkStat(icon,label,value,note,tone,href,fraction){
   const tag=href?"a":"button";
-  return `<${tag} class="network-stat ${tone}" ${href?`href="${href}"`:'type="button" data-hardware'}>
+  const percent=Number.isFinite(fraction)?Math.min(100,Math.max(0,fraction*100)):null;
+  const gauge=percent==null?"":`<span class="stat-gauge" aria-hidden="true" style="--share:${percent}%">${esc(dashboardPercent(percent))}</span>`;
+  return `<${tag} class="network-stat ${icon} ${tone}" ${href?`href="${href}"`:'type="button" data-hardware'}>
     <span class="stat-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.8"><path d="${dashboardIcons[icon]}"/></svg></span>
     <span class="stat-title">${label}</span>
     <svg class="stat-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
-    <strong>${value}</strong><span class="stat-note">${note}</span>
+    <span class="stat-body"><strong>${value}</strong><span class="stat-note">${note}</span></span>${gauge}
   </${tag}>`;
 }
 function networkStats(d){
@@ -541,13 +558,14 @@ function networkStats(d){
   const offline=last?last.total-last.up:0;
   const onlineNote=!d.ping_seconds?"Ping monitor off":!last?.total?"Awaiting ping":offline?`${fmtNum(offline)} offline`:
     last.avg_ms==null?"All reachable":`${esc(last.avg_ms)} ms avg. ping`;
-  const psuNote=!sn.psu_total?"No readings":sn.psu_down?`${fmtNum(sn.psu_down)} PSU down`:"All supplies on";
+  const psuNote=!sn.psu_total?"No readings":sn.psu_down?`${fmtNum(sn.psu_down)} PSU down`:"All units on";
   const backupNote=[st.FAILED&&`${fmtNum(st.FAILED)} failed`,st.NONE&&`${fmtNum(st.NONE)} not run`].filter(Boolean).join(" &middot; ");
   const vendors=d.vendors.length;
-  return networkStat("inventory","Total devices",fmtNum(d.total),`${fmtNum(vendors)} vendor${vendors===1?"":"s"}`,"inventory","/devices")
-    +networkStat("ping","Online",last?.total?ofTotal(last.up,last.total):"&mdash;",onlineNote,!last?.total?"idle":offline?"issue":"healthy",!last?.total?"/devices":offline?"/devices?filter=offline":"/devices?filter=online")
-    +networkStat("power","Power supplies",sn.psu_total?ofTotal(sn.psu_on,sn.psu_total):"&mdash;",psuNote,!sn.psu_total?"idle":sn.psu_down?"issue":"healthy")
-    +networkStat("backups","Backups OK",d.total?ofTotal(st.SUCCESS+st.UNCHANGED,d.total):"&mdash;",backupNote||(d.total?"Saved or unchanged":"No devices"),!d.total?"idle":st.FAILED?"issue":st.NONE?"pending":"healthy",st.FAILED?"/devices?filter=failed":"/backups");
+  const backedUp=st.SUCCESS+st.UNCHANGED;
+  return networkStat("inventory","Total devices",fmtNum(d.total),`${fmtNum(vendors)} vendor${vendors===1?"":"s"}`,"","/devices")
+    +networkStat("ping","Online",last?.total?ofTotal(last.up,last.total):"&mdash;",onlineNote,!last?.total?"idle":offline?"issue":"healthy",!last?.total?"/devices":offline?"/devices?filter=offline":"/devices?filter=online",last?.total?last.up/last.total:null)
+    +networkStat("power","Power supplies",sn.psu_total?ofTotal(sn.psu_on,sn.psu_total):"&mdash;",psuNote,!sn.psu_total?"idle":sn.psu_down?"issue":"healthy",null,sn.psu_total?sn.psu_on/sn.psu_total:null)
+    +networkStat("backups","Backups OK",d.total?ofTotal(backedUp,d.total):"&mdash;",backupNote||(d.total?"Saved or unchanged":"No devices"),!d.total?"idle":st.FAILED?"issue":st.NONE?"pending":"healthy",st.FAILED?"/devices?filter=failed":"/backups",d.total?backedUp/d.total:null);
 }
 // The dashboard includes the first page. Only fetch other pages when Hardware is open.
 let unpolledFirst=null,unpolledRequest=0;

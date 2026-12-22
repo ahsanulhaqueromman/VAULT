@@ -61,8 +61,7 @@ function paintChips(){
   });
   FILTERS.forEach(([k])=>{const el=box.querySelector(`[data-c="${k}"]`),n=devMeta.counts[k];const v=n==null?"":fmtNum(n);if(el&&el.textContent!==v)el.textContent=v});
 }
-/* a sortable heading holds a real button, so the keyboard (Tab, Enter, Space) can sort too */
-const th=(k,l,c="")=>`<th class="sortable${c?" "+c:""}" data-sort="${k}" aria-sort="${devSort.k===k?(devSort.dir>0?"ascending":"descending"):"none"}"><button type="button" class="th-sort">${l}</button></th>`;
+const th=(k,l,c)=>sortHeading(devSort,k,l,c);
 const devQuery=(extra={})=>new URLSearchParams({page:PAGES.devices,size:SIZES.devices,q:($("#q")?.value||"").trim(),filter:devFilter,sort:devSort.k,dir:devSort.dir,...extra});
 /* fetch the page the controls ask for; false when a newer request (typing, paging) already answered */
 let devSeq=0;
@@ -105,7 +104,7 @@ $o("#devChips").addEventListener("click",e=>{const c=e.target.closest(".chip");i
   const url=new URL(location.href);
   if(devFilter==="all")url.searchParams.delete("filter");else url.searchParams.set("filter",devFilter);
   history.replaceState(history.state,"",url);PAGES.devices=1;renderDevices()});
-$o("#devList").addEventListener("click",e=>{const h=e.target.closest("th.sortable");if(!h)return;const k=h.dataset.sort;devSort=devSort.k===k?{k,dir:-devSort.dir}:{k,dir:1};PAGES.devices=1;renderDevices()});
+$o("#devList").addEventListener("click",e=>{const h=e.target.closest("th.sortable");if(!h)return;devSort=nextSort(devSort,h.dataset.sort);PAGES.devices=1;renderDevices()});
 $o("#devList").addEventListener("click",e=>{const cell=e.target.closest("td[data-device-backups]");if(!cell||e.target.closest("a"))return;openDevice(cell.dataset.deviceBackups)});   /* opens the device's own page (see "device page" below) */
 $o("#clrSel").onclick=()=>{selected.clear();document.querySelectorAll(".sel").forEach(c=>c.checked=false);updSel()};
 function fmtWhen(s){
