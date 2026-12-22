@@ -123,6 +123,7 @@
   let liveSeq = 0;
   let ifFilter = "all";
   let ifQuery = "";
+  let ifSort = {k: "", dir: 1};
   let jumpToPort = new URLSearchParams(location.search).get("port")?.slice(0,255)||"";
 
   const snmpBox = $("#dpSnmp");
@@ -331,7 +332,7 @@
       chips.push(`<span><b>Uptime:</b> <em class="m">${esc(s.uptime_text)}</em></span>`);
     }
     if (!chips.length && s.last_status === "FAILED" && s.last_error) {
-      chips.push(`<span class="is-bad">${esc(s.last_error)}</span>`);
+      chips.push(`<span class="is-bad">${esc(displayError(s.last_error,"The device did not return a valid response."))}</span>`);
     }
 
     snmpStrip.innerHTML = `<div class="snmp-glance${isAlert ? " is-alert" : (isWarn ? " is-warn" : "")}">
@@ -528,22 +529,59 @@
 
   const stateFilters = {up: "Up", down: "Down", other: "Other"};
 
-  function filteredInterfaces(effFilter, hasPhys) {
-    if (!liveState || !liveState.interfaces) return [];
+  const portNames = new Intl.Collator("en", {numeric: true, sensitivity: "base"});
+  const portKeys = {
+    interface: row => row.fmt.label,
+    description: row => row.fmt.desc,
+    status: row => row.status,
+    protocol: row => row.protocol,
+    speed: row => Number(row.r.speed_mbps) || null,
+    tx: row => row.r.tx_power_dbm,
+    rx: row => row.r.rx_power_dbm,
+  };
+
+  function filteredInterfaces(all, effFilter, hasPhys) {
     const q = ifQuery.trim().toLowerCase();
-    return liveState.interfaces.filter(r => {
-      if (effFilter === "physical" && !r.is_physical) return false;
-      if (effFilter === "logical" && r.is_physical) return false;
-      if (effFilter === "optical" && r.tx_power_dbm == null && r.rx_power_dbm == null) return false;
-      if (stateFilters[effFilter] && ((hasPhys && !r.is_physical) || portGroup(r) !== effFilter)) return false;
+    const rows = [];
+    for (const r of all) {
+      if (effFilter === "physical" && !r.is_physical) continue;
+      if (effFilter === "logical" && r.is_physical) continue;
+      if (effFilter === "optical" && r.tx_power_dbm == null && r.rx_power_dbm == null) continue;
+      if (stateFilters[effFilter] && ((hasPhys && !r.is_physical) || portGroup(r) !== effFilter)) continue;
       const fmt = formatInterface(r);
-      if (!q) return true;
-      return [fmt.label, fmt.tag, r.name, r.descr, r.alias, r.mac].some(v => String(v || "").toLowerCase().includes(q));
-    });
+      if (q && ![fmt.label, fmt.tag, r.name, r.descr, r.alias, r.mac].some(v => String(v || "").toLowerCase().includes(q))) continue;
+      const protocol = portProtocol(r);
+      rows.push({r, fmt, protocol, status: r.admin_status === "down" ? "admin down" : protocol});
+    }
+    // Sort the complete filtered list before paging. Missing readings stay last in either direction.
+    const key = portKeys[ifSort.k];
+    if (key) {
+      const numeric = ["speed", "tx", "rx"].includes(ifSort.k);
+      rows.sort((a, b) => {
+        const x = key(a), y = key(b);
+        const emptyX = x == null || x === "", emptyY = y == null || y === "";
+        if (emptyX || emptyY) return Number(emptyX) - Number(emptyY);
+        return ifSort.dir * (numeric ? x - y : portNames.compare(x, y));
+      });
+    }
+    return rows;
+  }
+
+  function powerHeading() {
+    const active = ifSort.k === "tx" || ifSort.k === "rx";
+    const button = (key, label) => {
+      const direction = sortDirection(ifSort, key);
+      const name = key.toUpperCase() + " power";
+      return `<button type="button" class="th-sort" data-sort="${key}" data-direction="${direction}"
+        aria-label="${name}${direction === "none" ? "" : ", sorted " + direction}"
+        title="Sort by ${name}, ${direction === "ascending" ? "descending" : "ascending"}">${label}</button>`;
+    };
+    return `<th scope="col" class="snmp-power-sort" aria-sort="${active ? sortDirection(ifSort, ifSort.k) : "none"}">
+      ${button("tx", "TX")} / ${button("rx", "RX<span> Power</span>")}</th>`;
   }
 
   function portsTableHTML(all, effFilter, hasPhys) {
-    const allRows = filteredInterfaces(effFilter, hasPhys);
+    const allRows = filteredInterfaces(all, effFilter, hasPhys);
     if (!allRows.length) {
       return ifQuery && effFilter !== "all"
         ? `<div class="snmp-empty-box"><b>No interfaces match this filter</b><span>No interfaces match in this view — try switching to <b>All (${all.length})</b>.</span></div>`
@@ -551,11 +589,12 @@
     }
     const pg = typeof paginate === "function" ? paginate("snmpPorts", allRows) : { rows: allRows, bar: "" };
     return `<div class="tbl stack snmp-tbl"><table>
-      <thead><tr><th>Interface</th><th>Description</th><th class="ctr">Status</th><th class="ctr">Protocol</th><th>Speed</th><th>TX / RX Power</th></tr></thead>
-      <tbody>${pg.rows.map(r => {
-        const fmt = formatInterface(r);
-        const protocol = portProtocol(r);
-        const status = r.admin_status === "down" ? "admin down" : protocol;
+      <thead><tr>
+        ${sortHeading(ifSort, "interface", "Interface")}${sortHeading(ifSort, "description", "Description")}
+        ${sortHeading(ifSort, "status", "Status", "ctr")}${sortHeading(ifSort, "protocol", "Protocol", "ctr")}
+        ${sortHeading(ifSort, "speed", "Speed")}${powerHeading()}
+      </tr></thead>
+      <tbody>${pg.rows.map(({r, fmt, protocol, status}) => {
         const tone = protocol === "up" ? "ok" : protocol === "down" ? "bad" : "idle";
         return `<tr>
           <td class="m snmp-if-cell" title="${esc(fmt.title)}"><b>${esc(fmt.label)}</b>${fmt.tag ? ` <span class="snmp-if-tag tone-${fmt.tone}">${esc(fmt.tag)}</span>` : ""}</td>
@@ -687,7 +726,7 @@
     const errorBar = s.last_status === "FAILED" && s.last_error
       ? `<div class="snmp-alert-bar sev-bad" role="alert">
           <span class="snmp-ab-ic">${IC.alert}</span>
-          <div class="snmp-ab-tx"><b>Last Poll Failed</b><span>${esc(s.last_error)}</span></div>
+          <div class="snmp-ab-tx"><b>Last Poll Failed</b><span>${esc(displayError(s.last_error,"The device did not return a valid response."))}</span></div>
         </div>`
       : "";
 
@@ -782,6 +821,7 @@
     liveError = "";
     ifFilter = "all";
     ifQuery = jumpToPort;
+    ifSort = {k: "", dir: 1};
     if (typeof PAGES !== "undefined") PAGES.snmpPorts = 1;
     if (snmpStrip) snmpStrip.innerHTML = "";
     snmpBox.innerHTML = '<div class="card snmp-card-panel"><div class="loading-block" role="status"><span class="spin"></span>Loading SNMPv2c health…</div></div>';
@@ -815,6 +855,15 @@
         const ports = snmpBox.querySelector(".snmp-ports-card");
         ports?.focus({preventScroll:true});
         ports?.scrollIntoView({block:"start"});
+        return;
+      }
+      const heading = e.target.closest("#snmpIfTableWrap [data-sort]");
+      if (heading) {
+        ifSort = nextSort(ifSort, heading.dataset.sort);
+        PAGES.snmpPorts = 1;
+        updatePortsTable();
+        const target = snmpBox.querySelector(`[data-sort="${ifSort.k}"]`);
+        (target?.querySelector("button") || target)?.focus({preventScroll: true});
         return;
       }
       const flt = e.target.closest("[data-if-flt]");

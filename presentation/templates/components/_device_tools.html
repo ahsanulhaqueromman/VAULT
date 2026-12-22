@@ -1,10 +1,36 @@
-<dialog id="portsDialog" aria-labelledby="portsTitle">
-  <div class="panel-head"><h3 id="portsTitle">Search all ports</h3><button type="button" class="b" data-close>Close</button></div>
-  <form id="portSearch" role="search">
-    <input type="search" id="portTerm" aria-label="Port, description, device or IP" placeholder="Port, description, device or IP" required minlength="2" maxlength="120" autocomplete="off" autofocus>
-    <button class="b p" type="submit">Search</button>
+<dialog id="portsDialog" aria-labelledby="portsTitle" aria-describedby="portsScope">
+  <header class="port-head">
+    <div class="port-symbol" aria-hidden="true">
+      <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 9h12v5h-3v2H9v-2H6zM9 9v2m3-2v2m3-2v2"/>
+      </svg>
+    </div>
+    <div>
+      <h2 id="portsTitle">Search all ports</h2>
+      <p id="portsScope">Latest SNMP readings across your devices</p>
+    </div>
+    <button type="button" class="x" aria-label="Close" title="Close (Esc)" data-close>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </header>
+  <form id="portSearch" role="search" aria-labelledby="portsTitle">
+    <div class="search">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+      <input type="search" id="portTerm" aria-label="Port, description, device or IP" placeholder="Port, description, device or IP" aria-controls="portResults" required minlength="2" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" autofocus>
+    </div>
+    <button class="b p" type="submit">Search
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 5v8a2 2 0 0 1-2 2H4m5-5-5 5 5 5"/></svg>
+    </button>
   </form>
-  <div class="port-results" id="portResults" aria-live="polite"></div>
+  <div id="portExamples" class="port-examples" role="group" aria-label="Example searches">
+    <span>Try</span>
+    <button type="button">Gi0/1</button>
+    <button type="button">40GE</button>
+    <button type="button">Uplink</button>
+    <button type="button">Vlan</button>
+  </div>
+  <div class="sr-only" id="portAnnouncement" role="status"></div>
+  <div class="port-results" id="portResults" hidden></div>
 </dialog>
 <dialog id="maintDialog" aria-labelledby="maintTitle">
   <div class="panel-head"><h3 id="maintTitle">Maintenance mode</h3><button type="button" class="b" data-close>Cancel</button></div>

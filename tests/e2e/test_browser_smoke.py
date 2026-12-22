@@ -122,9 +122,14 @@ class BrowserSmokeTests(unittest.TestCase):
         def dashboard(route):
             response = route.fetch()
             data = response.json()
-            data.update(total=20, unsaved=None, attention={
+            data.update(total=20, unsaved=None, ping_seconds=300, ping=[
+                {"ts": device(1)["ts"], "up": 16, "total": 20, "avg_ms": 8},
+                {"ts": device(2)["ts"], "up": 0, "total": 0, "avg_ms": None},
+                {"ts": device(3)["ts"], "up": 18, "total": 20, "avg_ms": 14},
+            ], attention={
                 "offline": [device(9), device(1)], "offline_count": 2,
-                "failed": [device(i) for i in (8, 6, 4, 3, 2)], "failed_count": 5,
+                "failed": [{**device(i), "message": "Timed out. Raise DBMS_COMMAND_TIMEOUT if needed."}
+                           for i in (8, 6, 4, 3, 2)], "failed_count": 5,
                 "reboots": {"count": 1, "rows": [{**device(5), "device_id": 5, "reboot_detected_at": device(5)["ts"]}]},
             }, break_glass={"count": 1, "rows": [login(7, "admin")], "separate": {
                 "users": ["_OPS_", "_SYSTEM_", "eca"], "count": 89, "rows": [login(i, "_OPS_") for i in range(16, 10, -1)]}})
@@ -132,6 +137,13 @@ class BrowserSmokeTests(unittest.TestCase):
 
         self.page.route("**/api/dashboard", dashboard)
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        self.assertEqual(self.page.locator("#trendAverage").inner_text(), "85.0%")
+        self.page.locator("#trendMetric").select_option("latency")
+        self.assertEqual(self.page.locator("#trendAverage").inner_text(), "11.0 ms")
+        self.assertEqual(self.page.locator("#alertsJump").inner_text(), "98 alerts")
+        self.page.locator("#alertsJump").click()
+        self.assertIn("Timed out.", self.page.locator("#attention").inner_text())
+        self.assertNotIn("DBMS_COMMAND_TIMEOUT", self.page.locator("#attention").inner_text())
         rows = self.page.locator("#attention li a")
         self.assertEqual([a.get_attribute("href") for a in rows.all()],
                          ["/devices/9", "/devices/8", "/devices/7", "/devices/6", "/devices/5#snmp", "/devices/4"])
@@ -228,31 +240,78 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertTrue(self.page.locator("#dpCompareForm").is_hidden())
         self.assert_no_page_errors()
 
-    def test_device_port_down_includes_admin_down_and_preserves_status(self):
+    def open_live_ports(self, ports):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
-        states = [("up", "up"), ("up", "down"), ("down", "down"), ("up", "unknown"),
-                  ("up", "testing"), ("up", "dormant"), ("up", "notPresent"), ("up", "lowerLayerDown")]
-        ports = [{"name": f"Gi0/0/{i}", "admin_status": admin, "oper_status": oper, "is_physical": True}
-                 for i, (admin, oper) in enumerate(states)]
-        ports.append({"name": "Vlan1", "admin_status": "up", "oper_status": "down", "is_physical": False})
+        physical = [p for p in ports if p["is_physical"]]
         fixtures = {
             "/api/devices/1": {"id": 1, "name": "Core", "ip": "192.0.2.1", "device_type": "cisco_ios"},
             "/api/backup-tree/1": {"device": "Core", "years": []},
             "/api/backups/Core": [],
             "/api/snmp/devices/1": {"enabled": True, "effective_profile_name": "test", "last_status": "OK"},
-            "/api/snmp/devices/1/live": {"interfaces": ports, "port_count": len(states), "ports_up": 1},
+            "/api/snmp/devices/1/live": {"interfaces": ports, "port_count": len(physical),
+                                         "ports_up": sum(p["oper_status"] == "up" for p in physical)},
         }
         def serve_fixture(route):
             route.fulfill(json=fixtures[urlparse(route.request.url).path])
 
         for path in fixtures:
             self.page.route(f"**{path}", serve_fixture)
+        self.page.route("**/api/snmp/devices/1/live?fresh=1", serve_fixture)
         self.page.goto(f"{BASE_URL}/devices/1#snmp")
         rows = self.page.locator("#snmpIfTableWrap tbody tr")
         rows.first.wait_for()
+        return rows
+
+    def test_live_ports_sort_before_paging_and_keep_missing_readings_last(self):
+        ports = [{"name": f"Gi0/0/{n}", "is_physical": True, "admin_status": "up", "oper_status": "up",
+                  "alias": {2: "Core 10", 3: "Core 2"}.get(n, ""),
+                  "speed_mbps": {2: 100, 3: 1000, 4: 10000}.get(n),
+                  "tx_power_dbm": {2: 0, 3: -12.5}.get(n), "rx_power_dbm": {3: -5, 4: -26}.get(n)}
+                 for n in (10, 1, 4, 5, 6, 7, 8, 9, 11, 12, 3, 2)]
+        rows = self.open_live_ports(ports)
+        table = self.page.locator("#snmpIfTableWrap")
+        first = rows.first.locator("td:first-child b")
+        table.get_by_role("button", name="Next").click()
+        heading = table.locator('[data-sort="interface"]')
+        heading.click()
+        self.assertEqual(heading.get_attribute("aria-sort"), "ascending")
+        self.assertEqual(rows.locator("td:first-child b").all_text_contents(),
+                         [f"Gi0/0/{i}" for i in range(1, 11)])
+        self.page.keyboard.press("Enter")
+        self.assertEqual(heading.get_attribute("aria-sort"), "descending")
+        self.assertEqual(first.inner_text(), "Gi0/0/12")
+        self.page.set_viewport_size({"width": 320, "height": 720})
+        for key, low, high in (("description", 3, 2), ("speed", 2, 4), ("tx", 3, 2), ("rx", 4, 3)):
+            control = table.locator(f'[data-sort="{key}"]')
+            control.click()
+            self.assertEqual(first.inner_text(), f"Gi0/0/{low}")
+            control.click()
+            self.assertEqual(first.inner_text(), f"Gi0/0/{high}")
+        self.page.locator('[data-if-flt="optical"]').click()
+        self.assertEqual(rows.locator("td:first-child b").all_text_contents(), ["Gi0/0/3", "Gi0/0/4", "Gi0/0/2"])
+        self.page.locator("#snmpIfQ").fill("Core")
+        self.page.locator("[data-snmp-live-fresh]").click()
+        rows.first.wait_for()
+        self.assertEqual(rows.locator("td:first-child b").all_text_contents(), ["Gi0/0/3", "Gi0/0/2"])
+        self.assert_no_page_errors()
+
+    def test_device_port_down_includes_admin_down_and_preserves_status(self):
+        states = [("up", "up"), ("up", "down"), ("down", "down"), ("up", "unknown"),
+                  ("up", "testing"), ("up", "dormant"), ("up", "notPresent"), ("up", "lowerLayerDown")]
+        ports = [{"name": f"Gi0/0/{i}", "admin_status": admin, "oper_status": oper, "is_physical": True}
+                 for i, (admin, oper) in enumerate(states)]
+        ports.append({"name": "Vlan1", "admin_status": "up", "oper_status": "down", "is_physical": False})
+        rows = self.open_live_ports(ports)
         self.assertEqual(self.page.locator("#dpTabBtnSnmp > span").first.inner_text(), "Hardware & Ports")
         self.assertEqual(self.page.locator(".snmp-card-panel .snmp-title .snmp-pill").inner_text(), "OK")
         self.assertEqual(rows.count(), len(ports))
+        for key, label in (("status", "admin down"), ("protocol", "dormant")):
+            heading = self.page.locator(f'#snmpIfTableWrap [data-sort="{key}"]')
+            heading.click()
+            column = 3 if key == "status" else 4
+            self.assertEqual(rows.first.locator(f"td:nth-child({column})").inner_text(), label)
+            heading.click()
+            self.assertEqual(rows.first.locator(f"td:nth-child({column})").inner_text(), "up")
         for column in (3, 4):
             cells = rows.locator(f"td:nth-child({column})")
             self.assertEqual(cells.evaluate_all("cells => cells.map(c => c.title)"), [""] * len(ports))
@@ -326,11 +385,22 @@ class BrowserSmokeTests(unittest.TestCase):
             self.page.locator("#endMaint").click()
         self.assertEqual(sent.value.post_data_json, {"minutes": 0})
         self.page.locator("#findPorts").click()
+        finder = self.page.locator("#portsDialog")
+        self.assertTrue(self.page.locator("#portTerm").evaluate("el => el === document.activeElement"))
+        with self.page.expect_request("**/api/ports?*") as example:
+            finder.get_by_role("button", name="Uplink").click()
+        self.assertEqual(parse_qs(urlparse(example.value.url).query), {"q": ["Uplink"], "offset": ["0"]})
+        finder.locator(".port-result").wait_for()
+        self.assertEqual(finder.locator(".port-summary strong").inner_text(), "1 matching port")
         self.page.fill("#portTerm", "Campus")
+        self.assertTrue(finder.locator("#portResults").is_hidden())
         self.page.locator("#portTerm").press("Enter")
         result = self.page.locator(".port-result")
         self.assertIn("admin down / down", result.inner_text())
         self.assertEqual(result.get_attribute("href"), "/devices/1?port=Gi0%2F1#snmp")
+        self.assertTrue(finder.evaluate("el => el.scrollWidth <= el.clientWidth"))
+        finder.get_by_role("button", name="Close", exact=True).click()
+        self.assertFalse(finder.is_visible())
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.assert_no_page_errors()
 

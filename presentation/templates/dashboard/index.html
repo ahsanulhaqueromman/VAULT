@@ -1,11 +1,14 @@
 {% extends "base.html" %}
-{# Dashboard (/dashboard): status, quick actions, alerts, activity, access, charts. Data: pages/dashboard.js.
-   Cards only an administrator may read (System events, Portal access) are rendered for administrators alone
-   (page_urls holds the pages this user may open); their APIs check the role again (core/api.py). #}
 {% block content %}
 <section id="dashboard">
     <header class="network-head">
-      <div><h1>Network overview</h1><p id="dashUpd" class="dash-upd" role="status">Loading status&hellip;</p></div>
+      <div>
+        <div class="dash-heading">
+          <h1>Dashboard</h1>
+          <a href="#alertsPanel" id="alertsJump" hidden></a>
+        </div>
+        <p id="dashUpd" class="dash-upd" role="status">Loading status&hellip;</p>
+      </div>
       <div class="network-actions" role="group" aria-label="Network tools">
         <button class="b" id="dashPorts" type="button" aria-label="Find ports">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
@@ -28,10 +31,25 @@
       </div>
     </header>
     <div class="kpis" id="kpis" role="group" aria-label="Network status">{% for i in "1234" %}<div class="kpi sk" aria-hidden="true"><small></small><strong></strong></div>{% endfor %}</div>
-    <div id="networkReadings" role="group" aria-label="Monitoring details"></div>
     <div class="overview-panels">
+      <section class="card performance-panel" aria-labelledby="performanceHeading">
+        <div class="panel-head">
+          <h2 id="performanceHeading">{% include "components/icons/reports.svg" %}Network performance</h2>
+          <select id="trendMetric" aria-label="Network metric"><option value="reach">Reachability</option><option value="latency">Latency</option></select>
+        </div>
+        <div class="trend-summary">
+          <strong id="trendAverage"></strong>
+          <span id="upSub">Last 24 hours</span>
+          <span id="trendRange"></span>
+        </div>
+        <div id="chUp"></div>
+      </section>
+      <section class="card schedule-panel" aria-label="Backup overview">
+        <div class="panel-head"><h2>{% include "components/icons/backups.svg" %}Backup status</h2><a class="link" href="{{ page_urls.jobs }}">View jobs</a></div>
+        <div id="dashBackup"></div>
+      </section>
       <div class="device-priorities">
-        <section class="card attention-panel" aria-label="Device alerts">
+        <section id="alertsPanel" class="card attention-panel" aria-label="Device alerts" tabindex="-1">
           <div class="panel-head">
             <h2><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 3 7 3 9H3c0-2 3-3 3-9M4 3 2 6m18-3 2 3M10 21q2 2 4 0"/></svg>Alerts <span class="dash-status" id="dashStatus" role="status" hidden></span></h2>
             <select id="alertFilter" aria-label="Filter alerts" hidden></select>
@@ -50,6 +68,7 @@
         </section>
         <div id="deviceWatch" role="group" aria-label="Pinned devices and notices" hidden></div>
       </div>
+      <div class="monitoring-panels">
       {% if page_urls.users %}
       <section class="card ssh-card" id="sshCard" aria-labelledby="sshHeading">
         <div class="panel-head">
@@ -60,10 +79,11 @@
         <div id="ssh"></div>
       </section>
       {% endif %}
-      <section class="card schedule-panel" aria-label="Backup overview">
-        <div class="panel-head"><h2>{% include "components/icons/backups.svg" %}Backup status</h2><a class="link" href="{{ page_urls.jobs }}">View jobs</a></div>
-        <div id="dashBackup"></div>
+      <section class="card monitoring-card" aria-labelledby="monitoringHeading">
+        <div class="panel-head"><h2 id="monitoringHeading">{% include "components/icons/devices.svg" %}Monitoring</h2></div>
+        <div id="networkReadings" role="group" aria-label="Monitoring details"></div>
       </section>
+      </div>
     </div>
 
     <div class="network-tabs" role="group" aria-label="Dashboard views">
@@ -74,19 +94,14 @@
     </div>
     <section id="networkTrends" class="network-view" aria-label="Network trends">
       <div class="grid2 even">
-        <div class="card">
-          <div class="trend-heading"><h2>Network performance</h2>
-            <select id="trendMetric" aria-label="Network metric"><option value="reach">Reachability</option><option value="latency">Latency</option></select>
+        <div class="trend-stack">
+          <div class="card"><h2>Backup activity</h2><p class="d">Last 14 days</p><div id="chDays"></div>
+            <div class="lg"><span class="k ok">Saved</span><span class="k same">Unchanged</span><span class="k bad">Failed</span></div>
           </div>
-          <p class="d" id="upSub"></p><div id="chUp"></div>
+          <div class="card"><h2>Devices by vendor</h2><p class="d">Share of all devices</p><div id="chVendor"></div></div>
         </div>
-      <div class="card"><div class="trend-heading"><h2>Backup activity</h2></div><p class="d">Last 14 days</p><div id="chDays"></div>
-        <div class="lg"><span class="k ok">Saved</span><span class="k same">Unchanged</span><span class="k bad">Failed</span></div></div>
+        <div class="card"><div class="title"><div><h2>Response time</h2><p class="d" id="rttSub">Ping, last check</p></div><a class="link" href="/devices">Device Inventory</a></div><div id="rtt"></div></div>
       </div>
-    <div class="grid2 even">
-      <div class="card"><div class="title"><div><h2>Response time</h2><p class="d" id="rttSub">Ping, last check</p></div><a class="link" href="/devices">Device Inventory</a></div><div id="rtt"></div></div>
-      <div class="card"><h2>Devices by vendor</h2><p class="d">Share of all devices</p><div id="chVendor"></div></div>
-    </div>
     </section>
     <section id="hardwareView" class="network-view" aria-label="Hardware" hidden>
     <div class="card" id="snmpCard"><div class="title"><div><h2>Hardware health</h2><p class="d">Power supplies, CPU, temperature and physical ports across polled devices</p></div><a class="link" href="{{ page_urls.devices }}">Device Inventory</a></div><div id="dashSnmp"></div></div>

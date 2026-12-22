@@ -74,39 +74,81 @@ const deviceTools=(()=>{
     }catch(err){error(err)}finally{b.disabled=false}
   });
 
-  const term=$("#portTerm"), results=$("#portResults");
-  const hint="Search the latest SNMP readings. Run an inventory poll or open Live ports to index a device.";
+  const term=$("#portTerm"), results=$("#portResults"), examples=$("#portExamples"), announcement=$("#portAnnouncement");
+  function resetSearch(){
+    portRequest++;
+    term.setCustomValidity("");
+    results.hidden=true;
+    results.replaceChildren();
+    examples.hidden=false;
+    announcement.textContent="";
+  }
   function ports(value=""){
     term.value=value.slice(0,120);
-    results.textContent=hint;
+    resetSearch();
     finder.showModal();
     term.focus();
     if(term.value.trim().length>=2)search(term.value.trim(),0);
   }
+  function portResult(r){
+    const protocol=r.oper||"unknown",status=r.admin==="down"?"admin down":protocol;
+    const tone=status==="up"?"ok":status==="down"?"bad":"idle";
+    const rx=r.rx==null?"RX unavailable":`RX ${Number(r.rx).toFixed(2)} dBm${r.rx_at&&r.rx_at!==r.polled_at?" · measured "+formatTime(r.rx_at):""}`;
+    return `<a class="port-result" href="/devices/${r.device_id}?port=${encodeURIComponent(r.name)}#snmp">
+      <span class="port-identity"><b>${esc(r.device__name||r.device__ip)}</b><span>${esc(r.name)}</span></span>
+      <span class="port-status ${tone}" title="Status / Protocol"><span class="sr-only">Status / Protocol </span>${esc(status)} / ${esc(protocol)}</span>
+      <span class="port-desc">${esc(r.description||"No description")}</span>
+      <span class="port-meta"><span>${esc(r.device__ip)}</span><span>Polled ${formatTime(r.polled_at)}</span><span>${rx}</span></span>
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+    </a>`;
+  }
   async function search(q,offset){
+    if(q.length<2){
+      term.setCustomValidity("Enter at least 2 characters.");
+      term.reportValidity();
+      return;
+    }
     const seq=++portRequest;
-    results.textContent="Searching ports...";
+    examples.hidden=true;
+    results.hidden=false;
+    results.scrollTop=0;
+    announcement.textContent="Searching ports…";
+    results.innerHTML='<div class="port-message"><span class="spin" aria-hidden="true"></span>Searching ports…</div>';
     try{
       const data=await api("/api/ports?"+new URLSearchParams({q,offset}));
       if(seq!==portRequest)return;
-      const rows=data.rows.map(r=>{
-        const protocol=r.oper||"unknown",status=r.admin==="down"?"admin down":protocol;
-        const rx=r.rx==null?"RX unavailable":`RX ${Number(r.rx).toFixed(2)} dBm${r.rx_at!==r.polled_at?" &middot; measured "+formatTime(r.rx_at):""}`;
-        return `<a class="port-result" href="/devices/${r.device_id}?port=${encodeURIComponent(r.name)}#snmp">
-          <b>${esc(r.device__name||r.device__ip)} &middot; ${esc(r.name)}</b>
-          <span class="${status==="up"?"g":status==="down"?"r":""}">${esc(status)} / ${esc(protocol)}</span>
-          <span>${esc(r.description||"No description")}</span>
-          <small>${esc(r.device__ip)} &middot; Polled ${formatTime(r.polled_at)}</small><small>${rx}</small></a>`;
-      }).join("");
-      results.innerHTML=`<p>${data.indexed} of ${data.total} devices indexed &middot; Status / Protocol</p>
-        ${rows||"<b>No matching ports</b><p>"+hint+"</p>"}
-        <div class="run-label">${offset?'<button class="b" data-page="-1">Previous</button>':""}
-        ${data.more?'<button class="b" data-page="1">Next</button>':""}</div>`;
-      results.querySelectorAll("button").forEach(b=>b.onclick=()=>search(q,offset+Number(b.dataset.page)*50));
-      finder.scrollTop=0;
-    }catch(e){if(seq===portRequest)results.innerHTML=errorState("Could not search ports",e)}
+      const n=data.rows.length;
+      let count=n?`${n} matching port${n===1?"":"s"}`:"No matching ports";
+      if(n&&(offset||data.more))count=n===1?`Result ${fmtNum(offset+1)}`:`Results ${fmtNum(offset+1)}–${fmtNum(offset+n)}`;
+      const indexed=`${fmtNum(data.indexed)} of ${fmtNum(data.total)} device${data.total===1?"":"s"} indexed`;
+      const hint=data.indexed<data.total?"Try another term. To include a missing device, open its live ports or run an inventory poll.":"Try a shorter port name, device name or IP address.";
+      announcement.textContent=count+". "+indexed;
+      results.innerHTML=`<div class="port-summary"><strong>${count}</strong><span>${indexed}</span></div>
+        ${n?data.rows.map(portResult).join(""):`<div class="port-message">${hint}</div>`}
+        ${offset||data.more?`<div class="port-pager">
+          ${offset?'<button type="button" class="b" data-page="-1">Previous</button>':""}
+          ${data.more?'<button type="button" class="b" data-page="1">Next</button>':""}</div>`:""}`;
+      results.querySelectorAll("[data-page]").forEach(b=>b.onclick=()=>{
+        term.focus({preventScroll:true});
+        search(q,offset+Number(b.dataset.page)*50);
+      });
+    }catch(e){
+      if(seq!==portRequest)return;
+      announcement.textContent="Could not search ports.";
+      results.innerHTML=`<div class="port-message"><strong>Could not search ports</strong>
+        <span>${esc(displayError(e.message))}</span><button type="button" class="b">Try again</button></div>`;
+      results.querySelector("button").onclick=()=>{term.focus();search(q,offset)};
+    }
   }
-  finder.onclose=()=>{portRequest++};
+  finder.onclose=resetSearch;
+  term.addEventListener("input",resetSearch);
+  examples.addEventListener("click",e=>{
+    const example=e.target.closest("button");
+    if(!example)return;
+    term.value=example.textContent;
+    term.focus();
+    search(term.value,0);
+  });
   $("#portSearch").onsubmit=e=>{e.preventDefault();search(term.value.trim(),0)};
   $("#findPorts")?.addEventListener("click",()=>ports($("#q").value));
   return {refresh,pin,ports,maintenance};

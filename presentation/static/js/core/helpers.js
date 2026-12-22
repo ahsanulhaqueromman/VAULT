@@ -108,6 +108,7 @@ function toastKind(m){
 }
 const TOAST_RECENT=new Map();   /* "type|message" -> time shown, to drop repeats */
 function toast(m,opt={}){
+  if(opt.type==="error")m=displayError(m);
   const type=TOAST_KIND[opt.type]?opt.type:toastKind(m),k=TOAST_KIND[type];
   const known=API_ERRS.get(String(m||""));
   if(!opt.title&&type==="error"&&known)opt={...opt,title:apiErrorTitle(known.status)};
@@ -137,7 +138,7 @@ document.addEventListener("close",e=>{const box=$("#toasts");if(box&&e.target in
 function toastNextPage(m,opt={}){try{sessionStorage.setItem("dbms_toast_next",JSON.stringify({m,opt:{type:opt.type,title:opt.title}}))}catch(e){}}
 (()=>{try{const s=sessionStorage.getItem("dbms_toast_next");if(!s)return;sessionStorage.removeItem("dbms_toast_next");const {m,opt}=JSON.parse(s);setTimeout(()=>toast(m,opt),300)}catch(e){}})();
 /* a section that could not load: what failed, why, and a "Try again" button that reloads the current page section */
-const errorState=(what,e)=>`<div class="empty err" role="alert"><b>${esc(what)}</b><span class="why">${esc(e&&e.message||"Something went wrong. Please try again.")}</span><button type="button" class="b" data-retry>Try again</button></div>`;
+const errorState=(what,e)=>`<div class="empty err" role="alert"><b>${esc(what)}</b><span class="why">${esc(displayError(e?.message))}</span><button type="button" class="b" data-retry>Try again</button></div>`;
 document.addEventListener("click",e=>{if(e.target.closest("[data-retry]"))initPage()});
 /* a button waiting for the server: setBusy(btn, true) greys it out with a small spinner (app.css .b[aria-busy]) and
    tells screen readers it is working; setBusy(btn, false) gives it back */
@@ -156,11 +157,23 @@ const HTTP_TEXT={
   409:"This conflicts with work that is already in progress. Wait for it to finish and try again.",
   413:"The upload is too large for the server.",
   429:"Too many requests in a short time. Wait a moment and try again.",
-  500:"The server hit an unexpected problem. Try again; if it keeps happening, check the server log.",
+  500:"The server could not complete the request. Try again or contact your administrator.",
   502:"The server is not answering (bad gateway). Check that the service is running.",
   503:"This service is temporarily unavailable. Check that the database and services are running, then try again.",
   504:"The server took too long to answer. Try again in a moment."
 };
+
+// Limit cleanup to status messages. Device configurations, diffs and session records are verbatim.
+function displayError(message,fallback="Something went wrong. Please try again."){
+  if(typeof message!=="string"||!message.trim()||
+     /Traceback \(most recent call last\)|^\s*(?:<!doctype html|<html\b|Internal Server Error|Cannot read properties of|Unexpected token |TypeError:|SyntaxError:)/i.test(message))return fallback;
+  return message;
+}
+function backupMessage(message){
+  return displayError(message,"Backup details unavailable.")
+    .replace(/\s*(?:Try DBMS_SSH_TIMEOUT|\(Wait longer with DBMS_COMMAND_IDLE_SECONDS|Raise DBMS_COMMAND_TIMEOUT|Installed paramiko .*?Run:|If expected, delete this device's file in data\/hostkeys\/).*$/is,"")
+    .replace(/\s*\[[^\]]*\]$/,match=>message.startsWith("SSH connection failed:")?"":match);
+}
 
 /* ---- notification sounds: short tones made with the Web Audio API (no audio files to download).
    Played when a backup finishes, when something is deleted, added or saved. The side menu has an on/off button; the choice is kept in the browser. ---- */
@@ -248,11 +261,15 @@ async function api(u,o){
     let m="",field="";try{const j=await r.json();m=j.error;field=typeof j.field==="string"?j.field:""}catch(e){}
     /* make short server messages self-explanatory */
     if(r.status===403&&/role does not allow/i.test(m||""))m="Your role does not allow this action. Ask an administrator if you need it.";
-    m=m||HTTP_TEXT[r.status]||`The server answered with an unexpected error (HTTP ${r.status}). Please try again.`;
+    m=displayError(m,HTTP_TEXT[r.status]||"The request could not be completed. Please try again.");
     rememberApiError(m,r.status);
     throw Object.assign(new Error(m),{status:r.status,field});
   }
-  const ct=r.headers.get("content-type")||"";return ct.includes("json")?r.json():r.text()
+  const ct=r.headers.get("content-type")||"";
+  const invalid="The server returned an unexpected response. Please refresh the page.";
+  if(ct.includes("text/html"))throw new Error(invalid);
+  if(!ct.includes("json"))return r.text();
+  try{return await r.json()}catch{throw new Error(invalid)}
 }
 const J=(m,b)=>({method:m,body:JSON.stringify(b)});
 /* ---- Form validation, the same on every form marked data-validate ----
@@ -422,6 +439,15 @@ cfm.addEventListener("click",e=>{if(e.target===cfm&&!cfmBusy)cfm.close()});     
 /* 20000 -> "20,000"; a count over a total -> "10,061 / 20,000" with the total small, so a tile never wraps */
 const fmtNum=n=>Number(n||0).toLocaleString("en-US");
 const ofTotal=(n,total)=>`${fmtNum(n)}<span class="of"> / ${fmtNum(total)}</span>`;
+
+/* Shared by Device Inventory and Live Port Status. */
+const nextSort=(sort,k)=>({k,dir:sort.k===k?-sort.dir:1});
+const sortDirection=(sort,k)=>sort.k===k?(sort.dir>0?"ascending":"descending"):"none";
+function sortHeading(sort,k,label,cls=""){
+  const direction=sortDirection(sort,k);
+  return `<th scope="col" class="sortable${cls?" "+cls:""}" data-sort="${k}" aria-sort="${direction}">
+    <button type="button" class="th-sort" title="Sort by ${label}, ${direction==="ascending"?"descending":"ascending"}">${label}</button></th>`;
+}
 
 /* ---- pagination for the Devices, Backups and Logs lists ----
    Each list has its own current page AND its own rows-per-page choice (10, 20 or 50), remembered in this browser. */

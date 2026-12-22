@@ -240,7 +240,7 @@ async function dlZip(all){
   try{
     const r=await fetch("/api/backups/download",{method:"POST",headers:headers(true),body:JSON.stringify({names,all})});
     if(r.status===401){location.href="/login";return}
-    if(!r.ok){let m="";try{m=(await r.json()).error}catch(e){}throw new Error(m||`Download failed (HTTP ${r.status})`)}
+    if(!r.ok){let m="";try{m=(await r.json()).error}catch(e){}throw new Error(displayError(m,"Download failed. Please try again."))}
     const blob=await r.blob();
     if(!blob.size)throw new Error("The server returned an empty ZIP. Check that the selected devices have saved backups.");
     const cd=r.headers.get("content-disposition")||"";

@@ -49,8 +49,7 @@ function paintRadDisabledOk(){
   if(!box){box=document.createElement("div");box.id="radDisabledWarn";$("#radUserList").before(box)}
   box.innerHTML=radDisabledOk.length?`<div class="rad-note"><b>Deactivation is not being enforced.</b> FreeRADIUS still accepted logins from these users after they were deactivated:
     <ul>${radDisabledOk.map(v=>`<li><b>${esc(v.username)}</b> - ${v.count} login${v.count===1?"":"s"}, last at ${esc(v.last)}</li>`).join("")}</ul>
-    The server's FreeRADIUS does not apply the user's <span class="m">Auth-Type := Reject</span> row (the sql module must run in authorize { }, and nothing after it may set Auth-Type again). Check the configuration and restart FreeRADIUS:
-    <code>sudo freeradius -XC</code></div>`:"";
+    Ask the server administrator to verify the FreeRADIUS deactivation policy and restart the service after correcting it.</div>`:"";
 }
 function paintRadViolations(){
   let box=$("#radLimitWarn");
@@ -58,8 +57,7 @@ function paintRadViolations(){
   box.innerHTML=(radViolations.length?`<div class="rad-note"><b>Device limits are not being enforced.</b> In the last 24 hours FreeRADIUS accepted these logins on devices the user is not allowed to use:
     <ul>${radViolations.map(v=>`<li><b>${esc(v.username)}</b> on ${esc(v.device||"unknown device")} <span class="m">(${esc(v.ip)})</span> - ${v.count} login${v.count===1?"":"s"}, last at ${esc(v.last)}</li>`).join("")}</ul>
     (An entry disappears as soon as FreeRADIUS refuses that user on that device, and after 24 hours at the latest.)<br>
-    Usually the "where this user can log in" rule is not installed in FreeRADIUS. Install it once on the server (this also checks and restarts FreeRADIUS):
-    <code>sudo bash /opt/vault/deploy/install.sh</code>If the rule is installed, the device sends its requests from a different address than the one in NAS: register that address.</div>`:"");
+    Verify that the device's source address matches its NAS entry. Ask the server administrator to check the FreeRADIUS device access policy.</div>`:"");
 }
 /* Status column: Active (green, glowing dot) or Deactivated (red, block icon) */
 const RAD_BAN='<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3.7 12.3l8.6-8.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
@@ -189,8 +187,7 @@ async function loadRadNas(){
     /* new / removed switches only take effect after FreeRADIUS restarts: warn if the app is not allowed to restart it */
     let warn=$("#radReloadWarn");if(!warn){warn=document.createElement("div");warn.id="radReloadWarn";$("#radNasList").before(warn)}
     warn.innerHTML=d.reload_ok===false?`<div class="rad-note"><b>New NAS devices will not work until FreeRADIUS is restarted by hand.</b>
-      FreeRADIUS reads this list only when it starts, and this application is not allowed to restart it. Allow it once on the server:
-      <code>sudo bash /opt/vault/deploy/install.sh</code>(or install deploy/radius/sudoers-dbms.example as /etc/sudoers.d/vault-radius). Until then run <i>sudo systemctl restart freeradius</i> after adding or removing a NAS device.</div>`:"";
+      Ask the server administrator to enable automatic updates. Until then, restart FreeRADIUS after adding or removing a NAS device.</div>`:"";
     $("#rnfrm").elements.vendor.innerHTML=radOptions(radVendors);
     paintRadRoleList();
     renderRadNas();
@@ -762,7 +759,7 @@ $("#radLoginRes")?.addEventListener("change",()=>{PAGES.radLogins=1;loadRadAudit
 const radAccepted=r=>/accept/i.test(r.reply||"");
 function renderRadLogins(){
   $("#radLoginNote").innerHTML=radLoggingOn?"":`<div class="rad-note"><b>The device is not recorded yet.</b> FreeRADIUS's standard login table stores only the user, result and time.
-    Run this once on the server to record the device of every new login:<code>sudo bash /opt/vault/deploy/radius/enable_login_log.sh</code>Logins before that keep an empty Device column.</div>`;
+    Ask the server administrator to enable device logging for future sign-ins. Older entries will keep an empty Device column.</div>`;
   const res=$("#radLoginRes")?.value||"ALL";
   const list=radLogins.filter(r=>res==="ALL"||(res==="accept")===radAccepted(r));
   const q=($("#radLoginQ")?.value||"").trim();

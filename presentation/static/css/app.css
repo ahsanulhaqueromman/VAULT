@@ -459,13 +459,14 @@ th.c,td.c{width:44px;padding-right:0}
 input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:var(--primary);cursor:pointer}
 .dt th,.dt td{padding-left:12px;padding-right:12px}
 .dt td.when{white-space:normal;min-width:120px}
-.dt th.sortable{cursor:pointer;user-select:none}
+th.sortable,.snmp-power-sort{user-select:none}
+th.sortable{cursor:pointer}
 .th-sort{padding:0;border:0;background:none;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer}
 .th-sort:focus-visible{outline:2px solid var(--focus);outline-offset:3px;border-radius:3px}
-.dt th.sortable:hover{color:var(--ink)}
-.dt th.sortable::after{content:"\2195";margin-left:6px;opacity:.35;font-size:12px}
-.dt th[aria-sort=ascending]::after{content:"\2191";opacity:1;color:var(--blue)}
-.dt th[aria-sort=descending]::after{content:"\2193";opacity:1;color:var(--blue)}
+th.sortable:hover,.snmp-power-sort button:hover{color:var(--ink)}
+th.sortable::after,.snmp-power-sort button::after{content:"\2195";margin-left:6px;opacity:.45;font-size:12px}
+th.sortable[aria-sort=ascending]::after,.snmp-power-sort [data-direction=ascending]::after{content:"\2191";opacity:1;color:var(--blue)}
+th.sortable[aria-sort=descending]::after,.snmp-power-sort [data-direction=descending]::after{content:"\2193";opacity:1;color:var(--blue)}
 .dt tr.bad td:first-child{box-shadow:inset 3px 0 0 var(--bad)}
 .dt tr.warn td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
 .dt td.dv{cursor:pointer}
@@ -2478,6 +2479,9 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .snmp-if-q input{width:100%}
 .snmp-live-ts{font-size:12.5px;color:var(--mute)}
 .snmp-tbl table{font-size:13px}
+.snmp-tbl th{white-space:nowrap}
+.snmp-tbl th.sortable:not([aria-sort=none]),.snmp-power-sort button:not([data-direction=none]){color:var(--blue)}
+.snmp-power-sort .th-sort{padding-block:9px;margin-block:-9px}
 .snmp-tbl td:nth-child(2){white-space:normal;min-width:140px;max-width:320px;overflow-wrap:anywhere}
 .snmp-ports-card .pager{padding:14px 2px 0}
 .snmp-if-cell{white-space:nowrap}
@@ -2508,6 +2512,11 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 
 @media (max-width:1380px){
   .snmp-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (min-width:761px) and (max-width:1200px){
+  .snmp-tbl :is(th,td){padding-inline:8px}
+  .snmp-tbl th{letter-spacing:.035em}
+  .snmp-tbl td:nth-child(2){min-width:0}
 }
 @media (max-width:1024px){
   .snmp-meta-strip{grid-template-columns:repeat(2,minmax(0,1fr))}

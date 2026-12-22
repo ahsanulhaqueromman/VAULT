@@ -1,7 +1,4 @@
 {% extends "base.html" %}
-{# Session Log (/radius/commands): who logged in to which device and what they did, read from the devices' syslog
-   (manage.py syslog_receive), grouped into sessions (login to logout), by device or by user.
-   Data: pages/commands.js (loadCommands) #}
 {% block content %}
 <section id="radius-commands">
     <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Who logged in to which device, and every command they ran." %}</div>
