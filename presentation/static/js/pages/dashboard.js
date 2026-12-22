@@ -205,10 +205,11 @@ function snmpHealthRow(r){
   const detail=tags.join(" · ")+(r.psu_detail&&r.psu_alert_open?` · ${r.psu_detail}`:(r.temperature_detail&&r.temp_alert_open?` · ${r.temperature_detail}`:""));
   return devRow({id:r.device_id,name:r.name,ip:r.ip,issue:r.issue},(r.psu_alert_open||r.temp_alert_open)?"bad":"warn",r.last_poll_at?esc(fmtBdDateTime(r.last_poll_at)):"",detail,"","#snmp");
 }
+const failedPollLabel=n=>`${fmtNum(n)} failed poll${n===1?"":"s"}`;
 function snmpOverviewHTML(s,totalDevices){
   if(!s||!s.polled)return "";
   const kpi=(label,val,cls,sub)=>`<div class="kpi"><small>${label}</small><strong class="${cls}">${val}</strong><span class="d">${sub}</span></div>`;
-  const monSub=s.failed?`${fmtNum(s.failed)} poll failed`:`${fmtNum(s.polled)} polled · responding OK`;
+  const monSub=s.failed?failedPollLabel(s.failed):`${fmtNum(s.polled)} polled · responding OK`;
   const peakVal=`${s.max_temp_c!=null?s.max_temp_c+"°C":"-"} · ${s.max_cpu_percent!=null?s.max_cpu_percent+"%":"-"}`;
   const alertDevs=(s.temp_alert_devices||0)+(s.cpu_alert_devices||0);
   const peakCls=alertDevs?"r":(s.max_temp_c!=null||s.max_cpu_percent!=null?"":"");
@@ -560,12 +561,13 @@ async function renderUnpolled(){
       await api(`/api/snmp/unpolled?page=${page}&size=${size}`);
     if(request!==unpolledRequest)return;
     PAGES.snmpUnpolled=result.page;
-    const list=result.rows.map(d=>devRow(d,"warn","Not polled","","","#snmp")).join("");
+    const list=result.rows.map(d=>devRow(d,d.poll_failed?"bad":"warn",
+      d.poll_failed?'<span class="tagx bad">Poll failed</span>':"Never polled","","","#snmp")).join("");
     const pager=result.pages>1||result.size!==PAGE_SIZES[0]?pagerBar("snmpUnpolled",result):"";
     setHTML("#snmpUnpolled",list?`<ul class="dl">${list}</ul>${pager}`:
-      noData("No devices awaiting their first SNMP poll"));
+      noData("No failed or pending SNMP polls"));
   }catch(e){
-    if(request===unpolledRequest)setHTML("#snmpUnpolled",errorState("Could not load unpolled devices",e));
+    if(request===unpolledRequest)setHTML("#snmpUnpolled",errorState("Could not load SNMP poll status",e));
   }
 }
 function monitoringDetails(d){
@@ -573,15 +575,16 @@ function monitoringDetails(d){
   const reading=(id,title,value,hint,warn=false)=>`<button type="button" aria-controls="${id}">
     <span>${title}</span><strong>${value}</strong><small class="${warn?"reading-warn":""}">${hint}</small></button>`;
   const peak=[s.max_cpu_percent!=null&&`${esc(s.max_cpu_percent)}% CPU`,s.max_temp_c!=null&&`${esc(s.max_temp_c)}&deg;C`].filter(Boolean);
-  const pollHint=!s.polled?"No readings":s.failed?`${fmtNum(s.failed)} failed polls`:`${fmtNum(s.ok)} devices responding`;
+  const pollHint=s.failed?failedPollLabel(s.failed):!s.polled?"No readings":`${fmtNum(s.ok)} devices responding`;
   const ageNote=b?[b.month+b.older&&`${fmtNum(b.month+b.older)} over 7 days old`,b.never&&`${fmtNum(b.never)} never backed up`].filter(Boolean).join(" &middot; "):"";
   const first=u?.rows?.[0];
+  const failedBadge=s.failed?` <span class="tagx bad">${fmtNum(s.failed)} failed</span>`:"";
   const unpolledNote=!d.total?"No devices":!u?"Unavailable":!first?"None pending":
     `<span class="reading-device"><b>${esc(first.name||first.ip)}</b>${u.total>1?`<span>+ ${fmtNum(u.total-1)} more</span>`:""}</span>`;
   return reading("dashSnmp","Physical ports",s.ports_total?ofTotal(s.ports_up,s.ports_total)+" up":"&mdash;",
     s.ports_total?`${fmtNum(s.ports_down)} not up`:"No port readings")
     +reading("dashSnmp","Hardware peaks",peak.join(" &middot; ")||"&mdash;",pollHint,s.failed)
-    +reading("snmpUnpolled","SNMP not polled",u?`${fmtNum(u.total)} device${u.total===1?"":"s"}`:"&mdash;",unpolledNote,u?.total)
+    +reading("snmpUnpolled","SNMP not polled",u?`${fmtNum(u.total)} device${u.total===1?"":"s"}${failedBadge}`:"&mdash;",unpolledNote,u?.total)
     +reading("age","Backed up in 7 days",d.total&&b?ofTotal(b.day+b.week,d.total):"&mdash;",
       !d.total?"No devices":!b?"Unavailable":ageNote||"All devices covered",!!ageNote);
 }
@@ -589,6 +592,10 @@ $("#networkReadings")?.addEventListener("click",e=>{
   const btn=e.target.closest("button");
   if(!btn)return;
   const target=document.getElementById(btn.getAttribute("aria-controls"));
+  if(target.id==="snmpUnpolled"&&PAGES.snmpUnpolled!==1){
+    PAGES.snmpUnpolled=1;
+    if(!$("#hardwareView").hidden)renderUnpolled();
+  }
   showNetworkView(target.closest(".network-view").id);
   const card=target.closest(".card");
   card.tabIndex=-1;

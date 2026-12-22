@@ -150,13 +150,13 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assert_no_page_errors()
 
     def test_unpolled_devices_can_be_opened_from_the_dashboard(self):
-        rows = [{"id": i, "name": f"sw-{i}", "ip": f"192.0.2.{i}"} for i in range(1, 12)]
+        rows = [{"id": i, "name": f"sw-{i}", "ip": f"192.0.2.{i}", "poll_failed": i == 1} for i in range(1, 12)]
         first = {"rows": rows[:10], "total": 11, "page": 1, "pages": 2, "size": 10}
 
         def dashboard(route):
             response = route.fetch()
             data = response.json()
-            data["snmp"]["unpolled"] = first
+            data["snmp"].update(unpolled=first, polled=1, failed=1)
             data["total"] = 11
             route.fulfill(response=response, json=data)
 
@@ -167,12 +167,17 @@ class BrowserSmokeTests(unittest.TestCase):
         self.sign_in(VIEWER_USERNAME, VIEWER_PASSWORD)
         tile = self.page.locator('#networkReadings [aria-controls="snmpUnpolled"]')
         self.assertIn("11 devices", tile.inner_text())
+        self.assertIn("1 failed", tile.inner_text())
         self.assertIn("sw-1", tile.inner_text())
         tile.press("Enter")
         first_device = self.page.locator('#snmpUnpolled a[href="/devices/1#snmp"]')
         self.assertIn("192.0.2.1", first_device.inner_text())
+        self.assertIn("Poll failed", first_device.inner_text())
+        self.assertIn("Never polled", self.page.locator('#snmpUnpolled a[href="/devices/2#snmp"]').inner_text())
         self.page.locator('#snmpUnpolled [data-pg="2"]').click()
         self.page.locator('#snmpUnpolled a[href="/devices/11#snmp"]').wait_for()
+        tile.click()
+        first_device.wait_for()
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.assert_no_page_errors()
 
