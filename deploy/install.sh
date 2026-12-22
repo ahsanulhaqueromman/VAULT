@@ -19,6 +19,7 @@
 #  One command, one click: on a fresh install it asks its few questions once, all together at the
 #  start, then installs the whole project without stopping again.
 #  Safe to run again at any time.  Options:  --yes  (no questions; defaults everywhere)
+#  VAULT_STRICT_DEPLOY=1 also fails final verification on Django deployment warnings.
 # =====================================================================================================
 set -euo pipefail
 
@@ -594,6 +595,15 @@ if [ -n "${DOMAIN_REQ:-}" ]; then
   step "Domain $DOMAIN_REQ"
   bash "$APP_DIR/deploy/maintenance/set-domain.sh" "$DOMAIN_REQ" ${DOMAIN_EMAIL:+"$DOMAIN_EMAIL"} \
     || warn "the domain could not be set up now; later run: sudo bash $APP_DIR/deploy/maintenance/set-domain.sh $DOMAIN_REQ"
+fi
+
+# Check the final .env after nginx and domain setup, in the service's working directory.
+# Fresh installs still need site-specific management networks, so warnings are advisory by default.
+step "Django deployment security checks"
+DEPLOY_FAIL_LEVEL=ERROR
+if [ "${VAULT_STRICT_DEPLOY:-0}" = 1 ]; then DEPLOY_FAIL_LEVEL=WARNING; fi
+if ! (cd "$APP_DIR" && py check --deploy --fail-level "$DEPLOY_FAIL_LEVEL"); then
+  die "Django deployment verification failed. The installation remains in place. Review the checks above before using the site."
 fi
 
 printf "\n${c_g}Done.${c_0} %s finished. Open the website and press Ctrl+F5.\n" "$([ $MODE = install ] && echo Installation || echo Update)"
