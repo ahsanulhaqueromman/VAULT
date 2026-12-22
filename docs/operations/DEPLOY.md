@@ -24,8 +24,28 @@ sudo bash /opt/vault/deploy/radius/check_levels.sh
 
 The update keeps `.env`, `data/` (backups, `secret.key`) and the databases; replaces the program files exactly
 (removes files that no longer exist), migrates the database, refreshes the RADIUS level attributes and restarts.
-The previous version is saved in `/var/backups/vault/` and restored automatically if anything fails. Then open
-the site and press **Ctrl+F5** once.
+The installer saves the previous version in `/var/backups/vault/` and restores it if migration or the
+startup health check fails. Review the deployment checks below before opening the site.
+
+## Django deployment checks
+
+Every install and update runs `manage.py check --deploy` as the service user after HTTPS and domain setup.
+Errors fail verification. Warnings appear in the terminal and installer log. To make warnings fail verification
+too, run `sudo VAULT_STRICT_DEPLOY=1 bash deploy/install.sh`. A failed final check returns a nonzero exit
+status and leaves the installed services running. It does not trigger a rollback.
+
+On a new server, `vault.W005` means the device network list is missing or unrestricted. Check the device
+inventory before setting `DBMS_ALLOWED_NETWORKS` in the installed `.env`. Resolve HTTPS warnings by checking
+the reverse proxy and TLS settings. Restart affected services after changing settings. To repeat strict
+verification without reinstalling, use the installed directory and service account (defaults shown).
+
+```bash
+cd /opt/vault
+sudo -u vault -H .venv/bin/python manage.py check --deploy --fail-level WARNING
+```
+
+The Security workflow runs the strict check on Python 3.10 and 3.12 with a simulated HTTPS site and a
+documentation-only network. The installer checks the server's own settings.
 
 ## Backup account on the devices
 
