@@ -21,6 +21,7 @@ Run every script with `sudo` from the installed folder (`/opt/vault` unless you 
 |---|---|---|
 | `backup_vault.sh` | Before every update, and nightly | Backs up both databases, the keys and settings to `/var/backups/vault-dr/` (`--with-configs` adds the saved configurations) |
 | `after_os_update.sh` | After an Ubuntu / Debian upgrade | Read-only check: Python environment, services, FreeRADIUS configuration, health page |
+| `restrict_device_networks.py` | After reviewing Device Inventory | Preview an exact IP list for SSH, SNMP and ping. See [vault.W005](../docs/operations/DEPLOY.md#restrict-device-destinations-vaultw005) before using `--apply`. |
 | `harden.sh` | Run by `install.sh`; again after a fix | Firewall, sign-in rate limit, automatic security updates |
 | `set-domain.sh` | When the server gets a domain name | HTTPS certificate from Let's Encrypt for that name |
 | `enable_syslog.sh` | Run by `install.sh`; again after changing `SYSLOG_PORT` | Installs or repairs the Session Log syslog receiver |

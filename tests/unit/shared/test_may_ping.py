@@ -7,10 +7,23 @@ from core import netguard
 
 
 def networks(*items):
-    return mock.patch.object(netguard, "_networks", return_value=[ipaddress.ip_network(i) for i in items])
+    return mock.patch.object(netguard, "_networks", return_value=netguard._parse_networks(items))
 
 
 class MayPingTests(unittest.TestCase):
+    def test_exact_addresses_and_ranges_follow_the_current_policy(self):
+        entries = ("10.20.30.1/32", "2001:db8::1/128", "10.1.0.0/16")
+        self.assertIs(netguard._parse_networks(entries), netguard._parse_networks(entries))
+        with networks(*entries):
+            for host in ("10.20.30.1", "2001:db8::1", "10.1.2.3"):
+                self.assertEqual(netguard.resolve_ping_target(host), host)
+            for host in ("10.20.30.2", "2001:db8::2", "10.2.2.3"):
+                self.assertIsNone(netguard.resolve_allowed_host(host))
+        with networks("10.20.30.2/32"):
+            self.assertIsNone(netguard.resolve_allowed_host("10.20.30.1"))
+        with self.assertRaises(ValueError):
+            netguard._parse_networks((*entries, "bad"))
+
     def test_without_allow_list_ordinary_addresses_and_names(self):
         with networks():
             for host in ("10.0.0.1", "198.51.100.7", "core-sw1.example.net"):

@@ -10,6 +10,7 @@ import ipaddress
 import logging
 import re
 import socket
+from functools import lru_cache
 
 logger = logging.getLogger(__name__)
 
@@ -62,10 +63,28 @@ def _forbidden(addr):
             or (addr.version == 4 and addr in _THIS_NET))
 
 
+class _Networks(tuple):
+    """Keep the original networks for show_network_policy and index exact inventory addresses."""
+
+    def __new__(cls, entries):
+        policy = super().__new__(cls, (ipaddress.ip_network(item, strict=False) for item in entries))
+        policy.hosts = frozenset(n.network_address for n in policy if n.num_addresses == 1)
+        policy.ranges = tuple(n for n in policy if n.num_addresses != 1)
+        return policy
+
+    def allows(self, address):
+        return address in self.hosts or any(address in n for n in self.ranges)
+
+
+@lru_cache(maxsize=1)
+def _parse_networks(entries):
+    return _Networks(entries)
+
+
 def _networks():
-    """The allow-list from settings; [] when none is configured. Raises ValueError for a bad entry."""
+    """Reuse the parsed policy across polling and backup workers. Invalid entries raise ValueError."""
     from django.conf import settings
-    return [ipaddress.ip_network(item, strict=False) for item in getattr(settings, "ALLOWED_DEVICE_NETWORKS", [])]
+    return _parse_networks(tuple(getattr(settings, "ALLOWED_DEVICE_NETWORKS", ())))
 
 
 def resolve_allowed_host(host):
@@ -82,7 +101,7 @@ def resolve_allowed_host(host):
         logger.error("Invalid CIDR entry in ALLOWED_DEVICE_NETWORKS; refusing all hosts")
         return None                      # a broken allow-list must not silently allow everything
     actual = [a.ipv4_mapped if a.version == 6 and a.ipv4_mapped else a for a in addresses]
-    if networks and not all(any(a.version == n.version and a in n for n in networks) for a in actual):
+    if networks and not all(networks.allows(a) for a in actual):
         return None
     return str(actual[0]).split("%", 1)[0]
 
