@@ -280,7 +280,7 @@ class SnmpUseCases:
             if snapshot.port_count > 0 or cfg.port_count == 0:
                 cfg.port_count = snapshot.port_count
                 cfg.ports_up = snapshot.ports_up
-            if snapshot.psu_total > 0:
+            if snapshot.psu_total > 0 or snapshot.fru_inventory_read:
                 cfg.psu_total = snapshot.psu_total
                 cfg.psu_on = snapshot.psu_on
                 cfg.psu_detail = snapshot.psu_detail

@@ -90,6 +90,74 @@ class MibParserTests(unittest.TestCase):
         self.assertEqual(cdp[0].local_port, "Gi0/1")
         self.assertEqual(cdp[0].remote_ip, "10.252.0.1")
 
+    def test_cisco_fru_powered_modules_are_not_supplies(self):
+        states = {str(i): 2 for i in range(22)}
+        labels = {i: b"Multirate 10GBASE-SR, SMF" for i in states}
+        labels.update({"1": b"ASR9K Route Switch Processor", "2": b"ASR9K Route Switch Processor"})
+        for classes in (None, {}, {i: 9 for i in states}):
+            with self.subTest(classes=bool(classes)):
+                self.assertEqual(mib.parse_cisco_fru_psu(states, labels, classes), (0, 0, ""))
+        self.assertEqual(mib.parse_cisco_fru_psu(states), (0, 0, ""))
+
+    def test_cisco_fru_only_positive_psu_evidence_counts_without_class_six(self):
+        labels = {"1": b"AC Power Supply", "2": b"Power Module", "3": b"Power Supply Fan",
+                  "4": b"PSU 1 Voltage", "5": b"Power Supply Tray", "6": b"PSU 2 Not Present",
+                  "7": b"Power Supply", "8": b"PoE Power Controller", "9": b"Line Card",
+                  "10": b"Current 0/PM0/SP", "11": b"PSU 2 temperature"}
+        states = {i: 2 for i in labels}
+        states.update({"2": 8, "12": 2, "13": 2, "14": 2})
+        self.assertEqual(
+            mib.parse_cisco_fru_psu(states, labels, {"1": 9, "2": 9, "7": 8, "11": 8},
+                                    ent_names={"12": b"0/PM0/SP", "13": b"0/PT0-PM1"},
+                                    ent_models={"14": b"PWR-3KW-AC-V2"}),
+            (5, 4, "AC Power Supply: ON, Power Module: DOWN, 0/PM0/SP: ON, 0/PT0-PM1: ON, PWR-3KW-AC-V2: ON"),
+        )
+
+    def test_cisco_fru_authoritative_class_and_empty_slots(self):
+        self.assertEqual(mib.parse_cisco_envmon_psu({"1": b"PS1 Empty"}, {"1": 1}), (0, 0, ""))
+        self.assertEqual(
+            mib.parse_entity_state_psu({"1": 6, "2": 6}, {"1": 3, "2": 3},
+                                       {"1": b"PS1", "2": b"PS2 Not Present"}),
+            (1, 1, "PS1: ON"),
+        )
+        self.assertEqual(
+            mib.parse_cisco_fru_psu({"1": 2, "2": 5, "3": 2, "4": 2},
+                                    {"1": b"AC", "2": b"AC", "3": b"PSU empty", "4": b"PSU-A"},
+                                    {"1": 6, "2": 6, "3": 6, "4": 9},
+                                    ent_names={"1": b"PS1", "2": b"PS2"}),
+            (2, 1, "PS1: ON, PS2: DOWN"),
+        )
+
+    def test_cisco_inventory_walks_identify_supplies_without_class_data(self):
+        from unittest.mock import Mock
+        from domain.snmp.entities import SnmpTarget
+        from infrastructure.snmp.client import UdpSnmpClient
+
+        client = UdpSnmpClient()
+        target = SnmpTarget(ip="192.0.2.1", port=161, community="test")
+        client._resolve_pinned = lambda host: host
+        client._open_socket = lambda *args: (Mock(), None)
+        client._get = lambda *args: {mib.OID_SYS_OBJECT_ID: b"1.3.6.1.4.1.9.1.1"}
+        client._safe_get = lambda *args: {}
+        tables = {mib.OID_CISCO_FRU_PSU_OPER: {"1": 2, "2": 2, "3": 8},
+                  mib.OID_ENT_PHYSICAL_DESCR: {"1": b"ASR9K Route Switch Processor"},
+                  mib.OID_ENT_PHYSICAL_NAME: {"2": b"0/PM1/SP"},
+                  mib.OID_ENT_PHYSICAL_MODEL: {"3": b"PWR-3KW-AC-V2"}}
+        client._safe_walk = lambda *args: tables.get(args[-1], {})
+        for full in (True, False):
+            snap = client.poll_inventory(target, include_static=full)
+            self.assertEqual((snap.psu_total, snap.psu_on, snap.psu_detail),
+                             (2, 1, "0/PM1/SP: ON, PWR-3KW-AC-V2: DOWN"))
+        tables[mib.OID_CISCO_FRU_PSU_OPER] = {"1": 2}
+        snap = client.poll_inventory(target, include_static=False)
+        self.assertTrue(snap.fru_inventory_read)
+        self.assertEqual((snap.psu_total, snap.psu_on, snap.psu_detail), (0, 0, ""))
+        # A partial read with the PSU class but no matching operational row is inconclusive.
+        tables[mib.OID_ENT_PHYSICAL_CLASS] = {"1": 9, "2": 6}
+        self.assertFalse(client.poll_inventory(target).fru_inventory_read)
+        tables.clear()
+        self.assertFalse(client.poll_inventory(target).fru_inventory_read)
+
     def test_psu_parsers_for_vendors_and_entity_state(self):
         # Cisco EnvMon: 1=normal, 5=notPresent(skipped), 3=critical
         self.assertEqual(

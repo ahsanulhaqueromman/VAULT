@@ -439,6 +439,17 @@ class SnmpUseCaseTests(unittest.TestCase):
                     max_workers=50,
                 )
 
+    def test_classified_fru_inventory_clears_obsolete_totals_but_transient_misses_do_not(self):
+        self.uc.record_poll_result(1, SnmpSnapshot(psu_total=22, psu_on=22, psu_detail="10GBASE-SR: ON"))
+        cfg = self.uc.record_poll_result(1, SnmpSnapshot(fru_inventory_read=True))
+        self.assertEqual((cfg.psu_total, cfg.psu_on, cfg.psu_detail, cfg.psu_alert_open), (0, 0, "", False))
+        fault = SnmpSnapshot(psu_total=2, psu_on=1, psu_detail="PS1: ON, PS2: DOWN")
+        self.uc.record_poll_result(1, fault)
+        for snapshot in (None, SnmpSnapshot(cpu_percent=11)):
+            cfg = self.uc.record_poll_result(1, snapshot, error="timeout")
+            self.assertEqual((cfg.psu_total, cfg.psu_on, cfg.psu_detail), (2, 1, fault.psu_detail))
+            self.assertTrue(cfg.psu_alert_open)
+
     def test_psu_and_cpu_health_alerts_open_and_auto_clear(self):
         self.uc.create_profile({"name": "Default-RO", "community": "def-comm", "is_default": True})
         self.settings.values["snmp_health_alert"] = "1"

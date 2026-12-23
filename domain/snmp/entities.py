@@ -114,6 +114,7 @@ class SnmpSnapshot:
     temperature_detail: str = ""
     temp_alert: Optional[bool] = None
     interfaces: tuple = ()
+    fru_inventory_read: bool = False  # Cisco FRU rows were checked even if none identified a supply
 
 
 @dataclass(frozen=True)
