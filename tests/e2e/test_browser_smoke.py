@@ -261,14 +261,15 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertTrue(self.page.locator("#dpCompareForm").is_hidden())
         self.assert_no_page_errors()
 
-    def open_live_ports(self, ports):
+    def open_live_ports(self, ports, snmp=None):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         physical = [p for p in ports if p["is_physical"]]
         fixtures = {
             "/api/devices/1": {"id": 1, "name": "Core", "ip": "192.0.2.1", "device_type": "cisco_ios"},
             "/api/backup-tree/1": {"device": "Core", "years": []},
             "/api/backups/Core": [],
-            "/api/snmp/devices/1": {"enabled": True, "effective_profile_name": "test", "last_status": "OK"},
+            "/api/snmp/devices/1": {"enabled": True, "effective_profile_name": "test", "last_status": "OK",
+                                    **(snmp or {})},
             "/api/snmp/devices/1/live": {"interfaces": ports, "port_count": len(physical),
                                          "ports_up": sum(p["oper_status"] == "up" for p in physical)},
         }
@@ -282,6 +283,24 @@ class BrowserSmokeTests(unittest.TestCase):
         rows = self.page.locator("#snmpIfTableWrap tbody tr")
         rows.first.wait_for()
         return rows
+
+    def test_ios_xr_power_inventory_and_missing_access(self):
+        snmp = {"model_name": "ASR-9006-DC", "has_override": True, "has_community_override": True}
+        self.open_live_ports([{"name": "Gi0/0/1", "is_physical": True, "admin_status": "up",
+                               "oper_status": "up"}], snmp)
+        tile = self.page.locator(".snmp-health-tile.is-psu")
+        tile.get_by_text("No PSU data").wait_for()
+        self.assertIn("SystemOwner access for the device override", tile.text_content())
+        self.page.route("**/api/snmp/devices/1", lambda route: route.fulfill(json={
+            **snmp, "enabled": True, "last_status": "OK",
+            "psu_detail": "0/PS0/M0/SP: PRESENT, 0/PS0/M1/SP: PRESENT",
+        }))
+        self.page.reload()
+        tile.get_by_text("Inventory only").wait_for()
+        self.assertEqual(tile.locator(".snmp-metric b").text_content(), "2")
+        self.assertEqual(tile.get_by_text("Present", exact=True).count(), 2)
+        self.assertIn("Power state unavailable", tile.text_content())
+        self.assertNotRegex(tile.text_content(), r"\b(ON|DOWN)\b")
 
     def test_live_ports_sort_before_paging_and_keep_missing_readings_last(self):
         ports = [{"name": f"Gi0/0/{n}", "is_physical": True, "admin_status": "up", "oper_status": "up",

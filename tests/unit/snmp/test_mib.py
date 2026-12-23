@@ -149,6 +149,8 @@ class MibParserTests(unittest.TestCase):
             self.assertEqual((snap.psu_total, snap.psu_on, snap.psu_detail),
                              (2, 1, "0/PM1/SP: ON, PWR-3KW-AC-V2: DOWN"))
         tables[mib.OID_CISCO_FRU_PSU_OPER] = {"1": 2}
+        tables[mib.OID_ENT_PHYSICAL_MODEL] = {}
+        tables[mib.OID_ENT_PHYSICAL_NAME] = {}
         snap = client.poll_inventory(target, include_static=False)
         self.assertTrue(snap.fru_inventory_read)
         self.assertEqual((snap.psu_total, snap.psu_on, snap.psu_detail), (0, 0, ""))
@@ -157,6 +159,51 @@ class MibParserTests(unittest.TestCase):
         self.assertFalse(client.poll_inventory(target).fru_inventory_read)
         tables.clear()
         self.assertFalse(client.poll_inventory(target).fru_inventory_read)
+
+    def test_xr_module_is_distinct_from_slot_host_and_sensor_without_part_numbers(self):
+        modules = mib.cisco_power_modules(
+            {"1": 5, "2": 6, "3": 9, "4": 8, "5": 6}, {"3": b"Power-Module host", "5": b"Not Present"},
+            {"1": b"slot 0/PM0", "2": b"power-module 0/PM0/SP", "3": b"module 0/PM0/SP",
+             "4": b"capacity 0/PM0/SP", "5": b"power-module 0/PM1/SP"}, {}, {}, {},
+        )
+        self.assertEqual(modules, {"2": "power-module 0/PM0/SP"})
+        self.assertEqual(mib.present_psu_detail({i: f"PSU-{i}" for i in range(24)}), "24 power supplies: PRESENT")
+
+    def test_ios_xr_supplies_with_separate_inventory_and_status(self):
+        from unittest.mock import Mock
+        from domain.snmp.entities import SnmpTarget
+        from infrastructure.snmp.client import UdpSnmpClient
+
+        target = SnmpTarget(ip="192.0.2.1", port=161, community="test")
+        client = UdpSnmpClient()
+        client._resolve_pinned = lambda host: host
+        client._open_socket = lambda *args: (Mock(), None)
+        client._get = lambda *args: {mib.OID_SYS_OBJECT_ID: b"1.3.6.1.4.1.9.1.1",
+                                     mib.OID_SYS_DESCR: b"Cisco IOS XR Software"}
+        client._safe_get = lambda *args: {}
+        tables = {
+            mib.OID_ENT_PHYSICAL_CLASS: {"1": 3, "2": 9, "3": 9, "4": 9, "5": 8, "6": 5, "7": 9},
+            mib.OID_ENT_PHYSICAL_MODEL: {"1": b"ASR-9006-DC", "2": b"PWR-2KW-DC-V2", "3": b"PWR-2KW-DC-V2",
+                                         "4": b"A9K-RSP", "7": b"host"},
+            mib.OID_ENT_PHYSICAL_NAME: {"2": b"0/PS0/M0/SP", "3": b"0/PS0/M1/SP", "4": b"0/RSP0/CPU0",
+                                        "5": b"voltage 0/PM0/SP", "6": b"slot 0/PM2", "7": b"module 0/PM0/SP"},
+            mib.OID_ENT_PHYSICAL_DESCR: {"4": b"Route Switch Processor", "7": b"Power-Module host"},
+            mib.OID_CISCO_FRU_CURRENT: {"2": 2000, "3": 0, "4": -32, "5": 110, "6": 200, "7": 2000},
+        }
+        client._safe_walk = lambda *args: tables.get(args[-1], {})
+        for full in (True, False):
+            snap = client.poll_inventory(target, include_static=full)
+            self.assertEqual((snap.psu_total, snap.psu_on), (0, 0))
+            self.assertEqual(snap.psu_detail, "0/PS0/M0/SP: PRESENT, 0/PS0/M1/SP: PRESENT")
+        tables[mib.OID_ENT_STATE_OPER] = {"2": 3, "3": 2, "4": 3}
+        snap = client.poll_inventory(target)
+        self.assertEqual((snap.psu_total, snap.psu_on, snap.psu_detail),
+                         (2, 1, "0/PS0/M0/SP: ON, 0/PS0/M1/SP: DOWN"))
+        tables.clear()
+        tables[mib.OID_CISCO_FRU_PSU_OPER] = {"2": 2, "4": 2}
+        tables[mib.OID_CISCO_FRU_CURRENT] = {"2": 2000, "4": -32}
+        snap = client.poll_inventory(target)
+        self.assertEqual((snap.psu_total, snap.psu_on, snap.psu_detail), (1, 1, "PSU-2: ON"))
 
     def test_psu_parsers_for_vendors_and_entity_state(self):
         # Cisco EnvMon: 1=normal, 5=notPresent(skipped), 3=critical

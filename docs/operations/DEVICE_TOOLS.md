@@ -9,6 +9,12 @@ Apply the device migrations through `devices.0004_port_poll_time` with `python m
 * Run `python manage.py check --deploy` with the deployment settings to review SSH host key checks, password display, remote setup and allowed device networks. Warnings leave the settings unchanged. Verify that the management addresses of all devices are covered before narrowing `DBMS_ALLOWED_NETWORKS`.
 * To check server load after a release, compare a complete sweep and a scheduled backup with a previous run of similar size. Look at device CPU, SNMP timeouts, backup duration and database writes.
 
+## Cisco ASR 9000 power supplies
+
+On **Hardware & Ports**, run **Poll SNMP**. **Present** means the device exposed an installed power module without a usable operating state. These modules do not count toward the ON or DOWN totals. An existing fault stays open when a poll returns no power states.
+
+If other readings succeed but **No PSU data** persists, check **Configure** for a community override. A port-only override still uses the profile's community. Have the network administrator verify the effective read-only community's access to the chassis inventory and power tables. Some IOS XR releases restrict these readings to [SystemOwner](https://community.cisco.com/t5/service-providers-knowledge-base/asr9000-monitoring-power-supply-information-via-snmp/ta-p/3109984). VAULT requires no write access. Keep management access limited to approved monitoring hosts.
+
 ## Search ports
 
 Choose **Find ports** in Device Inventory or enter two or more characters in global search and choose **Search all ports**. Search matches the device name, IP, interface name and description. Open a result to see the matching interface on the device.

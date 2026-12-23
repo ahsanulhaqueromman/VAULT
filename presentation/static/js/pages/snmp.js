@@ -203,14 +203,14 @@
     if (!detail) return [];
     const s = String(detail).trim();
     if (!s) return [];
-    const re = /:\s*(ON|DOWN|FAULT|OK)(?=\s*,|\s*$)/gi;
+    const re = /:\s*(ON|DOWN|FAULT|OK|PRESENT)(?=\s*,|\s*$)/gi;
     const items = [];
     let lastIdx = 0;
     let m;
     while ((m = re.exec(s)) !== null) {
       const label = s.slice(lastIdx, m.index).replace(/^,\s*/, "").trim();
       const st = m[1].toUpperCase();
-      if (label) items.push({ label, on: st === "ON" || st === "OK" });
+      if (label) items.push({ label, on: st === "PRESENT" ? null : st === "ON" || st === "OK" });
       lastIdx = re.lastIndex;
     }
     if (items.length) return items;
@@ -347,19 +347,28 @@
     const psuTotal = Number(s.psu_total || 0);
     const psuOn = Number(s.psu_on || 0);
     const psuDown = Number(s.psu_down || 0);
+    const psuItems = parsePsuItems(s.psu_detail);
+    const inventoryOnly = !psuTotal && psuItems.length > 0 && psuItems.every(p => p.on === null);
+    const summary = inventoryOnly && /^(\d+) power supplies: PRESENT$/.exec(s.psu_detail);
+    const detected = summary ? Number(summary[1]) : psuItems.length;
+    const isXR = /IOS[ -]?XR/i.test(s.sys_descr || "") || /^ASR-?9\d{3}/i.test(s.model_name || "");
+    const xrAccess = s.has_community_override ? "device override" : "SNMP profile";
+    const missingPSU = isXR && s.last_status === "OK"
+      ? `No PSU readings. Check IOS XR SystemOwner access for the ${xrAccess}.`
+      : "SNMP has not identified any power supplies.";
     const psuTone = psuTotal === 0 ? "idle" : (psuDown > 0 ? "bad" : "ok");
     const psuBadge = psuTotal === 0
-      ? tightPill("idle", "No PSU data")
+      ? tightPill("idle", inventoryOnly ? "Inventory only" : "No PSU data")
       : (psuDown > 0 ? tightPill("bad", `${fmtNum(psuDown)} PSU Down`) : tightPill("ok", "All ON"));
-    const psuItems = parsePsuItems(s.psu_detail);
-    const psuListHTML = psuItems.length
+    const psuListHTML = summary ? '<div class="snmp-ht-foot">Power state unavailable.</div>' : psuItems.length
       ? `<ul class="snmp-psu-list">${psuItems.map(p =>
-          `<li><span class="snmp-psu-name" title="${esc(p.label)}">${esc(p.label)}</span>${tightPill(p.on ? "ok" : "bad", p.on ? "ON" : "DOWN")}</li>`
-        ).join("")}</ul>`
-      : `<div class="snmp-ht-foot">${esc(psuTotal > 0 ? `${fmtNum(psuTotal)} power supplies detected` : "SNMP has not identified any power supplies.")}</div>`;
+          `<li><span class="snmp-psu-name" title="${esc(p.label)}">${esc(p.label)}</span>${p.on === null ? tightPill("idle", "Present") : tightPill(p.on ? "ok" : "bad", p.on ? "ON" : "DOWN")}</li>`
+        ).join("")}</ul>${inventoryOnly ? '<div class="snmp-ht-foot">Power state unavailable.</div>' : ""}`
+      : `<div class="snmp-ht-foot">${esc(psuTotal > 0 ? `${fmtNum(psuTotal)} power supplies detected` : missingPSU)}</div>`;
 
     const psuMain = psuTotal > 0
       ? `<div class="snmp-metric"><b>${fmtNum(psuOn)}</b><span>/ ${fmtNum(psuTotal)} ON</span></div>`
+      : inventoryOnly ? `<div class="snmp-metric"><b>${fmtNum(detected)}</b><span>Detected</span></div>`
       : `<div class="snmp-metric muted"><b>—</b><span>Not reported</span></div>`;
 
     const cpu = s.cpu_percent;
