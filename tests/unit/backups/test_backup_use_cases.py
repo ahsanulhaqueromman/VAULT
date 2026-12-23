@@ -292,6 +292,12 @@ class UseCaseTests(unittest.TestCase):
             def has_role(self, role):
                 return role == "viewer"
 
+        class OperatorUser(ViewerUser):
+            username = "operator1"
+
+            def has_role(self, role):
+                return role in {"viewer", "operator"}
+
         fake_bk = mock.MagicMock()
         fake_bk.text.return_value = "masked-config"
         fake_snmp = mock.MagicMock()
@@ -339,8 +345,13 @@ class UseCaseTests(unittest.TestCase):
                 user = ViewerUser()
                 req_view = SimpleNamespace(method="GET", path="/api/backups/sw1/a.txt", GET={}, user=user)
                 resp_view = bk_views.backup_file(req_view, "sw1", "a.txt")
-                self.assertEqual(resp_view.status_code, 200)
-                self.assertEqual(resp_view.body, "masked-config")
+                self.assertEqual(resp_view.status_code, 403)
+                fake_bk.text.assert_not_called()
+
+                req_operator = SimpleNamespace(method="GET", path="/api/backups/sw1/a.txt", GET={}, user=OperatorUser())
+                resp_operator = bk_views.backup_file(req_operator, "sw1", "a.txt")
+                self.assertEqual(resp_operator.status_code, 200)
+                self.assertEqual(resp_operator.body, "masked-config")
                 fake_bk.text.assert_called_once_with("sw1", "a.txt", True)
 
                 req_dl = SimpleNamespace(method="GET", path="/api/backups/sw1/a.txt", GET={"download": "1"}, user=user)

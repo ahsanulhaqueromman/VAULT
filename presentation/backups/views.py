@@ -165,7 +165,7 @@ def device_backup_tree(request, device_id):
     return JsonResponse(backups_uc.tree(device_id))
 
 
-@api(GET="viewer", DELETE="admin")
+@api(GET="operator", DELETE="admin")
 def backup_file(request, device, filename):
     """GET: show a backup as text (or download it with ?download=1 for Operator+). DELETE: remove that version."""
     if request.method == "DELETE":
@@ -224,7 +224,7 @@ def config_search(request):
     return JsonResponse(data)
 
 
-@api(GET="viewer")
+@api(GET="operator")
 def diff(request, device):
     """Line-by-line comparison of two version paths supplied as ?a= and ?b=."""
     return _text(backups_uc.diff(device, request.GET.get("a", ""), request.GET.get("b", ""), _masked(request)))
@@ -278,11 +278,11 @@ def download_all(request):
 
 
 # ---------- reports ----------
-@api(GET="viewer")
+@api(GET="operator")
 def change_report(request):
     """What changed on every device in the last ?months=1|3|6|12, or ?from=YYYY-MM&to=YYYY-MM."""
     return JsonResponse(backups_uc.change_report(request.GET.get("months"), request.GET.get("from"),
-                                                 request.GET.get("to"), can_read=True,
+                                                 request.GET.get("to"), can_read=request.user.has_role("operator"),
                                                  masked=_masked(request)))
 
 
