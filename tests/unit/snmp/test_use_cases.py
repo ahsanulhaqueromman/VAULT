@@ -450,6 +450,18 @@ class SnmpUseCaseTests(unittest.TestCase):
             self.assertEqual((cfg.psu_total, cfg.psu_on, cfg.psu_detail), (2, 1, fault.psu_detail))
             self.assertTrue(cfg.psu_alert_open)
 
+    def test_installed_supply_does_not_imply_healthy_or_clear_a_fault(self):
+        present = SnmpSnapshot(psu_detail="0/PM0/SP: PRESENT")
+        cfg = self.uc.record_poll_result(1, present)
+        self.assertEqual((cfg.psu_total, cfg.psu_down, cfg.psu_detail), (0, 0, present.psu_detail))
+        self.assertFalse(cfg.psu_alert_open)
+        fault = SnmpSnapshot(psu_total=1, psu_on=0, psu_detail="0/PM0/SP: DOWN")
+        self.uc.record_poll_result(1, fault)
+        for snapshot in (present, SnmpSnapshot(fru_inventory_read=True)):
+            cfg = self.uc.record_poll_result(1, snapshot)
+            self.assertTrue(cfg.psu_alert_open)
+            self.assertEqual(cfg.psu_detail, fault.psu_detail)
+
     def test_psu_and_cpu_health_alerts_open_and_auto_clear(self):
         self.uc.create_profile({"name": "Default-RO", "community": "def-comm", "is_default": True})
         self.settings.values["snmp_health_alert"] = "1"

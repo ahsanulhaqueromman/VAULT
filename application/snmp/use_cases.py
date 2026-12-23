@@ -280,7 +280,11 @@ class SnmpUseCases:
             if snapshot.port_count > 0 or cfg.port_count == 0:
                 cfg.port_count = snapshot.port_count
                 cfg.ports_up = snapshot.ports_up
-            if snapshot.psu_total > 0 or snapshot.fru_inventory_read:
+            # Inventory-only results carry labels, never an inferred ON or DOWN.
+            # Do not announce recovery from a known fault just because state was unreadable.
+            if snapshot.psu_total > 0 or (
+                not cfg.psu_alert_open and (snapshot.fru_inventory_read or snapshot.psu_detail)
+            ):
                 cfg.psu_total = snapshot.psu_total
                 cfg.psu_on = snapshot.psu_on
                 cfg.psu_detail = snapshot.psu_detail

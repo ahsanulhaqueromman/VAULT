@@ -179,6 +179,7 @@ class UdpSnmpClient:
         ent_names: dict = None,
         ent_names_getter=None,
         psu_hw_getter=None,
+        ios_xr=False,
     ) -> tuple:
         def _names():
             nonlocal ent_names
@@ -197,6 +198,7 @@ class UdpSnmpClient:
 
         total, on_cnt, detail = 0, 0, ""
         fru_inventory_read = False
+        modules = {}
         has_psu_class = any(mib._int_val(v, 0) == 6 for v in ent_classes.values())
         if vendor == "cisco":
             states = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_PSU_STATE)
@@ -205,7 +207,7 @@ class UdpSnmpClient:
                 total, on_cnt, detail = mib.parse_cisco_envmon_psu(descrs, states)
             if total == 0:
                 fru_oper = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_FRU_PSU_OPER)
-                if fru_oper:
+                if fru_oper or has_psu_class or ios_xr:
                     ent_models, ent_serials = _psu_hw()
                     # The normal inventory skips these columns if the class table is
                     # missing. Cisco can still identify supplies by name or part number.
@@ -232,6 +234,19 @@ class UdpSnmpClient:
                         ent_serials=ent_serials,
                         ent_names=names,
                     )
+                    if not total:
+                        # IOS XR can expose the inventory and supply ratings separately
+                        # from the power status table. Join by entPhysicalIndex only.
+                        currents = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_FRU_CURRENT)
+                        modules = mib.cisco_power_modules(
+                            ent_classes, ent_descrs, names, ent_models, ent_serials, currents
+                        )
+                        if modules and not has_psu_class:
+                            ent_classes = dict.fromkeys(modules, 6)
+                            has_psu_class = True
+                            total, on_cnt, detail = mib.parse_cisco_fru_psu(
+                                fru_oper, ent_descrs, ent_classes, ent_models, ent_serials, names
+                            )
         elif vendor == "huawei":
             pwr_states = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_PWR_STATE)
             if pwr_states:
@@ -298,6 +313,8 @@ class UdpSnmpClient:
                 total, on_cnt, detail = mib.parse_entity_state_psu(
                     ent_classes, ent_state_oper, ent_descrs, _names(), ent_models=ent_models, ent_serials=ent_serials
                 )
+        if total == 0 and modules:
+            detail = mib.present_psu_detail(modules)
         return total, on_cnt, detail, fru_inventory_read
 
     def _probe_cpu_oid(self, sock, addr, pinned_ip: str, target, oid: str, mode: str, is_idle: bool):
@@ -624,6 +641,11 @@ class UdpSnmpClient:
                 return psu_hw_cache[0]
 
             vendor = mib.vendor_from_sysoid(sys_object_id)
+            ios_xr = "IOS XR" in sys_descr.upper() or any(
+                mib.decode_text(m, 32).upper().startswith(("ASR-9", "ASR9")) for m in ent_models.values()
+            )
+            if ios_xr and vendor == "generic":
+                vendor = "cisco"
             psu_total, psu_on, psu_detail, fru_inventory_read = self._poll_psu(
                 sock,
                 addr,
@@ -634,6 +656,7 @@ class UdpSnmpClient:
                 ent_descrs,
                 ent_names_getter=_get_ent_names,
                 psu_hw_getter=_get_psu_hw_info,
+                ios_xr=ios_xr,
             )
             cpu_percent = self._poll_cpu(sock, addr, pinned_ip, target, vendor)
             temperature_c, temperature_detail, temp_alert = self._poll_temperature(

@@ -71,6 +71,7 @@ OID_CDP_CACHE_PLATFORM = "1.3.6.1.4.1.9.9.23.1.2.1.1.8"
 OID_CISCO_PSU_DESCR = "1.3.6.1.4.1.9.9.13.1.5.1.2"
 OID_CISCO_PSU_STATE = "1.3.6.1.4.1.9.9.13.1.5.1.3"
 OID_CISCO_FRU_PSU_OPER = "1.3.6.1.4.1.9.9.117.1.1.2.1.2"
+OID_CISCO_FRU_CURRENT = "1.3.6.1.4.1.9.9.117.1.1.2.1.3"  # cefcFRUCurrent: sources positive, loads negative
 OID_HW_PWR_PRESENT = "1.3.6.1.4.1.2011.5.25.31.1.1.18.1.5"     # HUAWEI-ENTITY-EXTENT-MIB hwEntityPwrPresent (1=present, 2=absent)
 OID_HW_PWR_STATE = "1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6"       # HUAWEI-ENTITY-EXTENT-MIB hwEntityPwrState (1=supply, 2=notSupply, 3=sleep, 4=unknown)
 OID_HW_PWR_DESC = "1.3.6.1.4.1.2011.5.25.31.1.1.18.1.9"        # HUAWEI-ENTITY-EXTENT-MIB hwEntityPwrDesc
@@ -670,17 +671,17 @@ def parse_cisco_envmon_psu(descrs: dict, states: dict) -> tuple:
 _CISCO_PSU_ID = re.compile(
     r"\b(?:power[\s_-]*(?:supply|(?:entry[\s_-]*)?module)|(?:psu|pem|psm)\d*|ps\d+)\b"
     r"|\bPWR-(?:C\d+-)?\d+(?:\.\d+)?K?W(?:AC|DC)?\b"
-    r"|^(?:\d+/)?(?:PT\d+[-/])?PM\d+(?:/SP)?$",
+    r"|^(?:\d+/)?(?:(?:PT\d+[-/])?PM\d+|PS\d+/M\d+)(?:/SP)?$",
     re.I,
 )
 _CISCO_PSU_COMPONENT = re.compile(
     r"\b(?:fan\d*|tray|slot|sensor|temp(?:erature)?|voltage|current|wattage|input|output|controller|"
-    r"processor|transceiver|optics?|Q?SFP\w*|line\s*card|LED)\b|\d+G?BASE[-\w]*",
+    r"processor|RSP\d*|transceiver|optics?|Q?SFP\w*|line\s*card|LED|container|host|capacity)\b|\d+G?BASE[-\w]*",
     re.I,
 )
 
 
-def _cisco_psu_identity(cls, descr, name, model, has_psu_class):
+def _cisco_psu_identity(cls, descr, name, model, has_psu_class, current=0):
     if _is_absent_psu_text(descr, name):
         return False
     if cls == 6:
@@ -688,8 +689,46 @@ def _cisco_psu_identity(cls, descr, name, model, has_psu_class):
     if has_psu_class or cls not in (0, 1, 2, 9):
         return False
     labels = (descr, name, model)
-    return (any(_CISCO_PSU_ID.search(s) for s in labels)
+    return (current >= 0 and (current > 0 or any(_CISCO_PSU_ID.search(s) for s in labels))
             and not any(_CISCO_PSU_COMPONENT.search(s) for s in labels))
+
+
+def cisco_power_modules(classes, descrs, names, models, serials, currents):
+    """Installed supplies when the operational table is missing or uses generic FRU labels.
+
+    An ASR slot, its host module and the sensors beneath it are distinct entities.
+    Require hardware evidence or a positive supply rating. Neither proves ON/OFF.
+    """
+    has_psu_class = any(_int_val(v) == 6 for v in classes.values())
+    modules = {}
+    for idx in _sorted_idx(classes.keys() | currents.keys() | models.keys() | serials.keys()):
+        current = _int_val(currents.get(idx))
+        cls = _int_val(classes.get(idx))
+        if cls not in (0, 1, 2, 6, 9):
+            continue
+        descr = decode_text(descrs.get(idx), 96)
+        name = decode_text(names.get(idx), 64)
+        model = decode_text(models.get(idx), 64)
+        if not _cisco_psu_identity(cls, descr, name, model, has_psu_class, current):
+            continue
+        # XR may omit serial and model while still naming the actual class-6
+        # power-module entity. Its parent slot and child host have other classes.
+        named_module = cls == 6 and re.fullmatch(r"power-module \d+/(?:PM\d+|PS\d+/M\d+)/SP", name, re.I)
+        if current <= 0 and not named_module and not _entity_slot_has_hw(idx, models, serials):
+            continue
+        modules[idx] = name or model or descr or f"PSU-{idx}"
+    return modules
+
+
+def present_psu_detail(modules):
+    """Keep inventory-only entries out of monitored totals and fault calculations."""
+    if not modules:
+        return ""
+    # Keep complete status tokens in the existing 255-character detail column.
+    width = min(32, 257 // len(modules) - len(": PRESENT, "))
+    if width < 5:
+        return f"{len(modules)} power supplies: PRESENT"
+    return ", ".join(f"{_clean_detail_label(label)[-width:]}: PRESENT" for label in modules.values())
 
 
 def parse_cisco_fru_psu(
