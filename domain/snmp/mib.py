@@ -658,11 +658,38 @@ def parse_cisco_envmon_psu(descrs: dict, states: dict) -> tuple:
         if st <= 0 or st == 5:
             continue
         raw_desc = decode_text(descrs.get(idx), 48)
-        if st != 1 and _is_absent_psu_text(raw_desc):
+        if _is_absent_psu_text(raw_desc):
             continue
         label = raw_desc or f"PSU-{idx}"
         entries.append((label, st == 1))
     return _format_psu_result(entries)
+
+
+# cefcFRUPowerOperStatus also covers powered consumers (optics, cards, processors).
+# Some IOS XR releases describe the actual power modules as generic module(9).
+_CISCO_PSU_ID = re.compile(
+    r"\b(?:power[\s_-]*(?:supply|(?:entry[\s_-]*)?module)|(?:psu|pem|psm)\d*|ps\d+)\b"
+    r"|\bPWR-(?:C\d+-)?\d+(?:\.\d+)?K?W(?:AC|DC)?\b"
+    r"|^(?:\d+/)?(?:PT\d+[-/])?PM\d+(?:/SP)?$",
+    re.I,
+)
+_CISCO_PSU_COMPONENT = re.compile(
+    r"\b(?:fan\d*|tray|slot|sensor|temp(?:erature)?|voltage|current|wattage|input|output|controller|"
+    r"processor|transceiver|optics?|Q?SFP\w*|line\s*card|LED)\b|\d+G?BASE[-\w]*",
+    re.I,
+)
+
+
+def _cisco_psu_identity(cls, descr, name, model, has_psu_class):
+    if _is_absent_psu_text(descr, name):
+        return False
+    if cls == 6:
+        return True
+    if has_psu_class or cls not in (0, 1, 2, 9):
+        return False
+    labels = (descr, name, model)
+    return (any(_CISCO_PSU_ID.search(s) for s in labels)
+            and not any(_CISCO_PSU_COMPONENT.search(s) for s in labels))
 
 
 def parse_cisco_fru_psu(
@@ -673,28 +700,30 @@ def parse_cisco_fru_psu(
     ent_serials: dict = None,
     ent_names: dict = None,
 ) -> tuple:
-    """CISCO-ENTITY-FRU-CONTROL-MIB cefcFRUPowerStatusTable: 2=on(ON), others=fault (filtered to class 6 PSUs when known)."""
+    """Only identified power supplies contribute to totals. Power state alone is not a type."""
     ent_descrs = ent_descrs or {}
     ent_names = ent_names or {}
-    filter_class6 = bool(ent_classes and any(_int_val(v, 0) == 6 for v in ent_classes.values()))
-    cand_idxs = []
+    ent_classes = ent_classes or {}
+    ent_models = ent_models or {}
+    has_psu_class = any(_int_val(v, 0) == 6 for v in ent_classes.values())
+    rows = []
     for idx in _sorted_idx(oper_states):
-        if filter_class6 and _int_val(ent_classes.get(idx), 0) != 6:
-            continue
-        if _int_val(oper_states.get(idx), 0) <= 0:
-            continue
-        cand_idxs.append(idx)
-    has_hw = _has_entity_hw_info(cand_idxs, ent_models, ent_serials)
-    entries = []
-    for idx in cand_idxs:
         st = _int_val(oper_states.get(idx), 0)
-        descr = decode_text(ent_descrs.get(idx), 48)
-        name = decode_text(ent_names.get(idx), 48)
-        if st != 2 and _is_absent_psu_text(descr, name):
+        if st <= 0:
             continue
+        cls = _int_val(ent_classes.get(idx), 0)
+        descr = decode_text(ent_descrs.get(idx), 96)
+        name = decode_text(ent_names.get(idx), 64)
+        model = decode_text(ent_models.get(idx), 64)
+        if _cisco_psu_identity(cls, descr, name, model, has_psu_class):
+            rows.append((idx, st, name, descr, model))
+    has_hw = _has_entity_hw_info([r[0] for r in rows], ent_models, ent_serials)
+    counts = _descr_counts(r[3] for r in rows)
+    entries = []
+    for idx, st, name, descr, model in rows:
         if st in (1, 3, 4) and has_hw and not _entity_slot_has_hw(idx, ent_models, ent_serials):
             continue
-        label = descr or name or f"PSU-{idx}"
+        label = _pick_entity_label(name, descr, counts, model or f"PSU-{idx}")[:48]
         entries.append((label, st == 2))
     return _format_psu_result(entries)
 
@@ -929,7 +958,7 @@ def parse_entity_state_psu(
     has_hw = _has_entity_hw_info([r[0] for r in cand_rows], ent_models, ent_serials)
     rows = []
     for idx, st, name, descr in cand_rows:
-        if st != 3 and _is_absent_psu_text(name, descr):
+        if _is_absent_psu_text(name, descr):
             continue
         if st == 2 and has_hw and not _entity_slot_has_hw(idx, ent_models, ent_serials):
             continue

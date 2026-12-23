@@ -196,6 +196,8 @@ class UdpSnmpClient:
             return psu_hw_box[0]
 
         total, on_cnt, detail = 0, 0, ""
+        fru_inventory_read = False
+        has_psu_class = any(mib._int_val(v, 0) == 6 for v in ent_classes.values())
         if vendor == "cisco":
             states = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_PSU_STATE)
             if states:
@@ -205,13 +207,30 @@ class UdpSnmpClient:
                 fru_oper = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_FRU_PSU_OPER)
                 if fru_oper:
                     ent_models, ent_serials = _psu_hw()
+                    # The normal inventory skips these columns if the class table is
+                    # missing. Cisco can still identify supplies by name or part number.
+                    if not ent_classes:
+                        ent_descrs = ent_descrs or self._safe_walk(
+                            sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_DESCR)
+                        if ent_names is None:
+                            ent_names = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_NAME)
+                    if not has_psu_class and not ent_models:
+                        ent_models = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_MODEL)
+                    names = _names()
+                    # A classified FRU inventory can replace a previous bogus count.
+                    # A failed walk or missing PSU telemetry must not clear a real fault.
+                    fru_inventory_read = not has_psu_class and any(
+                        mib._int_val(state, 0) > 0 and (ent_classes.get(idx) or ent_descrs.get(idx)
+                                                       or names.get(idx) or ent_models.get(idx))
+                        for idx, state in fru_oper.items()
+                    )
                     total, on_cnt, detail = mib.parse_cisco_fru_psu(
                         fru_oper,
                         ent_descrs,
                         ent_classes,
                         ent_models=ent_models,
                         ent_serials=ent_serials,
-                        ent_names=_names(),
+                        ent_names=names,
                     )
         elif vendor == "huawei":
             pwr_states = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_PWR_STATE)
@@ -272,14 +291,14 @@ class UdpSnmpClient:
             vb = self._safe_get(sock, addr, pinned_ip, target, (mib.OID_BDCOM_PSU_STATUS,))
             total, on_cnt, detail = mib.parse_bdcom_psu(vb.get(mib.OID_BDCOM_PSU_STATUS))
 
-        if total == 0 and ent_classes and any(mib._int_val(v, 0) == 6 for v in ent_classes.values()):
+        if total == 0 and has_psu_class:
             ent_state_oper = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_STATE_OPER)
             if ent_state_oper:
                 ent_models, ent_serials = _psu_hw()
                 total, on_cnt, detail = mib.parse_entity_state_psu(
                     ent_classes, ent_state_oper, ent_descrs, _names(), ent_models=ent_models, ent_serials=ent_serials
                 )
-        return total, on_cnt, detail
+        return total, on_cnt, detail, fru_inventory_read
 
     def _probe_cpu_oid(self, sock, addr, pinned_ip: str, target, oid: str, mode: str, is_idle: bool):
         if is_idle:
@@ -605,7 +624,7 @@ class UdpSnmpClient:
                 return psu_hw_cache[0]
 
             vendor = mib.vendor_from_sysoid(sys_object_id)
-            psu_total, psu_on, psu_detail = self._poll_psu(
+            psu_total, psu_on, psu_detail, fru_inventory_read = self._poll_psu(
                 sock,
                 addr,
                 pinned_ip,
@@ -656,6 +675,7 @@ class UdpSnmpClient:
                 psu_total=psu_total,
                 psu_on=psu_on,
                 psu_detail=psu_detail,
+                fru_inventory_read=fru_inventory_read,
                 cpu_percent=cpu_percent,
                 temperature_c=temperature_c,
                 temperature_detail=temperature_detail,

@@ -349,14 +349,14 @@
     const psuDown = Number(s.psu_down || 0);
     const psuTone = psuTotal === 0 ? "idle" : (psuDown > 0 ? "bad" : "ok");
     const psuBadge = psuTotal === 0
-      ? tightPill("idle", "No PSU MIB")
+      ? tightPill("idle", "No PSU data")
       : (psuDown > 0 ? tightPill("bad", `${fmtNum(psuDown)} PSU Down`) : tightPill("ok", "All ON"));
     const psuItems = parsePsuItems(s.psu_detail);
     const psuListHTML = psuItems.length
       ? `<ul class="snmp-psu-list">${psuItems.map(p =>
           `<li><span class="snmp-psu-name" title="${esc(p.label)}">${esc(p.label)}</span>${tightPill(p.on ? "ok" : "bad", p.on ? "ON" : "DOWN")}</li>`
         ).join("")}</ul>`
-      : `<div class="snmp-ht-foot">${esc(psuTotal > 0 ? `${fmtNum(psuTotal)} power supplies detected` : "Poll SNMP to read power supply sensors")}</div>`;
+      : `<div class="snmp-ht-foot">${esc(psuTotal > 0 ? `${fmtNum(psuTotal)} power supplies detected` : "SNMP has not identified any power supplies.")}</div>`;
 
     const psuMain = psuTotal > 0
       ? `<div class="snmp-metric"><b>${fmtNum(psuOn)}</b><span>/ ${fmtNum(psuTotal)} ON</span></div>`
