@@ -2468,7 +2468,10 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .snmp-slots-panel{display:grid;gap:12px;padding:15px 18px;margin-bottom:16px;border:1px solid var(--line);border-radius:var(--r);background:var(--panel);box-shadow:var(--shadow-sm)}
 .snmp-slots-panel.tone-bad{border-color:color-mix(in srgb,var(--bad) 42%,var(--line));background:color-mix(in srgb,var(--bad-bg) 35%,var(--panel))}
 .snmp-slots-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
-.snmp-slots-title{display:inline-flex;align-items:center;gap:10px;min-width:0}
+.snmp-slots-title{display:inline-flex;align-items:center;flex-wrap:wrap;gap:10px;min-width:0}
+.snmp-slots-sub{font-size:12px;font-weight:550;color:var(--mute);padding-left:2px}
+.snmp-slot-top{display:flex;align-items:center;gap:6px;min-width:0}
+.snmp-slot-top .snmp-if-tag{margin-left:0;padding:0 6px;font-size:10.5px;flex:none}
 .snmp-slots-count{font-family:var(--mono);font-size:15px;font-weight:750;color:var(--ink);font-variant-numeric:tabular-nums}
 .snmp-slots-count span{font-family:var(--font);font-size:12.5px;font-weight:600;color:var(--mute);margin-left:3px}
 .snmp-slots-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:10px}

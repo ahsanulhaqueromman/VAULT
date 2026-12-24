@@ -288,15 +288,54 @@
   }
 
 
+  function classifySlotKind(slot, model) {
+    const txt = `${slot} ${model}`;
+    if (/(?:^|\/)(?:RSP|RP|PRP)\d*(?:\/|$)|^R[01]$/i.test(slot) || /\b(?:RSP|Route\s*(?:Switch\s*)?Processor|Supervisor|Sup\d*|MPU|SRU|Routing\s*Engine)\b/i.test(txt)) {
+      return "rp";
+    }
+    if (/(?:^|\/)(?:FC|SC|ESP)\d*(?:\/|$)|^F[01]$/i.test(slot) || /\b(?:Fabric|SFU|SCB|Control\s*Board|ESP)\b/i.test(txt)) {
+      return "fabric";
+    }
+    return "lc";
+  }
+
   function parseSlotItems(detail) {
     if (!detail) return [];
     const items = parsePsuItems(detail);
     return items.map(it => {
       const idx = it.label.indexOf(" · ");
-      const slot = idx > 0 ? it.label.slice(0, idx).trim() : it.label;
+      let slot = idx > 0 ? it.label.slice(0, idx).trim() : it.label;
       const model = idx > 0 ? it.label.slice(idx + 3).trim() : "";
-      return { raw: it.label, slot, model, ok: it.on !== false };
+      let role = "";
+      const mRole = /\((Active|Standby)\)\s*$/i.exec(slot);
+      if (mRole) {
+        role = mRole[1][0].toUpperCase() + mRole[1].slice(1).toLowerCase();
+        slot = slot.slice(0, mRole.index).trim();
+      }
+      const kind = classifySlotKind(slot, model);
+      return { raw: it.label, slot, model, role, kind, ok: it.on !== false };
     });
+  }
+
+  function slotsSummaryText(items) {
+    if (!items.length) return "";
+    const rps = items.filter(x => x.kind === "rp");
+    const fab = items.filter(x => x.kind === "fabric");
+    const lcs = items.filter(x => x.kind === "lc");
+    if (!rps.length && !fab.length) return "";
+    const parts = [];
+    if (rps.length) {
+      const act = rps.filter(x => x.role === "Active").length;
+      const stby = rps.filter(x => x.role === "Standby").length;
+      const rpLbl = /RSP/i.test(rps[0].slot + " " + rps[0].model) ? "RSP"
+        : (/MPU|SRU/i.test(rps[0].slot + " " + rps[0].model) ? "MPU"
+        : (/Routing\s*Engine/i.test(rps[0].slot) ? "RE" : (/Sup/i.test(rps[0].slot + " " + rps[0].model) ? "SUP" : "RP")));
+      const roleNote = (act || stby) ? ` (${[act ? `${act} Active` : "", stby ? `${stby} Standby` : ""].filter(Boolean).join(", ")})` : "";
+      parts.push(`${rps.length} ${rpLbl}${roleNote}`);
+    }
+    if (fab.length) parts.push(`${fab.length} Fabric`);
+    if (lcs.length) parts.push(`${lcs.length} Line Card${lcs.length === 1 ? "" : "s"}`);
+    return parts.join(" · ");
   }
 
   function slotsPanelHTML(s) {
@@ -305,25 +344,35 @@
     const slotOn = Number(s.slot_on || 0);
     const slotDown = Number(s.slot_down != null ? s.slot_down : Math.max(0, slotTotal - slotOn));
     const items = parseSlotItems(s.slot_detail);
+    const summary = slotsSummaryText(items);
+    const hasRpOrFab = items.some(x => x.kind === "rp" || x.kind === "fabric");
     const isBad = slotDown > 0 || !!s.slot_alert_open;
     const badge = isBad
       ? tightPill("bad", `${fmtNum(slotDown)} Slot Down`)
       : tightPill("ok", "All OK");
     const cardsHTML = items.length
-      ? `<div class="snmp-slots-grid">${items.map(it => `
+      ? `<div class="snmp-slots-grid">${items.map(it => {
+          const tagText = it.role || (it.kind === "lc" && hasRpOrFab ? "Line Card" : (it.kind === "fabric" ? "Fabric" : ""));
+          const tagTone = it.role === "Active" ? "info" : (it.role === "Standby" ? "neutral" : "muted");
+          return `
           <div class="snmp-slot-card${it.ok ? "" : " is-down"}" title="${esc(it.raw)}">
             <div class="snmp-slot-meta">
-              <b>${esc(it.slot)}</b>
+              <div class="snmp-slot-top">
+                <b>${esc(it.slot)}</b>
+                ${tagText ? `<span class="snmp-if-tag tone-${tagTone}">${esc(tagText)}</span>` : ""}
+              </div>
               ${it.model ? `<small>${esc(it.model)}</small>` : ""}
             </div>
             ${tightPill(it.ok ? "ok" : "bad", it.ok ? "OK" : "DOWN")}
-          </div>`).join("")}</div>`
+          </div>`;
+        }).join("")}</div>`
       : "";
     return `<section class="snmp-slots-panel${isBad ? " tone-bad" : ""}" aria-label="Chassis slots and modules">
       <div class="snmp-slots-head">
         <div class="snmp-slots-title">
           <span class="snmp-ht-lbl"><span class="snmp-ht-ic">${IC.slots}</span><span>Chassis Slots &amp; Modules</span></span>
           <strong class="snmp-slots-count">${fmtNum(slotOn)}<span>/ ${fmtNum(slotTotal)} OK</span></strong>
+          ${summary ? `<span class="snmp-slots-sub">${esc(summary)}</span>` : ""}
         </div>
         ${badge}
       </div>

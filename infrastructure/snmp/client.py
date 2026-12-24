@@ -850,7 +850,28 @@ class UdpSnmpClient:
             names = _names()
             mod_oper = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_MODULE_OPER)
             models = _models(names) if (mod_oper or has_mod_class) else {}
+            rf_status = self._safe_get(sock, addr, pinned_ip, target, mib.CISCO_RF_OIDS)
+            has_rf = any(mib.is_valid_val(v) for v in rf_status.values())
+            ent_standby = (
+                self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_STATE_STANDBY)
+                if (has_mod_class and not has_rf)
+                else {}
+            )
             if mod_oper:
+                cpu_phys = {}
+                contained = {}
+                if ios_xr and has_mod_class:
+                    # Check whether any IOS XR 0/<slot>/CPU0 card in ENTITY-MIB was omitted from cefcModuleTable
+                    uncovered = any(
+                        mib._int_val(cls_v, 0) == 9
+                        and idx not in mod_oper
+                        and "/CPU" in mib.decode_text(names.get(idx), 64).upper()
+                        for idx, cls_v in ent_classes.items()
+                    )
+                    if uncovered:
+                        cpu_phys = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_CPU_PHYS_IDX)
+                        if cpu_phys:
+                            contained = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_CONTAINED_IN)
                 tot, ok_cnt, det = mib.parse_cisco_slots(
                     mod_oper=mod_oper,
                     ent_classes=ent_classes,
@@ -858,6 +879,10 @@ class UdpSnmpClient:
                     ent_descrs=ent_descrs,
                     ent_models=models,
                     ent_serials=ent_serials,
+                    ent_contained_in=contained,
+                    cpu_phys_indices=cpu_phys,
+                    ent_standby=ent_standby,
+                    rf_status=rf_status,
                     chassis_model=chassis_model,
                 )
                 if tot > 0:
@@ -881,6 +906,8 @@ class UdpSnmpClient:
                     ent_state_oper=ent_state,
                     fru_oper=fru_oper,
                     cpu_phys_indices=cpu_phys,
+                    ent_standby=ent_standby,
+                    rf_status=rf_status,
                     chassis_model=chassis_model,
                 )
             return 0, 0, ""
