@@ -28,15 +28,24 @@ def _to_profile_entity(row, device_count=None) -> SnmpProfile:
         notes=row.notes,
         created_at=row.created_at,
         device_count=int(cnt or 0),
+        version=row.version or "v2c",
+        sec_level=row.sec_level or "authPriv",
+        username=row.username or "",
+        auth_protocol=row.auth_protocol or "SHA-256",
+        auth_password=row.auth_password or "",
+        priv_protocol=row.priv_protocol or "AES",
+        priv_password=row.priv_password or "",
+        context_name=row.context_name or "",
     )
 
 
 def _to_device_entity(row) -> DeviceSnmp:
+    has_prof = bool(row.profile_id and row.profile)
     return DeviceSnmp(
         device_id=row.device_id,
         enabled=row.enabled,
         profile_id=row.profile_id,
-        profile_name=row.profile.name if row.profile_id and row.profile else "",
+        profile_name=row.profile.name if has_prof else "",
         community_override=row.community_override,
         port_override=row.port_override,
         sys_name=row.sys_name,
@@ -65,6 +74,15 @@ def _to_device_entity(row) -> DeviceSnmp:
         reboot_detected_at=row.reboot_detected_at,
         reboot_prev_uptime_cs=row.reboot_prev_uptime_cs,
         reboot_ack_at=row.reboot_ack_at,
+        profile_version=(row.profile.version or "v2c") if has_prof else "",
+        version_override=row.version_override or "",
+        sec_level_override=row.sec_level_override or "",
+        username_override=row.username_override or "",
+        auth_protocol_override=row.auth_protocol_override or "",
+        auth_password_override=row.auth_password_override or "",
+        priv_protocol_override=row.priv_protocol_override or "",
+        priv_password_override=row.priv_password_override or "",
+        context_override=row.context_override or "",
     )
 
 
@@ -90,7 +108,15 @@ class DjangoSnmpRepository:
     def save_profile(self, profile):
         fields = {
             "name": profile.name,
-            "community": profile.community,
+            "version": profile.version or "v2c",
+            "community": profile.community or "",
+            "sec_level": profile.sec_level or "authPriv",
+            "username": (profile.username or "")[:128],
+            "auth_protocol": profile.auth_protocol or "SHA-256",
+            "auth_password": profile.auth_password or "",
+            "priv_protocol": profile.priv_protocol or "AES",
+            "priv_password": profile.priv_password or "",
+            "context_name": (profile.context_name or "")[:128],
             "port": profile.port,
             "timeout_s": profile.timeout_s,
             "retries": profile.retries,
@@ -139,8 +165,16 @@ class DjangoSnmpRepository:
         defaults = {
             "enabled": cfg.enabled,
             "profile_id": cfg.profile_id,
-            "community_override": cfg.community_override,
+            "community_override": cfg.community_override or "",
             "port_override": cfg.port_override,
+            "version_override": (cfg.version_override or "")[:8],
+            "sec_level_override": (cfg.sec_level_override or "")[:16],
+            "username_override": (cfg.username_override or "")[:128],
+            "auth_protocol_override": (cfg.auth_protocol_override or "")[:16],
+            "auth_password_override": cfg.auth_password_override or "",
+            "priv_protocol_override": (cfg.priv_protocol_override or "")[:16],
+            "priv_password_override": cfg.priv_password_override or "",
+            "context_override": (cfg.context_override or "")[:128],
             "sys_name": cfg.sys_name[:255],
             "sys_descr": cfg.sys_descr,
             "sys_object_id": cfg.sys_object_id[:128],
@@ -191,10 +225,12 @@ class DjangoSnmpRepository:
                 operations.update_ports(device.pk, device.ip, snapshot.interfaces, cfg.last_poll_at)
             row, _ = DeviceSnmpRow.objects.update_or_create(device_id=cfg.device_id, defaults=defaults)
         if row.profile_id:
-            prof = SnmpProfileRow.objects.filter(pk=row.profile_id).values_list("name", flat=True).first()
-            cfg.profile_name = prof or ""
+            prof = SnmpProfileRow.objects.filter(pk=row.profile_id).values_list("name", "version").first()
+            cfg.profile_name = prof[0] if prof else ""
+            cfg.profile_version = (prof[1] or "v2c") if prof else ""
         else:
             cfg.profile_name = ""
+            cfg.profile_version = ""
         return cfg
 
     def list_open_reboots(self, limit=10):

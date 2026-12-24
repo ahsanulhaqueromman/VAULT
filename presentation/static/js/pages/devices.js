@@ -371,8 +371,9 @@ async function openDeviceForm(mode,d,prefill=null){
   const [,devSnmp]=await Promise.all([loadCreds(),devSnmpReq]);
   if(e.snmp_profile_id){
     const def=snmpProfs.find(p=>p.is_default);
-    e.snmp_profile_id.innerHTML=`<option value="">${def?`Use default (${esc(def.name)})`:"Use default SNMP profile"}</option>`+
-      snmpProfs.map(p=>`<option value="${p.id}">${esc(p.name)} (UDP ${p.port})</option>`).join("");
+    const pVer=p=>p&&p.version==="v3"?"SNMPv3":"SNMPv2c";
+    e.snmp_profile_id.innerHTML=`<option value="">${def?`Use default (${esc(def.name)} · ${pVer(def)})`:"Use default SNMP profile"}</option>`+
+      snmpProfs.map(p=>`<option value="${p.id}">${esc(p.name)} (${pVer(p)} · UDP ${p.port})</option>`).join("");
     const profile=e.snmp_profile_id;
     const missing=d&&(!devSnmp||!Object.hasOwn(devSnmp,"profile_id")||
       (devSnmp.profile_id!=null&&!snmpProfs.some(p=>p.id===devSnmp.profile_id)));

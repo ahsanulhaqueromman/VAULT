@@ -141,24 +141,32 @@
       <div class="settings-footer"><button class="b p" type="submit">Save settings</button></div>
     </form>
 
-    <div class="settings-section-label"><span>05</span><div><strong>SNMPv2c credential profiles</strong><small>Reusable read-only communities encrypted at rest.</small></div></div>
+    <div class="settings-section-label"><span>05</span><div><strong>SNMP credential profiles</strong><small>Reusable SNMPv2c communities and SNMPv3 USM credentials encrypted at rest.</small></div></div>
     <div class="card snmp-prof-card" id="snmpProfCard">
       <div class="schedule-heading">
-        <div><h3>SNMPv2c profiles</h3><p class="d">Assign one profile as Default for all devices, or choose a specific profile per device. Communities are never shown back in the browser.</p></div>
+        <div><h3>SNMPv2c &amp; SNMPv3 profiles</h3><p class="d">Assign one profile as Default for all devices, or choose a specific profile per device. Communities and USM passwords are never shown back in the browser.</p></div>
         <button class="b p adm" id="snmpProfAddBtn" type="button">+ Add profile</button>
       </div>
       <div id="snmpProfList"><div class="loading-block" role="status"><span class="spin"></span>Loading SNMP profiles…</div></div>
     </div>
 
     <dialog id="snmpProfDlg" aria-labelledby="snmpProfTitle">
-      <div class="dh"><h2 id="snmpProfTitle">Add SNMPv2c profile</h2><button class="x" type="button" data-close-dlg="snmpProfDlg" aria-label="Close">&times;</button></div>
+      <div class="dh"><h2 id="snmpProfTitle">Add SNMP profile</h2><button class="x" type="button" data-close-dlg="snmpProfDlg" aria-label="Close">&times;</button></div>
       <form method="dialog" id="snmpProfFrm" data-validate>
         <label>Profile name<input name="name" maxlength="80" required placeholder="e.g. BdREN-Core-RO"></label>
-        <label>Read-only community<input name="community" type="password" autocomplete="new-password" maxlength="128" placeholder="Read-only community string"></label>
+        <label>SNMP version<select name="version"><option value="v2c">SNMPv2c (Community)</option><option value="v3">SNMPv3 (USM Auth / Encryption)</option></select></label>
+        <label data-snmp-v2c>Read-only community<input name="community" type="password" autocomplete="new-password" maxlength="128" placeholder="Read-only community string"></label>
+        <label data-snmp-v3 hidden>Security level<select name="sec_level"><option value="authPriv">authPriv — Auth + Encryption</option><option value="authNoPriv">authNoPriv — Auth only</option><option value="noAuthNoPriv">noAuthNoPriv — Username only</option></select></label>
+        <label data-snmp-v3 hidden>USM username<input name="username" maxlength="128" autocomplete="off" spellcheck="false" placeholder="e.g. vault-snmp"></label>
+        <label data-snmp-v3-auth hidden>Auth protocol<select name="auth_protocol"><option value="SHA-256">SHA-256</option><option value="SHA-512">SHA-512</option><option value="SHA-384">SHA-384</option><option value="SHA-224">SHA-224</option><option value="SHA">SHA (SHA-1)</option><option value="MD5">MD5</option></select></label>
+        <label data-snmp-v3-auth hidden>Auth password<input name="auth_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="Minimum 8 characters"></label>
+        <label data-snmp-v3-priv hidden>Privacy protocol<select name="priv_protocol"><option value="AES">AES-128</option><option value="AES-256">AES-256</option><option value="AES-192">AES-192</option><option value="DES">DES</option></select></label>
+        <label data-snmp-v3-priv hidden>Privacy password<input name="priv_password" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="Minimum 8 characters"></label>
+        <label data-snmp-v3 hidden>Context name (optional)<input name="context_name" maxlength="128" autocomplete="off" spellcheck="false" placeholder="Optional SNMPv3 context"></label>
         <label>UDP port<input name="port" type="number" min="1" max="65535" value="161" required></label>
         <label>Timeout (seconds)<input name="timeout_s" type="number" min="1" max="15" value="3" required></label>
         <label>Retries<input name="retries" type="number" min="0" max="3" value="1" required></label>
-        <label class="w ck"><input type="checkbox" name="is_default"> Set as Default SNMPv2c profile for all devices</label>
+        <label class="w ck"><input type="checkbox" name="is_default"> Set as Default SNMP profile for all devices</label>
         <label class="w">Notes<input name="notes" maxlength="250" placeholder="Optional scope or ACL note"></label>
         <div class="act"><button class="b" type="button" data-close-dlg="snmpProfDlg">Cancel</button><button class="b p" type="submit">Save profile</button></div>
       </form>

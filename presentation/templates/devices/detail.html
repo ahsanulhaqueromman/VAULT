@@ -27,12 +27,20 @@
     </div>
   </section>
   <dialog id="snmpDevDlg" aria-labelledby="snmpDevTitle">
-    <div class="dh"><h2 id="snmpDevTitle">Configure SNMPv2c</h2><button class="x" type="button" data-close-dlg="snmpDevDlg" aria-label="Close">&times;</button></div>
+    <div class="dh"><h2 id="snmpDevTitle">Configure SNMP</h2><button class="x" type="button" data-close-dlg="snmpDevDlg" aria-label="Close">&times;</button></div>
     <form method="dialog" id="snmpDevFrm" data-validate>
-      <label class="w ck"><input type="checkbox" name="enabled" checked> Enable SNMPv2c polling for this device</label>
-      <label class="w">SNMPv2c profile<select name="profile_id"><option value="">Use default SNMP profile</option></select></label>
-      <label>Device community override (optional)<input name="community_override" type="password" autocomplete="new-password" maxlength="128" placeholder="Leave empty to use profile"></label>
+      <label class="w ck"><input type="checkbox" name="enabled" checked> Enable SNMP polling for this device</label>
+      <label class="w">SNMP profile<select name="profile_id"><option value="">Use default SNMP profile</option></select></label>
+      <label>Credential override<select name="version_override"><option value="inherit">None — use selected profile</option><option value="v2c">SNMPv2c — custom community</option><option value="v3">SNMPv3 — custom USM user</option></select></label>
       <label>UDP port override (optional)<input name="port_override" type="number" min="1" max="65535" placeholder="161"></label>
+      <label class="w" data-dev-v2c hidden>Device community override<input name="community_override" type="password" autocomplete="new-password" maxlength="128" placeholder="Read-only community string"></label>
+      <label data-dev-v3 hidden>Security level<select name="sec_level_override"><option value="authPriv">authPriv — Auth + Encryption</option><option value="authNoPriv">authNoPriv — Auth only</option><option value="noAuthNoPriv">noAuthNoPriv — Username only</option></select></label>
+      <label data-dev-v3 hidden>USM username<input name="username_override" maxlength="128" autocomplete="off" spellcheck="false" placeholder="e.g. vault-snmp"></label>
+      <label data-dev-v3-auth hidden>Auth protocol<select name="auth_protocol_override"><option value="SHA-256">SHA-256</option><option value="SHA-512">SHA-512</option><option value="SHA-384">SHA-384</option><option value="SHA-224">SHA-224</option><option value="SHA">SHA (SHA-1)</option><option value="MD5">MD5</option></select></label>
+      <label data-dev-v3-auth hidden>Auth password<input name="auth_password_override" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="Minimum 8 characters"></label>
+      <label data-dev-v3-priv hidden>Privacy protocol<select name="priv_protocol_override"><option value="AES">AES-128</option><option value="AES-256">AES-256</option><option value="AES-192">AES-192</option><option value="DES">DES</option></select></label>
+      <label data-dev-v3-priv hidden>Privacy password<input name="priv_password_override" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="Minimum 8 characters"></label>
+      <label class="w" data-dev-v3 hidden>Context name (optional)<input name="context_override" maxlength="128" autocomplete="off" spellcheck="false" placeholder="Optional SNMPv3 context"></label>
       <label class="w ck"><input type="checkbox" name="clear_override"> Clear saved device override (inherit profile only)</label>
       <div class="act"><button class="b" type="button" data-close-dlg="snmpDevDlg">Cancel</button><button class="b p" type="submit">Save</button></div>
     </form>

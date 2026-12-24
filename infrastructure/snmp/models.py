@@ -3,9 +3,17 @@ from django.utils import timezone
 
 
 class SnmpProfile(models.Model):
-    """Reusable SNMPv2c credential profile. `community` holds Fernet-encrypted text."""
+    """Reusable SNMPv2c / SNMPv3 credential profile. Secrets hold Fernet-encrypted text."""
     name = models.CharField(max_length=80, unique=True)
-    community = models.TextField(help_text="Fernet-encrypted")
+    version = models.CharField(max_length=8, default="v2c")
+    community = models.TextField(blank=True, default="", help_text="Fernet-encrypted")
+    sec_level = models.CharField(max_length=16, default="authPriv")
+    username = models.CharField(max_length=128, blank=True, default="")
+    auth_protocol = models.CharField(max_length=16, default="SHA-256")
+    auth_password = models.TextField(blank=True, default="", help_text="Fernet-encrypted")
+    priv_protocol = models.CharField(max_length=16, default="AES")
+    priv_password = models.TextField(blank=True, default="", help_text="Fernet-encrypted")
+    context_name = models.CharField(max_length=128, blank=True, default="")
     port = models.PositiveIntegerField(default=161)
     timeout_s = models.PositiveSmallIntegerField(default=3)
     retries = models.PositiveSmallIntegerField(default=1)
@@ -21,7 +29,7 @@ class SnmpProfile(models.Model):
 
 
 class DeviceSnmp(models.Model):
-    """Per-device SNMPv2c configuration, cached inventory snapshot and unexpected-reboot state."""
+    """Per-device SNMPv2c/v3 configuration, cached inventory snapshot and unexpected-reboot state."""
     device = models.OneToOneField("devices.Device", on_delete=models.CASCADE, related_name="snmp")
     enabled = models.BooleanField(default=True)
     profile = models.ForeignKey(
@@ -29,6 +37,14 @@ class DeviceSnmp(models.Model):
     )
     community_override = models.TextField(blank=True, default="", help_text="Fernet-encrypted")
     port_override = models.PositiveIntegerField(null=True, blank=True)
+    version_override = models.CharField(max_length=8, blank=True, default="")
+    sec_level_override = models.CharField(max_length=16, blank=True, default="")
+    username_override = models.CharField(max_length=128, blank=True, default="")
+    auth_protocol_override = models.CharField(max_length=16, blank=True, default="")
+    auth_password_override = models.TextField(blank=True, default="", help_text="Fernet-encrypted")
+    priv_protocol_override = models.CharField(max_length=16, blank=True, default="")
+    priv_password_override = models.TextField(blank=True, default="", help_text="Fernet-encrypted")
+    context_override = models.CharField(max_length=128, blank=True, default="")
     sys_name = models.CharField(max_length=255, blank=True, default="")
     sys_descr = models.TextField(blank=True, default="")
     sys_object_id = models.CharField(max_length=128, blank=True, default="")

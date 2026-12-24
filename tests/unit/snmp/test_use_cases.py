@@ -778,6 +778,86 @@ class SnmpUseCaseTests(unittest.TestCase):
             self.uc.record_poll_result(1, snap, expected_ip=old_ip)
         self.assertEqual(self.uc.open_health_alerts()["count"], 0)
 
+    def test_stale_bogus_non_psu_snapshot_clears_even_when_alert_was_open(self):
+        # Simulates pre-fix DB row containing SFPs & 10GE line cards with psu_alert_open=True and fru_inventory_read=False
+        self.uc.record_poll_result(
+            1,
+            SnmpSnapshot(
+                psu_total=28,
+                psu_on=27,
+                psu_detail="Multirate 10GBASE-SR · SMF: ON, 1000BASE-LX/LH SFP transceiver: DOWN, ASR 9000 8-port 10GE Module: ON",
+            ),
+        )
+        self.assertTrue(self.repo.get_device_snmp(1).psu_alert_open)
+        cleaned = self.uc.record_poll_result(1, SnmpSnapshot(fru_inventory_read=False, cpu_percent=6))
+        self.assertEqual((cleaned.psu_total, cleaned.psu_on, cleaned.psu_detail, cleaned.psu_alert_open), (0, 0, "", False))
+
+    def test_snmpv3_profiles_device_overrides_and_validation(self):
+        # RFC 3414 requires >= 8 character passphrases
+        with self.assertRaises(ValidationError):
+            self.uc.create_profile({
+                "name": "Bad-V3", "version": "v3", "sec_level": "authPriv",
+                "username": "u1", "auth_password": "short", "priv_password": "ValidPassword123",
+            })
+
+        p_v3 = self.uc.create_profile({
+            "name": "Core-V3",
+            "version": "v3",
+            "sec_level": "authPriv",
+            "username": "bdren-v3",
+            "auth_protocol": "SHA-256",
+            "auth_password": "AuthPassword#1",
+            "priv_protocol": "AES-256",
+            "priv_password": "PrivPassword#1",
+            "context_name": "admin",
+            "is_default": True,
+        })
+        self.assertEqual(p_v3.version, "v3")
+        self.assertEqual(p_v3.community, "")
+        self.assertEqual(p_v3.auth_password, "enc:AuthPassword#1")
+        self.assertEqual(p_v3.priv_password, "enc:PrivPassword#1")
+
+        # Editing v3 profile without resending passwords preserves encrypted secrets
+        p_v3_edit = self.uc.update_profile(p_v3.id, {"name": "Core-V3", "version": "v3", "notes": "Updated"})
+        self.assertEqual(p_v3_edit.auth_password, "enc:AuthPassword#1")
+        self.assertEqual(p_v3_edit.priv_password, "enc:PrivPassword#1")
+
+        targets = dict(self.uc.due_targets())
+        self.assertEqual(targets[1].version, "v3")
+        self.assertEqual(targets[1].sec_level, "authPriv")
+        self.assertEqual(targets[1].username, "bdren-v3")
+        self.assertEqual(targets[1].auth_protocol, "SHA-256")
+        self.assertEqual(targets[1].auth_password, "AuthPassword#1")
+        self.assertEqual(targets[1].priv_protocol, "AES-256")
+        self.assertEqual(targets[1].priv_password, "PrivPassword#1")
+        self.assertEqual(targets[1].context_name, "admin")
+
+        # Per-device SNMPv3 override + preservation across hardware serial replacement
+        self.uc.update_device_snmp(1, {
+            "enabled": True,
+            "version_override": "v3",
+            "sec_level_override": "authNoPriv",
+            "username_override": "dev1-v3",
+            "auth_protocol_override": "SHA-512",
+            "auth_password_override": "DevAuthPass#99",
+            "port_override": 1161,
+        })
+        targets = dict(self.uc.due_targets())
+        self.assertEqual((targets[1].version, targets[1].sec_level, targets[1].username, targets[1].port), ("v3", "authNoPriv", "dev1-v3", 1161))
+        self.assertEqual(targets[1].auth_password, "DevAuthPass#99")
+        self.assertEqual(targets[1].priv_password, "")
+
+        # Serial replacement keeps v3 device override intact
+        self.uc.record_poll_result(1, SnmpSnapshot(serial_number="OLD-SN-1"))
+        after_rep = self.uc.record_poll_result(1, SnmpSnapshot(serial_number="NEW-SN-2"))
+        self.assertEqual(after_rep.version_override, "v3")
+        self.assertEqual(after_rep.auth_password_override, "enc:DevAuthPass#99")
+
+        # Switching override mode back to "inherit" clears credential override while keeping port_override
+        self.uc.update_device_snmp(1, {"enabled": True, "version_override": "inherit", "port_override": 1161})
+        targets = dict(self.uc.due_targets())
+        self.assertEqual((targets[1].username, targets[1].port), ("bdren-v3", 1161))
+
 
 if __name__ == "__main__":
     unittest.main()

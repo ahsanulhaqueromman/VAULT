@@ -669,28 +669,49 @@ def parse_cisco_envmon_psu(descrs: dict, states: dict) -> tuple:
 # cefcFRUPowerOperStatus also covers powered consumers (optics, cards, processors).
 # Some IOS XR releases describe the actual power modules as generic module(9).
 _CISCO_PSU_ID = re.compile(
-    r"\b(?:power[\s_-]*(?:supply|(?:entry[\s_-]*)?module)|(?:psu|pem|psm)\d*|ps\d+)\b"
-    r"|\bPWR-(?:C\d+-)?\d+(?:\.\d+)?K?W(?:AC|DC)?\b"
-    r"|^(?:\d+/)?(?:(?:PT\d+[-/])?PM\d+|PS\d+/M\d+)(?:/SP)?$",
+    r"\b(?:power[\s_-]*(?:supply|(?:entry[\s_-]*)?module)|(?:psu|pem|psm)\d*|ps\d+|pwr[-_]?[ab1-9])\b"
+    r"|\b(?:[A-Z0-9]+-)?(?:PWR|PAC|PDC|PUV)-(?:[A-Z0-9]+-)*\d+[A-Z0-9.-]*\b"
+    r"|\b(?:A9K|ASR\d+|NC5\d|NCS\d*|N\dK|NXA|C9K|C3KX|PWR)[-_](?:PWR[-_])?\d+(?:\.\d+)?K?W[-_\w]*\b"
+    r"|^(?:power-module\s+)?(?:\d+/)?(?:(?:PT\d+[-/])?PM\d+|PS\d+/M\d+)(?:/SP)?$",
     re.I,
 )
 _CISCO_PSU_COMPONENT = re.compile(
     r"\b(?:fan\d*|tray|slot|sensor|temp(?:erature)?|voltage|current|wattage|input|output|controller|"
-    r"processor|RSP\d*|transceiver|optics?|Q?SFP\w*|line\s*card|LED|container|host|capacity)\b|\d+G?BASE[-\w]*",
+    r"processor|RSP\d*|RP\d*|transceiver|optics?|(?:Q|C|X)?SFP\+?\w*|XFP\w*|CFP\w*|XPAK\w*|X2\b|XENPAK\b|"
+    r"SMF|MMF|line\s*card|ethernet|gigabit|tengig\w*|hundredgig\w*|fortygig\w*|"
+    r"backplane|chassis|fabric|supervisor|sup\d*|MPA|EPA|MOD\d+|LED|container|host|capacity)\b"
+    r"|\b\d+[\s-]*(?:port|GE|G\b)"
+    r"|\d+G?BASE[-\w]*",
+    re.I,
+)
+_BOGUS_PSU_DETAIL_RE = re.compile(
+    r"\b(?:transceiver|optics?|(?:Q|C|X)?SFP\+?\w*|XFP\w*|CFP\w*|XPAK\w*|SMF|MMF|"
+    r"line\s*card|route\s+switch\s+processor|RSP\d*|supervisor)\b"
+    r"|\b\d+[\s-]*(?:port|GE)\b"
+    r"|\d+G?BASE[-\w]*",
     re.I,
 )
 
 
+def has_non_psu_detail(detail: str) -> bool:
+    """True when a cached psu_detail string contains non-PSU FRU consumers (optics, line cards, RSPs)."""
+    return bool(detail and _BOGUS_PSU_DETAIL_RE.search(detail))
+
+
 def _cisco_psu_identity(cls, descr, name, model, has_psu_class, current=0):
-    if _is_absent_psu_text(descr, name):
+    if _is_absent_psu_text(descr, name, model):
         return False
     if cls == 6:
         return True
     if has_psu_class or cls not in (0, 1, 2, 9):
         return False
     labels = (descr, name, model)
-    return (current >= 0 and (current > 0 or any(_CISCO_PSU_ID.search(s) for s in labels))
-            and not any(_CISCO_PSU_COMPONENT.search(s) for s in labels))
+    if current < 0 or any(_CISCO_PSU_COMPONENT.search(s) for s in labels if s):
+        return False
+    if any(_CISCO_PSU_ID.search(s) for s in labels if s):
+        return True
+    # Only use positive cefcFRUCurrent output rating alone when ENTITY-MIB has no descriptive labels at all.
+    return current > 0 and not any(s.strip() for s in labels if s)
 
 
 def cisco_power_modules(classes, descrs, names, models, serials, currents):
@@ -711,9 +732,11 @@ def cisco_power_modules(classes, descrs, names, models, serials, currents):
         model = decode_text(models.get(idx), 64)
         if not _cisco_psu_identity(cls, descr, name, model, has_psu_class, current):
             continue
-        # XR may omit serial and model while still naming the actual class-6
+        # XR 32-bit/64-bit may omit serial and model while still naming the actual class-6
         # power-module entity. Its parent slot and child host have other classes.
-        named_module = cls == 6 and re.fullmatch(r"power-module \d+/(?:PM\d+|PS\d+/M\d+)/SP", name, re.I)
+        named_module = cls == 6 and bool(
+            re.fullmatch(r"(?:power-module\s+)?(?:\d+/)?(?:(?:PT\d+[-/])?PM\d+|PS\d+/M\d+)(?:/SP)?", name, re.I)
+        )
         if current <= 0 and not named_module and not _entity_slot_has_hw(idx, models, serials):
             continue
         modules[idx] = name or model or descr or f"PSU-{idx}"
@@ -1049,7 +1072,9 @@ _TRANSCEIVER_TEMP_RE = re.compile(
 )
 # Internal forwarding ASIC / silicon die sensors normally run 75-90 C (thresholds ~95-115 C).
 _SILICON_DIE_TEMP_RE = re.compile(
-    r"\b(?:cylon|doppler|uadp|qfp|cpp|esp|npu|fpga|serdes|tcam|nile)\d*\b|\b(?:silicon|die|junction)\b",
+    r"\b(?:cylon|doppler|uadp|qfp|cpp|esp|npu|fpga|serdes|tcam|nile)\d*\b"
+    r"|\b(?:silicon|die|junction|sensordie\w*)\b"
+    r"|sensordie_",
     re.I,
 )
 _PRIMARY_TEMP_RE = re.compile(

@@ -1,4 +1,4 @@
-"""Read-only UDP SNMPv2c client implementing GetRequest, GetNextRequest and GetBulkRequest.
+"""Read-only UDP SNMPv2c & SNMPv3 USM client implementing GetRequest, GetNextRequest and GetBulkRequest.
 
 Every target is checked and pinned with core.netguard.resolve_allowed_host() before any UDP packet leaves
 the server. Never sends SetRequest packets.
@@ -13,6 +13,7 @@ from core.netguard import resolve_allowed_host
 from domain.shared.errors import OperationFailed, ValidationError
 from domain.snmp import codec, mib
 from domain.snmp.entities import SnmpSnapshot
+from infrastructure.snmp import v3_crypto
 
 MAX_UDP_PACKET = 65507
 MAX_WALK_ROWS = 5000
@@ -20,6 +21,11 @@ _CPU_OID_LOCK = threading.Lock()
 _CPU_OID_CACHE = {}          # (vendor, pinned_ip, port) -> (mono_ts, oid, mode, is_idle)
 _CPU_OID_CACHE_TTL = 21600   # 6 hours
 _CPU_OID_CACHE_MAX = 512
+
+_V3_ENGINE_LOCK = threading.Lock()
+_V3_ENGINE_CACHE = {}        # (pinned_ip, port) -> (engine_id, engine_boots, engine_time, mono_ts)
+_V3_ENGINE_TTL = 3600        # 1 hour
+_V3_ENGINE_MAX = 512
 
 
 def _oid_tuple(oid: str) -> tuple:
@@ -98,10 +104,237 @@ class UdpSnmpClient:
         addr = (pinned_ip, port, 0, 0) if family == socket.AF_INET6 else (pinned_ip, port)
         return sock, addr
 
-    def _get(self, sock, addr, pinned_ip: str, target, oids) -> dict:
+    @staticmethod
+    def _get_cached_engine(pinned_ip: str, port: int):
+        now = time.monotonic()
+        with _V3_ENGINE_LOCK:
+            item = _V3_ENGINE_CACHE.get((pinned_ip, port))
+            if not item:
+                return None
+            eng_id, boots, eng_time, learned_at = item
+            if (now - learned_at) >= _V3_ENGINE_TTL:
+                _V3_ENGINE_CACHE.pop((pinned_ip, port), None)
+                return None
+            est_time = min(0x7FFFFFFF, max(0, eng_time + int(now - learned_at)))
+            return eng_id, boots, est_time
+
+    @staticmethod
+    def _store_cached_engine(pinned_ip: str, port: int, engine_id: bytes, boots: int, eng_time: int):
+        if not engine_id:
+            return
+        now = time.monotonic()
+        key = (pinned_ip, port)
+        with _V3_ENGINE_LOCK:
+            if len(_V3_ENGINE_CACHE) >= _V3_ENGINE_MAX and key not in _V3_ENGINE_CACHE:
+                expired = [k for k, v in _V3_ENGINE_CACHE.items() if (now - v[3]) >= _V3_ENGINE_TTL]
+                for k in expired:
+                    _V3_ENGINE_CACHE.pop(k, None)
+                while len(_V3_ENGINE_CACHE) >= _V3_ENGINE_MAX:
+                    oldest = min(_V3_ENGINE_CACHE, key=lambda k: _V3_ENGINE_CACHE[k][3])
+                    _V3_ENGINE_CACHE.pop(oldest, None)
+            _V3_ENGINE_CACHE[key] = (bytes(engine_id), max(0, int(boots)), max(0, int(eng_time)), now)
+
+    def _exchange_v3(
+        self,
+        sock,
+        addr,
+        pinned_ip: str,
+        packet: bytes,
+        msg_id: int,
+        retries: int,
+        *,
+        auth_protocol: str = "SHA-256",
+        auth_key: bytes = b"",
+        decrypt_fn=None,
+    ):
+        expected_ip = ipaddress.ip_address(pinned_ip)
+        timeout_s = float(sock.gettimeout() or 3.0)
+        last_err = None
+        try:
+            for _ in range(retries + 1):
+                deadline = time.monotonic() + timeout_s
+                ignored = 0
+                try:
+                    sock.settimeout(timeout_s)
+                    sock.sendto(packet, addr)
+                    while True:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise socket.timeout("SNMPv3 attempt timed out")
+                        sock.settimeout(remaining)
+                        raw, src = sock.recvfrom(MAX_UDP_PACKET)
+                        try:
+                            src_ip = ipaddress.ip_address(src[0].split("%", 1)[0])
+                        except ValueError:
+                            ignored += 1
+                            if ignored >= 64:
+                                raise socket.timeout("SNMPv3 stray packet limit exceeded")
+                            continue
+                        if src_ip != expected_ip:
+                            ignored += 1
+                            if ignored >= 64:
+                                raise socket.timeout("SNMPv3 stray packet limit exceeded")
+                            continue
+                        try:
+                            resp = codec.parse_v3_response(
+                                raw,
+                                auth_protocol=auth_protocol,
+                                auth_key=auth_key,
+                                decrypt_fn=decrypt_fn,
+                                expected_msg_id=msg_id,
+                            )
+                        except codec.SnmpAuthError as exc:
+                            raise OperationFailed(
+                                "SNMPv3 authentication failed: wrong auth password or protocol"
+                            ) from exc
+                        except codec.SnmpPrivError as exc:
+                            raise OperationFailed(
+                                "SNMPv3 decryption failed: wrong privacy password or protocol"
+                            ) from exc
+                        except codec.SnmpCodecError:
+                            ignored += 1
+                            if ignored >= 64:
+                                raise socket.timeout("SNMPv3 malformed packet limit exceeded")
+                            continue
+                        if resp is not None:
+                            return resp
+                        ignored += 1
+                        if ignored >= 64:
+                            raise socket.timeout("SNMPv3 mismatched message id limit exceeded")
+                except socket.timeout as exc:
+                    last_err = exc
+                except OSError as exc:
+                    raise OperationFailed(f"SNMP network error: {exc}") from exc
+        finally:
+            try:
+                sock.settimeout(timeout_s)
+            except OSError:
+                pass
+        raise OperationFailed(f"SNMP timeout ({pinned_ip}:{addr[1]})") from last_err
+
+    def _discover_v3_engine(self, sock, addr, pinned_ip: str, target):
+        port = getattr(target, "port", 161)
+        msg_id = secrets.randbelow(0x7FFFFFFF) + 1
         req_id = secrets.randbelow(0x7FFFFFFF) + 1
-        pkt = codec.build_get_request(target.community, req_id, oids)
-        resp = self._exchange(sock, addr, pinned_ip, pkt, req_id, target.retries)
+        pkt = codec.build_v3_discovery_request(msg_id, req_id)
+        resp = self._exchange_v3(sock, addr, pinned_ip, pkt, msg_id, target.retries)
+        if not resp.engine_id:
+            raise OperationFailed("SNMPv3 engine discovery failed: device returned an empty engine ID")
+        self._store_cached_engine(pinned_ip, port, resp.engine_id, resp.engine_boots, resp.engine_time)
+        return resp.engine_id, resp.engine_boots, resp.engine_time
+
+    def _request_v3(self, sock, addr, pinned_ip: str, target, pdu_tag: int, oids, field1: int = 0, field2: int = 0):
+        port = getattr(target, "port", 161)
+        sec_level = getattr(target, "sec_level", "noAuthNoPriv") or "noAuthNoPriv"
+        use_auth = sec_level in ("authNoPriv", "authPriv")
+        use_priv = sec_level == "authPriv"
+        auth_proto = getattr(target, "auth_protocol", "SHA-256") or "SHA-256"
+        priv_proto = getattr(target, "priv_protocol", "AES") or "AES"
+        ctx_name = getattr(target, "context_name", "") or ""
+
+        cached = self._get_cached_engine(pinned_ip, port)
+        if cached is None:
+            eng_id, boots, eng_time = self._discover_v3_engine(sock, addr, pinned_ip, target)
+        else:
+            eng_id, boots, eng_time = cached
+
+        for attempt in range(3):
+            auth_key = codec.derive_auth_key(target.auth_password, eng_id, auth_proto) if use_auth else b""
+            priv_key = (
+                codec.derive_priv_key(target.priv_password, eng_id, auth_proto, priv_proto) if use_priv else b""
+            )
+            enc_fn = (
+                (lambda spdu, b=boots, t=eng_time, pk=priv_key: v3_crypto.encrypt_scoped_pdu(
+                    spdu, priv_protocol=priv_proto, priv_key=pk, engine_boots=b, engine_time=t
+                ))
+                if use_priv
+                else None
+            )
+            dec_fn = (
+                (lambda data, salt, b, t, pk=priv_key: v3_crypto.decrypt_scoped_pdu(
+                    data, salt, priv_protocol=priv_proto, priv_key=pk, engine_boots=b, engine_time=t
+                ))
+                if use_priv
+                else None
+            )
+            msg_id = secrets.randbelow(0x7FFFFFFF) + 1
+            req_id = secrets.randbelow(0x7FFFFFFF) + 1
+            pkt = codec.build_v3_request(
+                pdu_tag,
+                msg_id=msg_id,
+                request_id=req_id,
+                oids=oids,
+                engine_id=eng_id,
+                engine_boots=boots,
+                engine_time=eng_time,
+                sec_level=sec_level,
+                username=target.username,
+                auth_protocol=auth_proto,
+                auth_key=auth_key,
+                encrypt_fn=enc_fn,
+                context_name=ctx_name,
+                field1=field1,
+                field2=field2,
+            )
+            resp = self._exchange_v3(
+                sock,
+                addr,
+                pinned_ip,
+                pkt,
+                msg_id,
+                target.retries,
+                auth_protocol=auth_proto,
+                auth_key=auth_key,
+                decrypt_fn=dec_fn,
+            )
+            if resp.pdu_tag == codec.TAG_REPORT:
+                rep_oid = resp.varbinds[0][0] if resp.varbinds else ""
+                if rep_oid == codec.OID_USM_UNKNOWN_ENGINE_IDS and resp.engine_id and attempt < 2:
+                    eng_id, boots, eng_time = resp.engine_id, resp.engine_boots, resp.engine_time
+                    self._store_cached_engine(pinned_ip, port, eng_id, boots, eng_time)
+                    continue
+                if rep_oid == codec.OID_USM_NOT_IN_TIME_WINDOWS and attempt < 2:
+                    # Reject unauthenticated time-window reports when authentication is enabled unless
+                    # our initial discovery returned boots=0,time=0 (two-stage Cisco engine discovery).
+                    if use_auth and not (resp.msg_flags & codec.MSG_FLAG_AUTH) and not (boots == 0 and eng_time == 0):
+                        raise OperationFailed("SNMPv3 rejected unauthenticated time-window report")
+                    if resp.engine_id:
+                        eng_id = resp.engine_id
+                    boots, eng_time = resp.engine_boots, resp.engine_time
+                    self._store_cached_engine(pinned_ip, port, eng_id, boots, eng_time)
+                    continue
+                msg = codec.USM_REPORT_MESSAGES.get(rep_oid) or (
+                    f"SNMPv3 agent returned report ({rep_oid})" if rep_oid else "SNMPv3 agent returned a Report-PDU"
+                )
+                raise OperationFailed(msg)
+
+            if use_auth and not (resp.msg_flags & codec.MSG_FLAG_AUTH):
+                raise OperationFailed("SNMPv3 response missing required authentication flag")
+            if use_priv and not (resp.msg_flags & codec.MSG_FLAG_PRIV):
+                raise OperationFailed("SNMPv3 response missing required encryption flag")
+            if resp.request_id != req_id:
+                raise OperationFailed("SNMPv3 response request ID mismatch")
+            if resp.engine_id:
+                self._store_cached_engine(pinned_ip, port, resp.engine_id, resp.engine_boots, resp.engine_time)
+            return resp
+        raise OperationFailed("SNMPv3 engine/time synchronization did not converge")
+
+    def _pdu_request(self, sock, addr, pinned_ip: str, target, pdu_tag: int, oids, field1: int = 0, field2: int = 0):
+        if getattr(target, "version", "v2c") == "v3":
+            return self._request_v3(sock, addr, pinned_ip, target, pdu_tag, oids, field1=field1, field2=field2)
+        req_id = secrets.randbelow(0x7FFFFFFF) + 1
+        if pdu_tag == codec.TAG_GET_REQUEST:
+            pkt = codec.build_get_request(target.community, req_id, oids)
+        elif pdu_tag == codec.TAG_GETNEXT_REQUEST:
+            pkt = codec.build_getnext_request(target.community, req_id, oids)
+        else:
+            pkt = codec.build_getbulk_request(
+                target.community, req_id, oids, non_repeaters=field1, max_repetitions=field2
+            )
+        return self._exchange(sock, addr, pinned_ip, pkt, req_id, target.retries)
+
+    def _get(self, sock, addr, pinned_ip: str, target, oids) -> dict:
+        resp = self._pdu_request(sock, addr, pinned_ip, target, codec.TAG_GET_REQUEST, oids)
         if resp.error_status != 0:
             err_name = codec.ERROR_NAMES.get(resp.error_status, f"error {resp.error_status}")
             raise OperationFailed(f"SNMP agent returned {err_name}")
@@ -115,12 +348,12 @@ class UdpSnmpClient:
         use_bulk = True
 
         while len(out) < max_rows:
-            req_id = secrets.randbelow(0x7FFFFFFF) + 1
             if use_bulk:
-                pkt = codec.build_getbulk_request(target.community, req_id, [current], non_repeaters=0, max_repetitions=20)
+                resp = self._pdu_request(
+                    sock, addr, pinned_ip, target, codec.TAG_GETBULK_REQUEST, [current], field1=0, field2=20
+                )
             else:
-                pkt = codec.build_getnext_request(target.community, req_id, [current])
-            resp = self._exchange(sock, addr, pinned_ip, pkt, req_id, target.retries)
+                resp = self._pdu_request(sock, addr, pinned_ip, target, codec.TAG_GETNEXT_REQUEST, [current])
             if resp.error_status != 0:
                 if use_bulk:
                     use_bulk = False
@@ -199,6 +432,7 @@ class UdpSnmpClient:
         total, on_cnt, detail = 0, 0, ""
         fru_inventory_read = False
         modules = {}
+        ent_models, ent_serials = {}, {}
         has_psu_class = any(mib._int_val(v, 0) == 6 for v in ent_classes.values())
         if vendor == "cisco":
             states = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_PSU_STATE)
@@ -309,7 +543,9 @@ class UdpSnmpClient:
         if total == 0 and has_psu_class:
             ent_state_oper = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_STATE_OPER)
             if ent_state_oper:
-                ent_models, ent_serials = _psu_hw()
+                hw_models, hw_serials = _psu_hw()
+                ent_models = ent_models or hw_models
+                ent_serials = ent_serials or hw_serials
                 total, on_cnt, detail = mib.parse_entity_state_psu(
                     ent_classes, ent_state_oper, ent_descrs, _names(), ent_models=ent_models, ent_serials=ent_serials
                 )
@@ -641,8 +877,13 @@ class UdpSnmpClient:
                 return psu_hw_cache[0]
 
             vendor = mib.vendor_from_sysoid(sys_object_id)
-            ios_xr = "IOS XR" in sys_descr.upper() or any(
-                mib.decode_text(m, 32).upper().startswith(("ASR-9", "ASR9")) for m in ent_models.values()
+            ios_xr = (
+                "IOS XR" in sys_descr.upper()
+                or any(mib.decode_text(m, 32).upper().startswith(("ASR-9", "ASR9", "NCS-5", "NC55")) for m in ent_models.values())
+                or any(
+                    mib.decode_text(d, 48).upper().startswith(("ASR 9", "ASR-9", "ASR9K", "NCS 5", "NCS-5"))
+                    for d in ent_descrs.values()
+                )
             )
             if ios_xr and vendor == "generic":
                 vendor = "cisco"

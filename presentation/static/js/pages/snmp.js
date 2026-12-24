@@ -4,24 +4,43 @@
    Loaded by presentation/templates/base.html on every screen; shares the global helper scope. */
 
 (() => {
-  /* ---------- 1. SNMPv2c Profiles (System Settings) ---------- */
+  /* ---------- 1. SNMPv2c & SNMPv3 Profiles (System Settings) ---------- */
   let snmpProfiles = [];
   let editProfileId = null;
+  let editProfileObj = null;
 
   const profList = $("#snmpProfList");
   const profDlg = $("#snmpProfDlg");
   const profFrm = $("#snmpProfFrm");
 
+  function fmtPrivProto(proto) {
+    const p = String(proto || "AES").toUpperCase();
+    return p === "AES" ? "AES-128" : p;
+  }
+
+  function profileProtoHTML(p) {
+    if (p.version === "v3") {
+      const sec = p.sec_level || "authPriv";
+      const alg = sec === "authPriv"
+        ? ` · ${p.auth_protocol || "SHA-256"}/${fmtPrivProto(p.priv_protocol)}`
+        : (sec === "authNoPriv" ? ` · ${p.auth_protocol || "SHA-256"}` : "");
+      const usr = p.username ? ` · ${p.username}` : "";
+      return `<span class="tag">SNMPv3</span> <span class="m">${esc(sec + alg + usr)}</span>`;
+    }
+    return '<span class="tag">SNMPv2c</span> <span class="d">Community</span>';
+  }
+
   function renderSnmpProfiles() {
     if (!profList) return;
     if (!snmpProfiles.length) {
-      profList.innerHTML = '<div class="snmp-empty-box"><b>No SNMPv2c profiles yet</b><span>Add a read-only community profile (e.g. <code>BdREN-RO</code>) and mark it Default to start polling devices automatically.</span></div>';
+      profList.innerHTML = '<div class="snmp-empty-box"><b>No SNMP profiles yet</b><span>Add an SNMPv2c community or SNMPv3 USM profile (e.g. <code>BdREN-RO</code>) and mark it Default to start polling devices automatically.</span></div>';
       return;
     }
     profList.innerHTML = `<div class="tbl stack snmp-prof-tbl"><table>
-      <thead><tr><th>Profile</th><th>Port</th><th>Timeout / Retries</th><th class="ctr">Devices</th><th>Notes</th><th class="ac">Action</th></tr></thead>
+      <thead><tr><th>Profile</th><th>Protocol / Security</th><th>Port</th><th>Timeout / Retries</th><th class="ctr">Devices</th><th>Notes</th><th class="ac">Action</th></tr></thead>
       <tbody>${snmpProfiles.map(p => `<tr>
         <td><b>${esc(p.name)}</b>${p.is_default ? ' <span class="tag">Default</span>' : ""}</td>
+        <td>${profileProtoHTML(p)}</td>
         <td class="m">${p.port}</td>
         <td class="m">${p.timeout_s}s &middot; ${p.retries} retr${p.retries === 1 ? "y" : "ies"}</td>
         <td class="ctr m">${fmtNum(p.device_count || 0)}</td>
@@ -36,26 +55,68 @@
       snmpProfiles = await api("/api/snmp/profiles");
       renderSnmpProfiles();
     } catch (err) {
-      profList.innerHTML = errorState("Could not load SNMPv2c profiles", err);
+      profList.innerHTML = errorState("Could not load SNMP profiles", err);
     }
   }
   window.loadSnmpProfiles = loadSnmpProfiles;
 
+  function syncProfileFields() {
+    if (!profFrm) return;
+    const e = profFrm.elements;
+    const isV3 = e.version.value === "v3";
+    const sec = e.sec_level ? e.sec_level.value : "authPriv";
+    const needAuth = isV3 && (sec === "authNoPriv" || sec === "authPriv");
+    const needPriv = isV3 && sec === "authPriv";
+    const p = editProfileObj;
+
+    profFrm.querySelectorAll("[data-snmp-v2c]").forEach(el => { el.hidden = isV3; });
+    profFrm.querySelectorAll("[data-snmp-v3]").forEach(el => { el.hidden = !isV3; });
+    profFrm.querySelectorAll("[data-snmp-v3-auth]").forEach(el => { el.hidden = !needAuth; });
+    profFrm.querySelectorAll("[data-snmp-v3-priv]").forEach(el => { el.hidden = !needPriv; });
+
+    e.community.required = !isV3 && !(p && p.has_community);
+    e.community.placeholder = (p && p.has_community)
+      ? "Saved (hidden). Leave empty to keep current"
+      : "Read-only community string";
+    if (e.username) e.username.required = isV3;
+    if (e.auth_password) {
+      e.auth_password.required = needAuth && !(p && p.has_auth_password);
+      e.auth_password.placeholder = (p && p.has_auth_password)
+        ? "Saved (hidden). Leave empty to keep current"
+        : "Minimum 8 characters";
+    }
+    if (e.priv_password) {
+      e.priv_password.required = needPriv && !(p && p.has_priv_password);
+      e.priv_password.placeholder = (p && p.has_priv_password)
+        ? "Saved (hidden). Leave empty to keep current"
+        : "Minimum 8 characters";
+    }
+    if (typeof clearFormErrors === "function") clearFormErrors(profFrm);
+  }
+
   function openProfileModal(p = null) {
     if (!profDlg || !profFrm) return;
     editProfileId = p ? p.id : null;
-    $("#snmpProfTitle").textContent = p ? `Edit ${p.name}` : "Add SNMPv2c profile";
+    editProfileObj = p;
+    $("#snmpProfTitle").textContent = p ? `Edit ${p.name}` : "Add SNMP profile";
     profFrm.reset();
     const e = profFrm.elements;
     e.name.value = p ? p.name : "";
+    e.version.value = (p && p.version === "v3") ? "v3" : "v2c";
     e.community.value = "";
-    e.community.required = !p;
-    e.community.placeholder = p ? "Saved (hidden). Leave empty to keep current" : "Read-only community string";
+    if (e.sec_level) e.sec_level.value = (p && p.sec_level) ? p.sec_level : "authPriv";
+    if (e.username) e.username.value = p ? (p.username || "") : "";
+    if (e.auth_protocol) e.auth_protocol.value = (p && p.auth_protocol) ? p.auth_protocol : "SHA-256";
+    if (e.auth_password) e.auth_password.value = "";
+    if (e.priv_protocol) e.priv_protocol.value = (p && p.priv_protocol) ? p.priv_protocol : "AES";
+    if (e.priv_password) e.priv_password.value = "";
+    if (e.context_name) e.context_name.value = p ? (p.context_name || "") : "";
     e.port.value = p ? p.port : 161;
     e.timeout_s.value = p ? p.timeout_s : 3;
     e.retries.value = p ? p.retries : 1;
     e.is_default.checked = p ? !!p.is_default : snmpProfiles.length === 0;
     e.notes.value = p ? (p.notes || "") : "";
+    syncProfileFields();
     profDlg.showModal();
     e.name.focus();
   }
@@ -82,7 +143,7 @@
           run: () => api(`/api/snmp/profiles/${p.id}`, { method: "DELETE" }),
         });
         if (ok) {
-          toast("SNMPv2c profile deleted.", { title: "Deleted" });
+          toast("SNMP profile deleted.", { title: "Deleted" });
           sfx.play("del");
           loadSnmpProfiles();
         }
@@ -91,18 +152,22 @@
   }
 
   if (profFrm) {
+    profFrm.elements.version?.addEventListener("change", syncProfileFields);
+    profFrm.elements.sec_level?.addEventListener("change", syncProfileFields);
     profFrm.addEventListener("submit", async e => {
       e.preventDefault();
       const raw = Object.fromEntries(new FormData(profFrm));
       raw.is_default = profFrm.elements.is_default.checked;
-      if (editProfileId && !raw.community) delete raw.community;
+      if (!raw.community) delete raw.community;
+      if (!raw.auth_password) delete raw.auth_password;
+      if (!raw.priv_password) delete raw.priv_password;
       try {
         if (editProfileId) {
           await api(`/api/snmp/profiles/${editProfileId}`, J("PUT", raw));
-          toast("SNMPv2c profile updated.", { title: "Profile saved" });
+          toast("SNMP profile updated.", { title: "Profile saved" });
         } else {
           await api("/api/snmp/profiles", J("POST", raw));
-          toast("SNMPv2c profile added.", { title: "Profile added" });
+          toast("SNMP profile added.", { title: "Profile added" });
         }
         profDlg.close();
         sfx.play("ok");
@@ -326,7 +391,7 @@
     }
     if (s.port_count > 0) {
       const pDown = s.ports_down != null ? s.ports_down : Math.max(0, s.port_count - s.ports_up);
-      chips.push(`<span><b>Ports:</b> <em>${fmtNum(s.ports_up)} Up</em> &middot; ${fmtNum(pDown)} Not up</span>`);
+      chips.push(`<span><b>Ports:</b> <em>${fmtNum(s.ports_up)} Up</em> &middot; ${fmtNum(pDown)} Down</span>`);
     }
     if (s.uptime_text) {
       chips.push(`<span><b>Uptime:</b> <em class="m">${esc(s.uptime_text)}</em></span>`);
@@ -352,7 +417,7 @@
     const summary = inventoryOnly && /^(\d+) power supplies: PRESENT$/.exec(s.psu_detail);
     const detected = summary ? Number(summary[1]) : psuItems.length;
     const isXR = /IOS[ -]?XR/i.test(s.sys_descr || "") || /^ASR-?9\d{3}/i.test(s.model_name || "");
-    const xrAccess = s.has_community_override ? "device override" : "SNMP profile";
+    const xrAccess = (s.has_credential_override || s.has_community_override) ? "device override" : "SNMP profile";
     const missingPSU = isXR && s.last_status === "OK"
       ? `No PSU readings. Check IOS XR SystemOwner access for the ${xrAccess}.`
       : "SNMP has not identified any power supplies.";
@@ -429,7 +494,7 @@
     const portTone = portTotal === 0 ? "idle" : (portsUp > 0 ? "ok" : "warn");
     const portBadge = portTotal > 0 ? tightPill("info", `${fmtNum(portTotal)} Total`) : tightPill("idle", "Not polled");
     const portMain = portTotal > 0
-      ? `<div class="snmp-metric snmp-metric-ports"><b class="is-up">${fmtNum(portsUp)}</b><span>Up</span><em class="sep">·</em><b class="is-down">${fmtNum(portsDown)}</b><span>Not up</span></div>`
+      ? `<div class="snmp-metric snmp-metric-ports"><b class="is-up">${fmtNum(portsUp)}</b><span>Up</span><em class="sep">·</em><b class="is-down">${fmtNum(portsDown)}</b><span>Down</span></div>`
       : `<div class="snmp-metric muted"><b>—</b><span>Not polled</span></div>`;
     const upPct = portTotal > 0 ? Math.round((portsUp / portTotal) * 100) : 0;
     const portBarHTML = `<div class="snmp-meter-wrap">
@@ -644,7 +709,7 @@
     if (!s.enabled && s.enabled === false) {
       inner = '<div class="snmp-empty-box"><b>SNMP polling is disabled on this device</b><span>Enable SNMP in Configure to read live port status.</span></div>';
     } else if (!s.effective_profile_name && !s.has_override) {
-      inner = `<div class="snmp-empty-box"><b>No SNMPv2c profile configured</b><span>Assign a Default profile in System Settings or click Configure on this device.</span></div>`;
+      inner = `<div class="snmp-empty-box"><b>No SNMP profile configured</b><span>Assign a Default profile in System Settings or click Configure on this device.</span></div>`;
     } else if (liveLoading) {
       inner = '<div class="loading-block" role="status"><span class="spin"></span>Reading live port status &amp; optical TX/RX power from device…</div>';
     } else if (liveError) {
@@ -740,7 +805,7 @@
       : "";
 
     const unconfigured = !s.last_status && !s.effective_profile_name && !s.has_override
-      ? `<div class="snmp-hint-bar"><span>No SNMPv2c profile or device community is assigned yet.</span>${isOp() ? '<button type="button" class="link" data-snmp-cfg>Configure SNMPv2c</button>' : ""}</div>`
+      ? `<div class="snmp-hint-bar"><span>No SNMP profile or device credential override is assigned yet.</span>${isOp() ? '<button type="button" class="link" data-snmp-cfg>Configure SNMP</button>' : ""}</div>`
       : "";
 
     snmpBox.innerHTML = `<div class="card snmp-card-panel">
@@ -760,7 +825,7 @@
         ${rebootBanner}${alertBar}${errorBar}${unconfigured}
         ${healthCardsHTML(s)}
         <div class="snmp-meta-strip">
-          <div class="snmp-ms-item"><small>SNMP Profile</small><b title="${esc(cfgLabel + overrideText)}">${esc(cfgLabel)}${s.has_override ? ' <span class="tag">Override</span>' : ""}${!s.enabled ? ' <span class="tag">Disabled</span>' : ""}</b></div>
+          <div class="snmp-ms-item"><small>SNMP Profile</small><b title="${esc(cfgLabel + overrideText)}">${esc(cfgLabel)}${s.effective_version ? ` <span class="tag">${s.effective_version === "v3" ? "v3" : "v2c"}</span>` : ""}${s.has_override ? ' <span class="tag">Override</span>' : ""}${!s.enabled ? ' <span class="tag">Disabled</span>' : ""}</b></div>
           <div class="snmp-ms-item"><small>Model</small><b title="${esc(modelLabel)}">${esc(modelLabel)}</b></div>
           <div class="snmp-ms-item"><small>Uptime</small><b class="m">${esc(s.uptime_text || "-")}</b></div>
           <div class="snmp-ms-item"><small>Last Polled</small><b>${s.last_poll_at ? esc(fmtBdDateTime(s.last_poll_at)) : "Never"}</b></div>
@@ -800,23 +865,77 @@
     }
   }
 
+  function syncDeviceOverrideFields() {
+    if (!devFrm || !curSnmp) return;
+    const f = devFrm.elements;
+    const clearing = !!f.clear_override?.checked;
+    const mode = clearing ? "inherit" : (f.version_override?.value || "inherit");
+    const isV2 = mode === "v2c";
+    const isV3 = mode === "v3";
+    const sec = f.sec_level_override ? f.sec_level_override.value : "authPriv";
+    const needAuth = isV3 && (sec === "authNoPriv" || sec === "authPriv");
+    const needPriv = isV3 && sec === "authPriv";
+
+    if (f.version_override) f.version_override.disabled = clearing;
+    if (f.port_override) f.port_override.disabled = clearing;
+
+    devFrm.querySelectorAll("[data-dev-v2c]").forEach(el => { el.hidden = !isV2; });
+    devFrm.querySelectorAll("[data-dev-v3]").forEach(el => { el.hidden = !isV3; });
+    devFrm.querySelectorAll("[data-dev-v3-auth]").forEach(el => { el.hidden = !needAuth; });
+    devFrm.querySelectorAll("[data-dev-v3-priv]").forEach(el => { el.hidden = !needPriv; });
+
+    if (f.community_override) {
+      f.community_override.required = isV2 && !curSnmp.has_community_override;
+      f.community_override.placeholder = curSnmp.has_community_override
+        ? "Saved override (hidden). Leave empty to keep"
+        : "Read-only community string";
+    }
+    if (f.username_override) f.username_override.required = isV3;
+    if (f.auth_password_override) {
+      f.auth_password_override.required = needAuth && !curSnmp.has_auth_password_override;
+      f.auth_password_override.placeholder = curSnmp.has_auth_password_override
+        ? "Saved override (hidden). Leave empty to keep"
+        : "Minimum 8 characters";
+    }
+    if (f.priv_password_override) {
+      f.priv_password_override.required = needPriv && !curSnmp.has_priv_password_override;
+      f.priv_password_override.placeholder = curSnmp.has_priv_password_override
+        ? "Saved override (hidden). Leave empty to keep"
+        : "Minimum 8 characters";
+    }
+    if (typeof clearFormErrors === "function") clearFormErrors(devFrm);
+  }
+
   async function openDeviceSnmpModal() {
     if (!devDlg || !devFrm || !curSnmp) return;
     let profiles = [];
     try { profiles = await api("/api/snmp/profiles"); } catch (e) {}
     const sel = devFrm.elements.profile_id;
-    const defLabel = curSnmp.default_profile ? `Use default (${curSnmp.default_profile.name})` : "Use default SNMP profile (none set)";
+    const pVer = p => (p && p.version === "v3") ? "SNMPv3" : "SNMPv2c";
+    const defLabel = curSnmp.default_profile
+      ? `Use default (${curSnmp.default_profile.name} · ${pVer(curSnmp.default_profile)})`
+      : "Use default SNMP profile (none set)";
     sel.innerHTML = `<option value="">${esc(defLabel)}</option>` +
-      profiles.map(p => `<option value="${p.id}">${esc(p.name)} (UDP ${p.port})</option>`).join("");
+      profiles.map(p => `<option value="${p.id}">${esc(p.name)} (${pVer(p)} · UDP ${p.port})</option>`).join("");
     devFrm.reset();
-    devFrm.elements.enabled.checked = curSnmp.enabled !== false;
+    const f = devFrm.elements;
+    f.enabled.checked = curSnmp.enabled !== false;
     sel.value = curSnmp.profile_id ? String(curSnmp.profile_id) : "";
-    devFrm.elements.community_override.value = "";
-    devFrm.elements.community_override.placeholder = curSnmp.has_community_override
-      ? "Saved override (hidden). Leave empty to keep"
-      : "Optional device-specific community";
-    devFrm.elements.port_override.value = curSnmp.port_override != null ? String(curSnmp.port_override) : "";
-    devFrm.elements.clear_override.checked = false;
+    const initMode = curSnmp.version_override === "v3"
+      ? "v3"
+      : ((curSnmp.version_override === "v2c" || curSnmp.has_community_override) ? "v2c" : "inherit");
+    if (f.version_override) f.version_override.value = initMode;
+    f.community_override.value = "";
+    if (f.sec_level_override) f.sec_level_override.value = curSnmp.sec_level_override || "authPriv";
+    if (f.username_override) f.username_override.value = curSnmp.username_override || "";
+    if (f.auth_protocol_override) f.auth_protocol_override.value = curSnmp.auth_protocol_override || "SHA-256";
+    if (f.auth_password_override) f.auth_password_override.value = "";
+    if (f.priv_protocol_override) f.priv_protocol_override.value = curSnmp.priv_protocol_override || "AES";
+    if (f.priv_password_override) f.priv_password_override.value = "";
+    if (f.context_override) f.context_override.value = curSnmp.context_override || "";
+    f.port_override.value = curSnmp.port_override != null ? String(curSnmp.port_override) : "";
+    f.clear_override.checked = false;
+    syncDeviceOverrideFields();
     devDlg.showModal();
   }
 
@@ -833,7 +952,7 @@
     ifSort = {k: "", dir: 1};
     if (typeof PAGES !== "undefined") PAGES.snmpPorts = 1;
     if (snmpStrip) snmpStrip.innerHTML = "";
-    snmpBox.innerHTML = '<div class="card snmp-card-panel"><div class="loading-block" role="status"><span class="spin"></span>Loading SNMPv2c health…</div></div>';
+    snmpBox.innerHTML = '<div class="card snmp-card-panel"><div class="loading-block" role="status"><span class="spin"></span>Loading SNMP health…</div></div>';
     try {
       const data = await api(`/api/snmp/devices/${deviceId}`);
       if (curDeviceId !== deviceId) return;
@@ -844,7 +963,7 @@
       }
     } catch (err) {
       if (curDeviceId !== deviceId) return;
-      snmpBox.innerHTML = `<div class="card snmp-card-panel">${errorState("Could not load SNMPv2c health", err)}</div>`;
+      snmpBox.innerHTML = `<div class="card snmp-card-panel">${errorState("Could not load SNMP health", err)}</div>`;
     }
   }
   window.loadDeviceSnmp = loadDeviceSnmp;
@@ -898,7 +1017,7 @@
           curSnmp = res.snmp;
           liveState = null;
           renderDeviceSnmp();
-          if (res.ok) toast("SNMPv2c PSU, CPU & ports updated.", { title: "SNMP polled" });
+          if (res.ok) toast("SNMP hardware health & ports updated.", { title: "SNMP polled" });
           else toast(res.error || "SNMP poll failed.", { type: "warning", title: "SNMP poll failed" });
           if (typeof loadNotifications === "function") loadNotifications(true);
           if (res.ok && activeDpTab === "snmp") fetchLive(false);
@@ -949,14 +1068,26 @@
   }
 
   if (devFrm) {
+    devFrm.elements.version_override?.addEventListener("change", syncDeviceOverrideFields);
+    devFrm.elements.sec_level_override?.addEventListener("change", syncDeviceOverrideFields);
+    devFrm.elements.clear_override?.addEventListener("change", syncDeviceOverrideFields);
     devFrm.addEventListener("submit", async e => {
       e.preventDefault();
       if (!curDeviceId) return;
       const f = devFrm.elements;
+      const mode = f.version_override ? f.version_override.value : "inherit";
       const body = {
         enabled: f.enabled.checked,
         profile_id: f.profile_id.value || null,
-        community_override: f.community_override.value || "",
+        version_override: mode,
+        community_override: mode === "v2c" ? (f.community_override.value || "") : "",
+        sec_level_override: mode === "v3" ? (f.sec_level_override?.value || "authPriv") : "",
+        username_override: mode === "v3" ? (f.username_override?.value || "") : "",
+        auth_protocol_override: mode === "v3" ? (f.auth_protocol_override?.value || "SHA-256") : "",
+        auth_password_override: mode === "v3" ? (f.auth_password_override?.value || "") : "",
+        priv_protocol_override: mode === "v3" ? (f.priv_protocol_override?.value || "AES") : "",
+        priv_password_override: mode === "v3" ? (f.priv_password_override?.value || "") : "",
+        context_override: mode === "v3" ? (f.context_override?.value || "") : "",
         port_override: f.port_override.value || null,
         clear_override: f.clear_override.checked,
       };
@@ -965,7 +1096,7 @@
         curSnmp = res.snmp;
         devDlg.close();
         sfx.play("ok");
-        toast("Device SNMPv2c configuration saved.", { title: "SNMP saved" });
+        toast("Device SNMP configuration saved.", { title: "SNMP saved" });
         renderDeviceSnmp();
       } catch (err) {
         formError(devFrm, err);

@@ -1,4 +1,4 @@
-"""SNMPv2c domain entities: profiles, per-device config/snapshots, live interfaces and LLDP/CDP neighbors."""
+"""SNMPv2c & SNMPv3 domain entities: profiles, per-device config/snapshots, live interfaces and neighbors."""
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
@@ -6,7 +6,7 @@ from typing import Optional
 
 @dataclass
 class SnmpProfile:
-    """Reusable SNMPv2c credential profile. `community` is Fernet-encrypted at rest."""
+    """Reusable SNMPv2c / SNMPv3 credential profile. Secrets are Fernet-encrypted at rest."""
     id: Optional[int]
     name: str
     community: str = ""                 # encrypted (SecretBox); "" = unset
@@ -17,15 +17,31 @@ class SnmpProfile:
     notes: str = ""
     created_at: Optional[datetime] = None
     device_count: int = 0
+    version: str = "v2c"                # "v2c" | "v3"
+    sec_level: str = "authPriv"         # "noAuthNoPriv" | "authNoPriv" | "authPriv"
+    username: str = ""
+    auth_protocol: str = "SHA-256"      # "SHA" | "SHA-224" | "SHA-256" | "SHA-384" | "SHA-512" | "MD5"
+    auth_password: str = ""             # encrypted (SecretBox); "" = unset
+    priv_protocol: str = "AES"          # "AES" | "AES-192" | "AES-256" | "DES"
+    priv_password: str = ""             # encrypted (SecretBox); "" = unset
+    context_name: str = ""
 
     @property
     def has_community(self):
         return bool(self.community)
 
+    @property
+    def has_auth_password(self):
+        return bool(self.auth_password)
+
+    @property
+    def has_priv_password(self):
+        return bool(self.priv_password)
+
 
 @dataclass
 class DeviceSnmp:
-    """Per-device SNMPv2c configuration, cached inventory snapshot and reboot state."""
+    """Per-device SNMPv2c/v3 configuration, cached inventory snapshot and reboot state."""
     device_id: int
     enabled: bool = True
     profile_id: Optional[int] = None
@@ -58,10 +74,33 @@ class DeviceSnmp:
     reboot_detected_at: Optional[datetime] = None
     reboot_prev_uptime_cs: Optional[int] = None
     reboot_ack_at: Optional[datetime] = None
+    profile_version: str = ""
+    version_override: str = ""          # "" (inherit), "v2c", "v3"
+    sec_level_override: str = ""
+    username_override: str = ""
+    auth_protocol_override: str = ""
+    auth_password_override: str = ""    # encrypted (SecretBox)
+    priv_protocol_override: str = ""
+    priv_password_override: str = ""    # encrypted (SecretBox)
+    context_override: str = ""
+
+    @property
+    def effective_override_version(self) -> str:
+        if self.version_override in ("v2c", "v3"):
+            return self.version_override
+        if self.username_override:
+            return "v3"
+        if self.community_override:
+            return "v2c"
+        return ""
+
+    @property
+    def has_credential_override(self) -> bool:
+        return bool(self.effective_override_version)
 
     @property
     def has_override(self):
-        return bool(self.community_override) or self.port_override is not None
+        return self.has_credential_override or self.port_override is not None
 
     @property
     def psu_down(self):
@@ -84,12 +123,20 @@ class DeviceSnmp:
 
 @dataclass(frozen=True)
 class SnmpTarget:
-    """Resolved target handed to the UDP SNMPv2c client (never logged or returned to browsers)."""
+    """Resolved target handed to the UDP SNMPv2c/v3 client (never logged or returned to browsers)."""
     ip: str
     port: int
-    community: str = field(repr=False)  # plaintext community for the wire packet
+    community: str = field(default="", repr=False)      # plaintext community for v2c wire packet
     timeout_s: int = 3
     retries: int = 1
+    version: str = "v2c"                                # "v2c" | "v3"
+    sec_level: str = "noAuthNoPriv"                     # "noAuthNoPriv" | "authNoPriv" | "authPriv"
+    username: str = ""
+    auth_protocol: str = "SHA-256"
+    auth_password: str = field(default="", repr=False)  # plaintext USM auth passphrase
+    priv_protocol: str = "AES"
+    priv_password: str = field(default="", repr=False)  # plaintext USM privacy passphrase
+    context_name: str = ""
 
 
 @dataclass(frozen=True)

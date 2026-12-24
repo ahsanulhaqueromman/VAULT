@@ -1,14 +1,22 @@
-"""SNMPv2c serializers: convert domain entities to safe JSON (never exposing community strings)."""
+"""SNMPv2c & SNMPv3 serializers: convert domain entities to safe JSON (never exposing secrets)."""
 from core.utils import fmt_dt
 from domain.snmp.rules import DEFAULT_TEMP_THRESHOLD, format_uptime
 
 
 def profile_json(profile):
-    """SnmpProfile -> JSON without the encrypted or plaintext community string."""
+    """SnmpProfile -> JSON without encrypted or plaintext community / USM passwords."""
     return {
         "id": profile.id,
         "name": profile.name,
+        "version": profile.version or "v2c",
         "has_community": profile.has_community,
+        "sec_level": profile.sec_level or "authPriv",
+        "username": profile.username or "",
+        "auth_protocol": profile.auth_protocol or "SHA-256",
+        "has_auth_password": profile.has_auth_password,
+        "priv_protocol": profile.priv_protocol or "AES",
+        "has_priv_password": profile.has_priv_password,
+        "context_name": profile.context_name or "",
         "port": profile.port,
         "timeout_s": profile.timeout_s,
         "retries": profile.retries,
@@ -20,21 +28,47 @@ def profile_json(profile):
 
 
 def device_snmp_json(cfg, default_profile=None, cpu_threshold=80):
-    """DeviceSnmp -> JSON without any community string."""
+    """DeviceSnmp -> JSON without any community string or USM passwords."""
     effective_name = cfg.profile_name or (default_profile.name if default_profile else "")
+    ov_ver = cfg.effective_override_version
+    if ov_ver:
+        effective_version = ov_ver
+    elif cfg.profile_id:
+        effective_version = cfg.profile_version or "v2c"
+    elif default_profile:
+        effective_version = default_profile.version or "v2c"
+    else:
+        effective_version = ""
+
     return {
         "device_id": cfg.device_id,
         "enabled": cfg.enabled,
         "profile_id": cfg.profile_id,
         "profile_name": cfg.profile_name,
+        "profile_version": cfg.profile_version or "",
         "default_profile": (
-            {"id": default_profile.id, "name": default_profile.name, "port": default_profile.port}
+            {
+                "id": default_profile.id,
+                "name": default_profile.name,
+                "port": default_profile.port,
+                "version": default_profile.version or "v2c",
+            }
             if default_profile
             else None
         ),
         "effective_profile_name": effective_name,
+        "effective_version": effective_version,
         "has_override": cfg.has_override,
+        "has_credential_override": cfg.has_credential_override,
+        "version_override": ov_ver,
         "has_community_override": bool(cfg.community_override),
+        "sec_level_override": cfg.sec_level_override or "authPriv",
+        "username_override": cfg.username_override or "",
+        "auth_protocol_override": cfg.auth_protocol_override or "SHA-256",
+        "has_auth_password_override": bool(cfg.auth_password_override),
+        "priv_protocol_override": cfg.priv_protocol_override or "AES",
+        "has_priv_password_override": bool(cfg.priv_password_override),
+        "context_override": cfg.context_override or "",
         "port_override": cfg.port_override,
         "sys_name": cfg.sys_name,
         "sys_descr": cfg.sys_descr,

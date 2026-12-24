@@ -1,4 +1,4 @@
-"""SNMPv2c HTTP views: /api/snmp/* endpoints."""
+"""SNMPv2c & SNMPv3 HTTP views: /api/snmp/* endpoints."""
 import threading
 
 from django.core.cache import cache
@@ -49,7 +49,7 @@ def profiles(request):
         request,
         "snmp.profile.add",
         profile.name,
-        f"port={profile.port}; default={profile.is_default}",
+        f"version={profile.version}; port={profile.port}; default={profile.is_default}" + (f"; sec={profile.sec_level}" if profile.version == "v3" else ""),
     )
     return JsonResponse({"ok": True, "profile": serializers.profile_json(profile)})
 
@@ -60,7 +60,7 @@ def profile_detail(request, pk):
     uc = container.snmp()
     if request.method == "DELETE":
         profile = uc.delete_profile(pk)
-        record_audit(request, "snmp.profile.delete", profile.name, "SNMPv2c profile removed")
+        record_audit(request, "snmp.profile.delete", profile.name, "SNMP profile removed")
         return JsonResponse({"ok": True})
     data = parse_json(request)
     profile = uc.update_profile(pk, data)
@@ -68,7 +68,7 @@ def profile_detail(request, pk):
         request,
         "snmp.profile.update",
         profile.name,
-        f"port={profile.port}; default={profile.is_default}",
+        f"version={profile.version}; port={profile.port}; default={profile.is_default}" + (f"; sec={profile.sec_level}" if profile.version == "v3" else ""),
     )
     return JsonResponse({"ok": True, "profile": serializers.profile_json(profile)})
 

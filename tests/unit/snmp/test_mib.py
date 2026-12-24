@@ -960,6 +960,74 @@ class MibParserTests(unittest.TestCase):
             (2, 1, "PSU1: ON, PSU3: DOWN"),
         )
 
+    def test_asr9006_dc_optics_linecards_and_sensordie_regressions(self):
+        from unittest.mock import Mock
+        from domain.snmp.entities import SnmpTarget
+        from infrastructure.snmp.client import UdpSnmpClient
+
+        # Exact ASR-9006-DC screenshot case: SFPs + "ASR 9000 8-port 10GE Module" even with positive current
+        fru_oper = {str(i): 2 for i in range(1, 29)}
+        descrs = {str(i): b"Multirate 10GBASE-SR, SMF" for i in range(1, 10)}
+        descrs.update({str(i): b"1000BASE-LX/LH SFP transceiver" for i in range(10, 20)})
+        descrs.update({str(i): b"10GBASE-LR SFP+ Module for SMF" for i in range(20, 27)})
+        descrs["27"] = b"ASR 9000 8-port 10GE Module"
+        descrs["28"] = b"ASR9K Route Switch Processor"
+        classes = {k: 9 for k in fru_oper}
+        currents = {k: 500 for k in fru_oper}
+
+        self.assertEqual(mib.parse_cisco_fru_psu(fru_oper, descrs, classes), (0, 0, ""))
+        self.assertEqual(mib.cisco_power_modules(classes, descrs, {}, {}, {}, currents), {})
+        self.assertTrue(
+            mib.has_non_psu_detail(
+                "Multirate 10GBASE-SR · SMF: ON, 1000BASE-LX/LH SFP transceiver: ON, ASR 9000 8-port 10GE Module: ON"
+            )
+        )
+        self.assertFalse(mib.has_non_psu_detail("0/PS0/M0/SP: ON, 0/PS0/M1/SP: DOWN"))
+        self.assertFalse(mib.has_non_psu_detail("PWR-2KW-DC-V2: ON, PS2: DOWN"))
+
+        # Real Cisco PSU part numbers & 64-bit IOS XR names ARE detected cleanly
+        real_oper = {"1": 2, "2": 2, "3": 8, "4": 2}
+        real_models = {"1": b"A9K-3KW-AC", "2": b"NC55-PWR-3KW-AC", "3": b"NXA-PAC-650W-PE"}
+        real_names = {"4": b"0/PM0"}
+        self.assertEqual(
+            mib.parse_cisco_fru_psu(real_oper, {}, {"1": 9, "2": 9, "3": 9, "4": 9}, ent_models=real_models, ent_names=real_names),
+            (4, 3, "A9K-3KW-AC: ON, NC55-PWR-3KW-AC: ON, NXA-PAC-650W-PE: DOWN, 0/PM0: ON"),
+        )
+
+        # include_static=False does not wipe walked ent_models when matching ENTITY-STATE-MIB
+        cli = UdpSnmpClient()
+        cli._resolve_pinned = lambda h: h
+        cli._open_socket = lambda *a: (Mock(), None)
+        cli._get = lambda *a: {mib.OID_SYS_OBJECT_ID: b"1.3.6.1.4.1.9.1.1", mib.OID_SYS_DESCR: b"Cisco IOS XR Software"}
+        cli._safe_get = lambda *a: {}
+        tables = {
+            mib.OID_ENT_PHYSICAL_CLASS: {"1": 9, "2": 9},
+            mib.OID_ENT_PHYSICAL_MODEL: {"1": b"PWR-2KW-DC-V2", "2": b""},
+            mib.OID_ENT_PHYSICAL_NAME: {"1": b"0/PS0/M0/SP", "2": b"0/PS0/M1/SP"},
+            mib.OID_CISCO_FRU_CURRENT: {"1": 2000, "2": 0},
+            mib.OID_ENT_STATE_OPER: {"1": 3, "2": 2},
+        }
+        cli._safe_walk = lambda *a: tables.get(a[-1], {})
+        snap = cli.poll_inventory(SnmpTarget(ip="192.0.2.9", port=161, community="ro"), include_static=False)
+        # Slot 2 has st=2 (disabled) and blank model/serial while slot 1 has PWR-2KW-DC-V2 -> empty bay 2 skipped!
+        self.assertEqual((snap.psu_total, snap.psu_on, snap.psu_detail), (1, 1, "0/PS0/M0/SP: ON"))
+
+        # ASR 9000 "Inlet Temperature Sensordie_Hotspot0" / "Sensordie_Fab0" silicon die sensors do not mask ambient Inlet0
+        peak, detail, alert = mib.parse_entity_sensor_temp(
+            types={"1": 8, "2": 8, "3": 8},
+            scales={"1": 9, "2": 9, "3": 9},
+            precs={"1": 1, "2": 1, "3": 1},
+            values={"1": 340, "2": 630, "3": 625},
+            statuses={"1": 1, "2": 1, "3": 1},
+            ent_descrs={
+                "1": b"Inlet0",
+                "2": b"Inlet Temperature Sensordie_Hotspot0",
+                "3": b"Inlet Temperature Sensordie_Fab0",
+            },
+            include_alert=True,
+        )
+        self.assertEqual((peak, detail, alert), (34, "Inlet0: 34°C", False))
+
 
 if __name__ == "__main__":
     unittest.main()

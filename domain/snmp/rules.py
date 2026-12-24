@@ -1,12 +1,69 @@
-"""SNMPv2c domain rules: profile/device validation, reboot detection and uptime formatting. Pure Python."""
+"""SNMPv2c & SNMPv3 domain rules: profile/device validation, reboot detection and uptime formatting. Pure Python."""
 from domain.shared.errors import ValidationError
 
 PROFILE_NAME_MAX = 80
 COMMUNITY_MAX = 128
+USERNAME_MAX = 128
+CONTEXT_MAX = 128
+USM_SECRET_MIN = 8
+USM_SECRET_MAX = 128
 NOTES_MAX = 250
 MIN_PORT, MAX_PORT = 1, 65535
 MIN_TIMEOUT_S, MAX_TIMEOUT_S = 1, 15
 MIN_RETRIES, MAX_RETRIES = 0, 3
+
+SNMP_VERSION_V2C = "v2c"
+SNMP_VERSION_V3 = "v3"
+SNMP_VERSIONS = (SNMP_VERSION_V2C, SNMP_VERSION_V3)
+
+SEC_NOAUTH_NOPRIV = "noAuthNoPriv"
+SEC_AUTH_NOPRIV = "authNoPriv"
+SEC_AUTH_PRIV = "authPriv"
+SEC_LEVELS = (SEC_NOAUTH_NOPRIV, SEC_AUTH_NOPRIV, SEC_AUTH_PRIV)
+
+AUTH_PROTOCOLS = ("SHA", "SHA-224", "SHA-256", "SHA-384", "SHA-512", "MD5")
+PRIV_PROTOCOLS = ("AES", "AES-192", "AES-256", "DES")
+
+_VERSION_ALIASES = {
+    "2": SNMP_VERSION_V2C,
+    "2c": SNMP_VERSION_V2C,
+    "v2": SNMP_VERSION_V2C,
+    "v2c": SNMP_VERSION_V2C,
+    "snmpv2": SNMP_VERSION_V2C,
+    "snmpv2c": SNMP_VERSION_V2C,
+    "3": SNMP_VERSION_V3,
+    "v3": SNMP_VERSION_V3,
+    "snmpv3": SNMP_VERSION_V3,
+}
+_SEC_LEVEL_ALIASES = {
+    "noauthnopriv": SEC_NOAUTH_NOPRIV,
+    "authnopriv": SEC_AUTH_NOPRIV,
+    "authpriv": SEC_AUTH_PRIV,
+}
+_AUTH_PROTO_ALIASES = {
+    "sha": "SHA",
+    "sha1": "SHA",
+    "sha-1": "SHA",
+    "sha224": "SHA-224",
+    "sha-224": "SHA-224",
+    "sha256": "SHA-256",
+    "sha-256": "SHA-256",
+    "sha384": "SHA-384",
+    "sha-384": "SHA-384",
+    "sha512": "SHA-512",
+    "sha-512": "SHA-512",
+    "md5": "MD5",
+}
+_PRIV_PROTO_ALIASES = {
+    "aes": "AES",
+    "aes128": "AES",
+    "aes-128": "AES",
+    "aes192": "AES-192",
+    "aes-192": "AES-192",
+    "aes256": "AES-256",
+    "aes-256": "AES-256",
+    "des": "DES",
+}
 
 DEFAULT_CPU_THRESHOLD = 80
 MIN_CPU_THRESHOLD = 50
@@ -20,7 +77,7 @@ MIN_UPTIME_FOR_REBOOT_CS = 30000        # 5 minutes; ignore noisy freshly booted
 WRAP_HIGH_THRESHOLD_CS = TIMETICKS_WRAP - 8640000   # within ~24h of wraparound
 
 
-def _text(value, max_len, field, label, required=False):
+def _text(value, max_len, field, label, required=False, no_control=False):
     raw = str("" if value is None else value).strip()
     if not raw:
         if required:
@@ -28,6 +85,8 @@ def _text(value, max_len, field, label, required=False):
         return ""
     if len(raw) > max_len:
         raise ValidationError(f"{label} must be {max_len} characters or fewer", field=field)
+    if no_control and any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        raise ValidationError(f"{label} contains control characters", field=field)
     return raw
 
 
@@ -53,29 +112,138 @@ def _bool(value, default=False):
     return str(value).strip().lower() in ("1", "true", "yes", "on")
 
 
-def validate_profile(data, is_create=True):
-    """Validate an SNMPv2c profile payload -> normalized dict. Empty community on edit keeps existing."""
+def _clean_version(raw, default=SNMP_VERSION_V2C, field="version"):
+    if raw is None or str(raw).strip() == "":
+        return default
+    norm = _VERSION_ALIASES.get(str(raw).strip().lower())
+    if not norm:
+        raise ValidationError("SNMP version must be SNMPv2c or SNMPv3", field=field)
+    return norm
+
+
+def _clean_sec_level(raw, default=SEC_AUTH_PRIV, field="sec_level"):
+    if raw is None or str(raw).strip() == "":
+        return default
+    norm = _SEC_LEVEL_ALIASES.get(str(raw).strip().lower())
+    if not norm:
+        raise ValidationError("Security level must be authPriv, authNoPriv, or noAuthNoPriv", field=field)
+    return norm
+
+
+def _clean_auth_proto(raw, default="SHA-256", field="auth_protocol"):
+    if raw is None or str(raw).strip() == "":
+        return default
+    norm = _AUTH_PROTO_ALIASES.get(str(raw).strip().lower())
+    if not norm:
+        raise ValidationError(f"Auth protocol must be one of: {', '.join(AUTH_PROTOCOLS)}", field=field)
+    return norm
+
+
+def _clean_priv_proto(raw, default="AES", field="priv_protocol"):
+    if raw is None or str(raw).strip() == "":
+        return default
+    norm = _PRIV_PROTO_ALIASES.get(str(raw).strip().lower())
+    if not norm:
+        raise ValidationError("Privacy protocol must be AES-128, AES-192, AES-256, or DES", field=field)
+    return norm
+
+
+def _clean_usm_secret(raw, field, label, required=False):
+    if raw is not None and not isinstance(raw, str):
+        raise ValidationError(f"{label} must be text", field=field)
+    secret = raw or ""
+    if not secret:
+        if required:
+            raise ValidationError(f"{label} is required", field=field)
+        return None
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in secret):
+        raise ValidationError(f"{label} contains control characters", field=field)
+    if len(secret) < USM_SECRET_MIN:
+        raise ValidationError(f"{label} must be at least {USM_SECRET_MIN} characters (RFC 3414)", field=field)
+    if len(secret) > USM_SECRET_MAX:
+        raise ValidationError(f"{label} must be {USM_SECRET_MAX} characters or fewer", field=field)
+    return secret
+
+
+def _clean_community(raw, field, label, required=False):
+    if raw is not None and not isinstance(raw, str):
+        raise ValidationError(f"{label} must be text", field=field)
+    comm = (raw or "").strip()
+    if not comm:
+        if required:
+            raise ValidationError(f"{label} is required", field=field)
+        return None
+    if len(comm) > COMMUNITY_MAX:
+        raise ValidationError(f"{label} must be {COMMUNITY_MAX} characters or fewer", field=field)
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in comm):
+        raise ValidationError(f"{label} contains control characters", field=field)
+    return comm
+
+
+def validate_profile(data, is_create=True, existing=None):
+    """Validate an SNMPv2c/SNMPv3 profile payload -> normalized dict. Empty secrets on edit keep existing."""
     data = data or {}
     name = _text(data.get("name"), PROFILE_NAME_MAX, "name", "Profile name", required=True)
-    raw_comm = data.get("community")
-    if raw_comm is not None and not isinstance(raw_comm, str):
-        raise ValidationError("Community string must be text", field="community")
-    comm = (raw_comm or "").strip()
-    if is_create and not comm:
-        raise ValidationError("Community string is required", field="community")
-    if len(comm) > COMMUNITY_MAX:
-        raise ValidationError(f"Community string must be {COMMUNITY_MAX} characters or fewer", field="community")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in comm):
-        raise ValidationError("Community string contains control characters", field="community")
+    default_ver = existing.version if (not is_create and existing is not None) else SNMP_VERSION_V2C
+    version = _clean_version(data.get("version"), default=default_ver, field="version")
 
-    port = _int(data.get("port"), 161, MIN_PORT, MAX_PORT, "port", "SNMP port")
-    timeout_s = _int(data.get("timeout_s"), 3, MIN_TIMEOUT_S, MAX_TIMEOUT_S, "timeout_s", "Timeout (seconds)")
-    retries = _int(data.get("retries"), 1, MIN_RETRIES, MAX_RETRIES, "retries", "Retries")
-    is_default = _bool(data.get("is_default"), False)
-    notes = _text(data.get("notes"), NOTES_MAX, "notes", "Notes", required=False)
+    comm = None
+    sec_level = existing.sec_level if existing else SEC_AUTH_PRIV
+    username = existing.username if existing else ""
+    auth_proto = existing.auth_protocol if existing else "SHA-256"
+    auth_pw = None
+    priv_proto = existing.priv_protocol if existing else "AES"
+    priv_pw = None
+    context_name = existing.context_name if existing else ""
+
+    if version == SNMP_VERSION_V2C:
+        need_comm = is_create or (existing is not None and not existing.community)
+        comm = _clean_community(data.get("community"), "community", "Community string", required=need_comm)
+        if "context_name" in data:
+            context_name = _text(data.get("context_name"), CONTEXT_MAX, "context_name", "Context name", no_control=True)
+    else:
+        if data.get("community"):
+            comm = _clean_community(data.get("community"), "community", "Community string", required=False)
+        sec_level = _clean_sec_level(data.get("sec_level"), default=sec_level, field="sec_level")
+        raw_user = data.get("username", username if not is_create else "")
+        username = _text(raw_user, USERNAME_MAX, "username", "USM username", required=True, no_control=True)
+        raw_ctx = data.get("context_name", context_name if not is_create else "")
+        context_name = _text(raw_ctx, CONTEXT_MAX, "context_name", "Context name", required=False, no_control=True)
+        auth_proto = _clean_auth_proto(data.get("auth_protocol"), default=auth_proto, field="auth_protocol")
+        priv_proto = _clean_priv_proto(data.get("priv_protocol"), default=priv_proto, field="priv_protocol")
+
+        need_auth = sec_level in (SEC_AUTH_NOPRIV, SEC_AUTH_PRIV) and (
+            is_create or not (existing and existing.auth_password)
+        )
+        auth_pw = _clean_usm_secret(data.get("auth_password"), "auth_password", "Auth password", required=need_auth)
+
+        need_priv = sec_level == SEC_AUTH_PRIV and (
+            is_create or not (existing and existing.priv_password)
+        )
+        priv_pw = _clean_usm_secret(data.get("priv_password"), "priv_password", "Privacy password", required=need_priv)
+
+    def_port = existing.port if (not is_create and existing is not None) else 161
+    def_timeout = existing.timeout_s if (not is_create and existing is not None) else 3
+    def_retries = existing.retries if (not is_create and existing is not None) else 1
+    def_default = existing.is_default if (not is_create and existing is not None) else False
+    def_notes = existing.notes if (not is_create and existing is not None and "notes" not in data) else data.get("notes")
+
+    port = _int(data.get("port"), def_port, MIN_PORT, MAX_PORT, "port", "SNMP port")
+    timeout_s = _int(data.get("timeout_s"), def_timeout, MIN_TIMEOUT_S, MAX_TIMEOUT_S, "timeout_s", "Timeout (seconds)")
+    retries = _int(data.get("retries"), def_retries, MIN_RETRIES, MAX_RETRIES, "retries", "Retries")
+    is_default = _bool(data.get("is_default"), def_default)
+    notes = _text(def_notes, NOTES_MAX, "notes", "Notes", required=False)
     return {
         "name": name,
-        "community": comm or None,
+        "version": version,
+        "community": comm,
+        "sec_level": sec_level,
+        "username": username,
+        "auth_protocol": auth_proto,
+        "auth_password": auth_pw,
+        "priv_protocol": priv_proto,
+        "priv_password": priv_pw,
+        "context_name": context_name,
         "port": port,
         "timeout_s": timeout_s,
         "retries": retries,
@@ -84,8 +252,8 @@ def validate_profile(data, is_create=True):
     }
 
 
-def validate_device_snmp(data):
-    """Validate per-device SNMP settings payload -> normalized dict."""
+def validate_device_snmp(data, existing=None):
+    """Validate per-device SNMP settings payload -> normalized dict (supports v2c or v3 device overrides)."""
     data = data or {}
     enabled = _bool(data.get("enabled"), True)
     raw_pid = data.get("profile_id")
@@ -93,25 +261,103 @@ def validate_device_snmp(data):
     if raw_pid not in (None, "", 0, "0"):
         profile_id = _int(raw_pid, None, 1, (1 << 63) - 1, "profile_id", "SNMP profile")
 
-    raw_comm = data.get("community_override")
-    if raw_comm is not None and not isinstance(raw_comm, str):
-        raise ValidationError("Community override must be text", field="community_override")
-    comm_override = (raw_comm or "").strip()
-    if len(comm_override) > COMMUNITY_MAX:
-        raise ValidationError(f"Community override must be {COMMUNITY_MAX} characters or fewer", field="community_override")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in comm_override):
-        raise ValidationError("Community override contains control characters", field="community_override")
-
     clear_override = _bool(data.get("clear_override"), False)
     port_override = _int(
         data.get("port_override"), None, MIN_PORT, MAX_PORT, "port_override", "SNMP port override", allow_none=True
     )
+
+    raw_ver_ov = str(data.get("version_override") or "").strip()
+    clear_cred_override = clear_override or raw_ver_ov.lower() in ("none", "inherit")
+
+    comm_override = _clean_community(
+        data.get("community_override"), "community_override", "Community override", required=False
+    )
+
+    if clear_cred_override:
+        version_override = ""
+    elif raw_ver_ov:
+        version_override = _clean_version(raw_ver_ov, field="version_override")
+    elif comm_override:
+        version_override = SNMP_VERSION_V2C
+    elif existing is not None:
+        version_override = existing.effective_override_version
+    else:
+        version_override = ""
+
+    sec_level_ov = ""
+    username_ov = ""
+    auth_proto_ov = ""
+    auth_pw_ov = None
+    priv_proto_ov = ""
+    priv_pw_ov = None
+    context_ov = ""
+
+    if version_override == SNMP_VERSION_V2C and not clear_cred_override:
+        if raw_ver_ov and not comm_override and not (existing and existing.community_override):
+            raise ValidationError("Community override is required", field="community_override")
+    elif version_override == SNMP_VERSION_V3 and not clear_cred_override:
+        comm_override = None
+        def_sec = (existing.sec_level_override if existing and existing.sec_level_override else SEC_AUTH_PRIV)
+        sec_level_ov = _clean_sec_level(
+            data.get("sec_level_override"), default=def_sec, field="sec_level_override"
+        )
+        def_user = existing.username_override if existing else ""
+        username_ov = _text(
+            data.get("username_override", def_user),
+            USERNAME_MAX,
+            "username_override",
+            "USM username override",
+            required=True,
+            no_control=True,
+        )
+        def_ctx = existing.context_override if existing else ""
+        context_ov = _text(
+            data.get("context_override", def_ctx),
+            CONTEXT_MAX,
+            "context_override",
+            "Context override",
+            required=False,
+            no_control=True,
+        )
+        def_ap = existing.auth_protocol_override if (existing and existing.auth_protocol_override) else "SHA-256"
+        auth_proto_ov = _clean_auth_proto(
+            data.get("auth_protocol_override"), default=def_ap, field="auth_protocol_override"
+        )
+        def_pp = existing.priv_protocol_override if (existing and existing.priv_protocol_override) else "AES"
+        priv_proto_ov = _clean_priv_proto(
+            data.get("priv_protocol_override"), default=def_pp, field="priv_protocol_override"
+        )
+        need_auth = sec_level_ov in (SEC_AUTH_NOPRIV, SEC_AUTH_PRIV) and not (
+            existing and existing.auth_password_override
+        )
+        auth_pw_ov = _clean_usm_secret(
+            data.get("auth_password_override"), "auth_password_override", "Auth password override", required=need_auth
+        )
+        need_priv = sec_level_ov == SEC_AUTH_PRIV and not (
+            existing and existing.priv_password_override
+        )
+        priv_pw_ov = _clean_usm_secret(
+            data.get("priv_password_override"),
+            "priv_password_override",
+            "Privacy password override",
+            required=need_priv,
+        )
+
     return {
         "enabled": enabled,
         "profile_id": profile_id,
-        "community_override": comm_override or None,
         "clear_override": clear_override,
+        "clear_cred_override": clear_cred_override,
         "port_override": port_override,
+        "version_override": version_override,
+        "community_override": comm_override,
+        "sec_level_override": sec_level_ov,
+        "username_override": username_ov,
+        "auth_protocol_override": auth_proto_ov,
+        "auth_password_override": auth_pw_ov,
+        "priv_protocol_override": priv_proto_ov,
+        "priv_password_override": priv_pw_ov,
+        "context_override": context_ov,
     }
 
 

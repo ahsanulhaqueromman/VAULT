@@ -1,16 +1,36 @@
-"""SNMPv2c use cases: credential profiles, inventory/uptime polling, live interfaces/LLDP and rack sync."""
+"""SNMPv2c & SNMPv3 use cases: credential profiles, inventory/uptime polling, live interfaces and rack sync."""
 import threading
 import time
 
 from domain.devices.rules import PAGE_SIZES
 from domain.shared.errors import Conflict, NotFound, OperationFailed, ValidationError
-from domain.snmp import rules
+from domain.snmp import mib, rules
 from domain.snmp.entities import DeviceSnmp, SnmpProfile, SnmpTarget
 
 LIVE_CACHE_TTL_S = 30
 LIVE_REFRESH_COOLDOWN_S = 10
 LIVE_CACHE_MAX_ENTRIES = 512
 _LIVE_GLOBAL_SEM = threading.Semaphore(6)
+
+
+def _keep_polling_settings(cfg: DeviceSnmp) -> DeviceSnmp:
+    return DeviceSnmp(
+        device_id=cfg.device_id,
+        enabled=cfg.enabled,
+        profile_id=cfg.profile_id,
+        profile_name=cfg.profile_name,
+        profile_version=cfg.profile_version,
+        community_override=cfg.community_override,
+        port_override=cfg.port_override,
+        version_override=cfg.version_override,
+        sec_level_override=cfg.sec_level_override,
+        username_override=cfg.username_override,
+        auth_protocol_override=cfg.auth_protocol_override,
+        auth_password_override=cfg.auth_password_override,
+        priv_protocol_override=cfg.priv_protocol_override,
+        priv_password_override=cfg.priv_password_override,
+        context_override=cfg.context_override,
+    )
 
 
 class SnmpUseCases:
@@ -27,7 +47,7 @@ class SnmpUseCases:
         self._live_cache = {}
         self._live_inflight = {}
 
-    # ---------- SNMPv2c profiles ----------
+    # ---------- SNMPv2c / SNMPv3 profiles ----------
     def list_profiles(self):
         return self.repo.list_profiles()
 
@@ -35,16 +55,37 @@ class SnmpUseCases:
         clean = rules.validate_profile(data, is_create=True)
         if self.repo.profile_name_in_use(clean["name"]):
             raise Conflict(f"SNMP profile '{clean['name']}' already exists", field="name")
+        is_v3 = clean["version"] == rules.SNMP_VERSION_V3
+        sec = clean["sec_level"]
+        comm_enc = self.box.encrypt(clean["community"]) if (not is_v3 and clean["community"]) else ""
+        auth_enc = (
+            self.box.encrypt(clean["auth_password"])
+            if (is_v3 and sec in (rules.SEC_AUTH_NOPRIV, rules.SEC_AUTH_PRIV) and clean["auth_password"])
+            else ""
+        )
+        priv_enc = (
+            self.box.encrypt(clean["priv_password"])
+            if (is_v3 and sec == rules.SEC_AUTH_PRIV and clean["priv_password"])
+            else ""
+        )
         profile = SnmpProfile(
             id=None,
             name=clean["name"],
-            community=self.box.encrypt(clean["community"]),
+            community=comm_enc,
             port=clean["port"],
             timeout_s=clean["timeout_s"],
             retries=clean["retries"],
             is_default=clean["is_default"],
             notes=clean["notes"],
             created_at=self.clock(),
+            version=clean["version"],
+            sec_level=sec,
+            username=clean["username"] if is_v3 else "",
+            auth_protocol=clean["auth_protocol"],
+            auth_password=auth_enc,
+            priv_protocol=clean["priv_protocol"],
+            priv_password=priv_enc,
+            context_name=clean["context_name"] if is_v3 else "",
         )
         return self.repo.save_profile(profile)
 
@@ -52,10 +93,30 @@ class SnmpUseCases:
         existing = self.repo.get_profile(profile_id)
         if existing is None:
             raise NotFound("SNMP profile not found")
-        clean = rules.validate_profile(data, is_create=False)
+        clean = rules.validate_profile(data, is_create=False, existing=existing)
         if self.repo.profile_name_in_use(clean["name"], exclude_id=profile_id):
             raise Conflict(f"SNMP profile '{clean['name']}' already exists", field="name")
-        community = self.box.encrypt(clean["community"]) if clean["community"] is not None else existing.community
+        is_v3 = clean["version"] == rules.SNMP_VERSION_V3
+        sec = clean["sec_level"]
+        if is_v3:
+            community = ""
+            need_auth = sec in (rules.SEC_AUTH_NOPRIV, rules.SEC_AUTH_PRIV)
+            need_priv = sec == rules.SEC_AUTH_PRIV
+            auth_password = (
+                (self.box.encrypt(clean["auth_password"]) if clean["auth_password"] is not None else existing.auth_password)
+                if need_auth
+                else ""
+            )
+            priv_password = (
+                (self.box.encrypt(clean["priv_password"]) if clean["priv_password"] is not None else existing.priv_password)
+                if need_priv
+                else ""
+            )
+        else:
+            community = self.box.encrypt(clean["community"]) if clean["community"] is not None else existing.community
+            auth_password = ""
+            priv_password = ""
+
         updated = SnmpProfile(
             id=existing.id,
             name=clean["name"],
@@ -67,6 +128,14 @@ class SnmpUseCases:
             notes=clean["notes"],
             created_at=existing.created_at,
             device_count=existing.device_count,
+            version=clean["version"],
+            sec_level=sec,
+            username=clean["username"] if is_v3 else "",
+            auth_protocol=clean["auth_protocol"],
+            auth_password=auth_password,
+            priv_protocol=clean["priv_protocol"],
+            priv_password=priv_password,
+            context_name=clean["context_name"] if is_v3 else "",
         )
         return self.repo.save_profile(updated)
 
@@ -86,28 +155,86 @@ class SnmpUseCases:
     def default_profile(self):
         return self.repo.get_default_profile()
 
+    @staticmethod
+    def _clear_cred_overrides(cfg: DeviceSnmp):
+        cfg.version_override = ""
+        cfg.community_override = ""
+        cfg.sec_level_override = ""
+        cfg.username_override = ""
+        cfg.auth_protocol_override = ""
+        cfg.auth_password_override = ""
+        cfg.priv_protocol_override = ""
+        cfg.priv_password_override = ""
+        cfg.context_override = ""
+
     def update_device_snmp(self, device_id, data):
         self.devices.get_device(device_id)
-        clean = rules.validate_device_snmp(data)
+        cfg = self.repo.get_device_snmp(device_id) or DeviceSnmp(device_id=device_id)
+        clean = rules.validate_device_snmp(data, existing=cfg)
         profile_name = ""
+        profile_version = ""
         if clean["profile_id"] is not None:
             prof = self.repo.get_profile(clean["profile_id"])
             if prof is None:
                 raise ValidationError("Selected SNMP profile no longer exists", field="profile_id")
             profile_name = prof.name
+            profile_version = prof.version
 
-        cfg = self.repo.get_device_snmp(device_id) or DeviceSnmp(device_id=device_id)
         cfg.enabled = clean["enabled"]
         cfg.profile_id = clean["profile_id"]
         cfg.profile_name = profile_name
+        cfg.profile_version = profile_version
+
         if clean["clear_override"]:
-            cfg.community_override = ""
+            self._clear_cred_overrides(cfg)
             cfg.port_override = None
         else:
-            if clean["community_override"] is not None:
-                cfg.community_override = self.box.encrypt(clean["community_override"])
             if "port_override" in (data or {}):
                 cfg.port_override = clean["port_override"]
+            if clean["clear_cred_override"] or not clean["version_override"]:
+                if clean["clear_cred_override"]:
+                    self._clear_cred_overrides(cfg)
+            elif clean["version_override"] == rules.SNMP_VERSION_V2C:
+                prev_comm = cfg.community_override
+                self._clear_cred_overrides(cfg)
+                cfg.version_override = rules.SNMP_VERSION_V2C
+                cfg.community_override = (
+                    self.box.encrypt(clean["community_override"])
+                    if clean["community_override"] is not None
+                    else prev_comm
+                )
+            elif clean["version_override"] == rules.SNMP_VERSION_V3:
+                prev_auth = cfg.auth_password_override
+                prev_priv = cfg.priv_password_override
+                sec = clean["sec_level_override"]
+                need_auth = sec in (rules.SEC_AUTH_NOPRIV, rules.SEC_AUTH_PRIV)
+                need_priv = sec == rules.SEC_AUTH_PRIV
+                cfg.community_override = ""
+                cfg.version_override = rules.SNMP_VERSION_V3
+                cfg.sec_level_override = sec
+                cfg.username_override = clean["username_override"]
+                cfg.auth_protocol_override = clean["auth_protocol_override"]
+                cfg.priv_protocol_override = clean["priv_protocol_override"]
+                cfg.context_override = clean["context_override"]
+                cfg.auth_password_override = (
+                    (
+                        self.box.encrypt(clean["auth_password_override"])
+                        if clean["auth_password_override"] is not None
+                        else prev_auth
+                    )
+                    if need_auth
+                    else ""
+                )
+                cfg.priv_password_override = (
+                    (
+                        self.box.encrypt(clean["priv_password_override"])
+                        if clean["priv_password_override"] is not None
+                        else prev_priv
+                    )
+                    if need_priv
+                    else ""
+                )
+
         if not cfg.enabled:
             cfg.psu_alert_open = False
             cfg.cpu_alert_open = False
@@ -144,11 +271,7 @@ class SnmpUseCases:
         cfg = self.repo.get_device_snmp(device_id)
         if cfg is None:
             return None
-        return self.repo.save_device_snmp(DeviceSnmp(
-            device_id=device_id, enabled=cfg.enabled, profile_id=cfg.profile_id,
-            profile_name=cfg.profile_name, community_override=cfg.community_override,
-            port_override=cfg.port_override,
-        ))
+        return self.repo.save_device_snmp(_keep_polling_settings(cfg))
 
     def assign_device_profile(self, device_id, profile_id):
         """Lightweight hook for Device Add/Edit/Import forms. Empty profile_id leaves default inheritance."""
@@ -158,6 +281,7 @@ class SnmpUseCases:
                 self._invalidate_live(device_id)
                 existing.profile_id = None
                 existing.profile_name = ""
+                existing.profile_version = ""
                 self.repo.save_device_snmp(existing)
             return None
         try:
@@ -172,26 +296,22 @@ class SnmpUseCases:
             self._invalidate_live(device_id)
         cfg.profile_id = prof.id
         cfg.profile_name = prof.name
+        cfg.profile_version = prof.version
         return self.repo.save_device_snmp(cfg)
 
     # ---------- target resolution ----------
+    def _decrypt_secret(self, enc_val: str, label: str) -> str:
+        if not enc_val:
+            return ""
+        try:
+            return self.box.decrypt(enc_val)
+        except Exception as exc:
+            raise OperationFailed(f"Saved SNMP {label} could not be decrypted") from exc
+
     def _resolve_target(self, device, cfg, profile, default_profile):
         if cfg is not None and not cfg.enabled:
             return None
         effective_profile = profile if (cfg is not None and cfg.profile_id and profile is not None) else default_profile
-        enc_community = (
-            cfg.community_override
-            if (cfg is not None and cfg.community_override)
-            else (effective_profile.community if effective_profile else "")
-        )
-        if not enc_community:
-            return None
-        try:
-            plain_community = self.box.decrypt(enc_community)
-        except Exception as exc:
-            raise OperationFailed("Saved SNMP community could not be decrypted") from exc
-        if not plain_community:
-            return None
         port = (
             cfg.port_override
             if (cfg is not None and cfg.port_override)
@@ -199,12 +319,90 @@ class SnmpUseCases:
         )
         timeout_s = effective_profile.timeout_s if effective_profile else 3
         retries = effective_profile.retries if effective_profile else 1
+
+        ov_ver = cfg.effective_override_version if cfg is not None else ""
+        if ov_ver == rules.SNMP_VERSION_V2C:
+            plain_comm = self._decrypt_secret(cfg.community_override, "community")
+            if not plain_comm:
+                return None
+            return SnmpTarget(
+                ip=device.ip, port=port, community=plain_comm, timeout_s=timeout_s, retries=retries, version="v2c"
+            )
+        if ov_ver == rules.SNMP_VERSION_V3:
+            username = (cfg.username_override or "").strip()
+            if not username:
+                return None
+            sec = cfg.sec_level_override or rules.SEC_AUTH_PRIV
+            auth_pw = ""
+            priv_pw = ""
+            if sec in (rules.SEC_AUTH_NOPRIV, rules.SEC_AUTH_PRIV):
+                auth_pw = self._decrypt_secret(cfg.auth_password_override, "v3 auth password")
+                if not auth_pw:
+                    return None
+            if sec == rules.SEC_AUTH_PRIV:
+                priv_pw = self._decrypt_secret(cfg.priv_password_override, "v3 privacy password")
+                if not priv_pw:
+                    return None
+            return SnmpTarget(
+                ip=device.ip,
+                port=port,
+                community="",
+                timeout_s=timeout_s,
+                retries=retries,
+                version="v3",
+                sec_level=sec,
+                username=username,
+                auth_protocol=cfg.auth_protocol_override or "SHA-256",
+                auth_password=auth_pw,
+                priv_protocol=cfg.priv_protocol_override or "AES",
+                priv_password=priv_pw,
+                context_name=cfg.context_override or "",
+            )
+
+        if effective_profile is None:
+            return None
+
+        if effective_profile.version == rules.SNMP_VERSION_V3:
+            username = (effective_profile.username or "").strip()
+            if not username:
+                return None
+            sec = effective_profile.sec_level or rules.SEC_AUTH_PRIV
+            auth_pw = ""
+            priv_pw = ""
+            if sec in (rules.SEC_AUTH_NOPRIV, rules.SEC_AUTH_PRIV):
+                auth_pw = self._decrypt_secret(effective_profile.auth_password, "v3 auth password")
+                if not auth_pw:
+                    return None
+            if sec == rules.SEC_AUTH_PRIV:
+                priv_pw = self._decrypt_secret(effective_profile.priv_password, "v3 privacy password")
+                if not priv_pw:
+                    return None
+            return SnmpTarget(
+                ip=device.ip,
+                port=port,
+                community="",
+                timeout_s=timeout_s,
+                retries=retries,
+                version="v3",
+                sec_level=sec,
+                username=username,
+                auth_protocol=effective_profile.auth_protocol or "SHA-256",
+                auth_password=auth_pw,
+                priv_protocol=effective_profile.priv_protocol or "AES",
+                priv_password=priv_pw,
+                context_name=effective_profile.context_name or "",
+            )
+
+        plain_community = self._decrypt_secret(effective_profile.community, "community")
+        if not plain_community:
+            return None
         return SnmpTarget(
             ip=device.ip,
             port=port,
             community=plain_community,
             timeout_s=timeout_s,
             retries=retries,
+            version="v2c",
         )
 
     def _target_for_device(self, device):
@@ -221,7 +419,7 @@ class SnmpUseCases:
             raise ValidationError("SNMP polling is disabled on this device")
         if target is None:
             raise ValidationError(
-                "Configure an SNMPv2c profile (or set a default profile / device community override) first"
+                "Configure an SNMP profile (or set a default profile / device credential override) first"
             )
         try:
             snapshot = self.client.poll_inventory(target)
@@ -230,7 +428,7 @@ class SnmpUseCases:
         return self.record_poll_result(device_id, snapshot=snapshot, expected_ip=target.ip)
 
     def due_targets(self):
-        """[(device_id, SnmpTarget)] for all enabled devices with a valid SNMPv2c community."""
+        """[(device_id, SnmpTarget)] for all enabled devices with valid SNMPv2c/v3 credentials."""
         devices = self.devices.devices_by_id()
         cfgs = self.repo.list_device_snmp()
         profiles = {p.id: p for p in self.repo.list_profiles()}
@@ -253,8 +451,7 @@ class SnmpUseCases:
         if snapshot is not None:
             if rules.replaced(cfg.serial_number, snapshot.serial_number):
                 self._invalidate_live(device_id)
-                cfg = DeviceSnmp(device_id=device_id, enabled=cfg.enabled, profile_id=cfg.profile_id,
-                                 community_override=cfg.community_override, port_override=cfg.port_override)
+                cfg = _keep_polling_settings(cfg)
             elapsed = (now - cfg.last_poll_at).total_seconds() if cfg.last_poll_at else None
             if rules.detect_reboot(cfg.uptime_cs, snapshot.uptime_cs, elapsed_seconds=elapsed):
                 cfg.reboot_detected_at = now
@@ -281,9 +478,12 @@ class SnmpUseCases:
                 cfg.port_count = snapshot.port_count
                 cfg.ports_up = snapshot.ports_up
             # Inventory-only results carry labels, never an inferred ON or DOWN.
-            # Do not announce recovery from a known fault just because state was unreadable.
-            if snapshot.psu_total > 0 or (
-                not cfg.psu_alert_open and (snapshot.fru_inventory_read or snapshot.psu_detail)
+            # Do not announce recovery from a real PSU fault on a transient walk miss,
+            # EXCEPT when cached psu_detail contains obsolete non-PSU consumers (optics, line cards, RSPs).
+            if (
+                snapshot.psu_total > 0
+                or mib.has_non_psu_detail(cfg.psu_detail)
+                or (not cfg.psu_alert_open and (snapshot.fru_inventory_read or snapshot.psu_detail))
             ):
                 cfg.psu_total = snapshot.psu_total
                 cfg.psu_on = snapshot.psu_on
@@ -354,7 +554,7 @@ class SnmpUseCases:
                 raise ValidationError("SNMP polling is disabled on this device")
             if target is None:
                 raise ValidationError(
-                    "Configure an SNMPv2c profile (or set a default profile / device community override) first"
+                    "Configure an SNMP profile (or set a default profile / device credential override) first"
                 )
             if not _LIVE_GLOBAL_SEM.acquire(timeout=2):
                 raise OperationFailed("Too many live SNMP requests running right now; try again in a few seconds")
@@ -498,10 +698,9 @@ class SnmpUseCases:
         return rules.reboot_notice(data["count"], data["rows"])
 
     def acknowledge_reboot(self, device_id):
-        device = self.devices.get_device(device_id)
-        if not self.repo.acknowledge_reboot(device_id, self.clock()):
-            raise NotFound("No open SNMP reboot alert for this device")
-        return device
+        dev = self.devices.get_device(device_id)
+        self.repo.acknowledge_reboot(device_id, self.clock())
+        return dev
 
     def acknowledge_all_reboots(self):
         return self.repo.acknowledge_all_reboots(self.clock())
