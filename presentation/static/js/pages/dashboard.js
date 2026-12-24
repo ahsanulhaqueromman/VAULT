@@ -272,10 +272,12 @@ function rbRow(r,canAck){
 function snmpHealthRow(r){
   const tags=[];
   if(r.psu_alert_open)tags.push(`PSU ${r.psu_on}/${r.psu_total} ON (${r.psu_down} down)`);
+  if(r.slot_alert_open)tags.push(`Slots ${r.slot_on}/${r.slot_total} OK (${r.slot_down} down)`);
   if(r.cpu_alert_open&&r.cpu_percent!=null)tags.push(`CPU ${r.cpu_percent}%`);
   if(r.temp_alert_open&&r.temperature_c!=null)tags.push(`Temp ${r.temperature_c}°C`);
-  const detail=tags.join(" · ")+(r.psu_detail&&r.psu_alert_open?` · ${r.psu_detail}`:(r.temperature_detail&&r.temp_alert_open?` · ${r.temperature_detail}`:""));
-  return devRow({id:r.device_id,name:r.name,ip:r.ip,issue:r.issue},(r.psu_alert_open||r.temp_alert_open)?"bad":"warn",r.last_poll_at?esc(fmtBdDateTime(r.last_poll_at)):"",detail,"","#snmp");
+  const extra=r.psu_detail&&r.psu_alert_open?r.psu_detail:(r.slot_detail&&r.slot_alert_open?r.slot_detail:(r.temperature_detail&&r.temp_alert_open?r.temperature_detail:""));
+  const detail=tags.join(" · ")+(extra?` · ${extra}`:"");
+  return devRow({id:r.device_id,name:r.name,ip:r.ip,issue:r.issue},(r.psu_alert_open||r.slot_alert_open||r.temp_alert_open)?"bad":"warn",r.last_poll_at?esc(fmtBdDateTime(r.last_poll_at)):"",detail,"","#snmp");
 }
 const failedPollLabel=n=>`${fmtNum(n)} failed poll${n===1?"":"s"}`;
 function snmpOverviewHTML(s,totalDevices){

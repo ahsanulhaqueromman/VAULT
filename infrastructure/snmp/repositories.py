@@ -65,10 +65,14 @@ def _to_device_entity(row) -> DeviceSnmp:
         psu_total=row.psu_total,
         psu_on=row.psu_on,
         psu_detail=row.psu_detail,
+        slot_total=row.slot_total,
+        slot_on=row.slot_on,
+        slot_detail=row.slot_detail,
         cpu_percent=row.cpu_percent,
         temperature_c=row.temperature_c,
         temperature_detail=row.temperature_detail,
         psu_alert_open=row.psu_alert_open,
+        slot_alert_open=row.slot_alert_open,
         cpu_alert_open=row.cpu_alert_open,
         temp_alert_open=row.temp_alert_open,
         reboot_detected_at=row.reboot_detected_at,
@@ -192,10 +196,14 @@ class DjangoSnmpRepository:
             "psu_total": max(0, min(65535, int(cfg.psu_total or 0))),
             "psu_on": max(0, min(65535, int(cfg.psu_on or 0))),
             "psu_detail": (cfg.psu_detail or "")[:255],
+            "slot_total": max(0, min(65535, int(cfg.slot_total or 0))),
+            "slot_on": max(0, min(65535, int(cfg.slot_on or 0))),
+            "slot_detail": (cfg.slot_detail or "")[:512],
             "cpu_percent": max(0, min(100, int(cfg.cpu_percent))) if cfg.cpu_percent is not None else None,
             "temperature_c": max(-40, min(150, int(cfg.temperature_c))) if cfg.temperature_c is not None else None,
             "temperature_detail": (cfg.temperature_detail or "")[:255],
             "psu_alert_open": bool(cfg.psu_alert_open),
+            "slot_alert_open": bool(cfg.slot_alert_open),
             "cpu_alert_open": bool(cfg.cpu_alert_open),
             "temp_alert_open": bool(cfg.temp_alert_open),
             "reboot_detected_at": cfg.reboot_detected_at,
@@ -260,12 +268,12 @@ class DjangoSnmpRepository:
             DeviceSnmpRow.objects.select_related("device")
             .filter(enabled=True)
             .exclude(device__in=operations.maintained())
-            .filter(Q(psu_alert_open=True) | Q(cpu_alert_open=True) | Q(temp_alert_open=True))
+            .filter(Q(psu_alert_open=True) | Q(slot_alert_open=True) | Q(cpu_alert_open=True) | Q(temp_alert_open=True))
         )
         if newest_first:
             qs = qs.order_by(F("last_poll_at").desc(nulls_last=True), "-device_id")
         else:
-            qs = qs.order_by("-psu_alert_open", "-temp_alert_open", F("cpu_percent").desc(nulls_last=True), "-last_poll_at")
+            qs = qs.order_by("-psu_alert_open", "-slot_alert_open", "-temp_alert_open", F("cpu_percent").desc(nulls_last=True), "-last_poll_at")
         total = qs.count()
         rows = [
             {
@@ -276,10 +284,15 @@ class DjangoSnmpRepository:
                 "psu_on": r.psu_on,
                 "psu_down": max(0, r.psu_total - r.psu_on),
                 "psu_detail": r.psu_detail,
+                "slot_total": r.slot_total,
+                "slot_on": r.slot_on,
+                "slot_down": max(0, r.slot_total - r.slot_on),
+                "slot_detail": r.slot_detail,
                 "cpu_percent": r.cpu_percent,
                 "temperature_c": r.temperature_c,
                 "temperature_detail": r.temperature_detail,
                 "psu_alert_open": r.psu_alert_open,
+                "slot_alert_open": r.slot_alert_open,
                 "cpu_alert_open": r.cpu_alert_open,
                 "temp_alert_open": r.temp_alert_open,
                 "last_poll_at": r.last_poll_at,

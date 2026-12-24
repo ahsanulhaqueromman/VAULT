@@ -90,6 +90,8 @@ OID_HH3C_ENT_ERR = "1.3.6.1.4.1.25506.2.6.1.1.1.1.19"
 OID_HP_PSU_STATE = "1.3.6.1.4.1.11.2.14.11.5.1.55.1.1.1.2"    # HP POWERSUPPLY-MIB::hpicfPsState
 OID_BDCOM_PSU_STATUS = "1.3.6.1.4.1.3320.9.189.1.0"            # NMS-POWER-MIB::powerStatus
 OID_ENT_STATE_OPER = "1.3.6.1.2.1.131.1.1.1.3"
+OID_CISCO_MODULE_OPER = "1.3.6.1.4.1.9.9.117.1.2.1.1.2"      # CISCO-ENTITY-FRU-CONTROL-MIB::cefcModuleOperStatus
+OID_CISCO_CPU_PHYS_IDX = "1.3.6.1.4.1.9.9.109.1.1.1.1.2"     # CISCO-PROCESS-MIB::cpmCPUTotalPhysicalIndex
 
 # ---------- CPU Utilization (%) MIBs ----------
 OID_CISCO_CPU_5M_REV = "1.3.6.1.4.1.9.9.109.1.1.1.1.8"
@@ -1030,6 +1032,407 @@ def parse_entity_state_psu(
     descr_counts = _descr_counts(r[3] for r in rows)
     entries = [(_pick_entity_label(name, descr, descr_counts, f"PSU-{idx}"), st == 3) for idx, st, name, descr in rows]
     return _format_psu_result(entries)
+
+
+
+
+# ---------- Modular Chassis Slots / Line Cards / Route Processors ----------
+
+_SLOT_EXCLUDE_RE = re.compile(
+    r"\b(?:transceiver|optics?|(?:Q|C|X)?SFP\+?\w*|XFP\w*|CFP\w*|XPAK\w*|XENPAK\b|X2\b|"
+    r"SMF|MMF|mau|fan\d*|fantray|FT\d+|blower|sensor|temp(?:erature)?|voltage|current|wattage|"
+    r"LED|backplane|midplane|chassis|hard\s*disk|flash|nvram|eusb|ssd|clock\s*module|alarm\s*module)\b"
+    r"|\b(?:GLC|ONS|CVR)-[A-Z0-9-]+"
+    r"|\b(?:PM\d+|PS\d+/M\d+|PT\d+[-/]PM\d+)\b"
+    r"|Power-Module\s+host|^host$"
+    r"|(?:Gigabit|TenGig|FortyGig|HundredGig|TwentyFiveGig|Fast)Ethernet\d+/"
+    r"|^(?:module\s+)?\d+/\d+/\d+/\d+$"
+    r"|\d+G?BASE[-\w]*",
+    re.I,
+)
+_MODULAR_SLOT_HINT_RE = re.compile(
+    r"^(?:module\s+)?\d+/(?:(?:RSP|RP|PRP|LC|FC|SC|SM|SSC)\d*|\d+)(?:/(?:CPU\d+|\d+|SP))?$"
+    r"|^(?:module\s+)?(?:R[01]|F[01]|slot\s*\d+|\d+/\d+)$"
+    r"|\b(?:RSP|RP|PRP|ESP|SIP|SPA|MPA|EPA|NIM|MPU|SRU|SFU|LPU|NPU|FPC|MPC|SPC|DPC|SCB|"
+    r"Supervisor|Sup\d*|Line\s*Card|Linecard|Fabric\s*Module|System\s*Controller|Routing\s*Engine|Uplink\s*Module)\d*\b",
+    re.I,
+)
+_GENERIC_SLOT_MODELS = {"", "host", "unknown", "n/a", "na", "none", "null", "not available"}
+
+
+def _format_slot_result(entries, max_len: int = 512) -> tuple:
+    """entries: list of (label, is_ok) -> (slot_total, slot_on, slot_detail)."""
+    if not entries:
+        return 0, 0, ""
+    total = len(entries)
+    ok_cnt = sum(1 for _, ok in entries if ok)
+    parts = [f"{_clean_detail_label(lbl)}: {'OK' if ok else 'DOWN'}" for lbl, ok in entries]
+    return total, ok_cnt, ", ".join(parts)[:max_len]
+
+
+def _clean_slot_name(name: str) -> str:
+    s = re.sub(r"^module\s+", "", (name or "").strip(), flags=re.I).strip()
+    if s.isdigit():
+        return f"Slot {s}"
+    return s
+
+
+def _format_slot_label(name: str, model: str, descr: str, fallback: str) -> str:
+    slot = _clean_slot_name(name)
+    mdl = (model or "").strip()
+    if mdl.lower() in _GENERIC_SLOT_MODELS or _is_absent_psu_text(mdl):
+        mdl = ""
+    dsc = (descr or "").strip()
+    if slot and mdl and mdl.lower() not in slot.lower() and slot.lower() not in mdl.lower():
+        return f"{slot} · {mdl}"[:56]
+    if slot and dsc and not mdl and len(dsc) <= 32 and dsc.lower() not in slot.lower():
+        return f"{slot} · {dsc}"[:56]
+    return (slot or mdl or dsc or fallback)[:56]
+
+
+def _is_slot_module_candidate(cls: int, name: str, descr: str, model: str, require_class_9: bool = True) -> bool:
+    if require_class_9 and cls != 9:
+        return False
+    if not require_class_9 and cls not in (0, 9):
+        return False
+    if _is_absent_psu_text(name, descr, model):
+        return False
+    labels = (name, descr, model)
+    if any(_CISCO_PSU_ID.search(s) for s in labels if s):
+        return False
+    if any(_SLOT_EXCLUDE_RE.search(s) for s in labels if s):
+        return False
+    return bool((name or "").strip() or (model or "").strip() or (descr or "").strip())
+
+
+def _filter_single_fixed_board(rows: list, chassis_model: str = "") -> list:
+    """Exclude single-board fixed 1U switches whose sole module(9) row is just the switch itself."""
+    if len(rows) != 1:
+        return rows
+    _, name, descr, model, _ = rows[0]
+    c_mdl = (chassis_model or "").strip().lower()
+    m_low = (model or "").strip().lower()
+    if c_mdl and m_low and m_low == c_mdl:
+        return []
+    if not any(_MODULAR_SLOT_HINT_RE.search(s) for s in (name, descr, model) if s):
+        return []
+    return rows
+
+
+def parse_cisco_slots(
+    mod_oper: dict = None,
+    ent_classes: dict = None,
+    ent_names: dict = None,
+    ent_descrs: dict = None,
+    ent_models: dict = None,
+    ent_serials: dict = None,
+    ent_contained_in: dict = None,
+    ent_state_oper: dict = None,
+    fru_oper: dict = None,
+    cpu_phys_indices: dict = None,
+    chassis_model: str = "",
+) -> tuple:
+    """Cisco modular slots/cards (IOS XR ASR 9000/NCS, IOS-XE ASR 1000/Catalyst, NX-OS Nexus)."""
+    mod_oper = mod_oper or {}
+    ent_classes = ent_classes or {}
+    ent_names = ent_names or {}
+    ent_descrs = ent_descrs or {}
+    ent_models = ent_models or {}
+    ent_serials = ent_serials or {}
+    ent_contained_in = ent_contained_in or {}
+    ent_state_oper = ent_state_oper or {}
+    fru_oper = fru_oper or {}
+    cpu_phys_indices = cpu_phys_indices or {}
+    has_classes = bool(ent_classes)
+
+    def _dedup_and_format(cand_rows):
+        # cand_rows: list of (idx, name, descr, model, is_ok)
+        cand_rows = _filter_single_fixed_board(cand_rows, chassis_model=chassis_model)
+        if not cand_rows:
+            return 0, 0, ""
+        seen = {}
+        ordered = []
+        for item in cand_rows:
+            idx, name, descr, model, is_ok = item
+            slot_key = _clean_slot_name(name).lower() or f"#{idx}"
+            has_mdl = bool((model or "").strip() and (model or "").strip().lower() not in _GENERIC_SLOT_MODELS)
+            if slot_key not in seen:
+                seen[slot_key] = (has_mdl, len(ordered))
+                ordered.append(item)
+            elif has_mdl and not seen[slot_key][0]:
+                pos = seen[slot_key][1]
+                ordered[pos] = item
+                seen[slot_key] = (True, pos)
+        entries = [
+            (_format_slot_label(name, model, descr, f"Slot-{idx}"), is_ok)
+            for idx, name, descr, model, is_ok in ordered
+        ]
+        return _format_slot_result(entries)
+
+    # Tier 1: CISCO-ENTITY-FRU-CONTROL-MIB::cefcModuleOperStatus (2=ok, 16=okButPowerOverWarning, 8=missing)
+    if mod_oper:
+        raw_cands = []
+        for idx in _sorted_idx(mod_oper):
+            st = _int_val(mod_oper.get(idx), 0)
+            if st <= 1 or st == 8:
+                continue
+            cls = _int_val(ent_classes.get(idx), 0)
+            name = decode_text(ent_names.get(idx), 64)
+            descr = decode_text(ent_descrs.get(idx), 96)
+            model = decode_text(ent_models.get(idx), 64)
+            if not _is_slot_module_candidate(cls, name, descr, model, require_class_9=has_classes):
+                continue
+            raw_cands.append((idx, st, name, descr, model))
+        if raw_cands:
+            has_hw = _has_entity_hw_info([r[0] for r in raw_cands], ent_models, ent_serials)
+            rows = []
+            for idx, st, name, descr, model in raw_cands:
+                if st in (3, 7) and has_hw and not _entity_slot_has_hw(idx, ent_models, ent_serials):
+                    continue
+                rows.append((idx, name, descr, model, st in (2, 16)))
+            res = _dedup_and_format(rows)
+            if res[0] > 0:
+                return res
+
+    # Tier 2: RFC 4268 ENTITY-STATE-MIB::entStateOper (3=enabled, 2=disabled)
+    if ent_state_oper and has_classes:
+        res = parse_entity_state_slots(
+            ent_classes, ent_state_oper, ent_names, ent_descrs, ent_models, ent_serials, chassis_model=chassis_model
+        )
+        if res[0] > 0:
+            return res
+
+    # Tier 3: cefcFRUPowerOperStatus (2=on) for explicit modular slot cards (RSP, Line Card, MPA, SUP, etc.)
+    if fru_oper and has_classes:
+        raw_cands = []
+        for idx in _sorted_idx(fru_oper):
+            st = _int_val(fru_oper.get(idx), 0)
+            if st <= 0:
+                continue
+            cls = _int_val(ent_classes.get(idx), 0)
+            name = decode_text(ent_names.get(idx), 64)
+            descr = decode_text(ent_descrs.get(idx), 96)
+            model = decode_text(ent_models.get(idx), 64)
+            if not _is_slot_module_candidate(cls, name, descr, model, require_class_9=True):
+                continue
+            if not any(_MODULAR_SLOT_HINT_RE.search(s) for s in (name, descr, model) if s):
+                continue
+            raw_cands.append((idx, st, name, descr, model))
+        if raw_cands:
+            has_hw = _has_entity_hw_info([r[0] for r in raw_cands], ent_models, ent_serials)
+            rows = []
+            for idx, st, name, descr, model in raw_cands:
+                if st in (1, 3, 4) and has_hw and not _entity_slot_has_hw(idx, ent_models, ent_serials):
+                    continue
+                rows.append((idx, name, descr, model, st == 2))
+            res = _dedup_and_format(rows)
+            if res[0] > 0:
+                return res
+
+    # Tier 4: IOS XR SDR fallback joining ENTITY-MIB slot modules with cpmCPUTotalPhysicalIndex
+    if cpu_phys_indices and has_classes:
+        active_mod_idxs = set()
+        active_node_names = set()
+        for raw_phys in cpu_phys_indices.values():
+            p_idx = str(_int_val(raw_phys, 0))
+            if p_idx == "0":
+                continue
+            p_name = _clean_slot_name(decode_text(ent_names.get(p_idx), 64))
+            m_node = re.search(r"(\d+/(?:RSP|RP|PRP|LC|SC|\d+)\d*/CPU\d+)", p_name, re.I)
+            if m_node:
+                active_node_names.add(m_node.group(1).upper())
+            cur = p_idx
+            visited = set()
+            while cur and cur not in visited and len(visited) < 8:
+                visited.add(cur)
+                if _int_val(ent_classes.get(cur), 0) == 9:
+                    active_mod_idxs.add(cur)
+                parent = _int_val(ent_contained_in.get(cur), 0)
+                cur = str(parent) if parent > 0 else ""
+
+        rows = []
+        for idx in _sorted_idx(ent_classes):
+            cls = _int_val(ent_classes.get(idx), 0)
+            if cls != 9:
+                continue
+            name = decode_text(ent_names.get(idx), 64)
+            descr = decode_text(ent_descrs.get(idx), 96)
+            model = decode_text(ent_models.get(idx), 64)
+            if not _is_slot_module_candidate(cls, name, descr, model, require_class_9=True):
+                continue
+            clean_n = _clean_slot_name(name)
+            m_node = re.fullmatch(r"\d+/(?:RSP|RP|PRP|LC|SC|\d+)\d*/CPU\d+", clean_n, re.I)
+            if not m_node and idx not in active_mod_idxs:
+                continue
+            is_ok = (idx in active_mod_idxs) or bool(m_node and m_node.group(0).upper() in active_node_names)
+            rows.append((idx, name, descr, model, is_ok))
+        res = _dedup_and_format(rows)
+        if res[0] > 0:
+            return res
+
+    return 0, 0, ""
+
+
+def parse_huawei_slots(
+    ent_classes: dict,
+    ent_oper: dict,
+    ent_names: dict = None,
+    ent_descrs: dict = None,
+    ent_models: dict = None,
+    ent_serials: dict = None,
+    chassis_model: str = "",
+) -> tuple:
+    """Huawei modular boards (MPU/SRU/SFU/LPU) from hwEntityOperStatus joined with entPhysicalClass == 9."""
+    if not ent_oper or not ent_classes:
+        return 0, 0, ""
+    ent_names = ent_names or {}
+    ent_descrs = ent_descrs or {}
+    ent_models = ent_models or {}
+    ent_serials = ent_serials or {}
+    cand_rows = []
+    for idx in _sorted_idx(ent_oper):
+        cls = _int_val(ent_classes.get(idx), 0)
+        if cls != 9:
+            continue
+        st = _int_val(ent_oper.get(idx), 0)
+        if st <= 1 or st == 19:
+            continue
+        name = decode_text(ent_names.get(idx), 64)
+        descr = decode_text(ent_descrs.get(idx), 96)
+        model = decode_text(ent_models.get(idx), 64)
+        if not _is_slot_module_candidate(cls, name, descr, model, require_class_9=True):
+            continue
+        cand_rows.append((idx, st, name, descr, model))
+    if not cand_rows:
+        return 0, 0, ""
+    has_hw = _has_entity_hw_info([r[0] for r in cand_rows], ent_models, ent_serials)
+    rows = []
+    for idx, st, name, descr, model in cand_rows:
+        if st in (2, 4) and has_hw and not _entity_slot_has_hw(idx, ent_models, ent_serials):
+            continue
+        rows.append((idx, name, descr, model, st in (3, 11, 15, 16)))
+    rows = _filter_single_fixed_board(rows, chassis_model=chassis_model)
+    entries = [(_format_slot_label(name, model, descr, f"Slot-{idx}"), is_ok) for idx, name, descr, model, is_ok in rows]
+    return _format_slot_result(entries)
+
+
+def parse_juniper_slots(descrs: dict, states: dict, fru_states: dict = None, sys_descr: str = "") -> tuple:
+    """Juniper modular Routing Engines (9.*), Control/Switch Boards (12.*) & FPC/MPC Line Cards (7.*)."""
+    if not states:
+        return 0, 0, ""
+    descrs = descrs or {}
+    fru_states = fru_states or {}
+    re_rows, fpc_rows, cb_rows = [], [], []
+    for idx in _sorted_idx(states):
+        head = str(idx).split(".", 1)[0]
+        if head not in ("7", "9", "12"):
+            continue
+        if idx in fru_states and _int_val(fru_states.get(idx), 0) == 2:
+            continue
+        st = _int_val(states.get(idx), 0)
+        if st <= 1:
+            continue
+        descr = decode_text(descrs.get(idx), 64)
+        if _is_absent_psu_text(descr):
+            continue
+        item = (descr or f"Slot-{idx}", st in (2, 5, 7))
+        if head == "9":
+            re_rows.append(item)
+        elif head == "7":
+            fpc_rows.append(item)
+        else:
+            cb_rows.append(item)
+    all_rows = re_rows + cb_rows + fpc_rows
+    if not all_rows:
+        return 0, 0, ""
+    is_modular = (
+        len(re_rows) > 1
+        or len(fpc_rows) > 1
+        or bool(cb_rows)
+        or any(not ok for _, ok in all_rows)
+        or bool(re.search(r"\b(?:mx|ptx|acx\d{4}|ex92\d+|qfx10\d+)\b", sys_descr or "", re.I))
+        or any(re.search(r"\b(?:MPC|DPC|SPC|FPC\s+\d+)\b", lbl, re.I) and not re.search(r"\b(?:EX[234]\d+|QFX51\d+)\b", lbl, re.I) for lbl, _ in fpc_rows)
+    )
+    if not is_modular:
+        return 0, 0, ""
+    return _format_slot_result(all_rows)
+
+
+def parse_hpe_slots(
+    ent_classes: dict,
+    err_states: dict,
+    ent_names: dict = None,
+    ent_descrs: dict = None,
+    ent_models: dict = None,
+    ent_serials: dict = None,
+    chassis_model: str = "",
+) -> tuple:
+    """HPE Comware / H3C modular boards from hh3cEntityExtErrorStatus joined with entPhysicalClass == 9."""
+    if not err_states or not ent_classes:
+        return 0, 0, ""
+    ent_names = ent_names or {}
+    ent_descrs = ent_descrs or {}
+    ent_models = ent_models or {}
+    rows = []
+    for idx in _sorted_idx(err_states):
+        cls = _int_val(ent_classes.get(idx), 0)
+        if cls != 9:
+            continue
+        st = _int_val(err_states.get(idx), 0)
+        if st <= 1 or st == 4:
+            continue
+        name = decode_text(ent_names.get(idx), 64)
+        descr = decode_text(ent_descrs.get(idx), 96)
+        model = decode_text(ent_models.get(idx), 64)
+        if not _is_slot_module_candidate(cls, name, descr, model, require_class_9=True):
+            continue
+        rows.append((idx, name, descr, model, st == 2))
+    rows = _filter_single_fixed_board(rows, chassis_model=chassis_model)
+    entries = [(_format_slot_label(name, model, descr, f"Slot-{idx}"), is_ok) for idx, name, descr, model, is_ok in rows]
+    return _format_slot_result(entries)
+
+
+def parse_entity_state_slots(
+    ent_classes: dict,
+    oper_states: dict,
+    ent_names: dict = None,
+    ent_descrs: dict = None,
+    ent_models: dict = None,
+    ent_serials: dict = None,
+    chassis_model: str = "",
+) -> tuple:
+    """RFC 4268 ENTITY-STATE-MIB entStateOper joined with entPhysicalClass == 9 (Arista/Cisco/Generic)."""
+    if not oper_states or not ent_classes:
+        return 0, 0, ""
+    ent_names = ent_names or {}
+    ent_descrs = ent_descrs or {}
+    ent_models = ent_models or {}
+    ent_serials = ent_serials or {}
+    cand_rows = []
+    for idx in _sorted_idx(oper_states):
+        cls = _int_val(ent_classes.get(idx), 0)
+        if cls != 9:
+            continue
+        st = _int_val(oper_states.get(idx), 0)
+        if st <= 1:
+            continue
+        name = decode_text(ent_names.get(idx), 64)
+        descr = decode_text(ent_descrs.get(idx), 96)
+        model = decode_text(ent_models.get(idx), 64)
+        if not _is_slot_module_candidate(cls, name, descr, model, require_class_9=True):
+            continue
+        cand_rows.append((idx, st, name, descr, model))
+    if not cand_rows:
+        return 0, 0, ""
+    has_hw = _has_entity_hw_info([r[0] for r in cand_rows], ent_models, ent_serials)
+    rows = []
+    for idx, st, name, descr, model in cand_rows:
+        if st == 2 and has_hw and not _entity_slot_has_hw(idx, ent_models, ent_serials):
+            continue
+        rows.append((idx, name, descr, model, st == 3))
+    rows = _filter_single_fixed_board(rows, chassis_model=chassis_model)
+    entries = [(_format_slot_label(name, model, descr, f"Slot-{idx}"), is_ok) for idx, name, descr, model, is_ok in rows]
+    return _format_slot_result(entries)
 
 
 def _parse_pct_sample(v):

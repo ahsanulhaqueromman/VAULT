@@ -65,10 +65,14 @@ class DeviceSnmp:
     psu_total: int = 0
     psu_on: int = 0
     psu_detail: str = ""
+    slot_total: int = 0
+    slot_on: int = 0
+    slot_detail: str = ""
     cpu_percent: Optional[int] = None
     temperature_c: Optional[int] = None
     temperature_detail: str = ""
     psu_alert_open: bool = False
+    slot_alert_open: bool = False
     cpu_alert_open: bool = False
     temp_alert_open: bool = False
     reboot_detected_at: Optional[datetime] = None
@@ -107,12 +111,16 @@ class DeviceSnmp:
         return max(0, self.psu_total - self.psu_on)
 
     @property
+    def slot_down(self):
+        return max(0, self.slot_total - self.slot_on)
+
+    @property
     def ports_down(self):
         return max(0, self.port_count - self.ports_up)
 
     @property
     def has_health_alert(self):
-        return self.psu_alert_open or self.cpu_alert_open or self.temp_alert_open
+        return self.psu_alert_open or self.slot_alert_open or self.cpu_alert_open or self.temp_alert_open
 
     @property
     def reboot_open(self):
@@ -156,6 +164,9 @@ class SnmpSnapshot:
     psu_total: int = 0
     psu_on: int = 0
     psu_detail: str = ""
+    slot_total: int = 0
+    slot_on: int = 0
+    slot_detail: str = ""
     cpu_percent: Optional[int] = None
     temperature_c: Optional[int] = None
     temperature_detail: str = ""

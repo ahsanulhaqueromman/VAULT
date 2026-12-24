@@ -117,6 +117,12 @@ def snmp_poll_tick():
                             f"Power supply down on {label} ({ip}): {saved.psu_on}/{saved.psu_total} ON ({saved.psu_detail})",
                             dedup_key=f"snmp:psu:{device_id}",
                         )
+                    if saved.slot_alert_open and not (prev and prev.slot_alert_open):
+                        send_alert(
+                            f"VAULT SNMP Slot/Module Fault: {label} ({ip})",
+                            f"Chassis slot/module fault on {label} ({ip}): {saved.slot_on}/{saved.slot_total} OK ({saved.slot_detail})",
+                            dedup_key=f"snmp:slot:{device_id}",
+                        )
                     if saved.temp_alert_open and not (prev and prev.temp_alert_open):
                         send_alert(
                             f"VAULT SNMP Temperature High: {label} ({ip})",

@@ -237,6 +237,7 @@ class SnmpUseCases:
 
         if not cfg.enabled:
             cfg.psu_alert_open = False
+            cfg.slot_alert_open = False
             cfg.cpu_alert_open = False
             cfg.temp_alert_open = False
             if cfg.reboot_open:
@@ -488,6 +489,10 @@ class SnmpUseCases:
                 cfg.psu_total = snapshot.psu_total
                 cfg.psu_on = snapshot.psu_on
                 cfg.psu_detail = snapshot.psu_detail
+            if snapshot.slot_total > 0 or cfg.slot_total == 0:
+                cfg.slot_total = snapshot.slot_total
+                cfg.slot_on = snapshot.slot_on
+                cfg.slot_detail = snapshot.slot_detail
             if snapshot.cpu_percent is not None:
                 cfg.cpu_percent = snapshot.cpu_percent
             if snapshot.temperature_c is not None:
@@ -504,6 +509,7 @@ class SnmpUseCases:
             cfg.psu_alert_open, cfg.cpu_alert_open = rules.evaluate_health(
                 cfg.psu_total, cfg.psu_on, cfg.cpu_percent, self.cpu_threshold()
             )
+            cfg.slot_alert_open = rules.evaluate_slot_alert(cfg.slot_total, cfg.slot_on)
             cfg.last_poll_at = now
             cfg.last_status = "OK"
             cfg.last_error = ""
@@ -631,10 +637,15 @@ class SnmpUseCases:
                 "psu_on": c.psu_on,
                 "psu_down": c.psu_down,
                 "psu_detail": c.psu_detail,
+                "slot_total": c.slot_total,
+                "slot_on": c.slot_on,
+                "slot_down": c.slot_down,
+                "slot_detail": c.slot_detail,
                 "cpu_percent": c.cpu_percent,
                 "temperature_c": c.temperature_c,
                 "temperature_detail": c.temperature_detail,
                 "psu_alert_open": c.psu_alert_open,
+                "slot_alert_open": c.slot_alert_open,
                 "cpu_alert_open": c.cpu_alert_open,
                 "temp_alert_open": c.temp_alert_open,
                 "last_status": c.last_status,

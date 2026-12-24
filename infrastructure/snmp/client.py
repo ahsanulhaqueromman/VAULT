@@ -798,6 +798,131 @@ class UdpSnmpClient:
                 )
         return temp_c, detail, temp_alert
 
+    def _poll_slots(
+        self,
+        sock,
+        addr,
+        pinned_ip: str,
+        target,
+        vendor: str,
+        ent_classes: dict,
+        ent_descrs: dict,
+        ent_models: dict,
+        ent_serials: dict,
+        ent_names_getter=None,
+        sys_descr: str = "",
+        chassis_model: str = "",
+        ios_xr: bool = False,
+    ) -> tuple:
+        has_mod_class = any(mib._int_val(v, 0) == 9 for v in ent_classes.values())
+
+        def _names():
+            return ent_names_getter() if ent_names_getter is not None else {}
+
+        slot_models_box = [None]
+
+        def _models(names: dict) -> dict:
+            if ent_models:
+                return ent_models
+            if slot_models_box[0] is not None:
+                return slot_models_box[0]
+            cand_idxs = [
+                idx for idx, v in ent_classes.items()
+                if mib._int_val(v, 0) == 9 and mib._is_slot_module_candidate(
+                    9, mib.decode_text(names.get(idx), 64), mib.decode_text(ent_descrs.get(idx), 96), ""
+                )
+            ][:32]
+            if not cand_idxs:
+                slot_models_box[0] = {}
+                return {}
+            oids = [f"{mib.OID_ENT_PHYSICAL_MODEL}.{i}" for i in cand_idxs]
+            vb = self._safe_get(sock, addr, pinned_ip, target, oids)
+            prefix = mib.OID_ENT_PHYSICAL_MODEL + "."
+            m_map = {k[len(prefix):]: val for k, val in vb.items() if k.startswith(prefix) and mib.is_valid_val(val)}
+            if not m_map:
+                m_map = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_MODEL)
+            slot_models_box[0] = m_map
+            return m_map
+
+        if vendor == "cisco":
+            if not has_mod_class and not ios_xr:
+                return 0, 0, ""
+            names = _names()
+            mod_oper = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_MODULE_OPER)
+            models = _models(names) if (mod_oper or has_mod_class) else {}
+            if mod_oper:
+                tot, ok_cnt, det = mib.parse_cisco_slots(
+                    mod_oper=mod_oper,
+                    ent_classes=ent_classes,
+                    ent_names=names,
+                    ent_descrs=ent_descrs,
+                    ent_models=models,
+                    ent_serials=ent_serials,
+                    chassis_model=chassis_model,
+                )
+                if tot > 0:
+                    return tot, ok_cnt, det
+            if has_mod_class:
+                ent_state = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_STATE_OPER)
+                fru_oper = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_FRU_PSU_OPER) if not ent_state else {}
+                cpu_phys = {}
+                contained = {}
+                if ios_xr and not ent_state and not fru_oper:
+                    cpu_phys = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_CPU_PHYS_IDX)
+                    if cpu_phys:
+                        contained = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_CONTAINED_IN)
+                return mib.parse_cisco_slots(
+                    ent_classes=ent_classes,
+                    ent_names=names,
+                    ent_descrs=ent_descrs,
+                    ent_models=models,
+                    ent_serials=ent_serials,
+                    ent_contained_in=contained,
+                    ent_state_oper=ent_state,
+                    fru_oper=fru_oper,
+                    cpu_phys_indices=cpu_phys,
+                    chassis_model=chassis_model,
+                )
+            return 0, 0, ""
+
+        if vendor == "huawei":
+            if not has_mod_class:
+                return 0, 0, ""
+            ent_oper = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_ENT_OPER_STATUS)
+            if not ent_oper:
+                return 0, 0, ""
+            names = _names()
+            return mib.parse_huawei_slots(
+                ent_classes, ent_oper, names, ent_descrs, _models(names), ent_serials, chassis_model=chassis_model
+            )
+
+        if vendor == "juniper":
+            states = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_JNX_OP_STATE)
+            if not states:
+                return 0, 0, ""
+            descrs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_JNX_OP_DESCR)
+            fru_states = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_JNX_FRU_STATE)
+            return mib.parse_juniper_slots(descrs, states, fru_states=fru_states, sys_descr=sys_descr)
+
+        if vendor == "hpe" and has_mod_class:
+            errs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HH3C_ENT_ERR)
+            if errs:
+                names = _names()
+                tot, ok_cnt, det = mib.parse_hpe_slots(
+                    ent_classes, errs, names, ent_descrs, _models(names), ent_serials, chassis_model=chassis_model
+                )
+                if tot > 0:
+                    return tot, ok_cnt, det
+
+        if has_mod_class:
+            ent_state = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_STATE_OPER)
+            if ent_state:
+                names = _names()
+                return mib.parse_entity_state_slots(
+                    ent_classes, ent_state, names, ent_descrs, _models(names), ent_serials, chassis_model=chassis_model
+                )
+        return 0, 0, ""
+
     def poll_inventory(self, target, include_static: bool = True) -> SnmpSnapshot:
         pinned_ip = self._resolve_pinned(target.ip)
         sock, addr = self._open_socket(pinned_ip, target.port, target.timeout_s)
@@ -917,12 +1042,32 @@ class UdpSnmpClient:
             # A removable module serial must never stand in for a chassis serial.
             chassis_ids = [k for k, cls in ent_classes.items() if cls == 3]
             serial_number = ""
+            chassis_model = model_name
             if len(chassis_ids) == 1:
                 idx = chassis_ids[0]
                 if not include_static:
-                    oid = f"{mib.OID_ENT_PHYSICAL_SERIAL}.{idx}"
-                    ent_serials = {idx: self._safe_get(sock, addr, pinned_ip, target, [oid]).get(oid)}
+                    s_oid = f"{mib.OID_ENT_PHYSICAL_SERIAL}.{idx}"
+                    m_oid = f"{mib.OID_ENT_PHYSICAL_MODEL}.{idx}"
+                    c_vb = self._safe_get(sock, addr, pinned_ip, target, [s_oid, m_oid])
+                    ent_serials = {idx: c_vb.get(s_oid)}
+                    chassis_model = mib.decode_text(c_vb.get(m_oid), 120)
                 serial_number = mib.decode_text(ent_serials.get(idx), 120)
+
+            slot_total, slot_on, slot_detail = self._poll_slots(
+                sock,
+                addr,
+                pinned_ip,
+                target,
+                vendor,
+                ent_classes,
+                ent_descrs,
+                ent_models,
+                ent_serials,
+                ent_names_getter=_get_ent_names,
+                sys_descr=sys_descr,
+                chassis_model=chassis_model,
+                ios_xr=ios_xr,
+            )
             return SnmpSnapshot(
                 interfaces=tuple(ports),
                 sys_name=sys_name,
@@ -939,6 +1084,9 @@ class UdpSnmpClient:
                 psu_total=psu_total,
                 psu_on=psu_on,
                 psu_detail=psu_detail,
+                slot_total=slot_total,
+                slot_on=slot_on,
+                slot_detail=slot_detail,
                 fru_inventory_read=fru_inventory_read,
                 cpu_percent=cpu_percent,
                 temperature_c=temperature_c,

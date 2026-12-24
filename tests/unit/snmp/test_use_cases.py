@@ -126,12 +126,12 @@ class FakeSnmpRepo:
     def list_open_health_alerts(self, limit=10, *, newest_first=False):
         open_rows = [
             c for c in self.dev_snmp.values()
-            if c.enabled and (c.psu_alert_open or c.cpu_alert_open or c.temp_alert_open)
+            if c.enabled and (c.psu_alert_open or c.slot_alert_open or c.cpu_alert_open or c.temp_alert_open)
         ]
         if newest_first:
             open_rows.sort(key=lambda c: (c.last_poll_at is not None, c.last_poll_at, c.device_id), reverse=True)
         else:
-            open_rows.sort(key=lambda c: (not c.psu_alert_open, not c.temp_alert_open, -(c.cpu_percent or 0)))
+            open_rows.sort(key=lambda c: (not c.psu_alert_open, not c.slot_alert_open, not c.temp_alert_open, -(c.cpu_percent or 0)))
         out = []
         for c in open_rows[:limit]:
             d = self.devices.by_id.get(c.device_id)
@@ -144,10 +144,15 @@ class FakeSnmpRepo:
                     "psu_on": c.psu_on,
                     "psu_down": c.psu_down,
                     "psu_detail": c.psu_detail,
+                    "slot_total": c.slot_total,
+                    "slot_on": c.slot_on,
+                    "slot_down": c.slot_down,
+                    "slot_detail": c.slot_detail,
                     "cpu_percent": c.cpu_percent,
                     "temperature_c": c.temperature_c,
                     "temperature_detail": c.temperature_detail,
                     "psu_alert_open": c.psu_alert_open,
+                    "slot_alert_open": c.slot_alert_open,
                     "cpu_alert_open": c.cpu_alert_open,
                     "temp_alert_open": c.temp_alert_open,
                     "last_poll_at": c.last_poll_at,
@@ -857,6 +862,57 @@ class SnmpUseCaseTests(unittest.TestCase):
         self.uc.update_device_snmp(1, {"enabled": True, "version_override": "inherit", "port_override": 1161})
         targets = dict(self.uc.due_targets())
         self.assertEqual((targets[1].username, targets[1].port), ("bdren-v3", 1161))
+
+    def test_modular_slot_health_alerts_open_and_auto_clear(self):
+        self.uc.create_profile({"name": "Default-RO", "community": "def-comm", "is_default": True})
+        self.settings.values["snmp_health_alert"] = "1"
+
+        # CU-DIST-R1: 4/4 slots OK (2x A9K-RSP440-TR + 2x A9K-2T20GE-L), no PSU data
+        self.client.next_snap = SnmpSnapshot(
+            sys_name="CU-DIST-R1",
+            model_name="ASR-9006-DC",
+            uptime_cs=271000000,
+            slot_total=4,
+            slot_on=4,
+            slot_detail="0/RSP0/CPU0 · A9K-RSP440-TR: OK, 0/RSP1/CPU0 · A9K-RSP440-TR: OK, 0/0/CPU0 · A9K-2T20GE-L: OK, 0/1/CPU0 · A9K-2T20GE-L: OK",
+            cpu_percent=2,
+        )
+        cfg = self.uc.poll_device(1)
+        self.assertEqual((cfg.slot_total, cfg.slot_on, cfg.slot_down, cfg.slot_alert_open), (4, 4, 0, False))
+        self.assertIsNone(self.uc.health_notice())
+
+        # Line card 0/1/CPU0 crashes -> critical hardware health alert
+        self.clock.advance(600)
+        self.client.next_snap = SnmpSnapshot(
+            sys_name="CU-DIST-R1",
+            model_name="ASR-9006-DC",
+            uptime_cs=271060000,
+            slot_total=4,
+            slot_on=3,
+            slot_detail="0/RSP0/CPU0 · A9K-RSP440-TR: OK, 0/RSP1/CPU0 · A9K-RSP440-TR: OK, 0/0/CPU0 · A9K-2T20GE-L: OK, 0/1/CPU0 · A9K-2T20GE-L: DOWN",
+            cpu_percent=3,
+        )
+        cfg = self.uc.poll_device(1)
+        self.assertTrue(cfg.slot_alert_open)
+        self.assertEqual(cfg.slot_down, 1)
+        notice = self.uc.health_notice()
+        self.assertIsNotNone(notice)
+        self.assertEqual(notice["severity"], "critical")
+        self.assertIn("Slots 3/4 OK", notice["detail"])
+
+        # Card recovers -> alert auto-clears
+        self.clock.advance(600)
+        self.client.next_snap = SnmpSnapshot(
+            sys_name="CU-DIST-R1",
+            uptime_cs=271120000,
+            slot_total=4,
+            slot_on=4,
+            slot_detail="0/RSP0/CPU0 · A9K-RSP440-TR: OK, 0/RSP1/CPU0 · A9K-RSP440-TR: OK, 0/0/CPU0 · A9K-2T20GE-L: OK, 0/1/CPU0 · A9K-2T20GE-L: OK",
+            cpu_percent=2,
+        )
+        cfg = self.uc.poll_device(1)
+        self.assertFalse(cfg.slot_alert_open)
+        self.assertIsNone(self.uc.health_notice())
 
 
 if __name__ == "__main__":

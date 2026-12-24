@@ -1028,6 +1028,117 @@ class MibParserTests(unittest.TestCase):
         )
         self.assertEqual((peak, detail, alert), (34, "Inlet0: 34°C", False))
 
+    def test_cu_dist_r1_asr9006_and_multivendor_modular_slots(self):
+        from unittest.mock import Mock
+        from domain.snmp.entities import SnmpTarget
+        from infrastructure.snmp.client import UdpSnmpClient
+
+        # Exact CU-DIST-R1 `show platform`: 2x A9K-RSP440-TR + 2x A9K-2T20GE-L + SFPs/fans/PSUs ignored
+        ent_classes = {"1": 3, "10": 9, "20": 9, "30": 9, "40": 9, "50": 9, "60": 9, "70": 12, "71": 12, "72": 12}
+        ent_names = {
+            "1": b"Rack 0",
+            "10": b"module 0/RSP0/CPU0",
+            "20": b"module 0/RSP1/CPU0",
+            "30": b"module 0/0/CPU0",
+            "40": b"module 0/1/CPU0",
+            "50": b"module mau TenGigE0/0/0/0",
+            "60": b"module 0/PM0/SP",
+            "70": b"cpu 0/RSP0/CPU0",
+            "71": b"cpu 0/RSP1/CPU0",
+            "72": b"cpu 0/0/CPU0",
+        }
+        ent_models = {
+            "1": b"ASR-9006-DC",
+            "10": b"A9K-RSP440-TR",
+            "20": b"A9K-RSP440-TR",
+            "30": b"A9K-2T20GE-L",
+            "40": b"A9K-2T20GE-L",
+            "50": b"SFP-10G-LR",
+            "60": b"host",
+        }
+        ent_descrs = {
+            "10": b"ASR9K Route Switch Processor 440",
+            "20": b"ASR9K Route Switch Processor 440",
+            "30": b"2-Port 10GE, 20-Port GE Line Card",
+            "40": b"2-Port 10GE, 20-Port GE Line Card",
+            "50": b"10GBASE-LR SFP+ Module",
+            "60": b"Power-Module host",
+        }
+        mod_oper = {"10": 2, "20": 2, "30": 2, "40": 2, "50": 2}
+        self.assertEqual(
+            mib.parse_cisco_slots(
+                mod_oper=mod_oper, ent_classes=ent_classes, ent_names=ent_names,
+                ent_descrs=ent_descrs, ent_models=ent_models, chassis_model="ASR-9006-DC",
+            ),
+            (
+                4,
+                4,
+                "0/RSP0/CPU0 · A9K-RSP440-TR: OK, 0/RSP1/CPU0 · A9K-RSP440-TR: OK, "
+                "0/0/CPU0 · A9K-2T20GE-L: OK, 0/1/CPU0 · A9K-2T20GE-L: OK",
+            ),
+        )
+
+        # Tier 4 fallback via cpmCPUTotalPhysicalIndex when cefcModuleOperStatus is restricted (0/1/CPU0 missing -> DOWN)
+        cli = UdpSnmpClient()
+        cli._resolve_pinned = lambda h: h
+        cli._open_socket = lambda *a: (Mock(), None)
+        cli._get = lambda *a: {mib.OID_SYS_OBJECT_ID: b"1.3.6.1.4.1.9.1.1", mib.OID_SYS_DESCR: b"Cisco IOS XR Software"}
+        cli._safe_get = lambda *a: {}
+        tables = {
+            mib.OID_ENT_PHYSICAL_CLASS: ent_classes,
+            mib.OID_ENT_PHYSICAL_NAME: ent_names,
+            mib.OID_ENT_PHYSICAL_MODEL: ent_models,
+            mib.OID_ENT_PHYSICAL_DESCR: ent_descrs,
+            mib.OID_ENT_PHYSICAL_CONTAINED_IN: {"70": 10, "71": 20, "72": 30},
+            mib.OID_CISCO_CPU_PHYS_IDX: {"1": 70, "2": 71, "3": 72},
+        }
+        cli._safe_walk = lambda *a: tables.get(a[-1], {})
+        snap = cli.poll_inventory(SnmpTarget(ip="103.28.123.136", port=161, community="ro"))
+        self.assertEqual((snap.slot_total, snap.slot_on), (4, 3))
+        self.assertIn("0/1/CPU0 · A9K-2T20GE-L: DOWN", snap.slot_detail)
+
+        # Standalone fixed 1U switch (C9300-48P) returns (0, 0, "") — no false slot card
+        self.assertEqual(
+            mib.parse_cisco_slots(
+                mod_oper={"1000": 2},
+                ent_classes={"1": 3, "1000": 9},
+                ent_names={"1000": b"Switch 1"},
+                ent_models={"1000": b"C9300-48P"},
+                chassis_model="C9300-48P",
+            ),
+            (0, 0, ""),
+        )
+
+        # Huawei NE40E modular boards (MPU + LPU, skipping empty unpopulated slot 4)
+        self.assertEqual(
+            mib.parse_huawei_slots(
+                ent_classes={"1": 9, "2": 9, "3": 9, "4": 9},
+                ent_oper={"1": 16, "2": 15, "3": 12, "4": 2},
+                ent_names={"1": b"MPU 0/7", "2": b"MPU 0/8", "3": b"LPU 0/1", "4": b"LPU 0/2"},
+                ent_models={"1": b"CR5D0MPUB470", "2": b"CR5D0MPUB470", "3": b"CR5DLPUF5170", "4": b""},
+                chassis_model="NE40E",
+            ),
+            (3, 2, "MPU 0/7 · CR5D0MPUB470: OK, MPU 0/8 · CR5D0MPUB470: OK, LPU 0/1 · CR5DLPUF5170: DOWN"),
+        )
+
+        # Juniper MX480 Routing Engines & MPC Line Cards (fixed EX4300 ignored)
+        self.assertEqual(
+            mib.parse_juniper_slots(
+                descrs={"9.1.0.0": b"Routing Engine 0", "9.2.0.0": b"Routing Engine 1", "7.1.0.0": b"FPC: MPC 3D 16x 10GE @ 0/*/*"},
+                states={"9.1.0.0": 2, "9.2.0.0": 7, "7.1.0.0": 6},
+                sys_descr="Juniper Networks, Inc. mx480 internet router",
+            ),
+            (3, 2, "Routing Engine 0: OK, Routing Engine 1: OK, FPC: MPC 3D 16x 10GE @ 0/*/*: DOWN"),
+        )
+        self.assertEqual(
+            mib.parse_juniper_slots(
+                descrs={"9.1.0.0": b"Routing Engine 0", "7.1.0.0": b"FPC: EX4300-48T @ 0/*/*"},
+                states={"9.1.0.0": 2, "7.1.0.0": 2},
+                sys_descr="Juniper Networks, Inc. ex4300-48t Ethernet Switch",
+            ),
+            (0, 0, ""),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

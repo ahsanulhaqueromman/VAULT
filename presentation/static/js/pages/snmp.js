@@ -204,6 +204,7 @@
     bolt: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>',
     cpu: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>',
     temp: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/><path d="M12 15V9"/></svg>',
+    slots: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M11 7h.01M7 17h.01M11 17h.01"/></svg>',
     ports: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 12h.01M10 12h.01M14 12h.01M18 12h.01"/></svg>',
     alert: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>',
     sliders: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>',
@@ -286,6 +287,50 @@
       .map(entry => ({ label: entry, on: !/down|fault/i.test(entry) }));
   }
 
+
+  function parseSlotItems(detail) {
+    if (!detail) return [];
+    const items = parsePsuItems(detail);
+    return items.map(it => {
+      const idx = it.label.indexOf(" · ");
+      const slot = idx > 0 ? it.label.slice(0, idx).trim() : it.label;
+      const model = idx > 0 ? it.label.slice(idx + 3).trim() : "";
+      return { raw: it.label, slot, model, ok: it.on !== false };
+    });
+  }
+
+  function slotsPanelHTML(s) {
+    const slotTotal = Number(s.slot_total || 0);
+    if (slotTotal <= 0) return "";
+    const slotOn = Number(s.slot_on || 0);
+    const slotDown = Number(s.slot_down != null ? s.slot_down : Math.max(0, slotTotal - slotOn));
+    const items = parseSlotItems(s.slot_detail);
+    const isBad = slotDown > 0 || !!s.slot_alert_open;
+    const badge = isBad
+      ? tightPill("bad", `${fmtNum(slotDown)} Slot Down`)
+      : tightPill("ok", "All OK");
+    const cardsHTML = items.length
+      ? `<div class="snmp-slots-grid">${items.map(it => `
+          <div class="snmp-slot-card${it.ok ? "" : " is-down"}" title="${esc(it.raw)}">
+            <div class="snmp-slot-meta">
+              <b>${esc(it.slot)}</b>
+              ${it.model ? `<small>${esc(it.model)}</small>` : ""}
+            </div>
+            ${tightPill(it.ok ? "ok" : "bad", it.ok ? "OK" : "DOWN")}
+          </div>`).join("")}</div>`
+      : "";
+    return `<section class="snmp-slots-panel${isBad ? " tone-bad" : ""}" aria-label="Chassis slots and modules">
+      <div class="snmp-slots-head">
+        <div class="snmp-slots-title">
+          <span class="snmp-ht-lbl"><span class="snmp-ht-ic">${IC.slots}</span><span>Chassis Slots &amp; Modules</span></span>
+          <strong class="snmp-slots-count">${fmtNum(slotOn)}<span>/ ${fmtNum(slotTotal)} OK</span></strong>
+        </div>
+        ${badge}
+      </div>
+      ${cardsHTML}
+    </section>`;
+  }
+
   function parseTempItems(detail) {
     if (!detail) return [];
     const s = String(detail).trim();
@@ -347,6 +392,8 @@
         tabBadge.innerHTML = "";
       } else if (s.psu_alert_open) {
         tabBadge.innerHTML = tightPill("bad", `${s.psu_down} PSU Down`);
+      } else if (s.slot_alert_open) {
+        tabBadge.innerHTML = tightPill("bad", `${s.slot_down} Slot Down`);
       } else if (s.cpu_alert_open) {
         tabBadge.innerHTML = tightPill("bad", `CPU ${s.cpu_percent}%`);
       } else if (s.temp_alert_open) {
@@ -363,15 +410,17 @@
     }
 
     if (!snmpStrip) return;
-    if (!s || (!s.last_status && !s.psu_alert_open && !s.cpu_alert_open && !s.temp_alert_open && !s.reboot_open)) {
+    if (!s || (!s.last_status && !s.psu_alert_open && !s.slot_alert_open && !s.cpu_alert_open && !s.temp_alert_open && !s.reboot_open)) {
       snmpStrip.innerHTML = "";
       return;
     }
-    const isAlert = !!(s.psu_alert_open || s.cpu_alert_open || s.temp_alert_open || s.last_status === "FAILED");
+    const isAlert = !!(s.psu_alert_open || s.slot_alert_open || s.cpu_alert_open || s.temp_alert_open || s.last_status === "FAILED");
     const isWarn = !isAlert && !!s.reboot_open;
     const pill = s.psu_alert_open
       ? tightPill("bad", "PSU Down")
-      : s.cpu_alert_open
+      : s.slot_alert_open
+        ? tightPill("bad", "Slot Down")
+        : s.cpu_alert_open
         ? tightPill("bad", "High CPU")
         : s.temp_alert_open
           ? tightPill("bad", "High Temp")
@@ -382,6 +431,9 @@
     const chips = [];
     if (s.psu_total > 0) {
       chips.push(`<span><b>PSU:</b> <em class="${s.psu_alert_open ? "is-bad" : ""}">${fmtNum(s.psu_on)}/${fmtNum(s.psu_total)} ON</em></span>`);
+    }
+    if (s.slot_total > 0) {
+      chips.push(`<span><b>Slots:</b> <em class="${s.slot_alert_open ? "is-bad" : ""}">${fmtNum(s.slot_on)}/${fmtNum(s.slot_total)} OK</em></span>`);
     }
     if (s.cpu_percent != null) {
       chips.push(`<span><b>CPU:</b> <em class="${s.cpu_alert_open ? "is-bad" : ""}">${s.cpu_percent}%</em></span>`);
@@ -782,11 +834,12 @@
         </div>`
       : "";
 
-    const alertBar = (s.psu_alert_open || s.cpu_alert_open || s.temp_alert_open)
+    const alertBar = (s.psu_alert_open || s.slot_alert_open || s.cpu_alert_open || s.temp_alert_open)
       ? `<div class="snmp-alert-bar sev-bad" role="alert">
           <span class="snmp-ab-ic">${IC.alert}</span>
           <div class="snmp-ab-tx"><b>Active Hardware Problem</b><span>${esc([
             s.psu_alert_open ? `Power supply down (${s.psu_on}/${s.psu_total} ON)` : "",
+            s.slot_alert_open ? `Chassis slot/module fault (${s.slot_on}/${s.slot_total} OK)` : "",
             s.cpu_alert_open && s.cpu_percent != null ? `High CPU (${s.cpu_percent}% ≥ ${s.cpu_threshold || 80}%)` : "",
             s.temp_alert_open && s.temperature_c != null
               ? (s.temperature_c >= (s.temp_threshold || 70)
@@ -824,6 +877,7 @@
         </div>
         ${rebootBanner}${alertBar}${errorBar}${unconfigured}
         ${healthCardsHTML(s)}
+        ${slotsPanelHTML(s)}
         <div class="snmp-meta-strip">
           <div class="snmp-ms-item"><small>SNMP Profile</small><b title="${esc(cfgLabel + overrideText)}">${esc(cfgLabel)}${s.effective_version ? ` <span class="tag">${s.effective_version === "v3" ? "v3" : "v2c"}</span>` : ""}${s.has_override ? ' <span class="tag">Override</span>' : ""}${!s.enabled ? ' <span class="tag">Disabled</span>' : ""}</b></div>
           <div class="snmp-ms-item"><small>Model</small><b title="${esc(modelLabel)}">${esc(modelLabel)}</b></div>

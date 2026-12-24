@@ -425,6 +425,11 @@ def evaluate_health(psu_total: int, psu_on: int, cpu_percent, cpu_threshold: int
     return psu_alert, cpu_alert
 
 
+def evaluate_slot_alert(slot_total: int, slot_on: int) -> bool:
+    """True when one or more installed chassis slots / line cards / RSPs are not operational."""
+    return bool(slot_total and slot_total > 0 and slot_on < slot_total)
+
+
 def evaluate_temp_alert(temperature_c, temp_threshold: int = DEFAULT_TEMP_THRESHOLD, sensor_alert=None) -> bool:
     """True when a temperature sensor breached its device threshold or chassis peak >= temp_threshold (°C)."""
     if sensor_alert is not None:
@@ -436,13 +441,15 @@ def health_notice(open_count: int, sample_rows: list):
     """Top-bar Notification Bell item for SNMP PSU / CPU / temperature problems, or None."""
     if not open_count:
         return None
-    has_critical = any(r.get("psu_alert_open") or r.get("temp_alert_open") for r in sample_rows)
+    has_critical = any(r.get("psu_alert_open") or r.get("slot_alert_open") or r.get("temp_alert_open") for r in sample_rows)
     names = []
     for r in sample_rows[:2]:
         label = r.get("name") or r.get("ip") or f"Device #{r.get('device_id')}"
         tags = []
         if r.get("psu_alert_open"):
             tags.append(f"PSU {r.get('psu_on', 0)}/{r.get('psu_total', 0)} ON")
+        if r.get("slot_alert_open"):
+            tags.append(f"Slots {r.get('slot_on', 0)}/{r.get('slot_total', 0)} OK")
         if r.get("cpu_alert_open") and r.get("cpu_percent") is not None:
             tags.append(f"CPU {r['cpu_percent']}%")
         if r.get("temp_alert_open") and r.get("temperature_c") is not None:
