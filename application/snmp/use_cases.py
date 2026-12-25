@@ -666,6 +666,7 @@ class SnmpUseCases:
                 "slot_down": c.slot_down,
                 "slot_detail": c.slot_detail,
                 "stack_status": c.stack_status,
+                "stack_source": c.stack_source,
                 "stack_members": c.stack_rows,
                 "cpu_percent": c.cpu_percent,
                 "temperature_c": c.temperature_c,

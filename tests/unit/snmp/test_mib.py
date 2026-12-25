@@ -80,7 +80,68 @@ class MibParserTests(unittest.TestCase):
         self.assertEqual(client._walk.call_count, 2)
         client._walk = Mock(side_effect=OperationFailed("timeout"))
         self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace()), (None, ""))
+        self.assertEqual(client._walk.call_count, 3)  # final documented CSS identity read
+
+    def test_css_frame_ids_are_visibility_only_and_require_consistent_instance_values(self):
+        self.assertEqual(mib.parse_huawei_css_frame_ids({"1": 1, "2": 2}), {"1": "", "2": ""})
+        for rows in [
+            {}, {"1": 1, "2": 1}, {"1": 2, "2": 1}, {"1": b"1"}, {"1": True},
+            {"0": 0}, {"256": 256}, {"01": 1}, {"1.1": 1}, {"1": 1, "2": None},
+        ]:
+            with self.subTest(rows=rows):
+                self.assertIsNone(mib.parse_huawei_css_frame_ids(rows))
+
+    def test_css_frame_discovery_uses_strict_walk_only_and_pins_its_source(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from domain.shared.errors import OperationFailed
+        from infrastructure.snmp.client import UdpSnmpClient
+
+        client = UdpSnmpClient()
+        observed = {"1": 1, "2": 2}
+        # Physical S5735 fixture: modern empty, legacy timeout, strict CSS
+        # current frame IDs are available, but no role data.
+        client._walk = Mock(side_effect=[{}, OperationFailed("timeout"), observed])
+        self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace()),
+                         ({"1": "", "2": ""}, "css-presence"))
+        self.assertEqual([call.args[-1] for call in client._walk.call_args_list],
+                         [mib.OID_HW_STACK_ROLE, mib.OID_HW_STACK_LEGACY_ROLE, mib.OID_HW_CSS_FRAME_ID])
+        self.assertTrue(all(call.kwargs["strict"] for call in client._walk.call_args_list))
+        # A trustworthy role source wins even if it contains one member.
+        client._walk = Mock(side_effect=[{}, {"1": 1}])
+        self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace()),
+                         ({"1": "Master"}, "legacy"))
         self.assertEqual(client._walk.call_count, 2)
+        for response, expected in [
+            (observed, ({"1": "", "2": ""}, "css-presence")),
+            ({"1": 1}, ({"1": ""}, "css-presence")),
+            ({}, (None, "")),
+            ({"1": 1, "2": 1}, (None, "")),
+            (OperationFailed("partial walk"), (None, "")),
+        ]:
+            with self.subTest(response=response):
+                client._walk = Mock(side_effect=[response, {"1": 1, "2": 2}])
+                self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace(stack_table="css-presence")), expected)
+                self.assertEqual(client._walk.call_count, 1)
+                self.assertEqual(client._walk.call_args.args[-1], mib.OID_HW_CSS_FRAME_ID)
+
+    def test_css_complete_walk_and_partial_no_such_do_not_infer_absence(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from domain.snmp import codec
+        from infrastructure.snmp.client import UdpSnmpClient
+
+        client = UdpSnmpClient()
+        root = mib.OID_HW_CSS_FRAME_ID
+        next_column = root.rsplit(".", 1)[0] + ".2.1"
+        def response(rows):
+            return SimpleNamespace(varbinds=rows, error_status=0)
+        client._pdu_request = Mock(return_value=response([
+            (root + ".1", 1), (root + ".2", 2), (next_column, 1)]))
+        self.assertEqual(client._poll_huawei_css_presence(None, None, "", None), ({"1": "", "2": ""}, "css-presence"))
+        client._pdu_request = Mock(return_value=response([
+            (root + ".1", 1), (root + ".2", codec.NO_SUCH)]))
+        self.assertEqual(client._poll_huawei_css_presence(None, None, "", None), (None, ""))
 
     def test_learned_stack_never_switches_table_on_empty_error_or_incomplete_data(self):
         from types import SimpleNamespace

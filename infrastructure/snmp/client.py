@@ -1071,6 +1071,16 @@ class UdpSnmpClient:
                 )
         return 0, 0, ""
 
+    def _poll_huawei_css_presence(self, sock, addr, pinned_ip, target):
+        """Bounded current frame inventory only; never use configuration or role guesses."""
+        try:
+            frame_ids = self._walk(sock, addr, pinned_ip, target, mib.OID_HW_CSS_FRAME_ID,
+                                   max_rows=mib.MAX_STACK_MEMBERS + 1, strict=True)
+        except OperationFailed:
+            return None, ""
+        members = mib.parse_huawei_css_frame_ids(frame_ids)
+        return (members, "css-presence") if members else (None, "")
+
     def _poll_huawei_stack(self, sock, addr, pinned_ip, target):
         """Discover a reliable table, then pin that source for learned member IDs.
 
@@ -1083,6 +1093,8 @@ class UdpSnmpClient:
             ("legacy", mib.OID_HW_STACK_LEGACY_ROLE),
         ]
         hint = getattr(target, "stack_table", "")
+        if hint == "css-presence":
+            return self._poll_huawei_css_presence(sock, addr, pinned_ip, target)
         pinned = hint in ("modern", "legacy")
         if pinned:
             tables = [item for item in tables if item[0] == hint]
@@ -1116,7 +1128,14 @@ class UdpSnmpClient:
             if len(members) > 1:
                 return members, table
             singleton = members, table
-        return singleton if singleton is not None else (None, "")
+        if singleton is not None:
+            return singleton
+        if pinned:
+            return None, ""
+        # Only discover member visibility via CSS after neither role table
+        # returned valid data. Do not override a trustworthy role source or
+        # infer state from an alternative when the learned source fails.
+        return self._poll_huawei_css_presence(sock, addr, pinned_ip, target)
 
     def poll_inventory(self, target, include_static: bool = True) -> SnmpSnapshot:
         pinned_ip = self._resolve_pinned(target.ip)
