@@ -15,6 +15,8 @@ const DASH_EXTRA=[
 async function loadDashCard([sel,get,draw,what]){try{setHTML(sel,draw(await get()))}catch(e){setHTML(sel,errorState(what,e))}}
 const dhakaClock=(seconds=false)=>new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Dhaka",hour:"2-digit",minute:"2-digit",second:seconds?"2-digit":undefined}).format(new Date());
 function updateDashboardHeader(now){
+  $("#dashDate").dateTime=bdDateKey(now);
+  $("#dashDate").textContent=now.toLocaleDateString("en-GB",{timeZone:"Asia/Dhaka",weekday:"long",day:"numeric",month:"long",year:"numeric"});
   const hour=Number(new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",hour:"2-digit",hourCycle:"h23"}).format(now));
   $("#dashGreeting").textContent=hour<5?"Welcome back":hour<12?"Good morning":hour<17?"Good afternoon":"Good evening";
   $(".network-head").dataset.sky=hour<6||hour>=18?"night":hour<8||hour>=17?"twilight":"day";
@@ -114,17 +116,27 @@ function donut(st,total){
 let dashboardPing=[],dashboardInterval=0;
 function renderNetworkTrend(){
   const latency=$("#trendMetric").value==="latency";
-  const values=dashboardPing.map(p=>latency?p.avg_ms:p.total?100*p.up/p.total:null);
+  const hours=Number($('.trend-period [aria-pressed="true"]').value);
+  const cutoff=Date.now()-hours*3600000;
+  const ping=hours===24?dashboardPing:dashboardPing.filter(p=>parseBdDate(p.ts)?.getTime()>=cutoff);
+  const values=ping.map(p=>latency?p.avg_ms:p.total?100*p.up/p.total:null);
   const readings=values.filter(Number.isFinite);
   const unit=latency?" ms":"%";
   const average=readings.length?readings.reduce((sum,n)=>sum+n,0)/readings.length:null;
   $("#trendAverage").textContent=average==null?"":average.toFixed(1)+unit;
-  $("#upSub").textContent=(latency?"Average ping":"Average reachability")+" · Last 24 hours"+(dashboardInterval?"":" · Monitor off");
+  $("#upSub").textContent=(latency?"Average ping":"Average reachability")+" · Last "+hours+(hours===1?" hour":" hours")+(dashboardInterval?"":" · Monitor off");
+  $("#trendSamples").textContent=fmtNum(readings.length)+(readings.length===1?" reading":" readings");
   $("#trendRange").textContent=readings.length>1?
     `Low ${Math.min(...readings).toFixed(1)}${unit}   High ${Math.max(...readings).toFixed(1)}${unit}`:"";
-  if(readings.length)drawLineChart(dashboardPing,latency,values,readings);
-  else setHTML("#chUp",noData(dashboardInterval?"Waiting for the first ping reading":"Ping monitoring is off"));
+  if(readings.length)drawLineChart(ping,latency,values,readings);
+  else setHTML("#chUp",noData(!dashboardInterval?"Ping monitoring is off":dashboardPing.length?"No readings in this range":"Waiting for the first ping reading"));
 }
+$(".trend-period")?.addEventListener("click",e=>{
+  const selected=e.target.closest("button");
+  if(!selected)return;
+  for(const button of e.currentTarget.querySelectorAll("button"))button.setAttribute("aria-pressed",String(button===selected));
+  renderNetworkTrend();
+});
 $("#trendMetric")?.addEventListener("change",renderNetworkTrend);
 function drawLineChart(ping,latency,values,readings){
   const W=640,H=212,L=74,B=34,T=16,n=ping.length;
