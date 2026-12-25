@@ -94,7 +94,8 @@ def record_alarms(alarms):
     from infrastructure.devices.operations import muted_ips
     quiet = muted_ips() if created else set()
     for a in created:
-        if a["device_ip"] in quiet:
+        # Optical reports are added to Dashboard and bell only; no new email flood.
+        if a["device_ip"] in quiet or a["kind"] == "optical":
             continue
         lbl = hardware_alarms.label(a["kind"], a["part"])
         title = f"VAULT Hardware Alarm: {lbl} ({a['device_ip']})"

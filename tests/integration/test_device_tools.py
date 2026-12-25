@@ -122,6 +122,65 @@ class DeviceToolsTests(TestCase):
         data = self.client.get("/api/dashboard", secure=True).json()["snmp"]
         self.assertEqual((data["failed"], data["unpolled"]["total"]), (0, 0))
 
+    def test_snmp_fleet_excludes_failed_readings_but_keeps_last_known_alarm(self):
+        now = timezone.now()
+        DeviceSnmp.objects.create(device=self.device, enabled=True, last_status="OK", last_poll_at=now,
+                                  psu_total=3, psu_on=2, port_count=20, ports_up=17,
+                                  cpu_percent=95, temperature_c=65, psu_alert_open=True, slot_alert_open=True,
+                                  slot_total=2, slot_on=1, slot_detail="0/RSP1/CPU0: DOWN, 0/0/CPU0: OK")
+        other = Device.objects.create(ip="192.0.2.21", name="healthy", device_type="cisco_ios")
+        DeviceSnmp.objects.create(device=other, enabled=True, last_status="OK", last_poll_at=now,
+                                  psu_total=2, psu_on=2, port_count=8, ports_up=7, cpu_percent=25, temperature_c=40)
+        before = self.snmp.fleet_overview()
+        self.assertEqual((before["psu_total"], before["ports_total"]), (5, 28))
+        self.snmp.record_poll_result(self.pk, error="Timeout")
+        self.client.force_login(self.viewer)
+        data = self.client.get("/api/dashboard", secure=True).json()
+        summary = data["snmp"]
+        self.assertEqual((summary["failed"], summary["ok"]), (1, 1))
+        self.assertEqual((summary["psu_total"], summary["psu_on"], summary["ports_total"], summary["ports_up"]), (2, 2, 8, 7))
+        self.assertEqual((summary["max_cpu_percent"], summary["max_temp_c"]), (25, 40))
+        old = DeviceSnmp.objects.get(device=self.device)
+        self.assertEqual((old.psu_total, old.cpu_percent, old.slot_alert_open), (3, 95, True))
+        row = next(r for r in data["attention"]["snmp_health"]["rows"] if r["device_id"] == self.pk)
+        self.assertEqual(row["last_status"], "FAILED")
+        self.assertIn("0/RSP1/CPU0: DOWN", row["slot_detail"])
+        notice = next(r for r in self.client.get("/api/notifications?fresh=1", secure=True).json()["items"]
+                      if r["key"] == "snmp-health")
+        self.assertIn("0/RSP1/CPU0: DOWN", notice["detail"])
+        self.assertIn("last-known values", notice["detail"])
+        self.snmp.record_poll_result(self.pk, snapshot=SnmpSnapshot(psu_total=3, psu_on=3, port_count=20, ports_up=18,
+                                    cpu_percent=30, temperature_c=42, slot_total=2, slot_on=2))
+        recovered = self.snmp.fleet_overview()
+        self.assertEqual((recovered["failed"], recovered["psu_total"], recovered["ports_total"]), (0, 5, 28))
+
+    @patch("infrastructure.commandlog.store.DjangoRadiusLogins.namer", return_value=lambda ip: "edge")
+    def test_device_reported_optical_alarm_reaches_dashboard_and_bell(self, _namer):
+        from domain.commandlog import hardware_alarms
+        from infrastructure.commandlog.services import record_alarms
+        from infrastructure.commandlog.models import HardwareAlarm
+
+        def event(message):
+            return {**hardware_alarms.parse(message), "device_ip": self.device.ip, "at": timezone.now()}
+        rx = event("%SFF8472-3-THRESHOLD_VIOLATION: Gi1/0/1: Rx power high warning; Operating value: -2.7 dBm, Threshold value: -3.0 dBm.")
+        tx = event("%SFF8472-3-THRESHOLD_VIOLATION: Gi1/0/1: Tx power high alarm; Operating value: 2.1 dBm, Threshold value: 1.0 dBm.")
+        with patch("infrastructure.commandlog.services.send_alert") as email:
+            record_alarms([rx, rx, tx])
+            email.assert_not_called()
+        self.assertEqual(HardwareAlarm.objects.filter(kind="optical", cleared_at__isnull=True).count(), 2)
+        self.client.force_login(self.viewer)
+        dashboard = self.client.get("/api/dashboard", secure=True).json()
+        rows = dashboard["attention"]["hardware"]["rows"]
+        self.assertEqual({r["part"] for r in rows if r["kind"] == "optical"}, {"Gi1/0/1 RX high", "Gi1/0/1 TX high"})
+        bell = self.client.get("/api/notifications?fresh=1", secure=True).json()
+        notice = next(r for r in bell["items"] if r["key"] == "hardware-optical")
+        self.assertEqual(notice["count"], 2)
+        self.assertIn("Gi1/0/1 RX high", notice["detail"])
+        self.assertFalse(any(r["kind"] == "optical" for r in bell["ringing"]["rows"]))
+        record_alarms([event("%SFF8472-3-THRESHOLD_CLEAR: Gi1/0/1: Rx power high warning")])
+        self.assertEqual(list(HardwareAlarm.objects.filter(kind="optical", cleared_at__isnull=True).values_list("part", flat=True)),
+                         ["Gi1/0/1 TX high"])
+
     def test_personal_favourites_are_idempotent_and_removed_with_device(self):
         for _ in range(2):
             self.assertEqual(self.post(views.pin_device, {"enabled": True}, self.viewer).status_code, 200)
