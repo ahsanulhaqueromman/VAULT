@@ -5,6 +5,107 @@ from domain.snmp import mib
 
 
 class MibParserTests(unittest.TestCase):
+    def test_huawei_stack_member_id_and_role_tables(self):
+        self.assertEqual(mib.parse_huawei_stack_members({"0": 1, "1": 2}), {"0": "Master", "1": "Standby"})
+        self.assertEqual(mib.parse_huawei_stack_members({"12": 2, "13": 1}, {"12": 0, "13": 1}),
+                         {"0": "Standby", "1": "Master"})
+        for roles, ids in [
+            ({}, None), ({"0": 3}, None), ({"0": 1, "1": 1}, None), ({"0": 1, "1": 4}, None),
+            ({"0": 1, "1": 2}, {"0": 0}), ({"0": 1, "1": 2}, {"0": 0, "1": 0}),
+            ({"0.1": 1}, None), ({"0": 1, "17": 2}, None),
+        ]:
+            self.assertIsNone(mib.parse_huawei_stack_members(roles, ids))
+        self.assertTrue(mib.is_huawei_s5735("Huawei S5735 Routing Switch"))
+        self.assertTrue(mib.is_huawei_s5735("S5735-L48P4XE-A-V2"))
+        self.assertFalse(mib.is_huawei_s5735("Huawei NE40E"))
+
+    def test_stack_walk_rejects_partial_or_ambiguous_completion(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from domain.shared.errors import OperationFailed
+        from domain.snmp import codec
+        from infrastructure.snmp.client import UdpSnmpClient
+
+        client = UdpSnmpClient()
+        root = mib.OID_HW_STACK_ROLE
+        def response(rows, err=0):
+            return SimpleNamespace(varbinds=rows, error_status=err)
+        first = response([(root + ".0", 1)])
+        out = response([("1.3.6.1.4.1.2011.5.25.183.1.25.1.4.0", b"other-column")])
+        client._pdu_request = Mock(side_effect=[first, out])
+        self.assertEqual(client._walk(None, None, "", None, root, strict=True), {"0": 1})
+        for tail in [response([]), response([(root + ".0", 1)]), response([(root + ".1", codec.NO_SUCH)]),
+                     response([("1.3.6.1.2.1.1.1.0", b"lower-oid")])]:
+            with self.subTest(tail=tail):
+                client._pdu_request = Mock(side_effect=[first, tail])
+                with self.assertRaises(OperationFailed):
+                    client._walk(None, None, "", None, root, strict=True)
+        client._pdu_request = Mock(side_effect=[first, response([], 5), response([], 5)])
+        with self.assertRaises(OperationFailed):
+            client._walk(None, None, "", None, root, strict=True)
+        client._pdu_request = Mock(return_value=first)
+        with self.assertRaises(OperationFailed):
+            client._walk(None, None, "", None, root, max_rows=1, strict=True)
+        # A role table absent from this firmware can end cleanly without any rows.
+        client._pdu_request = Mock(return_value=out)
+        self.assertEqual(client._walk(None, None, "", None, root, strict=True), {})
+
+    def test_stack_poll_prefers_cached_table_and_never_uses_partial_fallback(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from domain.shared.errors import OperationFailed
+        from infrastructure.snmp.client import UdpSnmpClient
+
+        client = UdpSnmpClient()
+        client._walk = Mock(side_effect=[{}, {"0": 1, "1": 2}])
+        members, table = client._poll_huawei_stack(None, None, "", SimpleNamespace())
+        self.assertEqual((members, table), ({"0": "Master", "1": "Standby"}, "legacy"))
+        self.assertTrue(all(call.kwargs["strict"] for call in client._walk.call_args_list))
+        client._walk = Mock(return_value={"0": 1})
+        self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace(stack_table="legacy")),
+                         ({"0": "Master"}, "legacy"))
+        self.assertEqual(client._walk.call_count, 1)
+        client._walk = Mock(side_effect=[{"10": 1, "11": 2}, {"10": 0, "11": 1}])
+        self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace()),
+                         ({"0": "Master", "1": "Standby"}, "modern"))
+        client._walk = Mock(side_effect=OperationFailed("timeout"))
+        self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace()), (None, ""))
+        self.assertEqual(client._walk.call_count, 1)
+        client._walk = Mock(side_effect=[{"0": 1, "1": 2}, {"0": 0}])
+        self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace()), (None, ""))
+        self.assertEqual(client._walk.call_count, 2)
+
+    def test_inventory_probes_stack_only_on_huawei_s5735(self):
+        from unittest.mock import MagicMock, Mock
+        from domain.snmp.entities import SnmpTarget
+        from infrastructure.snmp.client import UdpSnmpClient
+
+        client = UdpSnmpClient()
+        client._resolve_pinned = lambda host: "192.0.2.1"
+        client._open_socket = lambda *args: (MagicMock(), None)
+        client._safe_walk = Mock(return_value={})
+        client._safe_get = Mock(return_value={})
+        client._poll_huawei_stack = Mock(return_value=({"0": "Master", "1": "Standby"}, "legacy"))
+        client._poll_cpu = Mock(return_value=None)
+        client._poll_temperature = Mock(return_value=(None, "", None))
+        client._poll_psu = Mock(return_value=(0, 0, "", False))
+        client._poll_slots = Mock(return_value=(0, 0, ""))
+        def poll(descr, sysoid, hint=False):
+            client._get = Mock(return_value={mib.OID_SYS_DESCR: descr.encode(),
+                                            mib.OID_SYS_OBJECT_ID: sysoid.encode()})
+            return client.poll_inventory(SnmpTarget(ip="192.0.2.1", port=161, stack_hint=hint), include_static=False)
+        for descr, sysoid in [("Huawei NE40E", "1.3.6.1.4.1.2011.2.1"),
+                              ("Cisco Catalyst", "1.3.6.1.4.1.9.1")]:
+            self.assertFalse(poll(descr, sysoid).stack_checked)
+        client._poll_huawei_stack.assert_not_called()
+        snap = poll("Huawei S5735-L48P4XE-A-V2", "1.3.6.1.4.1.2011.2.1")
+        self.assertTrue(snap.stack_checked)
+        self.assertEqual(snap.stack_members, {"0": "Master", "1": "Standby"})
+        self.assertEqual(snap.stack_table, "legacy")
+        self.assertTrue(poll("Huawei VRP", "1.3.6.1.4.1.2011.2.1", hint=True).stack_checked)
+        self.assertFalse(poll("Cisco Catalyst", "1.3.6.1.4.1.9.1", hint=True).stack_checked)
+        self.assertEqual(client._poll_huawei_stack.call_count, 2)
+
     def test_extract_entity_chassis_prefers_class_3(self):
         res = mib.extract_entity_chassis(
             classes={"1": 9, "2": 3, "3": 10},

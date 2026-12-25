@@ -338,8 +338,36 @@
     return parts.join(" · ");
   }
 
+  function stackPanelHTML(s) {
+    const members = Array.isArray(s.stack_members) ? s.stack_members : [];
+    const unavailable = s.stack_status === "UNAVAILABLE" || s.last_status === "FAILED";
+    const up = members.filter(it => !it.missing).length;
+    const down = members.length - up;
+    const badge = unavailable ? tightPill("warn", "Stack data unavailable")
+      : down ? tightPill("bad", `${fmtNum(down)} Member Down`) : tightPill("ok", "All UP");
+    const count = members.length
+      ? `<strong class="snmp-slots-count">${unavailable ? "Last known: " : ""}${fmtNum(up)}<span>/ ${fmtNum(members.length)} UP</span></strong>`
+      : `<span class="snmp-slots-sub">Stack membership not reported</span>`;
+    const cards = members.length ? `<div class="snmp-slots-grid">${members.map(it => {
+      const roleTone = it.role === "Master" ? "active" : it.role === "Standby" ? "standby" : "muted";
+      const state = unavailable ? (it.missing ? "Last known DOWN" : "Last known UP") : (it.missing ? "DOWN" : "UP");
+      return `<div class="snmp-slot-card${it.missing ? " is-down" : ""}">
+        <div class="snmp-slot-meta"><div class="snmp-slot-top">
+          <b>Stack member ${esc(String(it.id))}</b>
+          <span class="snmp-if-tag tone-${roleTone}">${esc(it.role)}</span>
+        </div></div>${tightPill(it.missing ? "bad" : unavailable ? "warn" : "ok", state)}
+      </div>`;
+    }).join("")}</div>` : "";
+    return `<section class="snmp-slots-panel${down ? " tone-bad" : ""}" aria-label="Chassis slots and stack members">
+      <div class="snmp-slots-head"><div class="snmp-slots-title">
+        <span class="snmp-ht-lbl"><span class="snmp-ht-ic">${IC.slots}</span><span>Chassis Slots &amp; Modules</span></span>
+        ${count}<span class="snmp-slots-sub">Stack Members</span></div>${badge}</div>${cards}
+    </section>`;
+  }
+
   function slotsPanelHTML(s) {
     const slotTotal = Number(s.slot_total || 0);
+    if ((s.stack_members || []).length || (s.stack_status === "UNAVAILABLE" && !slotTotal)) return stackPanelHTML(s);
     if (slotTotal <= 0) return "";
     const slotOn = Number(s.slot_on || 0);
     const slotDown = Number(s.slot_down != null ? s.slot_down : Math.max(0, slotTotal - slotOn));
@@ -450,6 +478,8 @@
         tabBadge.innerHTML = tightPill("bad", `Temp ${s.temperature_c}°C`);
       } else if (s.reboot_open) {
         tabBadge.innerHTML = tightPill("warn", "Rebooted");
+      } else if (s.last_status === "OK" && s.stack_status === "UNAVAILABLE") {
+        tabBadge.innerHTML = tightPill("warn", "Stack unavailable");
       } else if (s.last_status === "OK") {
         tabBadge.innerHTML = tightPill("ok", "OK");
       } else if (s.last_status === "FAILED") {
@@ -465,7 +495,7 @@
       return;
     }
     const isAlert = !!(s.psu_alert_open || s.slot_alert_open || s.cpu_alert_open || s.temp_alert_open || s.last_status === "FAILED");
-    const isWarn = !isAlert && !!s.reboot_open;
+    const isWarn = !isAlert && (!!s.reboot_open || s.stack_status === "UNAVAILABLE");
     const pill = s.psu_alert_open
       ? tightPill("bad", "PSU Down")
       : s.slot_alert_open
@@ -476,13 +506,16 @@
           ? tightPill("bad", "High Temp")
           : s.reboot_open
             ? tightPill("warn", "Rebooted")
-            : statusPill(s.last_status);
+            : (s.last_status === "OK" && s.stack_status === "UNAVAILABLE"
+              ? tightPill("warn", "Stack unavailable") : statusPill(s.last_status));
 
     const chips = [];
     if (s.psu_total > 0) {
       chips.push(`<span><b>PSU:</b> <em class="${s.psu_alert_open ? "is-bad" : ""}">${fmtNum(s.psu_on)}/${fmtNum(s.psu_total)} ON</em></span>`);
     }
-    if (s.slot_total > 0) {
+    if ((s.stack_members || []).length) {
+      chips.push(`<span><b>Stack:</b> <em class="${s.slot_alert_open ? "is-bad" : ""}">${s.stack_status === "UNAVAILABLE" ? "Last known: " : ""}${fmtNum(s.slot_on)}/${fmtNum(s.slot_total)} UP</em></span>`);
+    } else if (s.slot_total > 0) {
       chips.push(`<span><b>Slots:</b> <em class="${s.slot_alert_open ? "is-bad" : ""}">${fmtNum(s.slot_on)}/${fmtNum(s.slot_total)} OK</em></span>`);
     }
     if (s.cpu_percent != null) {
@@ -893,7 +926,9 @@
           <span class="snmp-ab-ic">${IC.alert}</span>
           <div class="snmp-ab-tx"><b>Active Hardware Problem</b><span>${esc([
             s.psu_alert_open ? `Power supply down (${s.psu_on}/${s.psu_total} ON)` : "",
-            s.slot_alert_open ? `Chassis slot/module fault (${s.slot_on}/${s.slot_total} OK)` : "",
+            s.slot_alert_open ? ((s.stack_members || []).length
+              ? `Stack member missing (${s.slot_on}/${s.slot_total} UP): ${s.stack_members.filter(it => it.missing).map(it => it.id).join(", ")}${s.stack_status === "UNAVAILABLE" ? " · last-known state" : ""}`
+              : `Chassis slot/module fault (${s.slot_on}/${s.slot_total} OK)`) : "",
             s.cpu_alert_open && s.cpu_percent != null ? `High CPU (${s.cpu_percent}% ≥ ${s.cpu_threshold || 80}%)` : "",
             s.temp_alert_open && s.temperature_c != null
               ? (s.temperature_c >= (s.temp_threshold || 70)
@@ -920,7 +955,7 @@
           <div class="snmp-title">
             <span class="snmp-head-ic">${IC.pulse}</span>
             <h3>Hardware Health</h3>
-            ${statusPill(s.last_status)}
+            ${s.last_status === "OK" && s.stack_status === "UNAVAILABLE" ? tightPill("warn", "Stack unavailable") : statusPill(s.last_status)}
             <button type="button" class="link" data-snmp-jump>Live ports &darr;</button>
           </div>
           ${isOp() ? `<div class="snmp-acts">

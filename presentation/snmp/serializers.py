@@ -94,6 +94,8 @@ def device_snmp_json(cfg, default_profile=None, cpu_threshold=80):
         "slot_on": cfg.slot_on,
         "slot_down": cfg.slot_down,
         "slot_detail": cfg.slot_detail,
+        "stack_status": cfg.stack_status,
+        "stack_members": cfg.stack_rows,
         "cpu_percent": cfg.cpu_percent,
         "temperature_c": cfg.temperature_c,
         "temperature_detail": cfg.temperature_detail,

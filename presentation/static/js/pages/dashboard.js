@@ -285,7 +285,7 @@ function rbRow(r,canAck){
 function snmpHealthRow(r){
   const tags=[];
   if(r.psu_alert_open)tags.push(`PSU ${r.psu_on}/${r.psu_total} ON (${r.psu_down} down)`);
-  if(r.slot_alert_open)tags.push(`Slots ${r.slot_on}/${r.slot_total} OK (${r.slot_down} down)`);
+  if(r.slot_alert_open)tags.push(`Slots ${r.slot_on}/${r.slot_total} OK (${r.slot_down} down)${r.stack_status==="UNAVAILABLE"&&r.last_status!=="FAILED"?" · last-known stack state; latest stack read unavailable":""}`);
   if(r.cpu_alert_open&&r.cpu_percent!=null)tags.push(`CPU ${r.cpu_percent}%`);
   if(r.temp_alert_open&&r.temperature_c!=null)tags.push(`Temp ${r.temperature_c}°C`);
   const extra=[r.psu_alert_open&&r.psu_detail,r.slot_alert_open&&r.slot_detail,r.temp_alert_open&&r.temperature_detail].filter(Boolean).join(" · ");

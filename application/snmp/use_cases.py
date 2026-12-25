@@ -321,13 +321,16 @@ class SnmpUseCases:
         timeout_s = effective_profile.timeout_s if effective_profile else 3
         retries = effective_profile.retries if effective_profile else 1
 
+        stack_hint = bool(cfg and (mib.is_huawei_s5735(cfg.model_name) or cfg.stack_inventory.get("members")))
+        stack_table = cfg.stack_inventory.get("table", "") if cfg else ""
         ov_ver = cfg.effective_override_version if cfg is not None else ""
         if ov_ver == rules.SNMP_VERSION_V2C:
             plain_comm = self._decrypt_secret(cfg.community_override, "community")
             if not plain_comm:
                 return None
             return SnmpTarget(
-                ip=device.ip, port=port, community=plain_comm, timeout_s=timeout_s, retries=retries, version="v2c"
+                ip=device.ip, port=port, community=plain_comm, timeout_s=timeout_s, retries=retries, version="v2c",
+                stack_hint=stack_hint, stack_table=stack_table
             )
         if ov_ver == rules.SNMP_VERSION_V3:
             username = (cfg.username_override or "").strip()
@@ -358,6 +361,7 @@ class SnmpUseCases:
                 priv_protocol=cfg.priv_protocol_override or "AES",
                 priv_password=priv_pw,
                 context_name=cfg.context_override or "",
+                stack_hint=stack_hint, stack_table=stack_table,
             )
 
         if effective_profile is None:
@@ -392,6 +396,7 @@ class SnmpUseCases:
                 priv_protocol=effective_profile.priv_protocol or "AES",
                 priv_password=priv_pw,
                 context_name=effective_profile.context_name or "",
+                stack_hint=stack_hint, stack_table=stack_table,
             )
 
         plain_community = self._decrypt_secret(effective_profile.community, "community")
@@ -404,6 +409,7 @@ class SnmpUseCases:
             timeout_s=timeout_s,
             retries=retries,
             version="v2c",
+            stack_hint=stack_hint, stack_table=stack_table,
         )
 
     def _target_for_device(self, device):
@@ -450,7 +456,10 @@ class SnmpUseCases:
         now = self.clock()
         cfg = self.repo.get_device_snmp(device_id) or DeviceSnmp(device_id=device_id)
         if snapshot is not None:
-            if rules.replaced(cfg.serial_number, snapshot.serial_number):
+            known_stack = bool(cfg.stack_inventory.get("members")) and (
+                snapshot.stack_checked or not snapshot.sys_object_id
+            )
+            if rules.replaced(cfg.serial_number, snapshot.serial_number) and not known_stack:
                 self._invalidate_live(device_id)
                 cfg = _keep_polling_settings(cfg)
             elapsed = (now - cfg.last_poll_at).total_seconds() if cfg.last_poll_at else None
@@ -489,7 +498,17 @@ class SnmpUseCases:
                 cfg.psu_total = snapshot.psu_total
                 cfg.psu_on = snapshot.psu_on
                 cfg.psu_detail = snapshot.psu_detail
-            if snapshot.slot_total > 0 or cfg.slot_total == 0:
+            if snapshot.stack_checked:
+                cfg.stack_inventory = rules.update_stack_inventory(
+                    cfg.stack_inventory, snapshot.stack_members, snapshot.stack_table
+                )
+            elif cfg.stack_inventory.get("members"):
+                # A known stack that no longer returns a usable stack table is
+                # unavailable; don't replace its state with unrelated board rows.
+                cfg.stack_inventory = rules.update_stack_inventory(cfg.stack_inventory, None, "")
+            if cfg.stack_inventory.get("members"):
+                cfg.slot_total, cfg.slot_on, cfg.slot_detail = rules.stack_slot_result(cfg.stack_inventory)
+            elif snapshot.slot_total > 0 or cfg.slot_total == 0:
                 cfg.slot_total = snapshot.slot_total
                 cfg.slot_on = snapshot.slot_on
                 cfg.slot_detail = snapshot.slot_detail
@@ -514,6 +533,8 @@ class SnmpUseCases:
             cfg.last_status = "OK"
             cfg.last_error = ""
         else:
+            if cfg.stack_inventory.get("members"):
+                cfg.stack_inventory = rules.update_stack_inventory(cfg.stack_inventory, None, "")
             cfg.last_poll_at = now
             cfg.last_status = "FAILED"
             cfg.last_error = str(error or "SNMP poll failed")[:255]
@@ -641,6 +662,8 @@ class SnmpUseCases:
                 "slot_on": c.slot_on,
                 "slot_down": c.slot_down,
                 "slot_detail": c.slot_detail,
+                "stack_status": c.stack_status,
+                "stack_members": c.stack_rows,
                 "cpu_percent": c.cpu_percent,
                 "temperature_c": c.temperature_c,
                 "temperature_detail": c.temperature_detail,

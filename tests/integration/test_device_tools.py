@@ -154,6 +154,48 @@ class DeviceToolsTests(TestCase):
         recovered = self.snmp.fleet_overview()
         self.assertEqual((recovered["failed"], recovered["psu_total"], recovered["ports_total"]), (0, 5, 28))
 
+    def test_huawei_stack_members_persist_and_alert_through_existing_dashboard_bell(self):
+        def poll(members, serial="STACKMASTER123", **kwargs):
+            return self.snmp.record_poll_result(
+                self.pk, snapshot=SnmpSnapshot(
+                    model_name="S5735-L48P4XE-A-V2", serial_number=serial, stack_checked=True,
+                    stack_members=members, stack_table="modern", **kwargs),
+                expected_ip=self.device.ip)
+        both = {"0": "Master", "1": "Standby"}
+        poll(both)
+        poll(both)
+        self.client.force_login(self.viewer)
+        api = f"/api/snmp/devices/{self.pk}"
+        reply = self.client.get(api, secure=True)
+        self.assertEqual(reply.status_code, 200)
+        snmp = reply.json()
+        self.assertEqual(snmp["stack_members"], [{"id": 0, "role": "Master", "missing": False},
+                                                 {"id": 1, "role": "Standby", "missing": False}])
+        switched = poll({"0": "Standby", "1": "Master"}, serial="STACKMASTER456")
+        self.assertEqual((switched.slot_total, switched.slot_on, switched.slot_alert_open), (2, 2, False))
+        self.assertFalse(Replacement.objects.filter(device=self.device).exists())
+        self.assertEqual(DeviceSnmp.objects.get(device=self.device).stack_inventory["members"]["1"]["role"], "Master")
+        poll({"1": "Master"}, serial="STACKMASTER456")
+        data = self.client.get("/api/dashboard", secure=True).json()
+        row = next(r for r in data["attention"]["snmp_health"]["rows"] if r["device_id"] == self.pk)
+        self.assertEqual((row["slot_total"], row["slot_on"], row["slot_alert_open"], row["stack_status"]), (2, 1, True, "OK"))
+        self.assertIn("Stack member 0 (Standby): DOWN", row["slot_detail"])
+        notice = next(r for r in self.client.get("/api/notifications?fresh=1", secure=True).json()["items"]
+                      if r["key"] == "snmp-health")
+        self.assertIn("Stack member 0 (Standby): DOWN", notice["detail"])
+        poll(None, serial="STACKMASTER456", slot_total=1, slot_on=1, slot_detail="MPU0: ON")
+        self.assertEqual(self.client.get(api, secure=True).json()["stack_status"], "UNAVAILABLE")
+        notice = next(r for r in self.client.get("/api/notifications?fresh=1", secure=True).json()["items"]
+                      if r["key"] == "snmp-health")
+        self.assertIn("last-known stack state", notice["detail"])
+        self.snmp.record_poll_result(self.pk, error="timeout")
+        failed = DeviceSnmp.objects.get(device=self.device)
+        self.assertEqual((failed.slot_total, failed.slot_on, failed.slot_alert_open), (2, 1, True))
+        poll(both, serial="STACKMASTER123")
+        recovered = DeviceSnmp.objects.get(device=self.device)
+        self.assertEqual((recovered.slot_total, recovered.slot_on, recovered.slot_alert_open), (2, 2, False))
+        self.assertFalse(Replacement.objects.filter(device=self.device).exists())
+
     @patch("infrastructure.commandlog.store.DjangoRadiusLogins.namer", return_value=lambda ip: "edge")
     def test_device_reported_optical_alarm_reaches_dashboard_and_bell(self, _namer):
         from domain.commandlog import hardware_alarms
