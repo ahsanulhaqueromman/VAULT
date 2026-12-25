@@ -1,0 +1,221 @@
+{% comment %}Both layouts reuse the rack, Bangladesh sites and backup/AAA artwork.
+  The two viewBoxes keep the connection paths aligned without viewport calculations in JS.{% endcomment %}
+<svg class="network" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+  <defs>
+    <!-- Lift the dark lettering of the fixed BdREN credit on navy. The site logo is unchanged. -->
+    <filter id="credit-contrast" color-interpolation-filters="sRGB">
+      <feColorMatrix values="0 -4.5 0 0 2.45
+                             -1 0 0 0 1
+                             -3 -4.5 0 0 2.45
+                             0 0 0 1 0"/>
+    </filter>
+    <linearGradient id="steel" x2="0" y2="1">
+      <stop stop-color="#90b3d8"/>
+      <stop offset=".12" stop-color="#456080"/>
+      <stop offset=".5" stop-color="#1f344f"/>
+      <stop offset="1" stop-color="#0b192c"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#0a1727"/>
+      <stop offset=".3" stop-color="#354c68"/>
+      <stop offset=".58" stop-color="#182c44"/>
+      <stop offset="1" stop-color="#060f1d"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".4" y2="1">
+      <stop stop-color="#76abde" stop-opacity=".22"/>
+      <stop offset=".5" stop-color="#0e325e" stop-opacity=".04"/>
+      <stop offset="1" stop-color="#070f20" stop-opacity=".5"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#9fdcff" stop-opacity=".82"/>
+      <stop offset="1" stop-color="#4589da" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="ports" width="5" height="6" patternUnits="userSpaceOnUse">
+      <path d="M.5 1h4v4h-4z" fill="#040d19" stroke="#3a4a61" stroke-width=".55"/>
+      <path d="M1 2h2.6" stroke="#829fbb" stroke-width=".8"/>
+    </pattern>
+    <g id="switch">
+      <path d="M0 0H92V16H0Z" fill="#122037" stroke="#030b16"/>
+      <path d="M0 0H92M0 15H92" stroke="#577596" opacity=".48"/>
+      <path d="M4 2h45v12H4zM53 2h25v12H53z" fill="url(#ports)"/>
+      <path d="M5 4h2m4 0h2m3 0h2m8 0h2m8 0h2m3 0h2m-33 6h2m9 0h2m18 0h2m17 0h2" stroke="#afd2e2" stroke-width="1.6" opacity=".8"/>
+      <path d="M85 5h2m-2 5h2" stroke="#97e463" stroke-width="2.2"/>
+    </g>
+    <!-- The rows converge towards the right edge of each cabinet. -->
+    <g id="rack" stroke-linejoin="round">
+      <path d="M0 0 118 38V312L0 332Z" fill="#040c17" stroke="#030a14" stroke-width="3"/>
+      <path d="M0 0 118 38V50L0 16ZM0 300 118 285V312L0 332Z" fill="url(#steel)"/>
+      <path d="M0 0 118 38M0 16 118 50M0 300 118 285" fill="none" stroke="#9ebadd" stroke-width="1.5"/>
+      <path d="M6 19 111 49V283L6 298Z" fill="#040c16" stroke="#3f536f" stroke-width="2"/>
+      <path d="M8 20 110 50V71L8 45Z" fill="url(#steel)"/>
+      <use href="#switch" transform="translate(13 54) skewY(13)"/>
+      <use href="#switch" transform="translate(13 76) skewY(11)"/>
+      <use href="#switch" transform="translate(13 98) skewY(9)"/>
+      <use href="#switch" transform="translate(13 120) skewY(7)"/>
+      <use href="#switch" transform="translate(13 142) skewY(5)"/>
+      <use href="#switch" transform="translate(13 164) skewY(3)"/>
+      <use href="#switch" transform="translate(13 186) skewY(1)"/>
+      <use href="#switch" transform="translate(13 208) skewY(-1)"/>
+      <use href="#switch" transform="translate(13 230) skewY(-3)"/>
+      <use href="#switch" transform="translate(13 252) skewY(-5)"/>
+      <use href="#switch" transform="translate(13 274) skewY(-7)"/>
+      <path d="M0 16 8 19V300L0 301ZM109 48 118 50V286L109 287Z" fill="url(#edge)" stroke="#405878"/>
+      <path d="M8 19 109 49V283L8 297Z" fill="url(#glass)"/>
+      <path d="M0 1V331M117 38V311M13 315 105 302" stroke="#99c6f4" opacity=".55"/>
+      <ellipse cx="48" cy="15" rx="46" ry="7" fill="url(#light)" transform="rotate(18 48 15)"/>
+    </g>
+    <g id="racks">
+      <path d="M-4 17 48 0V332L-4 324Z" fill="url(#steel)" stroke="#070e1d" stroke-width="3"/>
+      <path d="M-4 17 48 0M-4 29 48 14" stroke="#96b3d6"/>
+      <path d="M-5 31 40 18V325L-5 319Z" fill="#091425" stroke="#030b17" stroke-width="2"/>
+      <path d="M-4 31 40 18V325L-4 319Z" fill="url(#glass)"/>
+      <g transform="translate(48)">
+        <use href="#rack"/>
+        <text transform="translate(59 50) skewY(16) scale(.79 1)" fill="white" text-anchor="middle" font-weight="700" font-size="13">RACK-A01</text>
+      </g>
+      <g transform="translate(168 39) scale(.79 .82)">
+        <use href="#rack"/>
+        <text transform="translate(59 50) skewY(16) scale(.79 1)" fill="white" text-anchor="middle" font-weight="700" font-size="13">RACK-A02</text>
+      </g>
+      <g transform="translate(265 70) scale(.6 .68)">
+        <use href="#rack"/>
+        <text transform="translate(59 50) skewY(16) scale(.79 1)" fill="white" text-anchor="middle" font-weight="700" font-size="13">RACK-A03</text>
+      </g>
+      <g transform="translate(338 94) scale(.48 .57)">
+        <use href="#rack"/>
+        <text transform="translate(59 50) skewY(16) scale(.79 1)" fill="white" text-anchor="middle" font-weight="700" font-size="13">RACK-A04</text>
+      </g>
+      <g transform="translate(396 113) scale(.38 .48)">
+        <use href="#rack"/>
+        <text transform="translate(59 50) skewY(16) scale(.79 1)" fill="white" text-anchor="middle" font-weight="700" font-size="13">RACK-A05</text>
+      </g>
+    </g>
+    <!-- Dotted Bangladesh outline and regional sites, with a soft halo on each link. -->
+    <pattern id="map-dots" patternUnits="userSpaceOnUse" width="6.45" height="6.45">
+      <circle cx="3.2" cy="3.2" r="1.53" fill="#61a7e7"/>
+    </pattern>
+    <g id="site">
+      <circle r="10" fill="url(#light)" class="beacon"/>
+      <circle r="2.35" fill="#e0f6ff"/>
+    </g>
+    <g id="bangladesh">
+      <path fill="url(#map-dots)" d="M5 21 22 1 37 10 56 22 68 19 85 27 89 60 125 66 150 65 202 69 219 82
+        195 104 183 117 166 121 156 135 151 158 161 174 174 176 182 151 197 139 205 146 209 170 216 207
+        213 241 207 244 213 274 189 247 182 215 169 201 144 199 122 202 116 213 110 202 96 228
+        46 234 44 195 34 180 36 167 25 151 28 139 23 112 7 107 0 86 21 68 41 65 35 49 14 45Z"/>
+      <use href="#site" x="67" y="47"/>
+      <use href="#site" x="48" y="97"/>
+      <use href="#site" x="112" y="106"/>
+      <use href="#site" x="189" y="91"/>
+      <use href="#site" x="67" y="132"/>
+      <use href="#site" x="100" y="175"/>
+      <use href="#site" x="68" y="199"/>
+      <use href="#site" x="123" y="172"/>
+      <use href="#site" x="183" y="197"/>
+    </g>
+
+    <linearGradient id="disk">
+      <stop stop-color="#699bc6"/>
+      <stop offset=".04" stop-color="#366394"/>
+      <stop offset=".24" stop-color="#183459"/>
+      <stop offset=".51" stop-color="#79b1df"/>
+      <stop offset=".69" stop-color="#345b85"/>
+      <stop offset=".93" stop-color="#162b47"/>
+      <stop offset="1" stop-color="#345b7f"/>
+    </linearGradient>
+    <linearGradient id="lid">
+      <stop stop-color="#72a5cd"/>
+      <stop offset=".5" stop-color="#b0daf7"/>
+      <stop offset="1" stop-color="#6297c4"/>
+    </linearGradient>
+    <g id="drive">
+      <path d="M0 0Q60-15 122 0V21C122 34 0 34 0 21Z" fill="url(#disk)" stroke="#79aacd"/>
+      <path d="M0 21C0 34 122 34 122 21V25C122 39 0 39 0 25Z" fill="#020c1c"/>
+      <circle cx="15" cy="15" r="1.8" fill="#52dfc0"/>
+      <circle cx="24" cy="16" r="1.8" fill="#61e893" class="beacon"/>
+    </g>
+    <g id="services">
+      <ellipse cx="65" cy="110" rx="76" ry="11" fill="#020c1c" opacity=".48"/>
+      <ellipse cx="64" cy="54" rx="135" ry="120" fill="url(#light)" opacity=".26"/>
+      <use href="#drive" y="78"/>
+      <use href="#drive" y="52"/>
+      <use href="#drive" y="26"/>
+      <use href="#drive"/>
+      <ellipse rx="61" ry="8" cx="61" fill="url(#lid)" stroke="#e4f5ff" stroke-width="1.5"/>
+      <g transform="translate(97 64)">
+        <circle r="28" fill="#122d50" stroke="#6690be"/>
+        <circle r="29" fill="url(#light)" opacity=".25"/>
+        <path class="sync" d="M-14-2A14 14 0 0 1 13-5M14-11V-4H7M14 2A14 14 0 0 1-13 5M-14 11V4H-7"
+              fill="none" stroke="#e1f0ff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <path d="M150 50V96" stroke="#769aca" opacity=".62"/>
+      <g transform="translate(210 54)">
+        <ellipse rx="79" ry="80" fill="url(#light)" opacity=".27"/>
+        <path d="M0-41Q16-33 35-30C35 7 32 22 0 40C-32 22-35 7-35-30Q-16-33 0-41Z"
+              fill="#132c4b" stroke="#cee5ff" stroke-width="4" stroke-linejoin="round"/>
+        <path d="M0-36Q16-28 30-26Q31 18 0 35Q-31 18-30-26Q-16-28 0-36Z" fill="url(#light)" opacity=".27"/>
+        <g fill="#cbe5ff" stroke="#163253" stroke-width="1.5">
+          <circle r="5" cx="-12" cy="-8"/><circle r="5" cx="12" cy="-8"/>
+          <path d="M-21 7Q-21-6-10-3H10Q21-6 21 7Z"/>
+          <circle r="7.5" cy="-12"/>
+          <path d="M-12 10Q-12-4 0-4T12 10Z"/>
+        </g>
+      </g>
+    </g>
+
+    <path id="backup-link" pathLength="1" d="M83 220Q324 127 489 241C645 342 945 158 1022 379"/>
+    <path id="site-link" pathLength="1" d="M1093 226Q1055 263 1044 381"/>
+    <path id="mobile-link" pathLength="1" d="M109 76Q176 12 222 73"/>
+  </defs>
+
+  <svg class="network-wide" viewBox="0 0 1240 590" preserveAspectRatio="none">
+    <ellipse cx="285" cy="551" rx="550" ry="128" fill="url(#light)" opacity=".23"/>
+    <path d="M0 494H1240M0 507H1240M0 525H1240M0 550H1240M0 588H1240
+             M0 580 395 464M135 590 438 464M286 590 479 464M404 590 532 464M523 590 578 464
+             M640 590 634 464M753 590 685 464M866 590 733 464M985 590 777 464M1127 590 825 464M1240 578 861 464"
+          fill="none" stroke="#5a91c7" opacity=".1"/>
+    <g fill="none" stroke="#8aceff" stroke-width="1.6" stroke-linecap="round" opacity=".88">
+      <use href="#backup-link" stroke-dasharray=".001 .013"/>
+      <use href="#site-link" stroke-dasharray=".013 .054"/>
+      <path d="M167 248Q361 161 491 237M262 276Q391 208 508 259M839 275Q979 274 1013 379M1070 378Q1126 309 1252 373"
+            stroke-dasharray="1.8 11"/>
+    </g>
+    <g>
+      <use href="#backup-link" class="signal"/>
+      <use href="#site-link" class="signal"/>
+    </g>
+    <g transform="translate(0 196)">
+      <ellipse cx="165" cy="306" rx="298" ry="10" fill="#000a1b" opacity=".72" transform="rotate(-9 165 306)"/>
+      <g fill="url(#light)">
+        <ellipse cx="91" cy="347" rx="58" ry="64" opacity=".42"/>
+        <ellipse cx="201" cy="325" rx="38" ry="50" opacity=".4"/>
+        <ellipse cx="293" cy="305" rx="33" ry="42" opacity=".38"/>
+        <ellipse cx="362" cy="296" rx="24" ry="40" opacity=".3"/>
+        <ellipse cx="97" cy="355" rx="15" ry="44" opacity=".28"/>
+        <ellipse cx="203" cy="329" rx="12" ry="36" opacity=".26"/>
+        <ellipse cx="292" cy="312" rx="9" ry="32" opacity=".22"/>
+        <ellipse cx="365" cy="298" rx="9" ry="28" opacity=".2"/>
+      </g>
+      <use href="#racks"/>
+    </g>
+    <use href="#bangladesh" x="968" y="51"/>
+    <use href="#services" x="958" y="380"/>
+    <g text-anchor="middle" fill="#eef5ff" font-size="13" font-weight="700" letter-spacing=".65">
+      <text x="1019" y="510">CONFIG BACKUP</text>
+      <text x="1168" y="510">RADIUS / AAA</text>
+    </g>
+    <path d="M1101 498v13" stroke="#94b9e1"/>
+  </svg>
+
+  <svg class="network-mobile" viewBox="0 0 350 116">
+    <ellipse cx="142" cy="108" rx="201" ry="20" fill="url(#light)" opacity=".24"/>
+    <g fill="none" stroke="#78bfff" opacity=".7">
+      <use href="#mobile-link" stroke-dasharray=".002 .023"/>
+      <path d="M118 84Q160 57 193 78" stroke-dasharray=".8 3"/>
+    </g>
+    <use href="#mobile-link" class="signal"/>
+    <use href="#racks" transform="translate(0 30) scale(.29 .24)" opacity=".82"/>
+    <use href="#bangladesh" transform="translate(266 3) scale(.26)" opacity=".7"/>
+    <use href="#services" transform="translate(182 70) scale(.455 .37)"/>
+  </svg>
+</svg>
