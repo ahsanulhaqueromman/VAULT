@@ -360,11 +360,8 @@ footer .tag{color:#a8c8ff}
   footer{font-size:10px;margin-bottom:6px}
 }
 
-/* The app pages opt in to the browser's cross-page transition (app.css @view-transition). A page that does not
-   opt in makes the browser abort the transition the app page started, and Sign out then left an uncaught
-   "Transition was aborted" error in the console. Opting in here, with no animation, swaps the page at once. */
-@view-transition{navigation:auto}
-::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none}
+/* Ordinary navigation avoids cross-document transition aborts on login and sign-out. */
+@view-transition{navigation:none}
 
 /* ---------- accessibility ---------- */
 @media (prefers-reduced-motion:reduce){
