@@ -228,6 +228,11 @@ def version_path(device, filename):
     return storage.resolve(device, filename)
 
 
+def version_bytes(device, filename):
+    """Retrieve the original decrypted configuration bytes for authorized exports."""
+    return storage.read_snapshot_bytes(storage.resolve(device, filename))
+
+
 def version_text(device, filename, masked=False):
     """The saved configuration; masked=True hides passwords, keys and communities (non-administrators)."""
     text = storage.read_text(storage.resolve(device, filename))

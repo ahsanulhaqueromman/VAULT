@@ -39,6 +39,9 @@ class Queries:
     def version_path(self, device, filename):
         return Path("/data") / device / filename
 
+    def version_bytes(self, device, filename):
+        return b"full config"
+
     def version_text(self, device, filename, masked=False):
         return f"text masked={masked}"
 
@@ -236,7 +239,7 @@ class UseCaseTests(unittest.TestCase):
     def test_download_masks_for_non_administrators(self):
         uc = make()
         self.assertEqual(uc.download("sw1", "a.cfg", True), ("text", "a.cfg", "text masked=True"))
-        self.assertEqual(uc.download("sw1", "a.cfg", False), ("file", Path("/data/sw1/a.cfg")))
+        self.assertEqual(uc.download("sw1", "a.cfg", False), ("bytes", "a.cfg", b"full config"))
 
     def test_diff_needs_two_versions(self):
         self.assertEqual(make().diff("sw1", "a", "b", False), "a..b")
@@ -267,7 +270,7 @@ class UseCaseTests(unittest.TestCase):
         uc.summary_pdf("weekly", show_users=False)
         self.assertFalse(uc.summary.show_users)
 
-    def test_viewer_can_refresh_live_but_cannot_read_search_or_download_config(self):
+    def test_viewer_can_read_full_backup_but_cannot_search_or_download_config(self):
         import json
         import sys
         from types import SimpleNamespace
@@ -299,7 +302,7 @@ class UseCaseTests(unittest.TestCase):
                 return role in {"viewer", "operator"}
 
         fake_bk = mock.MagicMock()
-        fake_bk.text.return_value = "masked-config"
+        fake_bk.text.side_effect = lambda device, filename, masked: "masked-config" if masked else "full-test-config"
         fake_snmp = mock.MagicMock()
         fake_snmp.live_device.return_value = {
             "polled_at": datetime(2026, 12, 18, 13, 0, tzinfo=timezone.utc),
@@ -345,8 +348,9 @@ class UseCaseTests(unittest.TestCase):
                 user = ViewerUser()
                 req_view = SimpleNamespace(method="GET", path="/api/backups/sw1/a.txt", GET={}, user=user)
                 resp_view = bk_views.backup_file(req_view, "sw1", "a.txt")
-                self.assertEqual(resp_view.status_code, 403)
-                fake_bk.text.assert_not_called()
+                self.assertEqual(resp_view.status_code, 200)
+                self.assertEqual(resp_view.body, "full-test-config")
+                fake_bk.text.assert_called_once_with("sw1", "a.txt", False)
                 self.assertEqual(bk_views.diff(req_view, "sw1").status_code, 403)
                 search = SimpleNamespace(method="POST", path="/api/config-search", GET={}, user=user)
                 self.assertEqual(bk_views.config_search(search).status_code, 403)
@@ -363,13 +367,30 @@ class UseCaseTests(unittest.TestCase):
                 req_operator = SimpleNamespace(method="GET", path="/api/backups/sw1/a.txt", GET={}, user=OperatorUser())
                 resp_operator = bk_views.backup_file(req_operator, "sw1", "a.txt")
                 self.assertEqual(resp_operator.status_code, 200)
-                self.assertEqual(resp_operator.body, "masked-config")
-                fake_bk.text.assert_called_once_with("sw1", "a.txt", True)
+                self.assertEqual(resp_operator.body, "full-test-config")
+                self.assertEqual(fake_bk.text.call_args_list, [
+                    mock.call("sw1", "a.txt", False), mock.call("sw1", "a.txt", False),
+                ])
+                anonymous = ViewerUser()
+                anonymous.is_authenticated = False
+                req_anon = SimpleNamespace(method="GET", path="/api/backups/sw1/a.txt", GET={}, user=anonymous)
+                self.assertEqual(bk_views.backup_file(req_anon, "sw1", "a.txt").status_code, 401)
+                req_delete = SimpleNamespace(method="DELETE", path="/api/backups/sw1/a.txt", GET={}, user=user)
+                self.assertEqual(bk_views.backup_file(req_delete, "sw1", "a.txt").status_code, 403)
+                fake_bk.delete_version.assert_not_called()
 
                 req_dl = SimpleNamespace(method="GET", path="/api/backups/sw1/a.txt", GET={"download": "1"}, user=user)
                 resp_dl = bk_views.backup_file(req_dl, "sw1", "a.txt")
                 self.assertEqual(resp_dl.status_code, 403)
                 fake_bk.download.assert_not_called()
+                fake_bk.download.return_value = ("text", "a.txt", "masked-config")
+                req_op_dl = SimpleNamespace(method="GET", path="/api/backups/sw1/a.txt", GET={"download": "1"}, user=OperatorUser())
+                resp_op_dl = bk_views.backup_file(req_op_dl, "sw1", "a.txt")
+                self.assertEqual(resp_op_dl.status_code, 200)
+                self.assertEqual(resp_op_dl.body, "masked-config")
+                fake_bk.download.assert_called_once_with("sw1", "a.txt", True)
+                req_zip = SimpleNamespace(method="POST", path="/api/backups/download", GET={}, user=user)
+                self.assertEqual(bk_views.download_selected(req_zip).status_code, 403)
 
                 req_dl_all = SimpleNamespace(method="GET", path="/api/download-all", GET={}, user=user)
                 self.assertEqual(bk_views.download_all(req_dl_all).status_code, 403)

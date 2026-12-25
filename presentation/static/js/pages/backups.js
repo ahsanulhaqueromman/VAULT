@@ -7,7 +7,7 @@
 const bkAttr=(a,d,f)=>`data-a="${a}" data-d="${esc(d)}" data-f="${esc(f)}"`;
 const FOLDER_IC='<svg class="bk-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
 function backupActions(d,f,prev){
-  return `<button class="link op" ${bkAttr("view",d,f.file)}>View</button>
+  return `<button class="link" ${bkAttr("view",d,f.file)}>View</button>
     <a class="link op" href="/api/backups/${encodeURIComponent(d)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a>
     ${prev?`<button class="link op" ${bkAttr("diff",d,f.file)} data-p="${esc(prev)}">Compare with previous</button>`:""}`;
 }
@@ -76,7 +76,7 @@ async function renderDeviceTree(tree, box){
                 ? `<span class="t">Configuration changed: ${esc(meta.last_change_date)}</span>`
                 : '<span class="t">Configuration saved on this date</span>');
           return `<div class="tree-day"><div class="tree-day-title">${FOLDER_IC}${esc(d.day)} ${isLatest?'<span class="tag latest-tag">Latest</span>':""}${changeLabel}</div>`+
-            (sortedFiles.length?sortedFiles.map(f=>`<div class="row tree-file${String(f.file||"")===latestFilePath?' latest-jump-target':""}"${String(f.file||"")===latestFilePath?' data-latest-file="1"':""}><span class="n">${esc(f.name)}${String(f.file||"")===latestFilePath?' <span class="tag latest-tag">Latest</span>':""}</span><span class="t">${(f.size/1024).toFixed(1)} KB · ${esc(fmtBdDateTime(f.time))}</span><span><button class="link op" ${bkAttr("view",tree.device,f.file)}>View</button><a class="link op" data-seen="${esc(f.file)}" href="/api/backups/${encodeURIComponent(tree.device)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a><button class="link d adm" ${bkAttr("del",tree.device,f.file)}>Delete</button></span></div>`).join(""):`<div class="row tree-file"><span class="t">Configuration checked. No changes found. ${meta.last_change_file ? `Last saved: ${esc(meta.last_change_file)}` : 'No configuration has been saved yet.'}</span></div>`)+`</div>`;
+            (sortedFiles.length?sortedFiles.map(f=>`<div class="row tree-file${String(f.file||"")===latestFilePath?' latest-jump-target':""}"${String(f.file||"")===latestFilePath?' data-latest-file="1"':""}><span class="n">${esc(f.name)}${String(f.file||"")===latestFilePath?' <span class="tag latest-tag">Latest</span>':""}</span><span class="t">${(f.size/1024).toFixed(1)} KB · ${esc(fmtBdDateTime(f.time))}</span><span><button class="link" ${bkAttr("view",tree.device,f.file)}>View</button><a class="link op" data-seen="${esc(f.file)}" href="/api/backups/${encodeURIComponent(tree.device)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a><button class="link d adm" ${bkAttr("del",tree.device,f.file)}>Delete</button></span></div>`).join(""):`<div class="row tree-file"><span class="t">Configuration checked. No changes found. ${meta.last_change_file ? `Last saved: ${esc(meta.last_change_file)}` : 'No configuration has been saved yet.'}</span></div>`)+`</div>`;
         }).join("")+`</details>`).join("")+`</details>`).join("");
   }catch(err){box.innerHTML=errorState("Could not load the backup folders",err)}
 }
@@ -367,7 +367,7 @@ async function loadDevicePage(id){
     /* every year/month folder starts CLOSED and stays closed until the user opens it */
     const tbox=$("#dpTree");tbox.querySelectorAll("details").forEach(x=>x.open=false);
   }catch(err){
-    if(err.status===403){$("#dpGroup").innerHTML='<div class="empty"><b>Saved configurations are for operators</b>Configurations can contain passwords and keys, so the Viewer role cannot open them. Ask an administrator for the Operator role if you need them.</div>';return}
+    if(err.status===403){$("#dpGroup").innerHTML='<div class="empty"><b>Access denied</b>Your account cannot open this backup. Ask an administrator to check your access.</div>';return}
     $("#dpGroup").innerHTML=errorState("Could not load this device's backups",err);
   }
 }
@@ -375,7 +375,7 @@ $o("#dpBack").onclick=()=>showTab("devices");
 $o("#devpage").addEventListener("click",e=>{if(e.target.closest("button[data-a]"))bkClick(e)});
 
 /* ---- backup viewer pop-up (#vdlg): shows a config or a comparison, with Copy, Download and line wrap ---- */
-const vdlg=$("#vdlg");let vRaw="",vName="backup.txt",vMetaSuffix="",vSeq=0;
+const vdlg=$("#vdlg");let vRaw="",vName="backup.txt",vMetaSuffix="",vDownloadUrl="",vSeq=0;
 function shortBackupLabel(path){
   const file=String(path||"").split("/").pop();
   const m=file.match(/(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/);
@@ -385,23 +385,25 @@ function shortBackupLabel(path){
   const h=+m[4],ampm=h>=12?"PM":"AM",h12=h%12||12;
   return `${day}, ${String(h12).padStart(2,"0")}:${m[5]} ${ampm}`;
 }
-function openViewer(title,meta,fullTitle=""){const seq=++vSeq;vRaw="";vName=fullTitle||title;vMetaSuffix="";$("#vTitle").textContent=title;$("#vTitle").title=fullTitle||title;$("#vMeta").textContent=meta||"";$("#vBody").textContent="Loading…";["#vCopy","#vDl"].forEach(i=>$(i).disabled=true);if(!vdlg.open)vdlg.showModal();$("#vBody").scrollTop=0;return seq}
+function openViewer(title,meta,fullTitle=""){const seq=++vSeq;vRaw="";vDownloadUrl="";vName=fullTitle||title;vMetaSuffix="";$("#vTitle").textContent=title;$("#vTitle").title=fullTitle||title;$("#vMeta").textContent=meta||"";$("#vBody").textContent="Loading…";["#vCopy","#vDl"].forEach(i=>$(i).disabled=true);if(!vdlg.open)vdlg.showModal();$("#vBody").scrollTop=0;return seq}
 function fillViewer(text,html){vRaw=text;const pre=$("#vBody");if(html)pre.innerHTML=html;else pre.textContent=text;pre.scrollTop=0;
   const n=text?text.split("\n").length:0;$("#vMeta").textContent=`${n.toLocaleString()} lines - ${(new Blob([text]).size/1024).toFixed(1)} KB${vMetaSuffix?" · "+vMetaSuffix:""}`;["#vCopy","#vDl"].forEach(i=>$(i).disabled=!text)}
 function viewerError(m){const pre=$("#vBody");pre.textContent=m;$("#vMeta").textContent="Could not load the backup"}
 $("#vClose").onclick=()=>vdlg.close();
-vdlg.addEventListener("close",()=>{vSeq++});
+vdlg.addEventListener("close",()=>{vSeq++;vRaw="";vDownloadUrl="";$("#vBody").textContent=""});
 vdlg.addEventListener("click",e=>{if(e.target===vdlg)vdlg.close()});   /* click on the dark area */
 $("#vWrap").onclick=e=>{const on=$("#vBody").classList.toggle("wrap");e.currentTarget.setAttribute("aria-pressed",on)};
 $("#vCopy").onclick=async()=>{
+  if(document.body.classList.contains("r-viewer"))return;
   let ok=false;
   try{await navigator.clipboard.writeText(vRaw);ok=true}catch(e){   /* the clipboard API needs HTTPS; plain http://server-ip needs this fallback */
     const t=document.createElement("textarea");t.value=vRaw;t.style.cssText="position:fixed;opacity:0";vdlg.append(t);t.select();try{ok=document.execCommand("copy")}catch(x){}t.remove()}
   toast(ok?"Copied to clipboard":"Copy failed. Select the text and press Ctrl+C.")};
-$("#vDl").onclick=()=>{if(document.body.classList.contains("r-viewer"))return;const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([vRaw],{type:"text/plain"}));a.download=vName.endsWith(".txt")?vName:vName.replace(/[\\/:*?"<>|]+/g,"_")+".txt";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)};
+$("#vDl").onclick=()=>{if(document.body.classList.contains("r-viewer"))return;const a=document.createElement("a");if(vDownloadUrl){a.href=vDownloadUrl;document.body.append(a);a.click();a.remove();return}a.href=URL.createObjectURL(new Blob([vRaw],{type:"text/plain"}));a.download=vName.endsWith(".txt")?vName:vName.replace(/[\\/:*?"<>|]+/g,"_")+".txt";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)};
 window.viewFile=async(d,f)=>{
   const seq=openViewer(f,d);
-  try{const t=await api(`/api/backups/${E(d)}/${f.split("/").map(E).join("/")}`);if(seq===vSeq)fillViewer(t)}catch(e){if(seq===vSeq)viewerError(e.message)}
+  const url=`/api/backups/${E(d)}/${f.split("/").map(E).join("/")}`;
+  try{const t=await api(url);if(seq===vSeq){vDownloadUrl=url+"?download=1";fillViewer(t)}}catch(e){if(seq===vSeq)viewerError(e.message)}
 };
 window.diffFile=async(d,a,b)=>{
   const seq=openViewer(`${d} · ${shortBackupLabel(a)} → ${shortBackupLabel(b)}`,d,`${a}  to  ${b}`);

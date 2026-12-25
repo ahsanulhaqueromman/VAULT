@@ -489,6 +489,25 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertFalse(self.page.locator("#repPdf").is_visible())
         self.assert_no_page_errors()
 
+    def test_viewer_can_open_full_backup_without_export_controls(self):
+        self.sign_in(VIEWER_USERNAME, VIEWER_PASSWORD)
+        latest = {"file": "core.txt", "size": 100, "time": "2026-01-01 12:00:00"}
+        config = "hostname Core\nusername demo secret TEST-ONLY-SECRET"
+        self.page.route("**/api/backups", lambda route: route.fulfill(json=[
+            {"name": "Core", "count": 1, "latest": latest, "previous": ""},
+        ]))
+        self.page.route("**/api/backups/Core/core.txt", lambda route: route.fulfill(
+            content_type="text/plain", body=config))
+        self.page.goto(f"{BASE_URL}/backups")
+        self.page.locator("#bkList [data-a=view]").click()
+        self.page.locator("#vdlg").wait_for(state="visible")
+        self.page.wait_for_function("() => document.querySelector('#vBody').textContent.includes('TEST-ONLY-SECRET')")
+        self.assertEqual(self.page.locator("#vBody").inner_text(), config)
+        self.assertTrue(self.page.locator("#vDl").is_hidden())
+        self.assertTrue(self.page.locator("#vCopy").is_hidden())
+        self.assertTrue(self.page.locator("#bkDlSel").is_hidden())
+        self.assert_no_page_errors()
+
     def test_viewer_cannot_open_admin_settings(self):
         self.sign_in(VIEWER_USERNAME, VIEWER_PASSWORD)
         self.assertIn("r-viewer", self.page.locator("body").get_attribute("class"))

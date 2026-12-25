@@ -23,6 +23,7 @@ from django.utils import timezone
 
 from core.exceptions import ApiError
 from core.utils import DT_FORMAT
+from infrastructure.backups import envelope
 
 
 _ROOT_CACHE = ("", None)
@@ -41,8 +42,16 @@ def safe_name(name):
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(name)).strip(" .") or "device"
 
 
+def read_snapshot_bytes(path):
+    """Return original bytes for legacy and authenticated encrypted snapshots."""
+    try:
+        return envelope.open_snapshot(path.read_bytes())
+    except envelope.BackupEnvelopeError as exc:
+        raise ApiError(409, "Could not decrypt or verify the configuration snapshot. Check the recovery key.") from exc
+
+
 def read_text(path):
-    return path.read_text(encoding="utf-8", errors="replace")
+    return read_snapshot_bytes(path).decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
 _STAMP = re.compile(r"_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?:_\d+)?$")
@@ -259,13 +268,15 @@ def _unique_snapshot_path(folder, name, when):
 
 
 def stage_backup(name, text, when=None):
+    # Encrypt before creating a staging file; plaintext never reaches .part or .txt.
+    payload = envelope.seal(text.encode("utf-8"))
     when = when or timezone.localtime()
     folder = day_folder(name, when)
     final = _unique_snapshot_path(folder, name, when)
     fd, tmp = tempfile.mkstemp(prefix="." + final.name + ".", suffix=".part", dir=str(folder))
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(text)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
     except BaseException:
@@ -680,7 +691,9 @@ def zip_of(folders, every_version=False, transform=None):
                     if transform:
                         z.writestr(arc, transform(read_text(f)))
                     else:
-                        z.write(f, arc)
+                        # Do not archive on-disk ciphertext as if it were a router configuration.
+                        info = zipfile.ZipInfo.from_file(f, arc)
+                        z.writestr(info, read_snapshot_bytes(f), compress_type=zipfile.ZIP_DEFLATED)
                     count += 1
         if not count:
             raise ApiError(404, "No backup files found")
@@ -698,18 +711,17 @@ def verify_snapshot(device, filename):
     """Check a saved snapshot without returning its contents or trusting a missing digest."""
     path = resolve(device, filename)
     sidecar = path.with_suffix(path.suffix + ".sha256")
-    digest = hashlib.sha256()
-    nonempty = False
-    tail = b""
     try:
-        with path.open("rb") as stream:
-            for block in iter(lambda: stream.read(65536), b""):
-                digest.update(block)
-                nonempty = nonempty or bool(block.strip())
-                tail = block[-512:]
-                if b"\x00" in block:
-                    return "invalid", "Unexpected binary data in configuration"
-        if not nonempty:
+        raw = path.read_bytes()
+        digest = hashlib.sha256(raw)
+        try:
+            plain = envelope.open_snapshot(raw)
+        except envelope.BackupEnvelopeError:
+            return "invalid", "Encrypted configuration authentication failed"
+        if b"\x00" in plain:
+            return "invalid", "Unexpected binary data in configuration"
+        tail = plain[-512:]
+        if not plain.strip():
             return "empty", "Empty configuration"
         if re.search(rb"(?i)(--\s*more\s*--|press any key to continue|---- more ----)\s*$", tail):
             return "incomplete", "The file ends at a paging prompt"

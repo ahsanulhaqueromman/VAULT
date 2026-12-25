@@ -5,7 +5,7 @@
     <div class="title">
       <div>
         <h1 class="page-heading">{% include "components/icons/backups.svg" %}Configuration Backups</h1>
-        <p>{% if page_urls.users %}View, compare, download or delete{% elif request.user.role == "viewer" %}See the backup history for{% else %}View, compare or download{% endif %} every saved version of each device's configuration.</p>
+        <p>{% if page_urls.users %}View, compare, download or delete{% elif request.user.role == "viewer" %}View (without downloading){% else %}View, compare or download{% endif %} every saved version of each device's configuration.</p>
       </div>
       <div class="tacts op">
         <a class="b" href="/api/download-all" title="Download the latest configuration of every device">Download latest of all (zip)</a>

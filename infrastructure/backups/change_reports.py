@@ -82,14 +82,14 @@ def _compare(old_text, new_text):
 # With 500-1000 devices the first report reads the files once; later reports reuse the results.
 @lru_cache(maxsize=25000)
 def _compare_files(old_path, old_mtime, new_path, new_mtime):
-    added, removed, preview, masked = _compare(Path(old_path).read_text(encoding="utf-8", errors="replace"),
-                                               Path(new_path).read_text(encoding="utf-8", errors="replace"))
+    added, removed, preview, masked = _compare(storage.read_text(Path(old_path)),
+                                               storage.read_text(Path(new_path)))
     return added, removed, tuple(preview), tuple(masked)
 
 
 @lru_cache(maxsize=25000)
 def _line_count(path, mtime):
-    return len(normalize(Path(path).read_text(encoding="utf-8", errors="replace")).splitlines())
+    return len(normalize(storage.read_text(Path(path))).splitlines())
 
 
 def change_report(months=None, start=None, end=None):
