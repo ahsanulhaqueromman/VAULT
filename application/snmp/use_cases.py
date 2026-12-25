@@ -322,7 +322,10 @@ class SnmpUseCases:
         retries = effective_profile.retries if effective_profile else 1
 
         stack_hint = bool(cfg and (mib.is_huawei_s5735(cfg.model_name) or cfg.stack_inventory.get("members")))
-        stack_table = cfg.stack_inventory.get("table", "") if cfg else ""
+        # A singleton discovery is not a learned stack. Keep discovery open
+        # until members are learned, then pin that table for loss detection.
+        stack_table = (cfg.stack_inventory.get("table", "")
+                       if cfg and cfg.stack_inventory.get("members") else "")
         ov_ver = cfg.effective_override_version if cfg is not None else ""
         if ov_ver == rules.SNMP_VERSION_V2C:
             plain_comm = self._decrypt_secret(cfg.community_override, "community")

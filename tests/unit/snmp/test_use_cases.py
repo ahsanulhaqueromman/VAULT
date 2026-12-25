@@ -371,6 +371,17 @@ class SnmpUseCaseTests(unittest.TestCase):
                          ("OK", 2, 2, False))
         self.assertTrue(all(not r["missing"] for r in restored.stack_rows))
 
+    def test_stack_singleton_only_discovery_does_not_pin_table_hint(self):
+        self.uc.create_profile({"name": "RO", "is_default": True, "community": "unit-test"})
+        singleton = self.uc.record_poll_result(2, SnmpSnapshot(
+            stack_checked=True, stack_members={"0": "Master"}, stack_table="modern"))
+        self.assertEqual(singleton.stack_inventory, {"table": "modern"})
+        self.assertEqual(dict(self.uc.due_targets())[2].stack_table, "")
+        learned = self.uc.record_poll_result(2, SnmpSnapshot(
+            stack_checked=True, stack_members={"0": "Master", "1": "Standby"}, stack_table="legacy"))
+        self.assertEqual(learned.slot_total, 2)
+        self.assertEqual(dict(self.uc.due_targets())[2].stack_table, "legacy")
+
     def test_stack_first_observation_cannot_establish_missing_and_modular_unchanged(self):
         self.uc.record_poll_result(2, SnmpSnapshot(stack_checked=True, stack_members={"0": "Master", "1": "Standby"},
                                                    stack_table="legacy"))

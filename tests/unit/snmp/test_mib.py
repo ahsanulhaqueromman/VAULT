@@ -50,30 +50,92 @@ class MibParserTests(unittest.TestCase):
         client._pdu_request = Mock(return_value=out)
         self.assertEqual(client._walk(None, None, "", None, root, strict=True), {})
 
-    def test_stack_poll_prefers_cached_table_and_never_uses_partial_fallback(self):
+    def test_stack_discovery_tries_other_documented_table_after_invalid_modern(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
         from domain.shared.errors import OperationFailed
         from infrastructure.snmp.client import UdpSnmpClient
 
         client = UdpSnmpClient()
-        client._walk = Mock(side_effect=[{}, {"0": 1, "1": 2}])
-        members, table = client._poll_huawei_stack(None, None, "", SimpleNamespace())
-        self.assertEqual((members, table), ({"0": "Master", "1": "Standby"}, "legacy"))
-        self.assertTrue(all(call.kwargs["strict"] for call in client._walk.call_args_list))
+        both = {"0": 1, "1": 2}
+        expected = ({"0": "Master", "1": "Standby"}, "legacy")
+        cases = [
+            ({}, both),
+            (OperationFailed("timeout"), both),
+            (both, {"0": 0}, both),  # modern role table without complete current IDs
+            (both, {}, both),
+            (both, OperationFailed("partial ID walk"), both),
+            ({"0": 255}, {"0": 0}, both),  # malformed/unsupported modern roles
+        ]
+        for responses in cases:
+            with self.subTest(responses=responses):
+                client._walk = Mock(side_effect=responses)
+                self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace()), expected)
+                self.assertEqual(client._walk.call_args_list[-1].args[-1], mib.OID_HW_STACK_LEGACY_ROLE)
+                self.assertTrue(all(call.kwargs["strict"] for call in client._walk.call_args_list))
+
+        client._walk = Mock(side_effect=[{"10": 1, "11": 2}, {"10": 0, "11": 1}])
+        self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace()),
+                         ({"0": "Master", "1": "Standby"}, "modern"))
+        self.assertEqual(client._walk.call_count, 2)
+        client._walk = Mock(side_effect=OperationFailed("timeout"))
+        self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace()), (None, ""))
+        self.assertEqual(client._walk.call_count, 2)
+
+    def test_learned_stack_never_switches_table_on_empty_error_or_incomplete_data(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from domain.shared.errors import OperationFailed
+        from infrastructure.snmp.client import UdpSnmpClient
+
+        client = UdpSnmpClient()
+        both = {"0": 1, "1": 2}
+        scenarios = [
+            ("modern", ({},), 1),
+            ("modern", (OperationFailed("timeout"),), 1),
+            ("modern", (both, {"0": 0}), 2),
+            ("modern", (both, OperationFailed("partial ID walk")), 2),
+            ("legacy", ({},), 1),
+            ("legacy", (OperationFailed("timeout"),), 1),
+            ("legacy", ({"0": 255},), 1),
+        ]
+        for table, responses, count in scenarios:
+            with self.subTest(table=table, responses=responses):
+                # A valid alternate table must never be consulted when the
+                # chosen source of an existing member baseline is unavailable.
+                client._walk = Mock(side_effect=[*responses, {"0": 1}])
+                self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace(stack_table=table)),
+                                 (None, ""))
+                self.assertEqual(client._walk.call_count, count)
         client._walk = Mock(return_value={"0": 1})
         self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace(stack_table="legacy")),
                          ({"0": "Master"}, "legacy"))
         self.assertEqual(client._walk.call_count, 1)
-        client._walk = Mock(side_effect=[{"10": 1, "11": 2}, {"10": 0, "11": 1}])
-        self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace()),
-                         ({"0": "Master", "1": "Standby"}, "modern"))
-        client._walk = Mock(side_effect=OperationFailed("timeout"))
-        self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace()), (None, ""))
-        self.assertEqual(client._walk.call_count, 1)
-        client._walk = Mock(side_effect=[{"0": 1, "1": 2}, {"0": 0}])
-        self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace()), (None, ""))
+        client._walk = Mock(side_effect=[{"9": 1}, {"9": 0}])
+        self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace(stack_table="modern")),
+                         ({"0": "Master"}, "modern"))
         self.assertEqual(client._walk.call_count, 2)
+
+    def test_stack_discovery_singleton_considers_only_consistent_alternate_members(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from domain.shared.errors import OperationFailed
+        from infrastructure.snmp.client import UdpSnmpClient
+
+        client = UdpSnmpClient()
+        cases = [
+            ({"0": 1, "1": 2}, ({"0": "Master", "1": "Standby"}, "legacy")),
+            ({"0": 1}, ({"0": "Master"}, "modern")),
+            ({"5": 1, "1": 2}, (None, "")),  # member ID disagreement
+            ({"1": 1, "0": 2}, (None, "")),  # role disagreement
+            ({}, ({"0": "Master"}, "modern")),
+            (OperationFailed("unavailable"), ({"0": "Master"}, "modern")),
+        ]
+        for alternate, expected in cases:
+            with self.subTest(alternate=alternate):
+                client._walk = Mock(side_effect=[{"10": 1}, {"10": 0}, alternate])
+                self.assertEqual(client._poll_huawei_stack(None, None, "", SimpleNamespace()), expected)
+                self.assertEqual(client._walk.call_count, 3)
 
     def test_inventory_probes_stack_only_on_huawei_s5735(self):
         from unittest.mock import MagicMock, Mock

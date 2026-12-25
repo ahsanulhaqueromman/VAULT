@@ -1072,15 +1072,24 @@ class UdpSnmpClient:
         return 0, 0, ""
 
     def _poll_huawei_stack(self, sock, addr, pinned_ip, target):
-        """Bounded, strict reads; no partial results can establish missing members."""
+        """Discover a reliable table, then pin that source for learned member IDs.
+
+        Some firmware exposes one stack table without the companion columns.
+        A failed discovery attempt must not prevent trying the other documented
+        table, but a learned baseline must never infer loss from a different table.
+        """
         tables = [
             ("modern", mib.OID_HW_STACK_ROLE),
             ("legacy", mib.OID_HW_STACK_LEGACY_ROLE),
         ]
         hint = getattr(target, "stack_table", "")
-        tables.sort(key=lambda item: item[0] != hint)
-        try:
-            for table, oid in tables:
+        pinned = hint in ("modern", "legacy")
+        if pinned:
+            tables = [item for item in tables if item[0] == hint]
+
+        singleton = None
+        for table, oid in tables:
+            try:
                 roles = self._walk(sock, addr, pinned_ip, target, oid,
                                    max_rows=mib.MAX_STACK_MEMBERS + 1, strict=True)
                 if not roles:
@@ -1089,12 +1098,25 @@ class UdpSnmpClient:
                                   max_rows=mib.MAX_STACK_MEMBERS + 1, strict=True)
                        if table == "modern" else None)
                 members = mib.parse_huawei_stack_members(roles, ids)
-                # Nonempty malformed/partial data is not permission to choose another
-                # table and infer missing rows from a contradictory result.
-                return members, table if members else ""
-        except OperationFailed:
-            pass
-        return None, ""
+            except OperationFailed:
+                continue
+            if not members:
+                continue
+            if pinned:
+                return members, table
+
+            if singleton is not None:
+                # Discovery only: a second table may expose more members than a
+                # singleton. Adopt it only if the shared ID and role agree.
+                # Contradictory snapshots must not establish a baseline.
+                previous, _ = singleton
+                if any(members.get(key) != role for key, role in previous.items()):
+                    return None, ""
+                return (members, table) if len(members) > 1 else singleton
+            if len(members) > 1:
+                return members, table
+            singleton = members, table
+        return singleton if singleton is not None else (None, "")
 
     def poll_inventory(self, target, include_static: bool = True) -> SnmpSnapshot:
         pinned_ip = self._resolve_pinned(target.ip)
