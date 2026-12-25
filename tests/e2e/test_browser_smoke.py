@@ -508,20 +508,25 @@ class BrowserSmokeTests(unittest.TestCase):
         self.page.route("**/api/notifications*", lambda route: route.fulfill(json={"items": items}))
         self.page.locator("#jobChipTx").evaluate("el => el.textContent = 'Retrying 1,250 devices'")
         self.page.locator("#jobChip").evaluate("el => el.hidden = false")
+        header_fits = """() => {
+            const controls = document.querySelectorAll('#menuBtn,#gsBtn,#jobChip,#notifMenu,#userMenu');
+            let end = 0;
+            return controls.length === 5 && [...controls].every(control => {
+                const rect = control.getBoundingClientRect();
+                if (rect.left < end || rect.right > innerWidth || !rect.width) return false;
+                end = rect.right;
+                return true;
+            });
+        }"""
         for width in (320, 390, 768, 1110, 1365):
             with self.subTest(width=width):
                 self.page.set_viewport_size({"width": width, "height": 460})
+                # Chromium can retain the old viewport's computed spacing for a frame after resize.
+                # Wait for the responsive layout, then still enforce all original geometry checks.
+                self.page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+                self.page.wait_for_function(header_fits, timeout=5000)
                 self.assertGreaterEqual(self.page.locator("#gsBtn").bounding_box()["width"], 38)
-                self.assertTrue(self.page.evaluate("""() => {
-                    const controls = document.querySelectorAll('#menuBtn,#gsBtn,#jobChip,#notifMenu,#userMenu');
-                    let end = 0;
-                    return [...controls].every(control => {
-                        const rect = control.getBoundingClientRect();
-                        if (rect.left < end || rect.right > innerWidth || !rect.width) return false;
-                        end = rect.right;
-                        return true;
-                    });
-                }"""))
+                self.assertTrue(self.page.evaluate(header_fits))
         self.page.set_viewport_size({"width": 320, "height": 460})
         self.page.locator("#notifMenu summary").click()
         last = self.page.locator("#notifList .notif-it").nth(len(items) - 1)
