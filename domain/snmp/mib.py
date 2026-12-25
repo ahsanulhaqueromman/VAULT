@@ -92,12 +92,18 @@ OID_BDCOM_PSU_STATUS = "1.3.6.1.4.1.3320.9.189.1.0"            # NMS-POWER-MIB::
 OID_ENT_STATE_OPER = "1.3.6.1.2.1.131.1.1.1.3"
 OID_CISCO_MODULE_OPER = "1.3.6.1.4.1.9.9.117.1.2.1.1.2"      # CISCO-ENTITY-FRU-CONTROL-MIB::cefcModuleOperStatus
 OID_CISCO_CPU_PHYS_IDX = "1.3.6.1.4.1.9.9.109.1.1.1.1.2"     # CISCO-PROCESS-MIB::cpmCPUTotalPhysicalIndex
+OID_CISCO_PROC_NAME = "1.3.6.1.4.1.9.9.109.1.2.1.1.2"        # CISCO-PROCESS-MIB::cpmProcessName
 OID_ENT_STATE_STANDBY = "1.3.6.1.2.1.131.1.1.1.6"            # ENTITY-STATE-MIB::entStateStandby (2=hotStandby, 3=coldStandby, 4=providingService)
 OID_CISCO_RF_UNIT_ID = "1.3.6.1.4.1.9.9.176.1.1.1.0"         # CISCO-RF-MIB::cRFStatusUnitId
 OID_CISCO_RF_UNIT_STATE = "1.3.6.1.4.1.9.9.176.1.1.2.0"      # CISCO-RF-MIB::cRFStatusUnitState (14=active)
 OID_CISCO_RF_PEER_ID = "1.3.6.1.4.1.9.9.176.1.1.3.0"         # CISCO-RF-MIB::cRFStatusPeerUnitId
-OID_CISCO_RF_PEER_STATE = "1.3.6.1.4.1.9.9.176.1.1.4.0"      # CISCO-RF-MIB::cRFStatusPeerUnitState (5..9=standby, 9=standbyHot)
+OID_CISCO_RF_PEER_STATE = "1.3.6.1.4.1.9.9.176.1.1.4.0"      # CISCO-RF-MIB::cRFStatusPeerUnitState (5..9/17=standby, 9=standbyHot)
 CISCO_RF_OIDS = (OID_CISCO_RF_UNIT_ID, OID_CISCO_RF_UNIT_STATE, OID_CISCO_RF_PEER_ID, OID_CISCO_RF_PEER_STATE)
+OID_CISCO_REDUN_STATE_DESCR = "1.3.6.1.4.1.9.9.498.1.1.3.1.3"    # CISCO-ENTITY-REDUNDANCY-MIB::ceRedunInternalStateDescr
+OID_CISCO_REDUN_MBR_PHYS_IDX = "1.3.6.1.4.1.9.9.498.1.2.2.1.2"   # CISCO-ENTITY-REDUNDANCY-MIB::ceRedunMbrPhysIndex
+OID_CISCO_REDUN_MBR_STATUS = "1.3.6.1.4.1.9.9.498.1.2.4.1.1"     # CISCO-ENTITY-REDUNDANCY-MIB::ceRedunMbrStatusCurrent
+OID_CISCO_REDUN_MBR_PROTECTING = "1.3.6.1.4.1.9.9.498.1.2.4.1.2" # CISCO-ENTITY-REDUNDANCY-MIB::ceRedunMbrProtectingMbr
+OID_CISCO_REDUN_MBR_STATE = "1.3.6.1.4.1.9.9.498.1.2.4.1.3"      # CISCO-ENTITY-REDUNDANCY-MIB::ceRedunMbrInternalState
 
 # ---------- CPU Utilization (%) MIBs ----------
 OID_CISCO_CPU_5M_REV = "1.3.6.1.4.1.9.9.109.1.1.1.1.8"
@@ -676,11 +682,30 @@ def parse_cisco_envmon_psu(descrs: dict, states: dict) -> tuple:
 
 # cefcFRUPowerOperStatus also covers powered consumers (optics, cards, processors).
 # Some IOS XR releases describe the actual power modules as generic module(9).
+_CISCO_XR_PM_NAME_RE = re.compile(
+    r"^(?:power-module\s+)?(?:\d+/)?(?:(?:PT\d+[-/])?PM\d+(?:/M?\d+)?|PS\d+/M\d+)(?:/SP)?$",
+    re.I,
+)
+_CISCO_AUTHORITATIVE_PSU_MODEL_RE = re.compile(
+    r"^(?:[A-Z0-9]+-)*(?:PWR|PAC|PDC|PUV|PEM)-[A-Z0-9.-]+$"
+    r"|^(?:A9K|ASR\d+|NC5\d|NCS\d*|N\dK|NXA|C9K|C3KX|PWR)[-_](?:PWR[-_])?\d+(?:\.\d+)?K?W(?:$|[-_][A-Z0-9.-]+)$",
+    re.I,
+)
 _CISCO_PSU_ID = re.compile(
     r"\b(?:power[\s_-]*(?:supply|(?:entry[\s_-]*)?module)|(?:psu|pem|psm)\d*|ps\d+|pwr[-_]?[ab1-9])\b"
-    r"|\b(?:[A-Z0-9]+-)?(?:PWR|PAC|PDC|PUV)-(?:[A-Z0-9]+-)*\d+[A-Z0-9.-]*\b"
+    r"|\b(?:[A-Z0-9]+-)*(?:PWR|PAC|PDC|PUV|PEM)-(?:[A-Z0-9]+-)*\d+[A-Z0-9.-]*\b"
     r"|\b(?:A9K|ASR\d+|NC5\d|NCS\d*|N\dK|NXA|C9K|C3KX|PWR)[-_](?:PWR[-_])?\d+(?:\.\d+)?K?W[-_\w]*\b"
-    r"|^(?:power-module\s+)?(?:\d+/)?(?:(?:PT\d+[-/])?PM\d+|PS\d+/M\d+)(?:/SP)?$",
+    r"|^(?:power-module\s+)?(?:\d+/)?(?:(?:PT\d+[-/])?PM\d+(?:/M?\d+)?|PS\d+/M\d+)(?:/SP)?$",
+    re.I,
+)
+_CISCO_PSU_HARD_COMPONENT = re.compile(
+    r"\b(?:fan\d*|sensor|temp(?:erature)?|voltage|current|controller|"
+    r"processor|RSP\d*|RP\d*|transceiver|optics?|(?:Q|C|X)?SFP\+?\w*|XFP\w*|CFP\w*|XPAK\w*|X2\b|XENPAK\b|"
+    r"SMF|MMF|line\s*card|ethernet|gigabit|tengig\w*|hundredgig\w*|fortygig\w*|"
+    r"backplane|fabric|supervisor|sup\d*|MPA|EPA|MOD\d+|LED|capacity)\b"
+    r"|Power-Module\s+host|^host$|^slot\s+"
+    r"|\b\d+[\s-]*(?:port|GE|G\b)"
+    r"|\d+G?BASE[-\w]*",
     re.I,
 )
 _CISCO_PSU_COMPONENT = re.compile(
@@ -714,9 +739,18 @@ def _cisco_psu_identity(cls, descr, name, model, has_psu_class, current=0):
     if has_psu_class or cls not in (0, 1, 2, 9):
         return False
     labels = (descr, name, model)
-    if current < 0 or any(_CISCO_PSU_COMPONENT.search(s) for s in labels if s):
+    if current < 0:
         return False
-    if any(_CISCO_PSU_ID.search(s) for s in labels if s):
+    clean_name = (name or "").strip()
+    clean_model = (model or "").strip()
+    is_auth_psu = bool(
+        (clean_model and _CISCO_AUTHORITATIVE_PSU_MODEL_RE.fullmatch(clean_model))
+        or (clean_name and _CISCO_XR_PM_NAME_RE.fullmatch(clean_name))
+    )
+    comp_re = _CISCO_PSU_HARD_COMPONENT if is_auth_psu else _CISCO_PSU_COMPONENT
+    if any(comp_re.search(s) for s in labels if s):
+        return False
+    if is_auth_psu or any(_CISCO_PSU_ID.search(s) for s in labels if s):
         return True
     # Only use positive cefcFRUCurrent output rating alone when ENTITY-MIB has no descriptive labels at all.
     return current > 0 and not any(s.strip() for s in labels if s)
@@ -741,10 +775,8 @@ def cisco_power_modules(classes, descrs, names, models, serials, currents):
         if not _cisco_psu_identity(cls, descr, name, model, has_psu_class, current):
             continue
         # XR 32-bit/64-bit may omit serial and model while still naming the actual class-6
-        # power-module entity. Its parent slot and child host have other classes.
-        named_module = cls == 6 and bool(
-            re.fullmatch(r"(?:power-module\s+)?(?:\d+/)?(?:(?:PT\d+[-/])?PM\d+|PS\d+/M\d+)(?:/SP)?", name, re.I)
-        )
+        # power-module entity (including DC PEMs like 0/PM0/0/SP). Its parent slot and child host have other classes.
+        named_module = cls == 6 and bool(_CISCO_XR_PM_NAME_RE.fullmatch((name or "").strip()))
         if current <= 0 and not named_module and not _entity_slot_has_hw(idx, models, serials):
             continue
         modules[idx] = name or model or descr or f"PSU-{idx}"
@@ -1048,7 +1080,7 @@ def parse_entity_state_psu(
 _SLOT_HARD_EXCLUDE_RE = re.compile(
     r"\b(?:fantray|FT\d+|blower|sensor|temp(?:erature)?|voltage|current|wattage|"
     r"LED|backplane|midplane|hard\s*disk|nvram|eusb|ssd|clock\s*module|alarm\s*module)\b"
-    r"|\b(?:PM\d+|PS\d+/M\d+|PT\d+[-/]PM\d+)\b"
+    r"|\b(?:PM\d+(?:/M?\d+)?|PS\d+/M\d+|PT\d+[-/]PM\d+)\b"
     r"|Power-Module\s+host|^host$"
     r"|^(?:module\s+)?mau\b"
     r"|\bsubslot\s+\d+/\d+\s+transceiver\s+\d+\b"
@@ -1106,8 +1138,17 @@ _FABRIC_CARD_RE = re.compile(
 _GENERIC_SLOT_MODELS = {"", "host", "unknown", "n/a", "na", "none", "null", "not available"}
 
 
+_INLINE_ROLE_RE = re.compile(r"\(\s*(Active|Standby)\s*\)", re.I)
+
+
+def _strip_inline_role(text: str) -> str:
+    return _INLINE_ROLE_RE.sub("", text or "").strip()
+
+
 def _clean_slot_name(name: str) -> str:
-    s = re.sub(r"^module\s+", "", (name or "").strip(), flags=re.I).strip()
+    s = _strip_inline_role(name)
+    s = re.sub(r"^module\s+", "", s, flags=re.I).strip()
+    s = re.sub(r"\s+(?:RP|RSP|PRP)$", "", s, flags=re.I).strip()
     if s.isdigit():
         return f"Slot {s}"
     return s
@@ -1139,10 +1180,10 @@ def _format_slot_result(entries, max_len: int = 512) -> tuple:
 
 def _format_slot_label(name: str, model: str, descr: str, fallback: str, role: str = "") -> str:
     slot = _clean_slot_name(name)
-    mdl = (model or "").strip()
+    mdl = _strip_inline_role(model)
     if mdl.lower() in _GENERIC_SLOT_MODELS or _is_absent_psu_text(mdl):
         mdl = ""
-    dsc = (descr or "").strip()
+    dsc = _strip_inline_role(descr)
     slot_with_role = f"{slot} ({role})" if (slot and role) else (slot or role)
     if slot_with_role and mdl and mdl.lower() not in slot.lower() and (not slot or slot.lower() not in mdl.lower()):
         return f"{slot_with_role} · {mdl}"[:64]
@@ -1205,13 +1246,27 @@ def _filter_single_fixed_board(rows: list, chassis_model: str = "") -> list:
     return rows
 
 
+_RF_STANDBY_STATES = {5, 6, 7, 8, 9, 17}
+
+
 def _resolve_cisco_rp_roles(
-    ordered_rows: list, ent_standby: dict = None, rf_status: dict = None, ent_names: dict = None
+    ordered_rows: list,
+    ent_standby: dict = None,
+    rf_status: dict = None,
+    ent_names: dict = None,
+    ce_redun: dict = None,
+    ent_contained_in: dict = None,
+    cpu_phys_indices: dict = None,
+    proc_active_cpus: set = None,
+    authoritative_mod_ok: bool = False,
 ) -> dict:
     """Determine {ent_idx: 'Active' | 'Standby'} for Cisco RSP / RP / Supervisor cards."""
     ent_standby = ent_standby or {}
     rf_status = rf_status or {}
     ent_names = ent_names or {}
+    ce_redun = ce_redun or {}
+    ent_contained_in = ent_contained_in or {}
+    cpu_phys_indices = cpu_phys_indices or {}
     roles = {}
 
     rp_rows = [
@@ -1223,30 +1278,20 @@ def _resolve_cisco_rp_roles(
     if not rp_rows:
         return roles
 
-    # 1. RFC 4268 ENTITY-STATE-MIB::entStateStandby (4=providingService, 2=hotStandby, 3=coldStandby)
-    for idx, *_ in rp_rows:
-        sb = _int_val(ent_standby.get(idx), 0)
-        if sb == 4:
-            roles[idx] = "Active"
-        elif sb in (2, 3):
-            roles[idx] = "Standby"
-    if roles:
-        return roles
-
-    # 2. CISCO-RF-MIB scalars (cRFStatusUnitId / UnitState / PeerUnitId / PeerUnitState)
-    u_id = _int_val(rf_status.get(OID_CISCO_RF_UNIT_ID), -1)
-    u_st = _int_val(rf_status.get(OID_CISCO_RF_UNIT_STATE), 0)
-    p_id = _int_val(rf_status.get(OID_CISCO_RF_PEER_ID), -1)
-    p_st = _int_val(rf_status.get(OID_CISCO_RF_PEER_STATE), 0)
-
     rp_sorted = sorted(rp_rows, key=lambda r: _slot_sort_key(_clean_slot_name(r[1]) or r[3] or r[2]))
     rp_idx_set = {str(r[0]) for r in rp_sorted}
+    ok_rps = [r for r in rp_sorted if r[4]]
 
-    def _match_rp_by_ent_name(raw_id: int) -> str:
-        if raw_id < 0 or str(raw_id) not in ent_names:
-            return ""
-        n_txt = decode_text(ent_names.get(str(raw_id)), 64)
-        m_tok = re.search(r"\b((?:RSP|RP|PRP)\d+|R[01])\b", n_txt, re.I)
+    def _fill_pair(partial: dict) -> dict:
+        if len(ok_rps) == 2 and len(partial) == 1:
+            known_idx, known_role = next(iter(partial.items()))
+            other_idx = str(ok_rps[1][0]) if str(ok_rps[0][0]) == str(known_idx) else str(ok_rps[0][0])
+            if str(known_idx) in {str(ok_rps[0][0]), str(ok_rps[1][0])}:
+                partial[other_idx] = "Standby" if known_role == "Active" else "Active"
+        return partial
+
+    def _match_rp_by_token(text: str) -> str:
+        m_tok = re.search(r"\b((?:RSP|RP|PRP)\d+|R[01])\b", text or "", re.I)
         if not m_tok:
             return ""
         tok = m_tok.group(1).upper()
@@ -1255,32 +1300,155 @@ def _resolve_cisco_rp_roles(
                 return str(r[0])
         return ""
 
+    def _match_rp_by_phys_idx(raw_phys) -> str:
+        p_str = str(_int_val(raw_phys, -1))
+        if p_str == "-1":
+            return ""
+        if p_str in rp_idx_set:
+            return p_str
+        cur = p_str
+        visited = set()
+        while cur and cur not in visited and len(visited) < 8:
+            visited.add(cur)
+            if cur in rp_idx_set:
+                return cur
+            by_tok = _match_rp_by_token(decode_text(ent_names.get(cur), 64))
+            if by_tok:
+                return by_tok
+            parent = _int_val(ent_contained_in.get(cur), 0)
+            cur = str(parent) if parent > 0 else ""
+        return ""
+
+    # 0. Inline "(Active)" / "(Standby)" markers embedded directly in ENTITY-MIB strings on some IOS XR trains
+    for idx, name, descr, model, *_ in rp_rows:
+        for txt in (name, model, descr):
+            m_in = _INLINE_ROLE_RE.search(txt or "")
+            if m_in:
+                roles[str(idx)] = m_in.group(1).capitalize()
+                break
+    if roles:
+        return _fill_pair(roles)
+
+    # 1. RFC 4268 ENTITY-STATE-MIB::entStateStandby (4=providingService, 2=hotStandby, 3=coldStandby)
+    for idx, *_ in rp_rows:
+        sb = _int_val(ent_standby.get(str(idx)), 0)
+        if sb == 4:
+            roles[str(idx)] = "Active"
+        elif sb in (2, 3):
+            roles[str(idx)] = "Standby"
+    if not roles and ent_standby and (ent_names or ent_contained_in):
+        for raw_idx, raw_sb in ent_standby.items():
+            sb = _int_val(raw_sb, 0)
+            if sb not in (2, 3, 4):
+                continue
+            rp_idx = _match_rp_by_phys_idx(raw_idx)
+            if rp_idx:
+                roles[rp_idx] = "Active" if sb == 4 else "Standby"
+    if roles:
+        return _fill_pair(roles)
+
+    # 2. CISCO-RF-MIB scalars (cRFStatusUnitId / UnitState / PeerUnitId / PeerUnitState)
+    u_id = _int_val(rf_status.get(OID_CISCO_RF_UNIT_ID), -1)
+    u_st = _int_val(rf_status.get(OID_CISCO_RF_UNIT_STATE), 0)
+    p_id = _int_val(rf_status.get(OID_CISCO_RF_PEER_ID), -1)
+    p_st = _int_val(rf_status.get(OID_CISCO_RF_PEER_STATE), 0)
+
     if 10 <= u_st <= 16:
         if str(u_id) in rp_idx_set:
             roles[str(u_id)] = "Active"
-            if 5 <= p_st <= 9 and str(p_id) in rp_idx_set:
+            if p_st in _RF_STANDBY_STATES and str(p_id) in rp_idx_set:
                 roles[str(p_id)] = "Standby"
             return roles
-        act_by_name = _match_rp_by_ent_name(u_id)
+        act_by_name = _match_rp_by_phys_idx(u_id) if str(u_id) in ent_names else ""
         if act_by_name:
             roles[act_by_name] = "Active"
-            stby_by_name = _match_rp_by_ent_name(p_id) if (5 <= p_st <= 9) else ""
+            stby_by_name = (
+                _match_rp_by_phys_idx(p_id)
+                if (p_st in _RF_STANDBY_STATES and str(p_id) in ent_names)
+                else ""
+            )
             if stby_by_name and stby_by_name != act_by_name:
                 roles[stby_by_name] = "Standby"
-            elif len(rp_sorted) == 2 and 5 <= p_st <= 9:
+            elif len(rp_sorted) == 2 and p_st in _RF_STANDBY_STATES:
                 other = rp_sorted[1][0] if str(rp_sorted[0][0]) == act_by_name else rp_sorted[0][0]
                 roles[str(other)] = "Standby"
             return roles
-        if len(rp_sorted) == 2 and 5 <= p_st <= 9 and u_id >= 0 and p_id >= 0 and u_id != p_id:
-            if u_id < p_id:
-                roles[rp_sorted[0][0]] = "Active"
-                roles[rp_sorted[1][0]] = "Standby"
-            else:
-                roles[rp_sorted[1][0]] = "Active"
-                roles[rp_sorted[0][0]] = "Standby"
-            return roles
+        if len(rp_sorted) == 2 and u_id >= 0 and p_id >= 0 and u_id != p_id:
+            if p_st in _RF_STANDBY_STATES:
+                if u_id < p_id:
+                    roles[str(rp_sorted[0][0])] = "Active"
+                    roles[str(rp_sorted[1][0])] = "Standby"
+                else:
+                    roles[str(rp_sorted[1][0])] = "Active"
+                    roles[str(rp_sorted[0][0])] = "Standby"
+                return roles
+            if u_id in (0, 1):
+                for r in rp_sorted:
+                    if re.search(rf"\b(?:RSP|RP|PRP){u_id}\b|^R{u_id}$", _clean_slot_name(r[1]), re.I):
+                        roles[str(r[0])] = "Active"
+                        return roles
         if len(rp_sorted) == 1 and rp_sorted[0][4]:
-            roles[rp_sorted[0][0]] = "Active"
+            roles[str(rp_sorted[0][0])] = "Active"
+            return roles
+
+    # 3. CISCO-ENTITY-REDUNDANCY-MIB (ceRedunMbrPhysIndex + ceRedunMbrStatusCurrent / InternalStateDescr)
+    redun_phys = ce_redun.get("phys_idx") or {}
+    if redun_phys:
+        redun_status = ce_redun.get("mbr_status") or {}
+        redun_prot = ce_redun.get("mbr_protecting") or {}
+        redun_state = ce_redun.get("mbr_state") or {}
+        redun_descr = ce_redun.get("state_descr") or {}
+        for key in _sorted_idx(redun_phys):
+            rp_idx = _match_rp_by_phys_idx(redun_phys.get(key))
+            if not rp_idx:
+                continue
+            role = ""
+            grp_type = str(key).split(".", 1)[0]
+            st_num = _int_val(redun_state.get(key), -1)
+            if st_num >= 0 and redun_descr:
+                st_txt = decode_text(redun_descr.get(f"{grp_type}.{st_num}"), 64).lower()
+                if "standby" in st_txt:
+                    role = "Standby"
+                elif "active" in st_txt:
+                    role = "Active"
+            if not role and key in redun_status and is_valid_val(redun_status.get(key)):
+                raw_bits = redun_status.get(key)
+                if isinstance(raw_bits, (bytes, bytearray)) and len(raw_bits) >= 1:
+                    b0 = raw_bits[0]
+                    # CeRedunMbrStatus BITS: protectionLockedOut(0)=0x80, degraded(1)=0x40, failure(2)=0x20, standby(3)=0x10
+                    if b0 & 0x20:
+                        continue
+                    role = "Standby" if (b0 & 0x10) else "Active"
+            if not role and key in redun_prot and is_valid_val(redun_prot.get(key)):
+                role = "Standby" if _int_val(redun_prot.get(key), 0) > 0 else "Active"
+            if role:
+                roles[rp_idx] = role
+        if roles:
+            return _fill_pair(roles)
+
+    # 4. IOS XR SDR-plane CISCO-PROCESS-MIB fallback (works even without SystemOwner):
+    #    - cpmProcessTable is exposed only on the Active RSP in IOS XR (`proc_active_cpus`), OR
+    #    - some Classic IOS XR builds omit the Standby RSP from cpmCPUTotalTable while cefcModuleOperStatus marks both OK.
+    if len(ok_rps) == 2 and cpu_phys_indices:
+        rp_to_cpu_rows = {}
+        for cpu_row, raw_phys in cpu_phys_indices.items():
+            rp_idx = _match_rp_by_phys_idx(raw_phys)
+            if rp_idx in {str(ok_rps[0][0]), str(ok_rps[1][0])}:
+                rp_to_cpu_rows.setdefault(rp_idx, set()).add(str(cpu_row))
+        if proc_active_cpus is not None and len(rp_to_cpu_rows) == 2:
+            with_procs = [
+                rp_idx for rp_idx, c_rows in rp_to_cpu_rows.items()
+                if any(cr in proc_active_cpus for cr in c_rows)
+            ]
+            if len(with_procs) == 1:
+                act_idx = with_procs[0]
+                stby_idx = str(ok_rps[1][0]) if str(ok_rps[0][0]) == act_idx else str(ok_rps[0][0])
+                return {act_idx: "Active", stby_idx: "Standby"}
+        if authoritative_mod_ok and len(rp_to_cpu_rows) == 1:
+            act_idx = next(iter(rp_to_cpu_rows))
+            stby_idx = str(ok_rps[1][0]) if str(ok_rps[0][0]) == act_idx else str(ok_rps[0][0])
+            return {act_idx: "Active", stby_idx: "Standby"}
+
     return roles
 
 
@@ -1297,6 +1465,8 @@ def parse_cisco_slots(
     cpu_phys_indices: dict = None,
     ent_standby: dict = None,
     rf_status: dict = None,
+    ce_redun: dict = None,
+    proc_active_cpus: set = None,
     chassis_model: str = "",
 ) -> tuple:
     """Cisco modular slots/cards (IOS XR ASR 9000/NCS, IOS-XE ASR 1000/Catalyst, NX-OS Nexus)."""
@@ -1310,6 +1480,7 @@ def parse_cisco_slots(
     ent_state_oper = ent_state_oper or {}
     fru_oper = fru_oper or {}
     cpu_phys_indices = cpu_phys_indices or {}
+    ce_redun = ce_redun or {}
     has_classes = bool(ent_classes)
 
     def _cpu_active_sets():
@@ -1333,7 +1504,7 @@ def parse_cisco_slots(
                 cur = str(parent) if parent > 0 else ""
         return active_mod_idxs, active_node_names
 
-    def _dedup_and_format(cand_rows):
+    def _dedup_and_format(cand_rows, authoritative_mod_ok: bool = False):
         cand_rows = _filter_single_fixed_board(cand_rows, chassis_model=chassis_model)
         if not cand_rows:
             return 0, 0, ""
@@ -1350,7 +1521,17 @@ def parse_cisco_slots(
                 pos = seen[slot_key][1]
                 ordered[pos] = item
                 seen[slot_key] = (True, pos)
-        roles = _resolve_cisco_rp_roles(ordered, ent_standby=ent_standby, rf_status=rf_status, ent_names=ent_names)
+        roles = _resolve_cisco_rp_roles(
+            ordered,
+            ent_standby=ent_standby,
+            rf_status=rf_status,
+            ent_names=ent_names,
+            ce_redun=ce_redun,
+            ent_contained_in=ent_contained_in,
+            cpu_phys_indices=cpu_phys_indices,
+            proc_active_cpus=proc_active_cpus,
+            authoritative_mod_ok=authoritative_mod_ok,
+        )
         entries = [
             (_format_slot_label(name, model, descr, f"Slot-{idx}", role=roles.get(str(idx), "")), is_ok)
             for idx, name, descr, model, is_ok in ordered
@@ -1399,18 +1580,36 @@ def parse_cisco_slots(
                     is_ok = (idx in active_mod_idxs) or (clean_n.upper() in active_node_names)
                     rows.append((idx, name, descr, model, is_ok))
                     covered_slots.add(clean_n.upper())
-            res = _dedup_and_format(rows)
+            res = _dedup_and_format(rows, authoritative_mod_ok=True)
             if res[0] > 0:
                 return res
 
     # Tier 2: RFC 4268 ENTITY-STATE-MIB::entStateOper (3=enabled, 2=disabled)
     if ent_state_oper and has_classes:
-        res = parse_entity_state_slots(
-            ent_classes, ent_state_oper, ent_names, ent_descrs, ent_models, ent_serials,
-            ent_standby=ent_standby, chassis_model=chassis_model,
-        )
-        if res[0] > 0:
-            return res
+        raw_cands = []
+        for idx in _sorted_idx(ent_state_oper):
+            cls = _int_val(ent_classes.get(idx), 0)
+            if cls != 9:
+                continue
+            st = _int_val(ent_state_oper.get(idx), 0)
+            if st <= 1:
+                continue
+            name = decode_text(ent_names.get(idx), 64)
+            descr = decode_text(ent_descrs.get(idx), 96)
+            model = decode_text(ent_models.get(idx), 64)
+            if not _is_slot_module_candidate(cls, name, descr, model, require_class_9=True):
+                continue
+            raw_cands.append((idx, st, name, descr, model))
+        if raw_cands:
+            has_hw = _has_entity_hw_info([r[0] for r in raw_cands], ent_models, ent_serials)
+            rows = []
+            for idx, st, name, descr, model in raw_cands:
+                if st == 2 and has_hw and not _entity_slot_has_hw(idx, ent_models, ent_serials):
+                    continue
+                rows.append((idx, name, descr, model, st == 3))
+            res = _dedup_and_format(rows, authoritative_mod_ok=True)
+            if res[0] > 0:
+                return res
 
     # Tier 3: cefcFRUPowerOperStatus (2=on) for explicit modular slot cards (RSP, Line Card, MPA, SUP, etc.)
     if fru_oper and has_classes:
@@ -1435,7 +1634,7 @@ def parse_cisco_slots(
                 if st in (1, 3, 4) and has_hw and not _entity_slot_has_hw(idx, ent_models, ent_serials):
                     continue
                 rows.append((idx, name, descr, model, st == 2))
-            res = _dedup_and_format(rows)
+            res = _dedup_and_format(rows, authoritative_mod_ok=True)
             if res[0] > 0:
                 return res
 
@@ -1848,6 +2047,24 @@ def _group_threshold_keys(thresh_sevs: dict, thresh_vals: dict, thresh_evals: di
     return by_ent
 
 
+_GENERIC_TEMP_DESCR_RE = re.compile(r"^(?:temperature(?:\s+sensor)?|temp(?:\s+sensor)?|sensor)$", re.I)
+_XR_NODE_LOC_RE = re.compile(r"\b(\d+/(?:(?:RSP|RP|PRP|LC|SC|PM|PS|FT)\d*|\d+)(?:/(?:CPU\d+|M?\d+|SP))?)\b", re.I)
+
+
+def _pick_sensor_temp_label(idx, raw_descr: str, raw_name: str, descr_counts: dict) -> str:
+    d = (raw_descr or "").strip()
+    n = (raw_name or "").strip()
+    if n and (not d or _GENERIC_TEMP_DESCR_RE.fullmatch(d)):
+        return n[:40]
+    if d and n and descr_counts.get(d.lower(), 0) > 1:
+        m_loc = _XR_NODE_LOC_RE.search(n)
+        if m_loc and m_loc.group(1).lower() not in d.lower():
+            return f"{m_loc.group(1)} {d}"[:40]
+        if n.lower() != d.lower():
+            return n[:40]
+    return (d or n or f"Sensor-{idx}")[:40]
+
+
 def parse_entity_sensor_temp(
     types: dict,
     scales: dict,
@@ -1860,9 +2077,11 @@ def parse_entity_sensor_temp(
     thresh_vals: dict = None,
     thresh_evals: dict = None,
     include_alert: bool = False,
+    ent_names: dict = None,
 ) -> tuple:
     """RFC 3433 ENTITY-SENSOR-MIB / CISCO-ENTITY-SENSOR-MIB (type 8 = celsius, status 1 = ok)."""
     ent_descrs = ent_descrs or {}
+    ent_names = ent_names or {}
     statuses = statuses or {}
     scales = scales or {}
     precs = precs or {}
@@ -1872,7 +2091,7 @@ def parse_entity_sensor_temp(
     thresh_evals = thresh_evals or {}
     thresh_keys_by_ent = _group_threshold_keys(thresh_sevs, thresh_vals, thresh_evals, thresh_rels)
 
-    entries = []
+    cand_rows = []
     for idx in _sorted_idx(types):
         if _int_val(types.get(idx), 0) != 8:
             continue
@@ -1933,7 +2152,24 @@ def parse_entity_sensor_temp(
         else:
             dev_state = None
 
-        label = decode_text(ent_descrs.get(idx), 40) or f"Sensor-{idx}"
+        cand_rows.append((
+            idx,
+            temp_c,
+            dev_state,
+            high_th,
+            decode_text(ent_descrs.get(idx), 64),
+            decode_text(ent_names.get(idx), 64),
+        ))
+
+    descr_counts = _descr_counts(r[4] for r in cand_rows)
+    entries = []
+    for idx, temp_c, dev_state, high_th, raw_descr, raw_name in cand_rows:
+        label = _pick_sensor_temp_label(idx, raw_descr, raw_name, descr_counts)
+        # Preserve transceiver/silicon-die auxiliary classification when entPhysicalName carries the tag
+        combined = f"{raw_name} {raw_descr}".strip()
+        if raw_name and not (_TRANSCEIVER_TEMP_RE.search(label) or _SILICON_DIE_TEMP_RE.search(label)):
+            if _TRANSCEIVER_TEMP_RE.search(combined) or _SILICON_DIE_TEMP_RE.search(combined):
+                label = raw_name[:40]
         entries.append(_TempSensor(label, temp_c, dev_state, high_th))
     return _format_temp_result(entries, include_alert=include_alert)
 

@@ -517,8 +517,9 @@
     const inventoryOnly = !psuTotal && psuItems.length > 0 && psuItems.every(p => p.on === null);
     const summary = inventoryOnly && /^(\d+) power supplies: PRESENT$/.exec(s.psu_detail);
     const detected = summary ? Number(summary[1]) : psuItems.length;
-    const isXR = /IOS[ -]?XR/i.test(s.sys_descr || "") || /^ASR-?9\d{3}/i.test(s.model_name || "");
+    const isXR = /IOS[ -]?XR/i.test(s.sys_descr || "") || /^(?:ASR-?9\d{3}|NCS-?5\d{2,3}|NC55)/i.test(s.model_name || "");
     const xrAccess = (s.has_credential_override || s.has_community_override) ? "device override" : "SNMP profile";
+    const xrHintTitle = "IOS XR restricts admin-plane PSU & thermal MIBs unless the router SNMP credential has SystemOwner (e.g. snmp-server community <name> RO SystemOwner) and the mgbl package is active.";
     const missingPSU = isXR && s.last_status === "OK"
       ? `No PSU readings. Check IOS XR SystemOwner access for the ${xrAccess}.`
       : "SNMP has not identified any power supplies.";
@@ -530,7 +531,7 @@
       ? `<ul class="snmp-psu-list">${psuItems.map(p =>
           `<li><span class="snmp-psu-name" title="${esc(p.label)}">${esc(p.label)}</span>${p.on === null ? tightPill("idle", "Present") : tightPill(p.on ? "ok" : "bad", p.on ? "ON" : "DOWN")}</li>`
         ).join("")}</ul>${inventoryOnly ? '<div class="snmp-ht-foot">Power state unavailable.</div>' : ""}`
-      : `<div class="snmp-ht-foot">${esc(psuTotal > 0 ? `${fmtNum(psuTotal)} power supplies detected` : missingPSU)}</div>`;
+      : `<div class="snmp-ht-foot"${isXR && s.last_status === "OK" && psuTotal === 0 ? ` title="${esc(xrHintTitle)}"` : ""}>${esc(psuTotal > 0 ? `${fmtNum(psuTotal)} power supplies detected` : missingPSU)}</div>`;
 
     const psuMain = psuTotal > 0
       ? `<div class="snmp-metric"><b>${fmtNum(psuOn)}</b><span>/ ${fmtNum(psuTotal)} ON</span></div>`
@@ -581,12 +582,15 @@
       : "";
     const tempPct = temp != null ? Math.max(0, Math.min(100, Math.round((temp / 85) * 100))) : 0;
     const tempTick = Math.min(98, Math.max(5, Math.round((tempThresh / 85) * 100)));
+    const missingTempText = isXR && s.last_status === "OK"
+      ? "Needs IOS XR SystemOwner"
+      : "ENVMON / ENTITY-SENSOR MIB";
     const tempGaugeHTML = `<div class="snmp-meter-wrap">
         <div class="snmp-meter" role="progressbar" aria-valuenow="${temp != null ? temp : 0}" aria-valuemin="0" aria-valuemax="85">
           <i class="fill-${tempTone === "ok" ? "brand" : tempTone}" style="width:${temp != null ? Math.max(4, tempPct) : 0}%"></i>
           <b class="snmp-thresh" style="left:${tempTick}%" title="High temp alert: ${tempThresh}°C"></b>
         </div>
-        <div class="snmp-ht-foot"><span>${temp != null ? "Thermal gauge" : "ENVMON / ENTITY-SENSOR MIB"}</span><span>Threshold ${tempThresh}&deg;C</span></div>
+        <div class="snmp-ht-foot"><span${temp == null && isXR && s.last_status === "OK" ? ` title="${esc(xrHintTitle)}"` : ""}>${temp != null ? "Thermal gauge" : missingTempText}</span><span>Threshold ${tempThresh}&deg;C</span></div>
       </div>`;
 
     const portTotal = Number(s.port_count || 0);

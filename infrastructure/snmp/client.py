@@ -400,6 +400,21 @@ class UdpSnmpClient:
         except OperationFailed:
             return {}
 
+    def _getnext(self, sock, addr, pinned_ip: str, target, oids) -> list:
+        if not oids or addr is None:
+            return []
+        resp = self._pdu_request(sock, addr, pinned_ip, target, codec.TAG_GETNEXT_REQUEST, oids)
+        if resp.error_status != 0:
+            err_name = codec.ERROR_NAMES.get(resp.error_status, f"error {resp.error_status}")
+            raise OperationFailed(f"SNMP agent returned {err_name}")
+        return list(resp.varbinds)
+
+    def _safe_getnext(self, sock, addr, pinned_ip: str, target, oids) -> list:
+        try:
+            return self._getnext(sock, addr, pinned_ip, target, oids)
+        except OperationFailed:
+            return []
+
     def _poll_psu(
         self,
         sock,
@@ -452,6 +467,8 @@ class UdpSnmpClient:
                             ent_names = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_NAME)
                     if not has_psu_class and not ent_models:
                         ent_models = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_MODEL)
+                    if ios_xr and not has_psu_class and not ent_serials:
+                        ent_serials = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_SERIAL)
                     names = _names()
                     # A classified FRU inventory can replace a previous bogus count.
                     # A failed walk or missing PSU telemetry must not clear a real fault.
@@ -692,9 +709,17 @@ class UdpSnmpClient:
     ) -> tuple:
         def _names():
             nonlocal ent_names
-            if ent_names is None and ent_names_getter is not None:
-                ent_names = ent_names_getter()
+            if ent_names is None:
+                ent_names = ent_names_getter() if ent_names_getter is not None else {}
+                if not ent_names:
+                    ent_names = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_NAME)
             return ent_names or {}
+
+        def _descrs():
+            nonlocal ent_descrs
+            if not ent_descrs:
+                ent_descrs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_DESCR)
+            return ent_descrs or {}
 
         temp_c, detail, temp_alert = None, "", None
         if vendor == "cisco":
@@ -735,12 +760,13 @@ class UdpSnmpClient:
                         c_precs,
                         c_vals,
                         c_stats,
-                        ent_descrs,
+                        _descrs(),
                         c_t_sevs,
                         c_t_rels,
                         c_t_vals,
                         c_t_evals,
                         include_alert=True,
+                        ent_names=_names(),
                     )
         elif vendor == "huawei":
             vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_ENT_TEMP)
@@ -794,7 +820,7 @@ class UdpSnmpClient:
                 e_vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_VAL)
                 e_stats = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_STATUS)
                 temp_c, detail, temp_alert = mib.parse_entity_sensor_temp(
-                    e_types, e_scales, e_precs, e_vals, e_stats, ent_descrs, include_alert=True
+                    e_types, e_scales, e_precs, e_vals, e_stats, _descrs(), include_alert=True, ent_names=_names()
                 )
         return temp_c, detail, temp_alert
 
@@ -851,27 +877,104 @@ class UdpSnmpClient:
             mod_oper = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_MODULE_OPER)
             models = _models(names) if (mod_oper or has_mod_class) else {}
             rf_status = self._safe_get(sock, addr, pinned_ip, target, mib.CISCO_RF_OIDS)
-            has_rf = any(mib.is_valid_val(v) for v in rf_status.values())
+            rf_u_st = mib._int_val(rf_status.get(mib.OID_CISCO_RF_UNIT_STATE), 0)
+            rf_u_id = mib._int_val(rf_status.get(mib.OID_CISCO_RF_UNIT_ID), -1)
+            rf_p_id = mib._int_val(rf_status.get(mib.OID_CISCO_RF_PEER_ID), -1)
+            rf_p_st = mib._int_val(rf_status.get(mib.OID_CISCO_RF_PEER_STATE), 0)
+            rf_usable = (10 <= rf_u_st <= 16) and (
+                (rf_p_st in mib._RF_STANDBY_STATES and rf_u_id >= 0 and rf_p_id >= 0 and rf_u_id != rf_p_id)
+                or str(rf_u_id) in ent_classes
+                or str(rf_u_id) in names
+            )
             ent_standby = (
                 self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_STATE_STANDBY)
-                if (has_mod_class and not has_rf)
+                if (has_mod_class and not rf_usable)
                 else {}
             )
+            has_standby = any(mib._int_val(v, 0) in (2, 3, 4) for v in ent_standby.values())
+
+            contained_box = [None]
+
+            def _contained() -> dict:
+                if contained_box[0] is None:
+                    contained_box[0] = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_CONTAINED_IN)
+                return contained_box[0]
+
+            ce_redun = {}
+            if not rf_usable and not has_standby:
+                redun_phys = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_REDUN_MBR_PHYS_IDX)
+                if redun_phys:
+                    mbr_status = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_REDUN_MBR_STATUS)
+                    mbr_prot = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_REDUN_MBR_PROTECTING)
+                    mbr_state = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_REDUN_MBR_STATE)
+                    state_descr = (
+                        self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_REDUN_STATE_DESCR)
+                        if mbr_state
+                        else {}
+                    )
+                    ce_redun = {
+                        "phys_idx": redun_phys,
+                        "mbr_status": mbr_status,
+                        "mbr_protecting": mbr_prot,
+                        "mbr_state": mbr_state,
+                        "state_descr": state_descr,
+                    }
+                    _contained()
+
+            def _probe_xr_rp_procs(cpu_phys_map: dict, contained_map: dict):
+                if not ios_xr or rf_usable or has_standby or ce_redun or not cpu_phys_map:
+                    return None
+                rp_cpu_rows = []
+                for cpu_row in mib._sorted_idx(cpu_phys_map):
+                    cur = str(mib._int_val(cpu_phys_map.get(cpu_row), 0))
+                    visited = set()
+                    while cur and cur != "0" and cur not in visited and len(visited) < 8:
+                        visited.add(cur)
+                        n_txt = mib.decode_text(names.get(cur), 64)
+                        d_txt = mib.decode_text(ent_descrs.get(cur), 64)
+                        m_txt = mib.decode_text(models.get(cur), 64)
+                        if (
+                            mib._CONTROL_PROC_RE.search(mib._clean_slot_name(n_txt))
+                            or mib._CONTROL_PROC_RE.search(d_txt)
+                            or mib._CONTROL_PROC_RE.search(m_txt)
+                        ):
+                            rp_cpu_rows.append(str(cpu_row))
+                            break
+                        parent = mib._int_val(contained_map.get(cur), 0)
+                        cur = str(parent) if parent > 0 else ""
+                if len(rp_cpu_rows) < 2:
+                    return None
+                probe_rows = rp_cpu_rows[:8]
+                oids = [f"{mib.OID_CISCO_PROC_NAME}.{cr}" for cr in probe_rows]
+                vbs = self._safe_getnext(sock, addr, pinned_ip, target, oids)
+                if len(vbs) != len(probe_rows):
+                    return None
+                active_rows = set()
+                for cr, (ret_oid, ret_val) in zip(probe_rows, vbs):
+                    if mib.is_valid_val(ret_val) and str(ret_oid).startswith(f"{mib.OID_CISCO_PROC_NAME}.{cr}."):
+                        active_rows.add(cr)
+                return active_rows
+
+            need_xr_rp_cpu = bool(ios_xr and not rf_usable and not has_standby and not ce_redun)
+
             if mod_oper:
                 cpu_phys = {}
-                contained = {}
+                contained = contained_box[0] or {}
+                proc_active_cpus = None
                 if ios_xr and has_mod_class:
-                    # Check whether any IOS XR 0/<slot>/CPU0 card in ENTITY-MIB was omitted from cefcModuleTable
+                    # Walk cpmCPUTotalPhysicalIndex when any 0/<slot>/CPU0 card is omitted from cefcModuleTable
+                    # OR when IOS XR RSP Active/Standby roles were not exposed by RF/Entity-State/Redundancy MIBs.
                     uncovered = any(
                         mib._int_val(cls_v, 0) == 9
                         and idx not in mod_oper
                         and "/CPU" in mib.decode_text(names.get(idx), 64).upper()
                         for idx, cls_v in ent_classes.items()
                     )
-                    if uncovered:
+                    if uncovered or need_xr_rp_cpu:
                         cpu_phys = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_CPU_PHYS_IDX)
                         if cpu_phys:
-                            contained = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_CONTAINED_IN)
+                            contained = _contained()
+                            proc_active_cpus = _probe_xr_rp_procs(cpu_phys, contained)
                 tot, ok_cnt, det = mib.parse_cisco_slots(
                     mod_oper=mod_oper,
                     ent_classes=ent_classes,
@@ -883,6 +986,8 @@ class UdpSnmpClient:
                     cpu_phys_indices=cpu_phys,
                     ent_standby=ent_standby,
                     rf_status=rf_status,
+                    ce_redun=ce_redun,
+                    proc_active_cpus=proc_active_cpus,
                     chassis_model=chassis_model,
                 )
                 if tot > 0:
@@ -891,11 +996,13 @@ class UdpSnmpClient:
                 ent_state = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_STATE_OPER)
                 fru_oper = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_FRU_PSU_OPER) if not ent_state else {}
                 cpu_phys = {}
-                contained = {}
-                if ios_xr and not ent_state and not fru_oper:
+                contained = contained_box[0] or {}
+                proc_active_cpus = None
+                if ios_xr and ((not ent_state and not fru_oper) or need_xr_rp_cpu):
                     cpu_phys = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_CPU_PHYS_IDX)
                     if cpu_phys:
-                        contained = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_CONTAINED_IN)
+                        contained = _contained()
+                        proc_active_cpus = _probe_xr_rp_procs(cpu_phys, contained)
                 return mib.parse_cisco_slots(
                     ent_classes=ent_classes,
                     ent_names=names,
@@ -908,6 +1015,8 @@ class UdpSnmpClient:
                     cpu_phys_indices=cpu_phys,
                     ent_standby=ent_standby,
                     rf_status=rf_status,
+                    ce_redun=ce_redun,
+                    proc_active_cpus=proc_active_cpus,
                     chassis_model=chassis_model,
                 )
             return 0, 0, ""

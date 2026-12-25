@@ -1164,6 +1164,144 @@ class MibParserTests(unittest.TestCase):
             (0, 0, ""),
         )
 
+    def test_ios_xr_asr9006_dc_rp_redundancy_psu_and_temp_fallbacks(self):
+        from unittest.mock import Mock
+        from domain.snmp.entities import SnmpTarget
+        from infrastructure.snmp.client import UdpSnmpClient
+
+        ent_classes = {
+            "1": 3, "10": 9, "20": 9, "30": 9, "40": 9,
+            "70": 12, "71": 12, "72": 12, "73": 12,
+        }
+        ent_names = {
+            "1": b"Rack 0",
+            "10": b"module 0/RSP1/CPU0",
+            "20": b"module 0/RSP0/CPU0",
+            "30": b"module 0/0/CPU0",
+            "40": b"module 0/1/CPU0",
+            "70": b"cpu 0/RSP1/CPU0",
+            "71": b"cpu 0/RSP0/CPU0",
+            "72": b"cpu 0/0/CPU0",
+            "73": b"cpu 0/1/CPU0",
+        }
+        ent_models = {
+            "1": b"ASR-9006-DC",
+            "10": b"A9K-RSP440-TR",
+            "20": b"A9K-RSP440-TR",
+            "30": b"A9K-2T20GE-L",
+            "40": b"A9K-2T20GE-L",
+        }
+        ent_descrs = {
+            "10": b"ASR9K Route Switch Processor 440",
+            "20": b"ASR9K Route Switch Processor 440",
+            "30": b"2-Port 10GE, 20-Port GE Low Queue Line Card, Requires XFPs and SFPs",
+            "40": b"2-Port 10GE, 20-Port GE Low Queue Line Card, Requires XFPs and SFPs",
+        }
+        contained = {"70": 10, "71": 20, "72": 30, "73": 40}
+        mod_oper = {"10": 2, "20": 2, "30": 2, "40": 2}
+
+        # 1) CISCO-ENTITY-REDUNDANCY-MIB (ceRedunMbrPhysIndex + CeRedunMbrStatus BITS standby(3)=0x10)
+        cli = UdpSnmpClient()
+        cli._resolve_pinned = lambda h: h
+        cli._open_socket = lambda *a: (Mock(), None)
+        cli._get = lambda *a: {mib.OID_SYS_OBJECT_ID: b"1.3.6.1.4.1.9.1.1", mib.OID_SYS_DESCR: b"Cisco IOS XR Software"}
+        # Non-usable CISCO-RF-MIB (UnitState=1 notKnown) must NOT block fallback MIBs
+        cli._safe_get = lambda _s, _a, _ip, _t, oids: (
+            {mib.OID_CISCO_RF_UNIT_ID: 0, mib.OID_CISCO_RF_UNIT_STATE: 1}
+            if mib.OID_CISCO_RF_UNIT_ID in oids
+            else {}
+        )
+        tables = {
+            mib.OID_CISCO_MODULE_OPER: mod_oper,
+            mib.OID_ENT_PHYSICAL_CLASS: ent_classes,
+            mib.OID_ENT_PHYSICAL_NAME: ent_names,
+            mib.OID_ENT_PHYSICAL_MODEL: ent_models,
+            mib.OID_ENT_PHYSICAL_DESCR: ent_descrs,
+            mib.OID_ENT_PHYSICAL_CONTAINED_IN: contained,
+            mib.OID_CISCO_REDUN_MBR_PHYS_IDX: {"1.1.0": 71, "1.1.1": 70},
+            mib.OID_CISCO_REDUN_MBR_STATUS: {"1.1.0": b"\x00", "1.1.1": b"\x10"},
+        }
+        cli._safe_walk = lambda *a: tables.get(a[-1], {})
+        snap = cli.poll_inventory(SnmpTarget(ip="103.28.123.136", port=161, community="ro"))
+        self.assertIn("0/RSP0/CPU0 (Active) · A9K-RSP440-TR: OK", snap.slot_detail)
+        self.assertIn("0/RSP1/CPU0 (Standby) · A9K-RSP440-TR: OK", snap.slot_detail)
+
+        # 2) Pure SDROwner (no SystemOwner: RF, ENTITY-STATE & REDUNDANCY MIBs all empty) ->
+        #    resolves Active/Standby via CISCO-PROCESS-MIB cpmProcessName GETNEXT probe!
+        tables_sdr = {
+            mib.OID_CISCO_MODULE_OPER: mod_oper,
+            mib.OID_ENT_PHYSICAL_CLASS: ent_classes,
+            mib.OID_ENT_PHYSICAL_NAME: ent_names,
+            mib.OID_ENT_PHYSICAL_MODEL: ent_models,
+            mib.OID_ENT_PHYSICAL_DESCR: ent_descrs,
+            mib.OID_ENT_PHYSICAL_CONTAINED_IN: contained,
+            mib.OID_CISCO_CPU_PHYS_IDX: {"2": 71, "18": 70, "34": 72, "50": 73},
+        }
+        cli._safe_walk = lambda *a: tables_sdr.get(a[-1], {})
+        cli._safe_getnext = lambda _s, _a, _ip, _t, oids: [
+            (f"{mib.OID_CISCO_PROC_NAME}.2.1", b"sysmgr"),
+            (f"{mib.OID_CISCO_PROC_NAME}.34.1", b"sysmgr"),  # CPU 18 (Standby RSP1) has no process rows
+        ]
+        snap_sdr = cli.poll_inventory(SnmpTarget(ip="103.28.123.136", port=161, community="ro"))
+        self.assertEqual((snap_sdr.slot_total, snap_sdr.slot_on), (4, 4))
+        self.assertIn("0/RSP0/CPU0 (Active) · A9K-RSP440-TR: OK", snap_sdr.slot_detail)
+        self.assertIn("0/RSP1/CPU0 (Standby) · A9K-RSP440-TR: OK", snap_sdr.slot_detail)
+        self.assertIn("0/0/CPU0 · A9K-2T20GE-L: OK", snap_sdr.slot_detail)
+        self.assertIn("0/1/CPU0 · A9K-2T20GE-L: OK", snap_sdr.slot_detail)
+
+        # 3) Inline ENTITY-MIB role strings ("0/RP0/CPU0 RP(Active)" / "A9K-RSP440-TR(Standby)") avoid duplicate tags
+        self.assertEqual(
+            mib.parse_cisco_slots(
+                mod_oper={"1": 2, "2": 2},
+                ent_classes={"1": 9, "2": 9},
+                ent_names={"1": b"0/RSP0/CPU0", "2": b"0/RSP1/CPU0"},
+                ent_models={"1": b"A9K-RSP440-TR(Active)", "2": b"A9K-RSP440-TR(Standby)"},
+            ),
+            (2, 2, "0/RSP0/CPU0 (Active) · A9K-RSP440-TR: OK, 0/RSP1/CPU0 (Standby) · A9K-RSP440-TR: OK"),
+        )
+
+        # 4) ASR-9006-DC multi-level DC PEM names (0/PM0/0/SP, 0/PM0/1/SP) & class-9 PSU descr mentioning Chassis/Input
+        self.assertEqual(
+            mib.parse_cisco_fru_psu(
+                oper_states={"101": 2, "102": 2, "103": 5},
+                ent_descrs={
+                    "101": b"2kW DC Power Module for ASR-9006 Chassis, 60A Input",
+                    "102": b"2kW DC Power Module for ASR-9006 Chassis, 60A Input",
+                    "103": b"2kW DC Power Module for ASR-9006 Chassis, 60A Input",
+                },
+                ent_classes={"101": 9, "102": 9, "103": 9},
+                ent_names={"101": b"0/PM0/0/SP", "102": b"0/PM0/1/SP", "103": b"0/PM0/2/SP"},
+                ent_models={"101": b"PWR-2KW-DC-V2", "102": b"PWR-2KW-DC-V2", "103": b"PWR-2KW-DC-V2"},
+            ),
+            (3, 2, "0/PM0/0/SP: ON, 0/PM0/1/SP: ON, 0/PM0/2/SP: DOWN"),
+        )
+        self.assertEqual(
+            mib.cisco_power_modules(
+                {"1": 5, "2": 6, "3": 6, "4": 9},
+                {"4": b"Power-Module host"},
+                {"1": b"slot 0/PM0", "2": b"power-module 0/PM0/0/SP", "3": b"power-module 0/PM0/1/SP", "4": b"module 0/PM0/0/SP"},
+                {}, {}, {},
+            ),
+            {"2": "power-module 0/PM0/0/SP", "3": "power-module 0/PM0/1/SP"},
+        )
+
+        # 5) IOS XR CISCO-ENTITY-SENSOR-MIB temperature disambiguates per-slot Inlet0 & filters Sensordie in entPhysicalName
+        peak, detail, alert = mib.parse_entity_sensor_temp(
+            types={"1": 8, "2": 8, "3": 8},
+            scales={"1": 9, "2": 9, "3": 9},
+            precs={"1": 1, "2": 1, "3": 1},
+            values={"1": 340, "2": 360, "3": 680},
+            statuses={"1": 1, "2": 1, "3": 1},
+            ent_descrs={"1": b"Inlet0", "2": b"Inlet0", "3": b"Temperature Sensor"},
+            ent_names={
+                "1": b"0/RSP0/CPU0 - Inlet0",
+                "2": b"0/0/CPU0 - Inlet0",
+                "3": b"0/0/CPU0 - Sensordie_Hotspot0",
+            },
+            include_alert=True,
+        )
+        self.assertEqual((peak, detail, alert), (36, "0/0/CPU0 Inlet0: 36°C, 0/RSP0/CPU0 Inlet0: 34°C", False))
+
 
 if __name__ == "__main__":
     unittest.main()
