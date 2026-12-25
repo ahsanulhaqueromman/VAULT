@@ -16,10 +16,19 @@
       <circle cy="-11" r="6"/><circle cx="4" cy="-7" r="4"/><circle cx="-4" cy="-7" r="4"/>
     </g>
   </defs>
+  <g class="sky-night" fill="var(--sun)">
+    <circle cx="212" cy="49" r="61" fill="url(#skyGlow)" opacity=".4"/>
+    <path d="M222 26a24 24 0 1 0 12 37 22 22 0 0 1-12-37Z"/>
+    <path stroke="currentColor" style="color:var(--sun)" stroke-width="2.5" stroke-linecap="round" d="M119 32h0m31 20h0m18-33h0m91 19h0m47-14h0m15 32h0m36-20h0m45-12h0m29 16h0m69-17h0m34 13h0"/>
+  </g>
+  <g class="sky-day">
+  <g class="sky-disc">
   <circle cx="212" cy="83" r="92" fill="url(#skyGlow)"/>
   <circle cx="212" cy="83" r="31" fill="var(--sun)"/>
+  </g>
   <path d="M67 60h71m-44-6h31m115-7h48m-39 4h17m100-20h43m-36-5h17m119 12h50" stroke="var(--window)" stroke-width="3" stroke-linecap="round" opacity=".75"/>
   <path d="M130 43q6-1 9 4 2-5 8-6m-29-9q4 0 6 3 2-4 6-4m177 14q4 0 7 4 1-4 6-4" stroke="var(--city)" stroke-width="1.6" stroke-linecap="round"/>
+  </g>
   <path fill="var(--distant)" d="M0 134v-18h75V97h12v12h7V88h15v9h5v-8h8V73h16v30h9V92h12v12h18v6h10v-8h8v13h35v-9h11v-8h9v6h8V83h14V67h11v19h10v14h9V81h10V70h20V55h11v43h6V76h15v12h9V67h16v28h12V53h20v44h19V75h27V45h13v13h19v30h44V69h22v65z"/>
   <path fill="var(--mid)" d="M0 134v-18h31v-9h13V89h12v8h10V83h16v30h22V99h12v16h30v9h24v10zm264 0v-22h21V94h16v18h12V91h16V77h16v32h8V65l18-7v42h8V81h20V67h15V48l16 5v18h7V56h14v34h15V80h18v-9h12v25h13V49h27v31h24v54z"/>
   <path fill="url(#cityWindows)" opacity=".68" d="M355 69h13v29h-13zm62-14h11v13h-11zm95-1h21v44h-21z"/>

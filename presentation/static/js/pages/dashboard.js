@@ -14,9 +14,10 @@ const DASH_EXTRA=[
 ];
 async function loadDashCard([sel,get,draw,what]){try{setHTML(sel,draw(await get()))}catch(e){setHTML(sel,errorState(what,e))}}
 const dhakaClock=(seconds=false)=>new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Dhaka",hour:"2-digit",minute:"2-digit",second:seconds?"2-digit":undefined}).format(new Date());
-function dashboardGreeting(now){
+function updateDashboardHeader(now){
   const hour=Number(new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",hour:"2-digit",hourCycle:"h23"}).format(now));
-  return hour<5?"Welcome back":hour<12?"Good morning":hour<17?"Good afternoon":"Good evening";
+  $("#dashGreeting").textContent=hour<5?"Welcome back":hour<12?"Good morning":hour<17?"Good afternoon":"Good evening";
+  $(".network-head").dataset.sky=hour<6||hour>=18?"night":hour<8||hour>=17?"twilight":"day";
 }
 function dashboardBrief(d){
   const a=d.attention;
@@ -37,7 +38,7 @@ function dashboardBrief(d){
 }
 async function loadDashboard(manual){
   clearTimeout(dashTimer);
-  $("#dashGreeting").textContent=dashboardGreeting(new Date());
+  updateDashboardHeader(new Date());
   const btn=$o("#dashRefresh");if(manual===true)setBusy(btn,true);
   const extras=visibleDashCards().map(loadDashCard);
   extras.push(deviceTools.refresh());

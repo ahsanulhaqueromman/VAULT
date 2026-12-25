@@ -55,7 +55,7 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
   background:linear-gradient(102deg,var(--panel) 18%,light-dark(#f2f7ff,#12223c) 54%,light-dark(#daeaff,#183058))
 }
 .dash-skyline{
-  --sun:light-dark(#ffca84,#c4defd);--distant:light-dark(#bfd5f5,#264977);--mid:light-dark(#95b9ed,#2b5689);
+  --sun:#ffca84;--distant:light-dark(#bfd5f5,#264977);--mid:light-dark(#95b9ed,#2b5689);
   --city:light-dark(#6b98db,#3a6a9d);--near:light-dark(#396aaf,#0e1e39);--window:light-dark(#f6fbff,#bcd6f7);
   --river:light-dark(#9fc6fb,#345784);--beacon:light-dark(#e67b33,#ffc675);
   position:absolute;inset:auto 0 0 auto;z-index:-1;pointer-events:none;width:min(52%,540px);height:auto;
@@ -463,9 +463,20 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
   background-size:18px 18px;
   -webkit-mask-image:linear-gradient(100deg,transparent 25%,#000 70%);mask-image:linear-gradient(100deg,transparent 25%,#000 70%)
 }
-.network-head::after{
-  content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:linear-gradient(180deg,var(--primary),var(--cyan))
+.network-head[data-sky="twilight"]{
+  background:linear-gradient(100deg,var(--panel) 40%,light-dark(#ffe1c5,#623c50) 72%,light-dark(#e4dbff,#273761))
 }
+.network-head[data-sky="twilight"] .dash-skyline{--sun:#ff9d56}
+.network-head[data-sky="day"] .sky-disc{transform:translateY(-27px)}
+.network-head[data-sky="night"]{
+  background:linear-gradient(90deg,var(--panel) 48%,#243e69 67%,#101e41)
+}
+.network-head[data-sky="night"] .dash-skyline{
+  --sun:#e1eeff;--distant:#385883;--mid:#456b9e;--city:#5984be;
+  --near:#101f3e;--window:#ffe4a2;--river:#315283;--beacon:#ffac61
+}
+.sky-night,.network-head[data-sky="night"] .sky-day{display:none}
+.network-head[data-sky="night"] .sky-night{display:inline}
 .dash-name{background:linear-gradient(90deg,var(--primary),var(--cyan));-webkit-background-clip:text;background-clip:text;color:transparent}
 .network-stat:not(.inventory)::before{
   content:"";position:absolute;left:0;right:0;top:0;height:3px;
