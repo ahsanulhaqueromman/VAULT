@@ -83,5 +83,11 @@ ok "firewall sync helper installed"
 if systemctl is-active --quiet vault; then
   systemctl restart vault || die "could not restart the application"
 fi
+# install.sh may need to turn on UFW after this helper is installed. It performs its own
+# explicit reconciliation and final verification after firewall activation and syslog setup.
+if [ "${SETUP_FIREWALL_NO_SYNC:-0}" = 1 ]; then
+  ok "firewall reconciliation deferred to the installer"
+  exit 0
+fi
 "$DEST" || die "Firewall sync did not complete. Check ufw status and the NAS list before relying on these rules."
 ok "managed NAS rules synchronized. Review any other allow rules separately."

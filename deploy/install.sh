@@ -106,6 +106,19 @@ apt_install() {
   DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq "$@" >/dev/null
 }
 
+ufw_state() {
+  local status state_lines
+  if ! command -v ufw >/dev/null 2>&1; then echo unavailable; return; fi
+  if ! status="$(LC_ALL=C ufw status 2>/dev/null)"; then echo unknown; return; fi
+  state_lines="$(grep -xE "Status: (active|inactive)" <<< "$status" || true)"
+  case "$state_lines" in
+    "Status: active") echo active;;
+    "Status: inactive") echo inactive;;
+    *) echo unknown;;
+  esac
+}
+sync_managed_radius_firewall() { /usr/local/sbin/vault-radius-firewall; }
+
 [ "$(id -u)" -eq 0 ] || { echo "Run it with sudo:  sudo bash $0"; exit 1; }
 [ -f "$SRC/manage.py" ] || die "Run this script from inside the unpacked package (manage.py not found next to deploy/)."
 mkdir -p "$(dirname "$LOG")"; : > "$LOG"; chmod 600 "$LOG"
@@ -120,6 +133,9 @@ MODE=install
 if [ -f "$APP_DIR/.env" ] && { [ -f /etc/systemd/system/vault.service ] || [ -f /etc/systemd/system/dbms.service ]; }; then
   MODE=update
 fi
+# Once UFW is known active, it must still be active at final verification.
+UFW_EXPECT_ACTIVE=0
+if [ "$(ufw_state)" = active ]; then UFW_EXPECT_ACTIVE=1; fi
 printf "${c_b}VAULT - %s${c_0}\n" "$([ $MODE = install ] && echo "new installation in $APP_DIR" || echo "update of $APP_DIR")"
 
 # ---- 0. one-command install: ask everything once, up front, then install without stopping ----------
@@ -405,6 +421,8 @@ fi
 chown "root:$SVC_USER" "$APP_DIR/.env"; chmod 640 "$APP_DIR/.env"
 
 # ---- 6. RADIUS (only when it is configured) ------------------------------------------------------------
+RADIUS_FIREWALL_READY=0
+FIREWALL_FAILED=0
 if [ -n "$(env_get RADIUS_DB_PASSWORD)" ] && [ "$(env_get RADIUS_DB_PASSWORD)" != "change-me" ]; then
   step "RADIUS / AAA"
   if [ "$RADIUS_INIT_DONE" != 1 ]; then
@@ -437,9 +455,20 @@ if [ -n "$(env_get RADIUS_DB_PASSWORD)" ] && [ "$(env_get RADIUS_DB_PASSWORD)" !
       if visudo -cf "$WORK/dbms-radius" >/dev/null; then install -m 440 "$WORK/dbms-radius" /etc/sudoers.d/vault-radius; ok "the app may restart FreeRADIUS after NAS changes"; fi
       rm -f "$WORK/dbms-radius"
     fi
-    if APP_DIR="$APP_DIR" ENV_FILE="$APP_DIR/.env" SVC_USER="$SVC_USER" bash "$APP_DIR/deploy/radius/enable_firewall_sync.sh"; then
-      ok "managed RADIUS firewall rules synchronized"
-    else warn "RADIUS firewall sync not confirmed. Check ufw and run: sudo bash $APP_DIR/deploy/radius/enable_firewall_sync.sh"; fi
+    # On a fresh server UFW is normally inactive until section 8b. Install the helper now,
+    # but never try to reconcile rules against an inactive firewall.
+    if SETUP_FIREWALL_NO_SYNC=1 APP_DIR="$APP_DIR" ENV_FILE="$APP_DIR/.env" SVC_USER="$SVC_USER" \
+      bash "$APP_DIR/deploy/radius/enable_firewall_sync.sh"; then
+      RADIUS_FIREWALL_READY=1
+      if [ "$(ufw_state)" = active ]; then
+        UFW_EXPECT_ACTIVE=1
+        if sync_managed_radius_firewall; then ok "managed RADIUS firewall rules synchronized"
+        else warn "RADIUS firewall sync not confirmed; will retry at final verification"; fi
+      fi
+    else
+      FIREWALL_FAILED=1
+      warn "could not install RADIUS firewall sync helper; check the reason above"
+    fi
   fi
 fi
 
@@ -556,27 +585,51 @@ if command -v nginx >/dev/null 2>&1; then
 fi
 
 # ---- 8b. optional: turn on the ufw firewall (SSH, web and RADIUS stay open) ---------------------------
-if command -v ufw >/dev/null 2>&1 && ! ufw status 2>/dev/null | grep -q "Status: active"; then
-  DO_UFW=0
-  if [ -n "$PRE_WANT_UFW" ]; then [ "$PRE_WANT_UFW" = y ] && DO_UFW=1
-  elif [ "$MODE" = install ] && [ "$(ask "Turn on the ufw firewall now (SSH, web and RADIUS stay open, the rest is blocked)? (y/n)" "y")" = y ]; then DO_UFW=1; fi
-  if [ "$DO_UFW" = 1 ]; then
-    step "Firewall (ufw)"
-    # allow SSH FIRST so enabling the firewall never locks the admin out
-    ufw allow OpenSSH >/dev/null 2>&1 || ufw allow 22/tcp >/dev/null || die "Could not prepare SSH access. Firewall left inactive."
-    if command -v nginx >/dev/null 2>&1; then
-      ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null || die "Could not prepare web access. Firewall left inactive."
-    fi
-    if ufw --force enable >/dev/null 2>&1; then
-      ok "firewall enabled"
-      if [ -x /usr/local/sbin/vault-radius-firewall ]; then
-        if /usr/local/sbin/vault-radius-firewall; then
-          ok "managed RADIUS firewall rules synchronized"
-        else
-          warn "RADIUS firewall sync failed. Check NAS connectivity and ufw rules."
-        fi
+DO_UFW=0
+UFW_STATE="$(ufw_state)"
+if [ "$UFW_STATE" = active ]; then UFW_EXPECT_ACTIVE=1; fi
+case "$UFW_STATE" in
+  inactive|unavailable)
+    if [ "$MODE" = install ]; then
+      if [ -n "$PRE_WANT_UFW" ]; then [ "$PRE_WANT_UFW" = y ] && DO_UFW=1
+      elif [ "$(ask "Turn on the ufw firewall now (SSH, web and RADIUS stay open, the rest is blocked)? (y/n)" "y")" = y ]; then DO_UFW=1; fi
+    fi;;
+  unknown)
+    FIREWALL_FAILED=1
+    warn "could not determine ufw status; firewall left unchanged";;
+esac
+if [ "$DO_UFW" = 1 ]; then
+  UFW_EXPECT_ACTIVE=1
+  step "Firewall (ufw)"
+  if [ "$UFW_STATE" = unavailable ]; then
+    apt_install ufw || die "Could not install the selected ufw firewall"
+    ok "installed: ufw"
+  fi
+  # Recheck, including after package installation. Never activate an unknown firewall state.
+  case "$(ufw_state)" in
+    inactive)
+      # allow SSH FIRST so enabling the firewall does not lock the admin out (standard OpenSSH port)
+      ufw allow OpenSSH >/dev/null 2>&1 || ufw allow 22/tcp >/dev/null || die "Could not prepare SSH access. Firewall left inactive."
+      if command -v nginx >/dev/null 2>&1; then
+        ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null || die "Could not prepare web access. Firewall left inactive."
       fi
-    else warn "could not turn on ufw; later run:  sudo ufw allow OpenSSH && sudo ufw enable"; fi
+      if ufw --force enable >/dev/null 2>&1 && [ "$(ufw_state)" = active ]; then
+        ok "firewall enabled"
+      else
+        FIREWALL_FAILED=1
+        warn "could not confirm ufw activation. Check its status and SSH access before using the firewall."
+      fi;;
+    active) ok "firewall already enabled";;
+    *)
+      FIREWALL_FAILED=1
+      warn "could not determine active/inactive ufw status; firewall left unchanged";;
+  esac
+  if [ "$FIREWALL_FAILED" = 0 ] && [ "$RADIUS_FIREWALL_READY" = 1 ]; then
+    if sync_managed_radius_firewall; then
+      ok "managed RADIUS firewall rules synchronized"
+    else
+      warn "RADIUS firewall sync not confirmed; will retry at final verification"
+    fi
   fi
 fi
 
@@ -609,6 +662,33 @@ if [ -n "${DOMAIN_REQ:-}" ]; then
     || warn "the domain could not be set up now; later run: sudo bash $APP_DIR/deploy/maintenance/set-domain.sh $DOMAIN_REQ"
 fi
 
+# The syslog service is installed by now, so reconciliation covers BOTH RADIUS and syslog.
+# An intentionally inactive/unavailable UFW is reported explicitly, not treated as enforced.
+# A configured active firewall that still cannot be reconciled is a failed final verification.
+if [ "$RADIUS_FIREWALL_READY" = 1 ] || [ "$UFW_EXPECT_ACTIVE" = 1 ]; then
+  step "Final managed firewall verification"
+  case "$(ufw_state)" in
+    unavailable)
+      warn "ufw is not installed; managed RADIUS / syslog firewall rules are not enforced"
+      if [ "$UFW_EXPECT_ACTIVE" = 1 ]; then FIREWALL_FAILED=1; fi;;
+    inactive)
+      warn "ufw is inactive; managed RADIUS / syslog firewall rules are not enforced"
+      if [ "$UFW_EXPECT_ACTIVE" = 1 ]; then FIREWALL_FAILED=1; fi;;
+    active)
+      if [ "$RADIUS_FIREWALL_READY" = 1 ]; then
+        if sync_managed_radius_firewall; then
+          ok "final managed firewall reconciliation succeeded"
+        else
+          FIREWALL_FAILED=1
+          warn "RADIUS firewall sync not confirmed. Check ufw and the NAS list before relying on these rules."
+        fi
+      else ok "ufw remains active"; fi;;
+    unknown)
+      FIREWALL_FAILED=1
+      warn "could not determine ufw status. Managed firewall rules are not verified.";;
+  esac
+fi
+
 # Check the final .env after nginx and domain setup, in the service's working directory.
 # Fresh installs still need site-specific management networks, so warnings are advisory by default.
 step "Django deployment security checks"
@@ -616,6 +696,10 @@ DEPLOY_FAIL_LEVEL=ERROR
 if [ "${VAULT_STRICT_DEPLOY:-0}" = 1 ]; then DEPLOY_FAIL_LEVEL=WARNING; fi
 if ! (cd "$APP_DIR" && py check --deploy --fail-level "$DEPLOY_FAIL_LEVEL"); then
   die "Django deployment verification failed. The installation remains in place. Review the checks above before using the site."
+fi
+
+if [ "$FIREWALL_FAILED" = 1 ]; then
+  die "Firewall setup or final reconciliation failed. The installed services remain in place. Review the firewall warnings above and rerun the installer after correcting them."
 fi
 
 printf "\n${c_g}Done.${c_0} %s finished. Open the website and press Ctrl+F5.\n" "$([ $MODE = install ] && echo Installation || echo Update)"
