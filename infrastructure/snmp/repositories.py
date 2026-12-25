@@ -295,6 +295,7 @@ class DjangoSnmpRepository:
                 "slot_alert_open": r.slot_alert_open,
                 "cpu_alert_open": r.cpu_alert_open,
                 "temp_alert_open": r.temp_alert_open,
+                "last_status": r.last_status,
                 "last_poll_at": r.last_poll_at,
             }
             for r in qs[:limit]
@@ -317,19 +318,22 @@ class DjangoSnmpRepository:
 
     def fleet_summary(self, limit=5):
         qs = DeviceSnmpRow.objects.filter(enabled=True).exclude(last_status="")
+        # Failed polls retain the last known details on each device, but those measurements
+        # are not current fleet readings. Keep failed-poll counts and open alerts separately.
+        current = Q(last_status="OK")
         agg = qs.aggregate(
             polled=Count("id"),
-            ok=Count("id", filter=Q(last_status="OK")),
+            ok=Count("id", filter=current),
             failed=Count("id", filter=Q(last_status="FAILED")),
-            psu_total=Sum("psu_total"),
-            psu_on=Sum("psu_on"),
-            ports_total=Sum("port_count"),
-            ports_up=Sum("ports_up"),
-            psu_alert_devices=Count("id", filter=Q(psu_alert_open=True)),
-            cpu_alert_devices=Count("id", filter=Q(cpu_alert_open=True)),
-            temp_alert_devices=Count("id", filter=Q(temp_alert_open=True)),
-            max_temp_c=Max("temperature_c"),
-            max_cpu_percent=Max("cpu_percent"),
+            psu_total=Sum("psu_total", filter=current),
+            psu_on=Sum("psu_on", filter=current),
+            ports_total=Sum("port_count", filter=current),
+            ports_up=Sum("ports_up", filter=current),
+            psu_alert_devices=Count("id", filter=current & Q(psu_alert_open=True)),
+            cpu_alert_devices=Count("id", filter=current & Q(cpu_alert_open=True)),
+            temp_alert_devices=Count("id", filter=current & Q(temp_alert_open=True)),
+            max_temp_c=Max("temperature_c", filter=current),
+            max_cpu_percent=Max("cpu_percent", filter=current),
         )
         psu_total = int(agg["psu_total"] or 0)
         psu_on = int(agg["psu_on"] or 0)

@@ -450,10 +450,17 @@ def health_notice(open_count: int, sample_rows: list):
             tags.append(f"PSU {r.get('psu_on', 0)}/{r.get('psu_total', 0)} ON")
         if r.get("slot_alert_open"):
             tags.append(f"Slots {r.get('slot_on', 0)}/{r.get('slot_total', 0)} OK")
+            # The MIB parser records each named module and its state as "label: DOWN".
+            down = [part.strip() for part in str(r.get("slot_detail") or "").split(",")
+                    if part.strip().upper().endswith(": DOWN")]
+            if down:
+                tags.append("; ".join(down[:2])[:160])
         if r.get("cpu_alert_open") and r.get("cpu_percent") is not None:
             tags.append(f"CPU {r['cpu_percent']}%")
         if r.get("temp_alert_open") and r.get("temperature_c") is not None:
             tags.append(f"Temp {r['temperature_c']}°C")
+        if r.get("last_status") == "FAILED":
+            tags.append("last-known values; latest poll failed")
         names.append(f"{label} ({', '.join(tags)})" if tags else label)
     extra = f" + {open_count - len(names)} more" if open_count > len(names) else ""
     title = (

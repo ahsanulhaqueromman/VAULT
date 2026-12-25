@@ -24,10 +24,11 @@ what it is about (power supply, fan, temperature, CPU) and whether it says a fau
 """
 import re
 
-KINDS = ("power", "fan", "temperature", "cpu")
-LABELS = {"power": "Power supply", "fan": "Fan", "temperature": "Temperature", "cpu": "CPU"}
-TITLES = {"power": "Power supply fault", "fan": "Fan fault", "temperature": "Temperature alarm", "cpu": "High CPU"}
-SEVERITY = {"power": "critical", "fan": "critical", "temperature": "critical", "cpu": "warning"}
+KINDS = ("power", "fan", "temperature", "optical", "cpu")
+LABELS = {"power": "Power supply", "fan": "Fan", "temperature": "Temperature", "optical": "Optical power", "cpu": "CPU"}
+TITLES = {"power": "Power supply fault", "fan": "Fan fault", "temperature": "Temperature alarm",
+          "optical": "Optical power alert", "cpu": "High CPU"}
+SEVERITY = {"power": "critical", "fan": "critical", "temperature": "critical", "optical": "warning", "cpu": "warning"}
 MAX_TEXT = 300
 # Alarms that ring in the browser (a popup and a sound on every open screen) until someone silences them. CPU
 # goes up and down with the load, so it only shows in the bell and on the Dashboard.
@@ -130,6 +131,52 @@ def _part(text, kind):
     return m.group(1)[:32] if m else ""
 
 
+# Explicit device-reported optical alarms only. Cisco SFF8472 logs carry per-optic
+# thresholds; Huawei ENTITYTRAP OPTICALINVALID fault IDs 136194/136195 indicate low/high
+# power but not direction. Never infer an alarm from a cached dBm measurement or a link flap.
+_CISCO_OPTICAL = re.compile(
+    r"^%SFF8472-\d-THRESHOLD_(VIOLATION|CLEAR|RECOVERY)\s*:\s*"
+    r"([A-Za-z][A-Za-z0-9/._-]{0,22})\s*:\s*(RX|TX)\s+power\s+(high|low)\s+(alarm|warning)\b(.*)$",
+    re.I,
+)
+_HUAWEI_OPTICAL = re.compile(r"^(?:%%\d*)?ENTITYTRAP/\d/OPTICALINVALID(?:_(active|clear))?\s*(?:\([^)]*\))?\s*:", re.I)
+_OPTICAL_FAULT_ID = re.compile(r"\bEntityTrapFaultID\s*=\s*(136194|136195)\b", re.I)
+_OPTICAL_NUMBER = r"([-+]?\d{1,3}(?:\.\d{1,6})?)\s*dBm\b"
+
+
+def _optical(body):
+    match = _CISCO_OPTICAL.match(body)
+    if match:
+        event, port, axis, level, alarm, tail = match.groups()
+        if not any(c.isdigit() for c in port):
+            return None
+        part = f"{port} {axis.upper()} {level.lower()}"
+        # Only explicit, matching recovery messages close an alarm. Missing/stale
+        # readings or other ports' messages cannot clear it.
+        clear = event.upper() in ("CLEAR", "RECOVERY") or bool(
+            re.match(r"\s*(?:cleared|recovered|back to normal)\b", tail, re.I))
+        state = "clear" if clear else "raise"
+        detail = f"{part} power {alarm.lower()}" + (" cleared" if clear else "")
+        for field in ("Operating value", "Threshold value"):
+            value = re.search(r"\b" + field + r"\s*:\s*" + _OPTICAL_NUMBER, tail, re.I)
+            if value:
+                detail += f"; {field}: {value.group(1)} dBm"
+        return {"kind": "optical", "part": part, "state": state, "text": detail[:MAX_TEXT]}
+    match = _HUAWEI_OPTICAL.match(body)
+    fault = _OPTICAL_FAULT_ID.search(body) if match else None
+    named = _HW_PART.search(body) if fault else None
+    if named:
+        port = " ".join(named.group(1).split())
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9/._ -]{0,23}", port):
+            return None
+        level = "high" if fault.group(1) == "136195" else "low"
+        part = f"{port} {level}"
+        state = "clear" if (match.group(1) or "").lower() == "clear" else "raise"
+        return {"kind": "optical", "part": part, "state": state,
+                "text": f"{port}: device-reported {level} optical power" + (" cleared" if state == "clear" else "")}
+    return None
+
+
 def parse(message):
     """One syslog message (bytes or str) -> {"kind", "part", "state", "text"}, or None when it is not a hardware
     alarm (or is about a person's command or login)."""
@@ -141,7 +188,12 @@ def parse(message):
     # keep the message from its name on (%FAC-N-NAME / MODULE/n/name / CHASSISD_), without the date and host before it
     start = re.search(r"%[A-Z0-9_]+-|\b[A-Z][A-Z0-9_]+/\d/[A-Za-z]|\bCHASSISD_", text)
     body = text[start.start():] if start else text
-    if not body or _USER_ACTION.search(body) or _LINK_FLAP.search(body):
+    if not body or _USER_ACTION.search(body):
+        return None
+    optical = None if _USER_ACTION.search(text) else _optical(body)
+    if optical is not None:
+        return optical
+    if _LINK_FLAP.search(body):
         return None
     kind = _kind(body)
     if kind is None:

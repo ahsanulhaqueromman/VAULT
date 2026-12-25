@@ -288,8 +288,8 @@ function snmpHealthRow(r){
   if(r.slot_alert_open)tags.push(`Slots ${r.slot_on}/${r.slot_total} OK (${r.slot_down} down)`);
   if(r.cpu_alert_open&&r.cpu_percent!=null)tags.push(`CPU ${r.cpu_percent}%`);
   if(r.temp_alert_open&&r.temperature_c!=null)tags.push(`Temp ${r.temperature_c}°C`);
-  const extra=r.psu_detail&&r.psu_alert_open?r.psu_detail:(r.slot_detail&&r.slot_alert_open?r.slot_detail:(r.temperature_detail&&r.temp_alert_open?r.temperature_detail:""));
-  const detail=tags.join(" · ")+(extra?` · ${extra}`:"");
+  const extra=[r.psu_alert_open&&r.psu_detail,r.slot_alert_open&&r.slot_detail,r.temp_alert_open&&r.temperature_detail].filter(Boolean).join(" · ");
+  const detail=(r.last_status==="FAILED"?"Last-known values; latest poll failed · ":"")+tags.join(" · ")+(extra?` · ${extra}`:"");
   return devRow({id:r.device_id,name:r.name,ip:r.ip,issue:r.issue},(r.psu_alert_open||r.slot_alert_open||r.temp_alert_open)?"bad":"warn",r.last_poll_at?esc(fmtBdDateTime(r.last_poll_at)):"",detail,"","#snmp");
 }
 const failedPollLabel=n=>`${fmtNum(n)} failed poll${n===1?"":"s"}`;
@@ -300,9 +300,9 @@ function snmpOverviewHTML(s,totalDevices){
   const peakVal=`${s.max_temp_c!=null?s.max_temp_c+"°C":"-"} · ${s.max_cpu_percent!=null?s.max_cpu_percent+"%":"-"}`;
   const alertDevs=(s.temp_alert_devices||0)+(s.cpu_alert_devices||0);
   const peakCls=alertDevs?"r":(s.max_temp_c!=null||s.max_cpu_percent!=null?"":"");
-  const peakSub=alertDevs?`${s.temp_alert_devices?fmtNum(s.temp_alert_devices)+" high temp":""}${s.temp_alert_devices&&s.cpu_alert_devices?" · ":""}${s.cpu_alert_devices?fmtNum(s.cpu_alert_devices)+" high CPU":""}`:"Within normal range";
+  const peakSub=(alertDevs?`${s.temp_alert_devices?fmtNum(s.temp_alert_devices)+" high temp":""}${s.temp_alert_devices&&s.cpu_alert_devices?" · ":""}${s.cpu_alert_devices?fmtNum(s.cpu_alert_devices)+" high CPU":""}`:(s.max_temp_c==null&&s.max_cpu_percent==null?"No current sensor readings":"Within normal range"))+(s.failed?` · ${failedPollLabel(s.failed)} excluded`:"");
   const portPct=s.ports_total?Math.round(s.ports_up/s.ports_total*100):0;
-  const portSub=s.ports_total?`${fmtNum(s.ports_down)} Down · ${portPct}% active links`:"No interface counts yet";
+  const portSub=(s.ports_total?`${fmtNum(s.ports_down)} Down · ${portPct}% active links`:"No current interface counts")+(s.failed?` · ${failedPollLabel(s.failed)} excluded`:"");
 
   const hotRows=(s.hottest||[]).map(r=>{
     const cls=r.temp_alert_open?"bad":(r.temperature_c>=55?"warn":"ok");
@@ -630,13 +630,13 @@ function networkStats(d){
   const offline=last?last.total-last.up:0;
   const onlineNote=!d.ping_seconds?"Ping monitor off":!last?.total?"Awaiting ping":offline?`${fmtNum(offline)} offline`:
     last.avg_ms==null?"All reachable":`${esc(last.avg_ms)} ms avg. ping`;
-  const psuNote=!sn.psu_total?"No readings":sn.psu_down?`${fmtNum(sn.psu_down)} PSU down`:"All units on";
+  const psuNote=(!sn.psu_total?"No readings":sn.psu_down?`${fmtNum(sn.psu_down)} PSU down`:"All reported units on")+(sn.failed?` · ${failedPollLabel(sn.failed)} excluded`:"");
   const backupNote=[st.FAILED&&`${fmtNum(st.FAILED)} failed`,st.NONE&&`${fmtNum(st.NONE)} not run`].filter(Boolean).join(" &middot; ");
   const vendors=d.vendors.length;
   const backedUp=st.SUCCESS+st.UNCHANGED;
   return networkStat("inventory","Total devices",fmtNum(d.total),`${fmtNum(vendors)} vendor${vendors===1?"":"s"}`,"","/devices")
     +networkStat("ping","Online",last?.total?ofTotal(last.up,last.total):"&mdash;",onlineNote,!last?.total?"idle":offline?"issue":"healthy",!last?.total?"/devices":offline?"/devices?filter=offline":"/devices?filter=online",last?.total?last.up/last.total:null)
-    +networkStat("power","Power supplies",sn.psu_total?ofTotal(sn.psu_on,sn.psu_total):"&mdash;",psuNote,!sn.psu_total?"idle":sn.psu_down?"issue":"healthy",null,sn.psu_total?sn.psu_on/sn.psu_total:null)
+    +networkStat("power","Power supplies",sn.psu_total?ofTotal(sn.psu_on,sn.psu_total):"&mdash;",psuNote,!sn.psu_total?"idle":sn.psu_down?"issue":sn.failed?"pending":"healthy",null,sn.psu_total?sn.psu_on/sn.psu_total:null)
     +networkStat("backups","Backups OK",d.total?ofTotal(backedUp,d.total):"&mdash;",backupNote||(d.total?"Saved or unchanged":"No devices"),!d.total?"idle":st.FAILED?"issue":st.NONE?"pending":"healthy",st.FAILED?"/devices?filter=failed":"/backups",d.total?backedUp/d.total:null);
 }
 // The dashboard includes the first page. Only fetch other pages when Hardware is open.
@@ -672,7 +672,7 @@ function monitoringDetails(d){
   const unpolledNote=!d.total?"No devices":!u?"Unavailable":!first?"None pending":
     `<span class="reading-device"><b>${esc(first.name||first.ip)}</b>${u.total>1?`<span>+ ${fmtNum(u.total-1)} more</span>`:""}</span>`;
   return reading("dashSnmp","Physical ports",s.ports_total?ofTotal(s.ports_up,s.ports_total)+" up":"&mdash;",
-    s.ports_total?`${fmtNum(s.ports_down)} down`:"No port readings")
+    (s.ports_total?fmtNum(s.ports_down)+" down":"No current port readings")+(s.failed?` · ${failedPollLabel(s.failed)} excluded`:""),!!s.failed)
     +reading("dashSnmp","Hardware peaks",peak.join(" &middot; ")||"&mdash;",pollHint,s.failed)
     +reading("snmpUnpolled","SNMP not polled",u?`${fmtNum(u.total)} device${u.total===1?"":"s"}${failedBadge}`:"&mdash;",unpolledNote,u?.total)
     +reading("age","Backed up in 7 days",d.total&&b?ofTotal(b.day+b.week,d.total):"&mdash;",

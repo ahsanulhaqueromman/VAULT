@@ -107,6 +107,35 @@ class NotAnAlarmTests(unittest.TestCase):
         self.assertIsNone(hw.parse("%SFF8472-4-THRESHOLD_VIOLATION: Te1/1/1 DOM high temperature"))
 
 
+class OpticalTests(unittest.TestCase):
+    def test_cisco_reports_direction_port_and_device_threshold(self):
+        text = "%SFF8472-3-THRESHOLD_VIOLATION: Gi1/0/1: Rx power high warning; Operating value: -2.7 dBm, Threshold value: -3.0 dBm."
+        self.assertEqual(p(text), ("optical", "Gi1/0/1 RX high", "raise"))
+        self.assertIn("Threshold value: -3.0 dBm", hw.parse(text)["text"])
+        self.assertEqual(p("%SFF8472-3-THRESHOLD_VIOLATION: Te1/1: Tx power high alarm; Operating value: 2.1 dBm, Threshold value: 1.0 dBm."),
+                         ("optical", "Te1/1 TX high", "raise"))
+        self.assertEqual(p("%SFF8472-3-THRESHOLD_CLEAR: Gi1/0/1: Rx power high warning"),
+                         ("optical", "Gi1/0/1 RX high", "clear"))
+
+    def test_huawei_reports_power_condition_without_guessing_direction(self):
+        event = 'ENTITYTRAP/3/OPTICALINVALID: OID Optical Module is invalid.(PhysicalName="GigabitEthernet2/0/3", EntityTrapFaultID=136195)'
+        self.assertEqual(p(event), ("optical", "GigabitEthernet2/0/3 high", "raise"))
+        self.assertIsNone(p(event.replace("136195", "999999")))
+
+    def test_no_alarm_from_generic_or_non_power_messages(self):
+        for event in ("Gi1/0/1 RX -3.0 dBm", "%LINK-3-UPDOWN: Gi1/0/1 changed state to down",
+                      "%SFF8472-3-THRESHOLD_VIOLATION: Gi1/0/1: Temperature high alarm",
+                      "CMDRECORD %SFF8472-3-THRESHOLD_VIOLATION: Gi1/0/1: Rx power high warning"):
+            self.assertIsNone(p(event))
+
+    def test_optical_notices_do_not_ring(self):
+        rows = [{"kind": "optical", "part": "Gi1/0/1 RX high", "device_ip": "192.0.2.1", "name": "edge"}]
+        self.assertEqual(hw.ringing(rows), [])
+        notice = hw.notices(rows)[0]
+        self.assertEqual(notice["key"], "hardware-optical")
+        self.assertIn("Gi1/0/1 RX high", notice["detail"])
+
+
 class RingingTests(unittest.TestCase):
     def test_only_unsilenced_power_fan_temperature(self):
         rows = [{"kind": "power"}, {"kind": "cpu"}, {"kind": "fan", "silenced": True}, {"kind": "temperature"}]
