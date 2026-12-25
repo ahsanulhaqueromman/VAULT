@@ -9,7 +9,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime, timedelta, timezone as dt_timezone
 
 from django.conf import settings
-from django.db import InterfaceError, OperationalError, close_old_connections, connections
+from django.db import InterfaceError, OperationalError, close_old_connections, connections, transaction
 from django.utils import timezone
 
 from infrastructure.scheduling.services import put_settings, update_retry_queue
@@ -65,33 +65,59 @@ def _cancel_requested(job_id):
         return False
 
 
-def close_stale_jobs(force=False):
-    """Close jobs left unfinished by a crash and persist failed/unattempted devices for recovery.
+def _finish_job(job_id, results=None, intended=None, *, cancelled=False, stale=False, force=False):
+    """Commit completion and its retry bookkeeping together, once per job.
 
-    A job is dead when it has sent no heartbeat for HEARTBEAT_STALE (the server was restarted or
-    crashed while it ran), so "A backup is already running" clears itself after a few minutes
-    instead of blocking every backup for a day. `force` closes every unfinished job at once.
-    This never sends commands to devices. It only repairs database queue state.
+    A queue write or database commit failure leaves the job unfinished. Its next recovery
+    pass can retry safely. The row lock also serializes a normal worker finishing at the
+    same time as a stale-job cleaner in another process.
+    """
+    with transaction.atomic():
+        job = BackupJob.objects.select_for_update().filter(pk=job_id, finished=False).first()
+        if job is None:
+            return None
+        now = timezone.now()
+        if stale and not (force or now - job.created > STALE_AFTER or now - _last_seen(job) > HEARTBEAT_STALE):
+            return None
+        if results is None:
+            results = job.results if isinstance(job.results, list) else []
+        if intended is None:
+            intended = [int(value) for value in (job.device_ids or []) if str(value).isdigit()]
+        stop_requested = get_setting(_CANCEL_KEY) == job.pk
+        before = _offline_ids() if not stale else None
+        waiting = update_retry_queue(results, intended=intended, cancelled=cancelled or stop_requested)
+        BackupJob.objects.filter(pk=job.pk, finished=False).update(
+            finished=True, finished_at=now, done=len(results), results=results,
+            summary=summarize(results, total=job.total))
+        if stale:
+            # Signal any surviving old coordinator only when its queue recovery commits.
+            put_settings({_CANCEL_KEY: job.pk})
+        elif stop_requested:
+            put_settings({_CANCEL_KEY: ""})
+        phase = str(get_setting(_PHASE_KEY) or "")
+        if phase.partition("|")[0] == job.pk:
+            put_settings({_PHASE_KEY: ""})
+        return before, waiting
+
+
+def close_stale_jobs(force=False):
+    """Close crash-interrupted jobs only after their failed/unattempted devices are queued.
+
+    A job with no heartbeat for HEARTBEAT_STALE is considered dead. If recovery cannot
+    commit, the unfinished job remains eligible for the next scheduler tick. No device
+    commands are sent here.
     """
     now = timezone.now()
     stale = [job for job in BackupJob.objects.filter(finished=False)
              if force or now - job.created > STALE_AFTER or now - _last_seen(job) > HEARTBEAT_STALE]
     for job in stale:
-        results = job.results if isinstance(job.results, list) else []
-        claimed = BackupJob.objects.filter(pk=job.pk, finished=False).update(
-            finished=True, finished_at=now, done=len(results), summary=summarize(results, total=job.total))
-        if not claimed:
-            continue
         try:
-            put_settings({_CANCEL_KEY: job.pk})
+            completed = _finish_job(job.pk, stale=True, force=force)
         except Exception:
-            logger.exception("Could not signal stale backup job %s to stop", job.pk)
-        logger.warning("Closing backup job %s: no sign of life (%s of %s devices done)", job.pk, job.done, job.total)
-        intended = [int(value) for value in (job.device_ids or []) if str(value).isdigit()]
-        try:      # devices it never reached, offline ones and temporary failures are retried later
-            update_retry_queue(results, intended=intended)
-        except Exception:
-            logger.exception("Could not queue the devices of dead job %s for retry", job.pk)
+            logger.exception("Could not recover backup job %s; left unfinished for the next recovery", job.pk)
+            continue
+        if completed is not None:
+            logger.warning("Recovered backup job %s: no sign of life (%s of %s devices done)", job.pk, job.done, job.total)
 
 
 def job_running():
@@ -226,8 +252,8 @@ def _update_job(job_id, **fields):
     for attempt in range(3):
         try:
             close_old_connections()
-            BackupJob.objects.filter(pk=job_id).update(**fields)
-            return True
+            # A late progress write must not reopen or alter a recovered job.
+            return bool(BackupJob.objects.filter(pk=job_id, finished=False).update(**fields))
         except (OperationalError, InterfaceError):
             logger.warning("Job %s progress write failed (attempt %s/3); reconnecting",
                                               job_id, attempt + 1, exc_info=True)
@@ -518,34 +544,29 @@ def run_job(job_id, devices, reason=""):
             _finalize_deferred(results, devices, reason, job_id)
         except Exception:
             logger.exception("Could not write the held-back failures of job %s", job_id)
-        # Every job (manual or automatic) updates the retry queue: offline devices wait for their ping,
-        # temporary failures are retried with back-off, successes and permanent failures leave the queue.
-        offline_before = still_waiting = None
+        # Save final progress independently so the stale cleaner sees every completed device
+        # even if the atomic completion + retry-queue transaction fails.
         try:
-            _beat(job_id)                       # the queue update can take a while on a large network
-            offline_before = _offline_ids()
-            still_waiting = update_retry_queue(results, intended=[d.id for d in devices],
-                                               cancelled=stopped == "cancelled")
+            _beat(job_id)
+            _update_job(job_id, done=len(results), results=list(results))
         except Exception:
-            logger.exception("Could not update the retry queue")
-        _set_phase(job_id, "")
-        final_fields = dict(finished=True, done=len(results), results=results,
-                            finished_at=timezone.now(), summary=summarize(results, total=len(devices)))
-        if not _update_job(job_id, **final_fields):
-            logger.error("Job %s final completion update failed; retrying after DB reset", job_id)
-            connections.close_all()
-            time.sleep(2)
-            if not _update_job(job_id, **final_fields):
-                logger.error("Job %s final completion update permanently failed; stale job cleaner will close it", job_id)
-        if offline_before is not None:          # without the queue state, "went offline" cannot be told apart
+            logger.exception("Could not persist final progress of job %s", job_id)
+        completed = None
+        for attempt in range(2):
             try:
-                send_job_alert(job_id, reason, results, offline_before,
-                               offline_before if still_waiting is None else still_waiting)
+                completed = _finish_job(job_id, results, [d.id for d in devices],
+                                        cancelled=stopped == "cancelled")
+                break                       # None means another recovery already finished it.
+            except Exception:
+                logger.exception("Job %s completion/retry-queue transaction failed (attempt %s/2)", job_id, attempt + 1)
+                connections.close_all()
+                if attempt == 0:
+                    time.sleep(2)
+        if completed is not None:
+            offline_before, still_waiting = completed
+            try:
+                send_job_alert(job_id, reason, results, offline_before, still_waiting)
             except Exception:
                 logger.warning("Could not send the alert of job %s", job_id, exc_info=True)
-        try:
-            if get_setting(_CANCEL_KEY) == job_id:
-                put_settings({_CANCEL_KEY: ""})
-        except Exception:
-            logger.warning("Could not clear the stop request of job %s", job_id, exc_info=True)
+        # A failed transaction deliberately leaves the job unfinished for the stale cleaner.
         connections.close_all()
