@@ -1,15 +1,62 @@
 """Scheduling - HTTP layer: /api/settings (the Settings page). The use cases are application/scheduling."""
+import base64
+import binascii
 from datetime import datetime, timezone as dt_timezone
+from io import BytesIO
 
-from django.http import JsonResponse
+from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
+from django.templatetags.static import static
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_safe
+from PIL import Image
 
 from config import container
-from core.api import api
+from core.api import ApiError, api
 from core.utils import fmt_dt, parse_json
 from presentation.shared.audit import record_audit
 from presentation.shared.notifications import clear_notif_cache
 
 scheduling = container.scheduling()
+LOGO_KEY = "site_logo_png"
+
+
+@never_cache
+@require_safe
+def site_logo(request):
+    """Public because the sign-in screen displays the same mark as the sidebar."""
+    logo = scheduling.store.get(LOGO_KEY)
+    if not logo:
+        return HttpResponseRedirect(static("img/bdren-logo.png"))
+    return HttpResponse(base64.b64decode(logo), content_type="image/png")
+
+
+def _encode_logo(data):
+    # Only accept a small RGBA canvas. Never parse uploaded image files on the server.
+    width, height, pixels = data.get("width"), data.get("height"), data.get("pixels")
+    if not (type(width) is int and 1 <= width <= 360 and type(height) is int and 1 <= height <= 232
+            and isinstance(pixels, str) and len(pixels) <= 445440):
+        raise ApiError(400, "Invalid logo dimensions or data.")
+    try:
+        raw = base64.b64decode(pixels, validate=True)
+    except (ValueError, binascii.Error):
+        raise ApiError(400, "Invalid logo data.") from None
+    if len(raw) != width * height * 4:
+        raise ApiError(400, "Invalid logo size.")
+    image = Image.frombytes("RGBA", (width, height), raw)
+    if not image.getbbox():
+        raise ApiError(400, "Choose a logo with visible content.")
+    output = BytesIO()
+    image.save(output, format="PNG")
+    return base64.b64encode(output.getvalue()).decode("ascii")
+
+
+@api(PUT="admin", DELETE="admin")
+def update_logo(request):
+    reset = request.method == "DELETE"
+    logo = "" if reset else _encode_logo(parse_json(request))
+    scheduling.store.put({LOGO_KEY: logo})
+    record_audit(request, "settings.logo", "site logo", "restored default" if reset else "updated")
+    return JsonResponse({"ok": True})
 
 
 @api(GET="admin", PUT="admin")

@@ -2,6 +2,61 @@
    Settings page: backup schedule, parallel sessions, log retention, notification sounds.
    Loaded by presentation/templates/base.html on every screen; all scripts share one global scope (see core/helpers.js). */
 
+/* Branding is saved independently of the scheduler form. */
+(()=>{
+  const file=$("#logoFile");
+  if(!file)return;
+  const preview=$("#logoPreview"),original=preview.src,save=$("#logoSave"),choose=$("#logoChoose"),reset=$("#logoReset"),status=$("#logoStatus");
+  let pending=null;
+  function busy(on){
+    choose.disabled=reset.disabled=on;
+    save.disabled=on||!pending;
+  }
+  choose.onclick=()=>file.click();
+  file.onchange=async()=>{
+    const image=file.files[0];
+    if(!image)return;
+    file.value="";pending=null;busy(true);
+    status.textContent="Preparing preview…";
+    try{
+      if(!["image/png","image/jpeg","image/webp"].includes(image.type)||image.size>2*1024*1024)
+        throw new Error("Choose a PNG, JPEG or WebP up to 2 MB.");
+      const bitmap=await createImageBitmap(image);
+      const scale=Math.min(360/bitmap.width,232/bitmap.height,1);
+      const canvas=document.createElement("canvas");
+      canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+      canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+      const ctx=canvas.getContext("2d");
+      ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+      bitmap.close();
+      const bytes=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+      let binary="";
+      for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+      pending={width:canvas.width,height:canvas.height,pixels:btoa(binary)};
+      preview.src=canvas.toDataURL();
+      status.textContent="Preview only. Select Save logo to apply it for everyone.";
+    }catch(e){
+      preview.src=$(".brand .mark img").src;
+      status.textContent=e instanceof DOMException?"Cannot read this image. Choose another file.":e.message;
+    }finally{busy(false)}
+  };
+  async function applyLogo(restore){
+    busy(true);status.textContent="Saving…";
+    try{
+      await api("/api/settings/logo",restore?{method:"DELETE"}:J("PUT",pending));
+      pending=null;
+      preview.src=$(".brand .mark img").src=original+"?v="+Date.now();
+      status.textContent=restore?"Default logo restored.":"Logo saved for all users.";
+    }catch(e){
+      status.textContent=e.message;
+      if(restore)throw e;
+    }
+    finally{busy(false)}
+  }
+  save.onclick=()=>applyLogo(false);
+  reset.onclick=()=>confirmAction({title:"Restore the BdREN logo?",message:"This removes the custom logo from sign-in and the sidebar for everyone.",confirm:"Restore default",danger:false,run:()=>applyLogo(true)});
+})();
+
 /* ---------- settings: schedule ---------- */
 const sfrm=$("#sfrm")||document.createElement("form");     /* placeholder form on the other screens */
 const schedDaysInput=sfrm.elements.sched_days;

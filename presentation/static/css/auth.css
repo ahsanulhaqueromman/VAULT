@@ -252,6 +252,9 @@ footer{
 }
 footer b{color:#fff;font-weight:650}
 footer .tag{color:#a8c8ff}
+.vault-credit{display:flex;align-items:center;gap:7px;width:max-content;margin:0 16px 12px auto;padding:3px 10px 3px 13px;border-radius:12px;background:white;color:#465875;font-size:11px;font-weight:600;pointer-events:none}
+.vault-credit img{object-fit:contain}
+@media(min-width:960px) and (min-height:600px){.vault-credit{position:fixed;bottom:0;right:0}}
 
 /* ---------- keyframes ---------- */
 @keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}

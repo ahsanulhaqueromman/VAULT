@@ -150,6 +150,21 @@
       <div id="snmpProfList"><div class="loading-block" role="status"><span class="spin"></span>Loading SNMP profiles…</div></div>
     </div>
 
+    <div class="settings-section-label"><span>06</span><div><strong>Branding</strong><small>Sign-in and sidebar</small></div></div>
+    <section class="card logo-settings" aria-labelledby="logoTitle">
+      <img id="logoPreview" src="{% url 'site-logo' %}" alt="Organization logo preview" width="132" height="86">
+      <div>
+        <h3 id="logoTitle">Organization logo</h3>
+        <p class="d" id="logoHelp">PNG, JPEG or WebP up to 2 MB. The BdREN credit and About panel stay unchanged.</p>
+        <div class="logo-actions">
+          <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp" hidden>
+          <button class="b" type="button" id="logoChoose" aria-describedby="logoHelp">Choose logo</button>
+          <button class="b p" type="button" id="logoSave" disabled>Save logo</button>
+          <button class="link" type="button" id="logoReset">Restore default</button>
+        </div>
+        <div id="logoStatus" role="status"></div>
+      </div>
+    </section>
     <dialog id="snmpProfDlg" aria-labelledby="snmpProfTitle">
       <div class="dh"><h2 id="snmpProfTitle">Add SNMP profile</h2><button class="x" type="button" data-close-dlg="snmpProfDlg" aria-label="Close">&times;</button></div>
       <form method="dialog" id="snmpProfFrm" data-validate>

@@ -91,7 +91,7 @@ document.addEventListener("keydown",e=>{
   const x=el("button","abt-x");x.type="button";x.setAttribute("aria-label","Close");
   x.innerHTML='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
   const mark=el("div","abt-mark");
-  const logo=document.querySelector(".brand .mark img");
+  const logo=document.querySelector(".vault-credit img");
   if(logo){const img=el("img");img.src=logo.src;img.alt="BdREN";mark.append(img)}
   const head=el("div","abt-head");head.append(mark,el("div","abt-app","BdREN VAULT"),el("div","abt-sub","Network Backup & AAA"));
   const div=el("div","abt-div");div.append(el("span"),el("i"),el("span"));

@@ -37,13 +37,6 @@ $("#menuBtn").onclick=()=>{
 NAV_DRAWER.addEventListener("change",()=>{closeSide(false);paintMenuBtn()});
 $("#scrim").onclick=()=>closeSide(true);
 $(".drawer-close").onclick=()=>closeSide(true);
-const densityBtn=$("#densityBtn");
-densityBtn.setAttribute("aria-pressed",String(document.body.classList.contains("compact-tables")));
-densityBtn.onclick=()=>{
-  const compact=document.body.classList.toggle("compact-tables");
-  densityBtn.setAttribute("aria-pressed",String(compact));
-  try{localStorage.setItem("vault_compact_"+document.body.dataset.userId,compact?"1":"0")}catch(e){}
-};
 document.addEventListener("keydown",e=>{
   if(!document.body.classList.contains("nav-open"))return;
   if(e.key==="Escape"){e.preventDefault();closeSide(true);return}

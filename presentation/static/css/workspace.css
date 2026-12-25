@@ -33,8 +33,6 @@
 .appbar .crumbs .sep{font-size:0;width:6px;height:6px;flex:none;border:solid var(--mute);border-width:1.5px 1.5px 0 0;transform:rotate(45deg);opacity:.65;margin-inline:3px}
 .appbar .crumbs b{font-size:14px}
 .umenu-pop{max-height:calc(100dvh - var(--bar-h) - 24px);overflow-y:auto}
-#densityBtn::after{content:"";margin-left:auto;width:28px;height:16px;border-radius:10px;background:radial-gradient(circle at 8px 50%,white 5px,transparent 6px),var(--mute)}
-#densityBtn[aria-pressed=true]::after{background:radial-gradient(circle at 20px 50%,white 5px,transparent 6px),var(--primary)}
 @media(max-width:1024px){
   .drawer-close{display:grid;place-items:center;flex:none;color:white;background:#ffffff0d;border:1px solid var(--side-line);width:42px;height:42px;border-radius:12px;cursor:pointer}
   .side .brand{gap:9px;padding-inline:0}
@@ -55,8 +53,6 @@
   main .tbl thead th{background:var(--soft);padding-block:13px;font-size:12px;letter-spacing:.015em;text-transform:none}
   main .tbl tbody tr:focus-within{background:var(--info-bg)}
   main .tbl tbody tr:not(:has(.sel:checked)):hover{background:color-mix(in srgb,var(--blue) 4%,var(--panel))}
-  .compact-tables main .tbl :is(th,td){padding-block:6px}
-  .compact-tables main .tbl td .sub{margin-top:0}
 }
 @media(max-width:760px){
   .page-heading>svg{width:18px;height:18px;padding:8px;border-radius:10px}
@@ -64,7 +60,6 @@
   .title h1.page-heading{gap:9px}
   .title .page-heading+p{margin-top:7px}
   main .bar.flt :is(input:not([type=checkbox],[type=radio]),select),dialog :is(input:not([type=checkbox],[type=radio]),select,textarea){font-size:16px}
-  .compact-tables main .tbl table:not(.dt):not(:has([data-l])) :is(th,td){padding-block:7px}
 }
 main .bar.flt .search input{background:var(--soft);border-color:var(--line-2)}
 main .bar.flt .search input:focus{background:var(--panel);border-color:var(--focus);box-shadow:var(--ring)}
@@ -119,6 +114,19 @@ main .pager .b{border-radius:var(--r-sm)}
 main .tbl td,main .group h3{overflow-wrap:anywhere}
 .backup-tabs,.inventory-filters .chips{min-width:0}
 
+/* Organization branding and the permanent publisher credit. */
+.vault-credit{display:flex;align-items:center;gap:7px;width:max-content;margin:16px 0 0 auto;padding:3px 10px 3px 13px;border:1px solid #dbe4f1;border-radius:12px;background:white;color:#465875;font-size:11px;font-weight:600;box-shadow:0 3px 12px #10274712;pointer-events:none}
+.vault-credit img{object-fit:contain}
+@media screen and (min-width:761px){
+  .vault-credit{position:fixed;bottom:10px;right:16px;z-index:2}
+  main{scroll-padding-bottom:60px}
+  main :is(button,a,input,select,textarea){scroll-margin-bottom:64px}
+}
+.logo-settings{display:flex;align-items:center;flex-wrap:wrap;gap:16px 22px;margin-top:12px}
+.logo-settings>div{flex:1 1 260px;min-width:0}
+#logoPreview{object-fit:contain;background:#fff;border:1px solid #dbe4f1;padding:8px;border-radius:14px}
+.logo-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:14px}
+#logoStatus:not(:empty){margin-top:10px;color:var(--mute);font-size:13px;overflow-wrap:anywhere}
 /* Dashboard */
 #dashboard{
   --dash-gap:clamp(14px,1.2vw,22px);
