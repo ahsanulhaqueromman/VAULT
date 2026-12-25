@@ -456,6 +456,42 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
   #dashboard .hw-x{width:44px}
 }
 
+/* Dashboard NOC polish: decoration only (no padding / grid / font-size changes, so container queries stay in charge) */
+.network-head::before{
+  content:"";position:absolute;inset:0;z-index:-2;pointer-events:none;
+  background-image:radial-gradient(circle,light-dark(rgba(30,79,216,.13),rgba(130,180,255,.12)) 1px,transparent 1.4px);
+  background-size:18px 18px;
+  -webkit-mask-image:linear-gradient(100deg,transparent 25%,#000 70%);mask-image:linear-gradient(100deg,transparent 25%,#000 70%)
+}
+.network-head::after{
+  content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:linear-gradient(180deg,var(--primary),var(--cyan))
+}
+.dash-name{background:linear-gradient(90deg,var(--primary),var(--cyan));-webkit-background-clip:text;background-clip:text;color:transparent}
+.network-stat:not(.inventory)::before{
+  content:"";position:absolute;left:0;right:0;top:0;height:3px;
+  background:linear-gradient(90deg,var(--meter,var(--accent)),color-mix(in srgb,var(--meter,var(--accent)) 30%,transparent));opacity:.9
+}
+.network-stat strong{font-feature-settings:"tnum","cv11"}
+#dashboard .overview-panels .card,#dashboard .network-view .card{box-shadow:var(--shadow)}
+#dashboard .overview-panels .card:hover{border-color:color-mix(in srgb,var(--primary) 22%,var(--line))}
+.panel-head h2{font-weight:700;letter-spacing:-.018em}
+.panel-head h2 svg{box-sizing:content-box;padding:6px;border-radius:9px;background:var(--info-bg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blue) 20%,transparent)}
+.attention-panel .dl li{transition:background .15s}
+.attention-panel .dl li:hover{background:color-mix(in srgb,var(--primary) 4%,var(--panel))}
+#attention .dl li:has(.dot.bad){box-shadow:inset 3px 0 0 var(--bad)}
+#attention .dl li:has(.dot.warn){box-shadow:inset 3px 0 0 var(--warn-solid)}
+.run-ring{filter:drop-shadow(0 4px 10px light-dark(rgba(4,120,87,.18),rgba(52,211,153,.16)))}
+.run-ring:before{box-shadow:inset 0 2px 6px light-dark(rgba(15,27,51,.08),rgba(0,0,0,.4))}
+.run-details{background:linear-gradient(180deg,var(--soft),color-mix(in srgb,var(--soft) 55%,var(--panel)))}
+#networkReadings strong{font-family:var(--mono);font-weight:700;letter-spacing:-.03em}
+#networkReadings button:is(:hover,:focus-visible){background:color-mix(in srgb,var(--primary) 5%,var(--panel))}
+#ssh .ssh-list li:hover{background:color-mix(in srgb,var(--primary) 4%,var(--panel))}
+#ssh .ssh-av{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--blue) 25%,transparent)}
+.network-tabs button[aria-pressed=true]{background:linear-gradient(180deg,transparent,color-mix(in srgb,var(--primary) 7%,transparent))}
+.trend-tip{box-shadow:var(--shadow-lg)}
+#dashboard .qa-i{transition:border-color .18s,box-shadow .18s}
+#dashboard .qa-i:hover{border-color:color-mix(in srgb,var(--primary) 35%,var(--line));box-shadow:var(--shadow-md)}
+
 /* Inventory and backups */
 #devSelectMode{display:none}
 .dt .dv-head .dn{font-weight:650}
