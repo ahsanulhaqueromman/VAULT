@@ -112,6 +112,10 @@ class DeviceSnmp:
         return self.stack_inventory.get("status", "")
 
     @property
+    def stack_source(self):
+        return self.stack_inventory.get("table", "") if self.stack_inventory.get("members") else ""
+
+    @property
     def stack_rows(self):
         members = self.stack_inventory.get("members", {})
         return [{"id": int(key), "role": row["role"], "missing": row["missing"]}

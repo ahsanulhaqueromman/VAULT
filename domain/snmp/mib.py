@@ -82,6 +82,9 @@ OID_HW_ENT_OPER_STATUS = "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.2"  # HUAWEI-ENTITY-E
 OID_HW_STACK_LEGACY_ROLE = "1.3.6.1.4.1.2011.5.25.183.1.20.1.3"
 OID_HW_STACK_ROLE = "1.3.6.1.4.1.2011.5.25.183.1.25.1.3"
 OID_HW_STACK_ID = "1.3.6.1.4.1.2011.5.25.183.1.25.1.6"
+# Current CSS frame identity (the configured frame ID is a different object).
+# This reports visible member identities only, not roles or physical health.
+OID_HW_CSS_FRAME_ID = "1.3.6.1.4.1.2011.5.25.183.3.2.1.1"
 MAX_STACK_MEMBERS = 32
 OID_JNX_OP_DESCR = "1.3.6.1.4.1.2636.3.1.13.1.5"
 OID_JNX_OP_STATE = "1.3.6.1.4.1.2636.3.1.13.1.6"
@@ -1692,6 +1695,23 @@ def parse_huawei_stack_members(roles: dict, ids: dict = None):
     # A trustworthy ordinary stack has one master. Failover/ambiguous tables are
     # unavailable, not evidence of missing members.
     return members if list(members.values()).count("Master") == 1 else None
+
+
+def parse_huawei_css_frame_ids(rows: dict):
+    """A complete hwCssMemberFrameId column reports current visible CSS frame IDs.
+
+    The read-only value is the row index (1..255). Reject the whole sample on
+    inconsistent, duplicated, unsupported or malformed data. In particular, a
+    reported identity does not establish role, forwarding or physical health.
+    """
+    if not rows or len(rows) > MAX_STACK_MEMBERS:
+        return None
+    members = {}
+    for idx, value in rows.items():
+        if type(value) is not int or not 1 <= value <= 255 or idx != str(value) or idx in members:
+            return None
+        members[idx] = ""  # role not reported
+    return members
 
 
 def parse_huawei_slots(

@@ -534,12 +534,12 @@
     const snmpCpu = snmp && snmp.cpu_percent != null ? `${snmp.cpu_percent}%` : "-";
     const snmpSlots = snmp && snmp.slot_total > 0
       ? ((snmp.stack_members || []).length
-        ? `Stack ${snmp.stack_status === "UNAVAILABLE" ? "last known " : ""}${fmtNum(snmp.slot_on || 0)}/${fmtNum(snmp.slot_total)} UP`
+        ? `Stack ${snmp.stack_status === "UNAVAILABLE" ? "last known " : ""}${fmtNum(snmp.slot_on || 0)}/${fmtNum(snmp.slot_total)} ${snmp.stack_source === "css-presence" ? "PRESENT" : "UP"}`
         : `Slots ${fmtNum(snmp.slot_on || 0)}/${fmtNum(snmp.slot_total)} OK`) : "";
     const snmpTemp = snmp && snmp.temperature_c != null ? `${snmp.temperature_c}°C` : "";
     const snmpHealthVal = `${snmpPsu}${snmpSlots ? ` · ${snmpSlots}` : ""} · CPU ${snmpCpu}${snmpTemp ? ` · ${snmpTemp}` : ""}`;
     const snmpTiles = snmp && snmp.last_status === "OK"
-      ? `<div class="rk-insp-kv"><small>PSU, CPU &amp; Temp (SNMP)</small><b class="m">${esc(snmpHealthVal)}</b>${snmp.psu_alert_open ? '<span class="pill FAILED">PSU Down</span>' : (snmp.slot_alert_open ? '<span class="pill FAILED">Slot Down</span>' : (snmp.temp_alert_open ? '<span class="pill FAILED">High Temp</span>' : (snmp.cpu_alert_open ? '<span class="pill FAILED">High CPU</span>' : (snmp.psu_detail ? `<span class="rk-sn" title="${esc(snmp.psu_detail)}">${esc(snmp.psu_detail)}</span>` : ""))))}</div>
+      ? `<div class="rk-insp-kv"><small>PSU, CPU &amp; Temp (SNMP)</small><b class="m">${esc(snmpHealthVal)}</b>${snmp.psu_alert_open ? '<span class="pill FAILED">PSU Down</span>' : (snmp.slot_alert_open && snmp.stack_source !== "css-presence" ? '<span class="pill FAILED">Slot Down</span>' : (snmp.temp_alert_open ? '<span class="pill FAILED">High Temp</span>' : (snmp.cpu_alert_open ? '<span class="pill FAILED">High CPU</span>' : (snmp.slot_alert_open ? '<span class="pill warn">Member Missing</span>' : (snmp.psu_detail ? `<span class="rk-sn" title="${esc(snmp.psu_detail)}">${esc(snmp.psu_detail)}</span>` : "")))))}</div>
          <div class="rk-insp-kv"><small>Ports (Up / Down)</small><b class="m">${esc(snmpPorts || "-")}</b>${snmp.reboot_open ? '<span class="pill warn">Reboot detected</span>' : (snmp.uptime_text ? `<span class="rk-sn">Uptime ${esc(snmp.uptime_text)}</span>` : "")}</div>`
       : "";
 
@@ -818,7 +818,7 @@
     if (snmp && snmp.last_status === "OK") {
       if (snmp.psu_total > 0) statusParts.push(`PSU ${snmp.psu_on}/${snmp.psu_total} ON`);
       if (snmp.slot_total > 0) statusParts.push((snmp.stack_members || []).length
-        ? `Stack ${snmp.stack_status === "UNAVAILABLE" ? "last known " : ""}${snmp.slot_on}/${snmp.slot_total} UP`
+        ? `Stack ${snmp.stack_status === "UNAVAILABLE" ? "last known " : ""}${snmp.slot_on}/${snmp.slot_total} ${snmp.stack_source === "css-presence" ? "PRESENT" : "UP"}`
         : `Slots ${snmp.slot_on}/${snmp.slot_total} OK`);
       if (snmp.cpu_percent != null) statusParts.push(`CPU ${snmp.cpu_percent}%`);
       if (snmp.temperature_c != null) statusParts.push(`${snmp.temperature_c}°C`);

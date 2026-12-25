@@ -196,6 +196,71 @@ class DeviceToolsTests(TestCase):
         self.assertEqual((recovered.slot_total, recovered.slot_on, recovered.slot_alert_open), (2, 2, False))
         self.assertFalse(Replacement.objects.filter(device=self.device).exists())
 
+    def test_css_presence_member_visibility_warning_in_existing_api_dashboard_and_bell(self):
+        def poll(members, table="css-presence"):
+            return self.snmp.record_poll_result(
+                self.pk, snapshot=SnmpSnapshot(
+                    model_name="S5735-L48P4XE-A-V2", stack_checked=True,
+                    stack_members=members, stack_table=table),
+                expected_ip=self.device.ip)
+
+        both = {"1": "", "2": ""}
+        poll(both)
+        poll(both)
+        self.client.force_login(self.viewer)
+        api = f"/api/snmp/devices/{self.pk}"
+        snmp = self.client.get(api, secure=True).json()
+        self.assertEqual(snmp["stack_source"], "css-presence")
+        self.assertEqual(snmp["stack_members"], [{"id": 1, "role": "", "missing": False},
+                                                 {"id": 2, "role": "", "missing": False}])
+        self.assertEqual(snmp["slot_detail"], "CSS frame 1: PRESENT, CSS frame 2: PRESENT")
+        self.assertFalse(snmp["slot_alert_open"])
+        poll({"1": ""})
+        rows = self.client.get("/api/dashboard", secure=True).json()["attention"]["snmp_health"]["rows"]
+        row = next(r for r in rows if r["device_id"] == self.pk)
+        self.assertEqual((row["stack_source"], row["slot_on"], row["slot_alert_open"]), ("css-presence", 1, True))
+        self.assertIn("CSS frame 2: MISSING", row["slot_detail"])
+        notice = next(r for r in self.client.get("/api/notifications?fresh=1", secure=True).json()["items"]
+                      if r["key"] == "snmp-health")
+        self.assertEqual(notice["severity"], "warning")
+        self.assertIn("CSS frame 2: MISSING", notice["detail"])
+        self.assertIn("physical health not reported", notice["detail"])
+        self.assertNotIn("DOWN", notice["detail"])
+        poll(None)
+        self.assertEqual(self.client.get(api, secure=True).json()["stack_status"], "UNAVAILABLE")
+        self.assertTrue(DeviceSnmp.objects.get(device=self.device).slot_alert_open)
+        poll({"1": "Master", "2": "Standby"}, table="legacy")
+        self.assertEqual(self.client.get(api, secure=True).json()["stack_status"], "UNAVAILABLE")
+        self.assertTrue(DeviceSnmp.objects.get(device=self.device).slot_alert_open)
+        poll(both)
+        self.assertFalse(DeviceSnmp.objects.get(device=self.device).slot_alert_open)
+
+    def test_css_presence_visibility_warning_does_not_send_hardware_fault_email(self):
+        from unittest.mock import Mock
+        from infrastructure.snmp import services
+
+        target = SimpleNamespace(ip=self.device.ip)
+        saved = SimpleNamespace(sys_name="switch", stack_source="css-presence", slot_alert_open=True,
+                                psu_alert_open=False, temp_alert_open=False, cpu_alert_open=False, reboot_open=False)
+        uc = Mock()
+        uc.due_targets.return_value = [(self.pk, target)]
+        uc.repo.list_device_snmp.return_value = {}
+        uc.record_poll_result.return_value = saved
+        config = {"snmp_poll_on": "1", "snmp_poll_minutes": "30", "snmp_poll_last": "0",
+                  "snmp_health_alert": "1", "snmp_reboot_alert": "1"}
+        # Exercise the notification branch, never run the polling workers or
+        # close TestCase's transaction connection.
+        with patch.object(services, "get_setting", side_effect=lambda key: config.get(key)), \
+             patch.object(services, "_build_use_cases", return_value=uc), \
+             patch.object(services, "put_settings"), patch.object(services, "batch_policy"), \
+             patch.object(services.device_queries, "maintenance_ids", return_value=set()), \
+             patch.object(services, "close_old_connections"), patch.object(services.connections, "close_all"), \
+             patch.object(services, "_poll_results", return_value=[(self.pk, None, "")]), \
+             patch.object(services, "send_alert") as email:
+            services.snmp_poll_tick()
+        email.assert_not_called()
+        uc.record_poll_result.assert_called_once()
+
     @patch("infrastructure.commandlog.store.DjangoRadiusLogins.namer", return_value=lambda ip: "edge")
     def test_device_reported_optical_alarm_reaches_dashboard_and_bell(self, _namer):
         from domain.commandlog import hardware_alarms

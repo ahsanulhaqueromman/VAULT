@@ -341,27 +341,31 @@
   function stackPanelHTML(s) {
     const members = Array.isArray(s.stack_members) ? s.stack_members : [];
     const unavailable = s.stack_status === "UNAVAILABLE" || s.last_status === "FAILED";
-    const up = members.filter(it => !it.missing).length;
-    const down = members.length - up;
+    const visibility = s.stack_source === "css-presence";
+    const present = members.filter(it => !it.missing).length;
+    const missing = members.length - present;
+    const goodLabel = visibility ? "PRESENT" : "UP";
+    const badLabel = visibility ? "MISSING" : "DOWN";
     const badge = unavailable ? tightPill("warn", "Stack data unavailable")
-      : down ? tightPill("bad", `${fmtNum(down)} Member Down`) : tightPill("ok", "All UP");
+      : missing ? tightPill(visibility ? "warn" : "bad", `${fmtNum(missing)} Member ${visibility ? "Missing" : "Down"}`)
+        : tightPill(visibility ? "info" : "ok", visibility ? "All reported" : "All UP");
     const count = members.length
-      ? `<strong class="snmp-slots-count">${unavailable ? "Last known: " : ""}${fmtNum(up)}<span>/ ${fmtNum(members.length)} UP</span></strong>`
+      ? `<strong class="snmp-slots-count">${unavailable ? "Last known: " : ""}${fmtNum(present)}<span>/ ${fmtNum(members.length)} ${goodLabel}</span></strong>`
       : `<span class="snmp-slots-sub">Stack membership not reported</span>`;
     const cards = members.length ? `<div class="snmp-slots-grid">${members.map(it => {
       const roleTone = it.role === "Master" ? "active" : it.role === "Standby" ? "standby" : "muted";
-      const state = unavailable ? (it.missing ? "Last known DOWN" : "Last known UP") : (it.missing ? "DOWN" : "UP");
-      return `<div class="snmp-slot-card${it.missing ? " is-down" : ""}">
+      const state = `${unavailable ? "Last known " : ""}${it.missing ? badLabel : goodLabel}`;
+      return `<div class="snmp-slot-card${it.missing && !visibility ? " is-down" : ""}">
         <div class="snmp-slot-meta"><div class="snmp-slot-top">
           <b>Stack member ${esc(String(it.id))}</b>
-          <span class="snmp-if-tag tone-${roleTone}">${esc(it.role)}</span>
-        </div></div>${tightPill(it.missing ? "bad" : unavailable ? "warn" : "ok", state)}
+          ${visibility ? '<span class="snmp-if-tag tone-muted">Role not reported</span>' : `<span class="snmp-if-tag tone-${roleTone}">${esc(it.role)}</span>`}
+        </div></div>${tightPill(it.missing ? (visibility ? "warn" : "bad") : unavailable ? "warn" : visibility ? "info" : "ok", state)}
       </div>`;
     }).join("")}</div>` : "";
-    return `<section class="snmp-slots-panel${down ? " tone-bad" : ""}" aria-label="Chassis slots and stack members">
+    return `<section class="snmp-slots-panel${missing && !visibility ? " tone-bad" : ""}" aria-label="Chassis slots and stack members">
       <div class="snmp-slots-head"><div class="snmp-slots-title">
         <span class="snmp-ht-lbl"><span class="snmp-ht-ic">${IC.slots}</span><span>Chassis Slots &amp; Modules</span></span>
-        ${count}<span class="snmp-slots-sub">Stack Members</span></div>${badge}</div>${cards}
+        ${count}<span class="snmp-slots-sub">${visibility ? "Stack Members · visibility only; physical health not reported" : "Stack Members"}</span></div>${badge}</div>${cards}
     </section>`;
   }
 
@@ -470,16 +474,20 @@
         tabBadge.innerHTML = "";
       } else if (s.psu_alert_open) {
         tabBadge.innerHTML = tightPill("bad", `${s.psu_down} PSU Down`);
-      } else if (s.slot_alert_open) {
+      } else if (s.slot_alert_open && s.stack_source !== "css-presence") {
         tabBadge.innerHTML = tightPill("bad", `${s.slot_down} Slot Down`);
       } else if (s.cpu_alert_open) {
         tabBadge.innerHTML = tightPill("bad", `CPU ${s.cpu_percent}%`);
       } else if (s.temp_alert_open) {
         tabBadge.innerHTML = tightPill("bad", `Temp ${s.temperature_c}°C`);
+      } else if (s.slot_alert_open && s.stack_source === "css-presence") {
+        tabBadge.innerHTML = tightPill("warn", `${s.slot_down} Member Missing`);
       } else if (s.reboot_open) {
         tabBadge.innerHTML = tightPill("warn", "Rebooted");
       } else if (s.last_status === "OK" && s.stack_status === "UNAVAILABLE") {
         tabBadge.innerHTML = tightPill("warn", "Stack unavailable");
+      } else if (s.last_status === "OK" && s.stack_source === "css-presence") {
+        tabBadge.innerHTML = tightPill("info", "Stack reported");
       } else if (s.last_status === "OK") {
         tabBadge.innerHTML = tightPill("ok", "OK");
       } else if (s.last_status === "FAILED") {
@@ -494,27 +502,32 @@
       snmpStrip.innerHTML = "";
       return;
     }
-    const isAlert = !!(s.psu_alert_open || s.slot_alert_open || s.cpu_alert_open || s.temp_alert_open || s.last_status === "FAILED");
-    const isWarn = !isAlert && (!!s.reboot_open || s.stack_status === "UNAVAILABLE");
+    const visibilityWarning = s.slot_alert_open && s.stack_source === "css-presence";
+    const isAlert = !!(s.psu_alert_open || (s.slot_alert_open && !visibilityWarning) || s.cpu_alert_open || s.temp_alert_open || s.last_status === "FAILED");
+    const isWarn = !isAlert && (!!s.reboot_open || visibilityWarning || s.stack_status === "UNAVAILABLE");
     const pill = s.psu_alert_open
       ? tightPill("bad", "PSU Down")
-      : s.slot_alert_open
+      : s.slot_alert_open && !visibilityWarning
         ? tightPill("bad", "Slot Down")
         : s.cpu_alert_open
         ? tightPill("bad", "High CPU")
         : s.temp_alert_open
           ? tightPill("bad", "High Temp")
-          : s.reboot_open
-            ? tightPill("warn", "Rebooted")
-            : (s.last_status === "OK" && s.stack_status === "UNAVAILABLE"
-              ? tightPill("warn", "Stack unavailable") : statusPill(s.last_status));
+          : visibilityWarning
+            ? tightPill("warn", "Member Missing")
+            : s.reboot_open
+              ? tightPill("warn", "Rebooted")
+              : (s.last_status === "OK" && s.stack_status === "UNAVAILABLE"
+                ? tightPill("warn", "Stack unavailable")
+                : s.last_status === "OK" && s.stack_source === "css-presence"
+                  ? tightPill("info", "Stack reported") : statusPill(s.last_status));
 
     const chips = [];
     if (s.psu_total > 0) {
       chips.push(`<span><b>PSU:</b> <em class="${s.psu_alert_open ? "is-bad" : ""}">${fmtNum(s.psu_on)}/${fmtNum(s.psu_total)} ON</em></span>`);
     }
     if ((s.stack_members || []).length) {
-      chips.push(`<span><b>Stack:</b> <em class="${s.slot_alert_open ? "is-bad" : ""}">${s.stack_status === "UNAVAILABLE" ? "Last known: " : ""}${fmtNum(s.slot_on)}/${fmtNum(s.slot_total)} UP</em></span>`);
+      chips.push(`<span><b>Stack:</b> <em class="${s.slot_alert_open && !visibilityWarning ? "is-bad" : ""}">${s.stack_status === "UNAVAILABLE" ? "Last known: " : ""}${fmtNum(s.slot_on)}/${fmtNum(s.slot_total)} ${s.stack_source === "css-presence" ? "PRESENT" : "UP"}</em></span>`);
     } else if (s.slot_total > 0) {
       chips.push(`<span><b>Slots:</b> <em class="${s.slot_alert_open ? "is-bad" : ""}">${fmtNum(s.slot_on)}/${fmtNum(s.slot_total)} OK</em></span>`);
     }
@@ -921,13 +934,15 @@
         </div>`
       : "";
 
+    const visibilityWarning = s.slot_alert_open && s.stack_source === "css-presence";
+    const visibilityOnly = visibilityWarning && !(s.psu_alert_open || s.cpu_alert_open || s.temp_alert_open);
     const alertBar = (s.psu_alert_open || s.slot_alert_open || s.cpu_alert_open || s.temp_alert_open)
-      ? `<div class="snmp-alert-bar sev-bad" role="alert">
+      ? `<div class="snmp-alert-bar ${visibilityOnly ? "sev-warn" : "sev-bad"}" role="alert">
           <span class="snmp-ab-ic">${IC.alert}</span>
-          <div class="snmp-ab-tx"><b>Active Hardware Problem</b><span>${esc([
+          <div class="snmp-ab-tx"><b>${visibilityOnly ? "Stack Membership Warning" : "Active Hardware Problem"}</b><span>${esc([
             s.psu_alert_open ? `Power supply down (${s.psu_on}/${s.psu_total} ON)` : "",
             s.slot_alert_open ? ((s.stack_members || []).length
-              ? `Stack member missing (${s.slot_on}/${s.slot_total} UP): ${s.stack_members.filter(it => it.missing).map(it => it.id).join(", ")}${s.stack_status === "UNAVAILABLE" ? " · last-known state" : ""}`
+              ? `${visibilityWarning ? "Member missing from reported CSS inventory" : "Stack member missing"} (${s.slot_on}/${s.slot_total} ${visibilityWarning ? "PRESENT" : "UP"}): ${s.stack_members.filter(it => it.missing).map(it => it.id).join(", ")}${visibilityWarning ? " · physical health not reported" : ""}${s.stack_status === "UNAVAILABLE" ? " · last-known state" : ""}`
               : `Chassis slot/module fault (${s.slot_on}/${s.slot_total} OK)`) : "",
             s.cpu_alert_open && s.cpu_percent != null ? `High CPU (${s.cpu_percent}% ≥ ${s.cpu_threshold || 80}%)` : "",
             s.temp_alert_open && s.temperature_c != null
@@ -955,7 +970,7 @@
           <div class="snmp-title">
             <span class="snmp-head-ic">${IC.pulse}</span>
             <h3>Hardware Health</h3>
-            ${s.last_status === "OK" && s.stack_status === "UNAVAILABLE" ? tightPill("warn", "Stack unavailable") : statusPill(s.last_status)}
+            ${s.last_status === "OK" && s.stack_status === "UNAVAILABLE" ? tightPill("warn", "Stack unavailable") : s.last_status === "OK" && s.stack_source === "css-presence" ? tightPill("info", "Poll OK") : statusPill(s.last_status)}
             <button type="button" class="link" data-snmp-jump>Live ports &darr;</button>
           </div>
           ${isOp() ? `<div class="snmp-acts">

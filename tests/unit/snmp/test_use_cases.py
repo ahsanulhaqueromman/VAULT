@@ -148,6 +148,9 @@ class FakeSnmpRepo:
                     "slot_on": c.slot_on,
                     "slot_down": c.slot_down,
                     "slot_detail": c.slot_detail,
+                    "stack_source": c.stack_source,
+                    "stack_status": c.stack_status,
+                    "last_status": c.last_status,
                     "cpu_percent": c.cpu_percent,
                     "temperature_c": c.temperature_c,
                     "temperature_detail": c.temperature_detail,
@@ -370,6 +373,56 @@ class SnmpUseCaseTests(unittest.TestCase):
         self.assertEqual((restored.stack_status, restored.slot_total, restored.slot_on, restored.slot_alert_open),
                          ("OK", 2, 2, False))
         self.assertTrue(all(not r["missing"] for r in restored.stack_rows))
+
+    def test_css_visibility_baseline_loss_staleness_and_recovery_without_role_or_health_guess(self):
+        self.uc.create_profile({"name": "RO", "is_default": True, "community": "unit-test"})
+
+        def poll(members, table="css-presence", **kwargs):
+            return self.uc.record_poll_result(2, SnmpSnapshot(stack_checked=True, stack_members=members,
+                                                              stack_table=table, **kwargs))
+
+        both = {"1": "", "2": ""}
+        first = poll(both, psu_total=2, psu_on=2, port_count=100, ports_up=59)
+        self.assertEqual((first.stack_source, first.slot_total, first.slot_on, first.slot_alert_open),
+                         ("css-presence", 2, 2, False))
+        self.assertEqual(first.slot_detail, "CSS frame 1: PRESENT, CSS frame 2: PRESENT")
+        self.assertTrue(all(row["role"] == "" for row in first.stack_rows))
+        poll(both)
+        self.assertEqual(dict(self.uc.due_targets())[2].stack_table, "css-presence")
+
+        alternate = poll({"1": "Master"}, table="legacy")
+        self.assertEqual((alternate.stack_source, alternate.stack_status, alternate.slot_on, alternate.slot_alert_open),
+                         ("css-presence", "UNAVAILABLE", 2, False))
+        missing = poll({"1": ""})
+        self.assertEqual((missing.stack_status, missing.slot_total, missing.slot_on, missing.slot_alert_open),
+                         ("OK", 2, 1, True))
+        self.assertEqual(missing.slot_detail, "CSS frame 2: MISSING, CSS frame 1: PRESENT")
+        self.assertEqual((missing.psu_total, missing.psu_on, missing.port_count, missing.ports_up), (2, 2, 100, 59))
+        notice = self.uc.health_notice()
+        self.assertEqual(notice["severity"], "warning")
+        self.assertIn("stack visibility warning", notice["title"])
+        self.assertIn("physical health not reported", notice["detail"])
+        self.assertIn("CSS frame 2: MISSING", notice["detail"])
+        self.assertNotIn("DOWN", notice["detail"])
+        unavailable = poll(None)
+        self.assertEqual((unavailable.stack_status, unavailable.slot_on, unavailable.slot_alert_open),
+                         ("UNAVAILABLE", 1, True))
+        self.assertIn("last-known stack state", self.uc.health_notice()["detail"])
+        failed = self.uc.record_poll_result(2, error="timeout")
+        self.assertEqual((failed.stack_status, failed.last_status, failed.slot_on, failed.slot_alert_open),
+                         ("UNAVAILABLE", "FAILED", 1, True))
+        self.assertEqual(self.uc.health_notice()["severity"], "warning")
+        restored = poll(both)
+        self.assertEqual((restored.stack_source, restored.stack_status, restored.slot_on, restored.slot_alert_open),
+                         ("css-presence", "OK", 2, False))
+        self.assertIsNone(self.uc.health_notice())
+
+    def test_css_visibility_does_not_downgrade_other_confirmed_faults(self):
+        row = {"device_id": 7, "name": "switch", "stack_source": "css-presence",
+               "slot_alert_open": True, "slot_total": 2, "slot_on": 1, "slot_detail": "CSS frame 2: MISSING"}
+        self.assertEqual(rules.health_notice(1, [row])["severity"], "warning")
+        self.assertEqual(rules.health_notice(1, [{**row, "psu_alert_open": True}])["severity"], "critical")
+        self.assertEqual(rules.health_notice(1, [{**row, "stack_source": "legacy"}])["severity"], "critical")
 
     def test_stack_singleton_only_discovery_does_not_pin_table_hint(self):
         self.uc.create_profile({"name": "RO", "is_default": True, "community": "unit-test"})

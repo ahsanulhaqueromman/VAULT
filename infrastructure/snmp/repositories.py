@@ -297,6 +297,8 @@ class DjangoSnmpRepository:
                 "slot_detail": r.slot_detail,
                 "stack_status": ((r.stack_inventory or {}).get("status", "")
                                  if (r.stack_inventory or {}).get("members") else ""),
+                "stack_source": ((r.stack_inventory or {}).get("table", "")
+                                 if (r.stack_inventory or {}).get("members") else ""),
                 "cpu_percent": r.cpu_percent,
                 "temperature_c": r.temperature_c,
                 "temperature_detail": r.temperature_detail,

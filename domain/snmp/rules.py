@@ -442,11 +442,13 @@ def update_stack_inventory(previous: dict, current, table: str) -> dict:
 
     A member is confirmed after two reliable observations; its first appearance
     is displayed immediately but is not yet a failure baseline. Only a complete
-    ordinary stack table can mark previously confirmed members as missing.
+    snapshot from the learned source may mark confirmed members as missing.
+    CSS frame data describes inventory visibility only, not physical health.
     """
     previous = previous or {}
     old = previous.get("members", {})
-    if current is None:
+    if current is None or (old and table != previous.get("table")):
+        # A different table cannot establish loss/recovery against an old source.
         return {**previous, "status": "UNAVAILABLE"}
     if not old and len(current) < 2:
         # A singleton table alone does not establish a redundant stack.
@@ -469,8 +471,12 @@ def stack_slot_result(inventory: dict) -> tuple:
     # Missing names first so the existing bounded slot_detail field retains
     # fault IDs even if a customer's stack has many learned members.
     ordered = sorted(members.items(), key=lambda item: (not item[1]["missing"], int(item[0])))
-    status = lambda row: "DOWN" if row["missing"] else "ON"
-    detail = ", ".join(f"Stack member {key} ({row['role']}): {status(row)}" for key, row in ordered)
+    if inventory.get("table") == "css-presence":
+        detail = ", ".join(f"CSS frame {key}: {'MISSING' if row['missing'] else 'PRESENT'}"
+                           for key, row in ordered)
+    else:
+        status = lambda row: "DOWN" if row["missing"] else "ON"
+        detail = ", ".join(f"Stack member {key} ({row['role']}): {status(row)}" for key, row in ordered)
     return len(members), sum(not row["missing"] for row in members.values()), detail[:512]
 
 
@@ -478,7 +484,12 @@ def health_notice(open_count: int, sample_rows: list):
     """Top-bar Notification Bell item for SNMP PSU / CPU / temperature problems, or None."""
     if not open_count:
         return None
-    has_critical = any(r.get("psu_alert_open") or r.get("slot_alert_open") or r.get("temp_alert_open") for r in sample_rows)
+    def presence_warning(row):
+        return row.get("slot_alert_open") and row.get("stack_source") == "css-presence"
+
+    has_presence = any(presence_warning(r) for r in sample_rows)
+    has_critical = any(r.get("psu_alert_open") or r.get("temp_alert_open")
+                       or (r.get("slot_alert_open") and not presence_warning(r)) for r in sample_rows)
     names = []
     for r in sample_rows[:2]:
         label = r.get("name") or r.get("ip") or f"Device #{r.get('device_id')}"
@@ -486,12 +497,18 @@ def health_notice(open_count: int, sample_rows: list):
         if r.get("psu_alert_open"):
             tags.append(f"PSU {r.get('psu_on', 0)}/{r.get('psu_total', 0)} ON")
         if r.get("slot_alert_open"):
-            tags.append(f"Slots {r.get('slot_on', 0)}/{r.get('slot_total', 0)} OK")
-            # The MIB parser records each named module and its state as "label: DOWN".
-            down = [part.strip() for part in str(r.get("slot_detail") or "").split(",")
-                    if part.strip().upper().endswith(": DOWN")]
-            if down:
-                tags.append("; ".join(down[:2])[:160])
+            if presence_warning(r):
+                tags.append(f"CSS frames {r.get('slot_on', 0)}/{r.get('slot_total', 0)} present")
+                marker = ": MISSING"
+            else:
+                tags.append(f"Slots {r.get('slot_on', 0)}/{r.get('slot_total', 0)} OK")
+                marker = ": DOWN"
+            missing = [part.strip() for part in str(r.get("slot_detail") or "").split(",")
+                       if part.strip().upper().endswith(marker)]
+            if missing:
+                tags.append("; ".join(missing[:2])[:160])
+            if presence_warning(r):
+                tags.append("missing from reported inventory; physical health not reported")
         if r.get("cpu_alert_open") and r.get("cpu_percent") is not None:
             tags.append(f"CPU {r['cpu_percent']}%")
         if r.get("temp_alert_open") and r.get("temperature_c") is not None:
@@ -507,6 +524,15 @@ def health_notice(open_count: int, sample_rows: list):
         if open_count == 1
         else f"{open_count} devices have hardware health alerts (SNMP)"
     )
+    if has_presence:
+        only_presence = open_count <= len(sample_rows) and all(
+            presence_warning(r) and not (r.get("psu_alert_open") or r.get("temp_alert_open") or r.get("cpu_alert_open"))
+            for r in sample_rows
+        )
+        title = (
+            (f"{open_count} device{'s' if open_count != 1 else ''} with a stack visibility warning (SNMP)")
+            if only_presence else f"SNMP monitoring alerts ({open_count} devices)"
+        )
     return {
         "key": "snmp-health",
         "severity": "critical" if has_critical else "warning",
