@@ -202,8 +202,8 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 LOGIN_URL = "login"
 # Authentication lifetime: standard sign-in uses a browser-session cookie + 15-minute idle timeout
-# enforced by ActiveUserMiddleware independently of background polls. Enabling "Keep me signed in"
-# issues a persistent cookie for SESSION_REMEMBER_DAYS (default 7 days) and skips the 15-min idle logout.
+# enforced by ActiveUserMiddleware independently of background polls. Viewers may enable "Keep me signed in"
+# for SESSION_REMEMBER_DAYS (default 7 days). Admin/operator sessions always use idle/absolute limits.
 SESSION_MINUTES = max(5, min(env_int("DBMS_SESSION_MINUTES", 15), 24 * 60))
 SESSION_COOKIE_AGE = SESSION_MINUTES * 60
 SESSION_REMEMBER_DAYS = max(1, min(env_int("DBMS_REMEMBER_DAYS", 7), 90))

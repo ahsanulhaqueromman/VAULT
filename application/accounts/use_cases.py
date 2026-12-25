@@ -5,7 +5,7 @@ adapter from config/container.py; these use cases decide whether it may happen.
 """
 from domain.accounts import rules
 from domain.accounts.entities import ADMIN
-from domain.shared.errors import NotFound, TooManyAttempts, ValidationError
+from domain.shared.errors import NotFound, PermissionDenied, TooManyAttempts, ValidationError
 
 
 class AccountUseCases:
@@ -104,16 +104,23 @@ class AccountUseCases:
                 self.throttle.register_password_change_failure(actor.id)
                 raise ValidationError("Current password is incorrect", field="current")
             self.throttle.clear_password_change(actor.id)
-        if current == new:
-            raise ValidationError("New password must be different from your current password", field="new")
-        error = self.password_problem(new, actor.username)
-        if error:
-            raise ValidationError(error, field="new")
-        with self.uow.atomic():
-            current = self.repo.lock(actor.id)
-            if current is None:
-                raise NotFound("User not found")
-            self.repo.save(current, password=new)
+            if current == new:
+                raise ValidationError("New password must be different from your current password", field="new")
+            error = self.password_problem(new, actor.username)
+            if error:
+                raise ValidationError(error, field="new")
+            with self.uow.atomic():
+                locked_user = self.repo.lock(actor.id)
+                if locked_user is None:
+                    raise NotFound("User not found")
+                if not locked_user.is_active:
+                    raise PermissionDenied("Account is disabled")
+                # An administrator may have reset the password since the initial check.
+                # Recheck under the same row lock that protects the subsequent write.
+                if not self.passwords.verify(actor.id, current):
+                    self.throttle.register_password_change_failure(actor.id)
+                    raise ValidationError("Current password is incorrect", field="current")
+                self.repo.save(locked_user, password=new)
 
     def update_user(self, user_id, actor, data):
         """Change role / active flag / password (see rules.check_update). Returns the updated user."""

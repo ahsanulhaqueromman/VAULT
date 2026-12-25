@@ -211,12 +211,27 @@ class WebSessions:
     """Signs a browser in with Django's session framework (used by the presentation layer)."""
     BACKEND = "django.contrib.auth.backends.ModelBackend"
 
-    def sign_in(self, request, user_id):
+    def sign_in(self, request, user_id, password):
+        """Bind the session hash to the same account snapshot whose password was verified."""
         from django.contrib.auth import login
-        login(request, User.objects.get(pk=user_id), backend=self.BACKEND)
 
-    def keep_after_password_change(self, request):
-        """Keep this browser signed in after its own password change; every other session ends."""
-        from django.contrib.auth import update_session_auth_hash
-        request.user.refresh_from_db()
+        user = User.objects.filter(pk=user_id, is_active=True).first()
+        if user is None or not check_hash(password, user.password):
+            return False
+        login(request, user, backend=self.BACKEND)
+        return True
+
+    def keep_after_password_change(self, request, password):
+        """Keep this browser signed in only if its newly set password is still current."""
+        from django.contrib.auth import logout, update_session_auth_hash
+
+        try:
+            request.user.refresh_from_db()
+        except User.DoesNotExist:
+            logout(request)
+            return False
+        if not request.user.is_active or not check_hash(password, request.user.password):
+            logout(request)
+            return False
         update_session_auth_hash(request, request.user)
+        return True

@@ -11,7 +11,9 @@ from django.contrib.auth import logout
 from django.http import JsonResponse
 from django.shortcuts import redirect, resolve_url
 
-from domain.accounts.rules import DEFAULT_REMEMBER_DAYS, SESSION_ABSOLUTE_MAX_SECONDS, idle_expired, session_expired
+from domain.accounts.rules import (
+    DEFAULT_REMEMBER_DAYS, SESSION_ABSOLUTE_MAX_SECONDS, idle_expired, remembered_session_allowed, session_expired,
+)
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; "
@@ -44,7 +46,9 @@ class ActiveUserMiddleware:
             if created_at is None:
                 request.session["_created_at"] = now
             last_activity = request.session.setdefault("_last_activity", request.session.get("_last_seen") or created_at or now)
-            if (idle_expired(last_activity, now, remember, settings.SESSION_MINUTES * 60)
+            # Reject pre-upgrade remembered sessions when the current role is privileged.
+            if ((remember and not remembered_session_allowed(user.role))
+                    or idle_expired(last_activity, now, remember, settings.SESSION_MINUTES * 60)
                     or session_expired(created_at, now, remember, remember_days=remember_days,
                                        standard_max_seconds=standard_max)):
                 logout(request)

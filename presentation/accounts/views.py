@@ -17,7 +17,7 @@ from presentation.shared.audit import record_audit
 from presentation.shared.client_ip import client_ip
 from core.api import ApiError, actor_of, api
 from core.utils import parse_json
-from domain.accounts.rules import KNOWN_BROWSER_DAYS, LOCK_SECONDS
+from domain.accounts.rules import KNOWN_BROWSER_DAYS, LOCK_SECONDS, remembered_session_allowed
 from domain.shared.errors import Conflict
 
 
@@ -89,7 +89,8 @@ def setup(request):
         if user is None and not error:                         # someone finished setup in the meantime
             return redirect("login")
         if user is not None:
-            container.web_sessions().sign_in(request, user.id)
+            if not container.web_sessions().sign_in(request, user.id, password):
+                return redirect("login")
             request.session["_created_at"] = request.session["_last_activity"] = int(time.time())
             record_audit(request, "setup.first_admin", username, "First administrator created")
             return redirect("/")
@@ -153,18 +154,20 @@ def login_view(request):
             error = (f"Too many failed sign-in attempts. For your security, sign-in is paused for "
                      f"{LOCK_SECONDS // 60} minutes. Try again later.")
         else:
-            if outcome == "ok":
-                container.web_sessions().sign_in(request, user.id)
-                remember = str(request.POST.get("remember") or "").strip().lower() in ("1", "true", "on", "yes")
+            if outcome == "ok" and container.web_sessions().sign_in(request, user.id, password):
+                requested_remember = str(request.POST.get("remember") or "").strip().lower() in ("1", "true", "on", "yes")
+                remember = requested_remember and remembered_session_allowed(request.user.role)
                 now_ts = int(time.time())
                 request.session["_created_at"] = now_ts
                 request.session["_last_seen"] = request.session["_last_activity"] = now_ts
                 request.session["_remember"] = remember
-                # "Keep me signed in": persistent multi-day cookie (DBMS_REMEMBER_DAYS) with no 15-min idle sign-out.
+                # Only viewers can keep a multi-day cookie; privileged roles use the idle and absolute limits.
                 request.session.set_expiry(settings.SESSION_REMEMBER_SECONDS if remember else 0)
                 record_audit(request, "login.success", user.username, f"Signed in · {_browser(request)}")
                 return _remember_browser(redirect(_safe_next(request) or "/"), user.username)
-            if outcome == "disabled":
+            if outcome == "ok":
+                record_audit(request, "login.failed", user.username, "Credentials changed during sign-in")
+            elif outcome == "disabled":
                 record_audit(request, "login.failed", user.username, f"Account is disabled · {_browser(request)}")
             else:
                 record_audit(request, "login.failed", username[:100],
@@ -199,7 +202,8 @@ def change_my_password(request):
     data = parse_json(request)
     container.accounts().change_own_password(actor_of(request), data.get("current"), data.get("new"))
     record_audit(request, "password.change", request.user.username, "Own password changed")
-    container.web_sessions().keep_after_password_change(request)      # keep this session, drop all others
+    if not container.web_sessions().keep_after_password_change(request, data.get("new")):
+        return JsonResponse({"error": "Credentials changed. Please sign in again."}, status=401)
     return JsonResponse({"ok": True})
 
 

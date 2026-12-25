@@ -207,16 +207,43 @@ class AccountTests(unittest.TestCase):
         op = self.uc.create_user("oper", PW, "operator")
         actor = Actor(op.id, "oper", is_admin=False)
         self.repo.users[op.id].role = "viewer"
-        self.repo.users[op.id].is_active = False
         self.uc.change_own_password(actor, PW, PW + "2")
         saved = self.repo.get(op.id)
         self.assertEqual(saved.role, "viewer")
-        self.assertFalse(saved.is_active)
+        self.assertTrue(saved.is_active)
+
+    def test_in_flight_password_change_cannot_overwrite_admin_reset(self):
+        op = self.uc.create_user("oper", PW, "operator")
+        actor = Actor(op.id, "oper", is_admin=False)
+        original_lock = self.repo.lock
+
+        def lock_after_reset(user_id):
+            self.repo.passwords[user_id] = "administrator reset password"
+            return original_lock(user_id)
+
+        self.repo.lock = lock_after_reset
+        with self.assertRaisesRegex(ValidationError, "Current password is incorrect"):
+            self.uc.change_own_password(actor, PW, PW + "2")
+        self.assertEqual(self.repo.passwords[op.id], "administrator reset password")
+
+    def test_disabled_account_cannot_change_its_password(self):
+        op = self.uc.create_user("oper", PW, "operator")
+        actor = Actor(op.id, "oper", is_admin=False)
+        self.repo.users[op.id].is_active = False
+
+        with self.assertRaises(PermissionDenied):
+            self.uc.change_own_password(actor, PW, PW + "2")
+        self.assertEqual(self.repo.passwords[op.id], PW)
 
     def test_standard_session_idle_limit_is_independent_of_remembered_lifetime(self):
         self.assertFalse(rules.idle_expired(100, 999, False, 900))
         self.assertTrue(rules.idle_expired(100, 1000, False, 900))
         self.assertFalse(rules.idle_expired(100, 1000, True, 900))
+
+    def test_only_viewers_can_use_persistent_sign_in(self):
+        self.assertTrue(rules.remembered_session_allowed("viewer"))
+        for role in ("admin", "operator", "unknown"):
+            self.assertFalse(rules.remembered_session_allowed(role))
 
     def test_keep_signed_in_session_lifetime_rules(self):
         # Standard sign-in: browser-session cookie (0), 24-hour absolute server limit

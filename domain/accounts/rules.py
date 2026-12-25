@@ -1,7 +1,7 @@
 """Accounts - rules for names, passwords, lockout limits and who may change which account. Pure Python."""
 import re
 
-from domain.accounts.entities import ADMIN, ROLE_LEVEL
+from domain.accounts.entities import ADMIN, ROLE_LEVEL, VIEWER
 from domain.shared.errors import PermissionDenied, ValidationError
 
 PASSWORD_MAX = 128
@@ -15,6 +15,11 @@ MAX_FAILS_PER_ACCOUNT = 15       # distributed brute force on one account
 KNOWN_BROWSER_DAYS = 180
 DEFAULT_REMEMBER_DAYS = 7
 SESSION_ABSOLUTE_MAX_SECONDS = 24 * 60 * 60
+
+
+def remembered_session_allowed(role: str) -> bool:
+    """Only read-only portal accounts may use persistent sign-in."""
+    return role == VIEWER
 
 
 def session_expiry_seconds(remember: bool, remember_days: int = DEFAULT_REMEMBER_DAYS) -> int:
