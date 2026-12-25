@@ -52,8 +52,9 @@ body{
 .bg{position:fixed;inset:0;z-index:-2;overflow:hidden;
   background:radial-gradient(ellipse 90% 70% at 55% 35%,#142441 0%,#0e1a31 40%,#091122 75%,#060a14 100%)}
 .bg canvas{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;transition:opacity 1.4s ease .2s}
-.bg canvas.ready{opacity:1}   /* auth.js: after the first frame, so the scene never pops in half drawn */
-.bg__aurora{position:absolute;inset:-20%;filter:blur(72px);opacity:.42;pointer-events:none}
+.bg canvas.ready{opacity:1;transition:opacity .85s ease}
+body:has(.field input:focus:not(:placeholder-shown)) .bg canvas.ready{opacity:.78}
+.bg__aurora{position:absolute;inset:-12%;opacity:.72;pointer-events:none}
 .bg__aurora::before,.bg__aurora::after{content:"";position:absolute;border-radius:50%}
 .bg__aurora::before{left:8%;top:2%;width:46%;height:42%;background:radial-gradient(circle,rgba(79,132,245,.38),transparent 70%);animation:auroraA 40s ease-in-out infinite alternate}
 .bg__aurora::after{right:6%;top:18%;width:42%;height:46%;background:radial-gradient(circle,rgba(34,184,214,.2),rgba(79,132,245,.14) 45%,transparent 72%);animation:auroraB 40s ease-in-out infinite alternate}
@@ -107,12 +108,16 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);place-
   min-width:0;max-width:100%;
   padding:32px 30px 24px;
   border:1px solid var(--line);border-radius:20px;
-  background:linear-gradient(160deg,rgba(255,255,255,.075),rgba(255,255,255,.015) 38%,rgba(255,255,255,0) 64%),var(--card);
+  background:radial-gradient(ellipse at 0 0,#528dff21,transparent 52%),linear-gradient(145deg,#ffffff08,transparent 60%),var(--card);
   backdrop-filter:blur(18px) saturate(160%);
   -webkit-backdrop-filter:blur(18px) saturate(160%);
   box-shadow:0 36px 80px -14px rgba(0,4,16,.82),0 0 60px -24px rgba(79,140,255,.26),0 2px 6px rgba(0,4,14,.35),inset 0 1px 0 rgba(255,255,255,.16),inset 0 0 0 1px rgba(255,255,255,.04);
-  animation:cardIn .32s var(--ease-out) both;
+  animation:cardIn .48s var(--ease-out) both;
+  transition:border-color .3s ease;
 }
+.card:focus-within{border-color:#85baff59}
+.card:focus-within .badge-icon{color:#baf5ff;background:linear-gradient(145deg,#3675eb52,#23c5da26)}
+.card:not(.busy)::after{background:linear-gradient(90deg,transparent,#7ea8ff 36%,#81f2ed 58%,transparent)}
 .card::after{ /* accent line on top; becomes a running progress bar while signing in (.busy) */
   content:"";position:absolute;top:-1px;left:28px;right:28px;height:2px;border-radius:2px;pointer-events:none;
   background:linear-gradient(90deg,transparent,rgba(110,165,255,.9) 35%,rgba(34,184,214,.75) 65%,transparent);
@@ -262,7 +267,7 @@ footer .tag{color:#a8c8ff}
 
 /* ---------- keyframes ---------- */
 @keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
-@keyframes cardIn{from{opacity:0;transform:translateY(22px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes cardIn{from{opacity:0;transform:translateY(14px) scale(.99)}to{opacity:1;transform:none}}
 @keyframes fadeDown{from{opacity:0;transform:translateY(-12px)}to{opacity:1;transform:none}}
 @keyframes fadeUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 @keyframes slideIn{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}

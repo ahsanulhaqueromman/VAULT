@@ -14,7 +14,8 @@ const pwd = document.getElementById('password');
 const statusEl = document.getElementById('status');
 const btn = document.getElementById('submitBtn');
 const btnLabel = btn.querySelector('.label');
-const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
+let reduceMotion = motionPreference.matches;
 
 /* ============ Code-drawn background: devices → config backups → VAULT ============ */
 (function(){
@@ -22,6 +23,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const ctx = cv.getContext('2d');
   let W, H, DPR, base, small, devices, vault, flows, packets, mapDots, cities, leds, tags, pulses, mapInfo;
   let aaa, authFlows, authPackets, authPulses, racks;
+  let backbone, branches;
 
   // Simplified Bangladesh outline (lon, lat)
   const BD = [[88.3,26.4],[88.5,26.62],[88.75,26.3],[89.1,26.0],[89.6,26.05],[89.85,25.95],[89.85,25.3],
@@ -66,7 +68,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     // worth of pixels so the animation stays smooth.
     DPR = Math.min(Math.max(devicePixelRatio || 1, 2), 3);
     const MAXPX = 3840*2160*1.15;
-    if (W*H*DPR*DPR > MAXPX) DPR = Math.max(devicePixelRatio || 1, Math.sqrt(MAXPX/(W*H)));
+    if (W*H*DPR*DPR > MAXPX) DPR = Math.sqrt(MAXPX/(W*H));
     cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
     ctx.imageSmoothingQuality = 'high';
     const portrait = H > W;
@@ -88,6 +90,19 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
       }
     cities = CITIES.map(([lon,lat,cap]) => { const [x,y]=toXY(lon,lat); return {x,y,cap:!!cap,ph:rand(0,6.28)}; });
     mapInfo = {cx:cxm,cy:cym,w:mw,h:mh};
+    // Regional links converge at Dhaka. Draw the fixed geometry only once per resize.
+    const hub=cities[0];
+    branches=cities.slice(1).map(site=>{
+      const dx=hub.x-site.x, dy=hub.y-site.y;
+      return {x1:site.x,y1:site.y,x2:hub.x,y2:hub.y,
+        c1x:site.x+dx*.33-dy*.18,c1y:site.y+dy*.33+dx*.18,
+        c2x:site.x+dx*.67-dy*.18,c2y:site.y+dy*.67+dx*.18};
+    });
+    backbone=Array.from({length:small?5:11},(_,i)=>{
+      const u=i/(small?4:10);
+      return {x1:-12,y1:H*(.34+u*.2),c1x:W*.28,c1y:H*(.63-u*.29),
+        c2x:W*.44,c2y:H*(-.16+u*.23),x2:hub.x,y2:hub.y};
+    });
 
     /* ---- a row of rack cabinets (left) and the vault (right) ---- */
     // small screens size by their SHORT side: a landscape phone (812x375) otherwise got giant, overlapping devices
@@ -205,6 +220,18 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const mg = c.createRadialGradient(m.cx,m.cy,0,m.cx,m.cy,m.w*1.1);
     mg.addColorStop(0,'rgba(79,130,230,.16)'); mg.addColorStop(1,'rgba(79,130,230,0)');
     c.fillStyle = mg; c.fillRect(m.cx-m.w*1.2,m.cy-m.h,m.w*2.4,m.h*2);
+
+    c.save();
+    const fibre=c.createLinearGradient(0,0,m.cx,0);
+    fibre.addColorStop(0,'rgba(106,124,255,.07)');
+    fibre.addColorStop(.23,'rgba(106,165,255,.26)');
+    fibre.addColorStop(.55,'rgba(91,176,255,.05)');
+    fibre.addColorStop(1,'rgba(77,223,219,.19)');
+    c.strokeStyle=fibre; c.lineWidth=.85;
+    backbone.forEach(f=>{curve(c,f);c.stroke()});
+    c.strokeStyle='rgba(104,227,231,.36)';c.lineWidth=1.1;
+    branches.forEach(f=>{curve(c,f);c.stroke()});
+    c.restore();
 
     // flow rails (faint base line under the animated dashes)
     c.lineWidth = 1;
@@ -600,7 +627,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // icon: 'up' = a backup leaving a device, 'ok' = done, 'user' = someone logging in
   function addTag(x,y,text,icon,now){
-    if (tags.length >= (small?1:3)) return;
+    if (small || tags.length >= 2 || form.matches(':has(.field input:focus:not(:placeholder-shown))')) return;
     if (tags.some(t => Math.abs(t.x-x) < 60 && Math.abs(t.y-y) < 26)) return;   // never stack two labels
     tags.push({x,y,text,icon,t0:now});
   }
@@ -635,21 +662,40 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     return true;
   }
 
-  let last = 0;
+  // Short, tapered signals follow the actual curves instead of a moving dotted overlay.
+  function signal(f,t,color,span){
+    const alpha=Math.min(1,t*12,(1-t)*12);
+    if(alpha<=0)return;
+    const [x,y]=bez(f,t), start=Math.max(0,t-span);
+    const [sx,sy]=bez(f,start);
+    const light=ctx.createLinearGradient(sx,sy,x,y);
+    light.addColorStop(0,'transparent');light.addColorStop(1,color);
+    ctx.globalAlpha=alpha;ctx.strokeStyle=light;ctx.lineWidth=1.6;
+    ctx.beginPath();ctx.moveTo(sx,sy);
+    for(let i=1;i<=8;i++)ctx.lineTo(...bez(f,start+(t-start)*i/8));
+    ctx.stroke();spot(ctx,x,y,17,alpha*.65);
+  }
+
+  let last = 0, animationId;
   function frame(ms){
+    if(!reduceMotion && last && ms/1000-last<1/32){animationId=requestAnimationFrame(frame);return}
     const now = ms/1000, dt = Math.min(.05, now - (last || now)) * .6; last = now;   // .6 = calmer pace
-    if (!base || !base.width || !base.height){ if (!reduceMotion) requestAnimationFrame(frame); return; }
+    if (!base || !base.width || !base.height)return;
     ctx.setTransform(DPR,0,0,DPR,0,0);
     ctx.clearRect(0,0,W,H);
     ctx.drawImage(base,0,0,W,H);
     ctx.globalCompositeOperation = 'lighter';
 
-    // flowing dashes along backup paths
-    ctx.lineWidth = 1.4; ctx.setLineDash([3,11]); ctx.lineDashOffset = -now*16;
-    flows.forEach(f => { ctx.strokeStyle = f.kind==='dev' ? 'rgba(143,178,245,.34)' : 'rgba(143,178,245,.15)'; curve(ctx,f); ctx.stroke(); });
-    ctx.strokeStyle = 'rgba(120,190,215,.22)';
-    authFlows.forEach(f => { curve(ctx,f); ctx.stroke(); });
-    ctx.setLineDash([]);
+    backbone.forEach((f,i)=>{
+      if(i%3===1)signal(f,(now*.087+i*.287)%1,'#78abff',.105);
+    });
+    branches.forEach((f,i)=>signal(f,(now*.23+i*.61)%2,'#65ece0',.38));
+    const hub=cities[0];
+    for(let i=0;i<2;i++){
+      const phase=(now*.32+i*.5)%1;
+      ctx.strokeStyle=`rgba(92,236,226,${.58*(1-phase)**2})`;
+      ctx.lineWidth=1.25;ctx.beginPath();ctx.arc(hub.x,hub.y,4+phase*mapInfo.w*.17,0,Math.PI*2);ctx.stroke();
+    }
 
     // map dots with a gentle shimmer: one path per phase group instead of one fill per dot
     for (let b=0;b<DOT_BUCKETS;b++){
@@ -704,7 +750,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (p.t < 0) return;
       const [x,y] = bez(p.f,p.t);
       if (p.f.kind==='dev'){
-        for (let k=6;k>=1;k--){ const tt=p.t-k*.012; if (tt<0) continue; const [tx,ty]=bez(p.f,tt); spot(ctx,tx,ty,10-k,.36-k*.05); }
+        signal(p.f,p.t,'#7aafff',.085);
         spot(ctx,x,y,small?20:26,.6);
         ctx.globalCompositeOperation = 'source-over';
         docIcon(ctx,x,y,small?9:11,1);
@@ -746,14 +792,19 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     tags = tags.filter(tg => drawTag(tg,now));
 
     if (!cv.classList.contains('ready')) cv.classList.add('ready');   // auth.css fades the scene in
-    if (!reduceMotion) requestAnimationFrame(frame);
+    if (!reduceMotion) animationId=requestAnimationFrame(frame);
   }
 
   let rt;
-  addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { build(); if (reduceMotion) frame(performance.now()); }, 120); });
+  function redraw(){
+    cancelAnimationFrame(animationId);
+    last=0;build();animationId=requestAnimationFrame(frame);
+  }
+  motionPreference.addEventListener('change',e=>{reduceMotion=e.matches;redraw()});
+  addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(redraw,120); });
   // labels on the scene use Inter: draw once the font is in (cached after the first visit), at most 1.5 s later
   const fontsIn = document.fonts ? Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]) : Promise.resolve();
-  fontsIn.then(() => { build(); requestAnimationFrame(frame); });
+  fontsIn.then(redraw);
 })();
 
 /* show / hide password */
