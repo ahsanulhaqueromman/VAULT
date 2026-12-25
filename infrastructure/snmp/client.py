@@ -340,7 +340,7 @@ class UdpSnmpClient:
             raise OperationFailed(f"SNMP agent returned {err_name}")
         return dict(resp.varbinds)
 
-    def _walk(self, sock, addr, pinned_ip: str, target, root_oid: str, max_rows: int = MAX_WALK_ROWS) -> dict:
+    def _walk(self, sock, addr, pinned_ip: str, target, root_oid: str, max_rows: int = MAX_WALK_ROWS, *, strict=False) -> dict:
         """Walk `root_oid` using GETBULK with automatic fallback to GETNEXT -> {suffix: value}."""
         prefix = root_oid + "."
         current = root_oid
@@ -358,8 +358,12 @@ class UdpSnmpClient:
                 if use_bulk:
                     use_bulk = False
                     continue
+                if strict:
+                    raise OperationFailed("SNMP table walk returned an error")
                 break
             if not resp.varbinds:
+                if strict:
+                    raise OperationFailed("SNMP table walk returned no varbinds")
                 break
 
             progressed = False
@@ -367,13 +371,19 @@ class UdpSnmpClient:
             cur_tuple = _oid_tuple(current)
             for oid, val in resp.varbinds:
                 if val is codec.END_OF_MIB or val is codec.NO_SUCH:
+                    if strict and val is codec.NO_SUCH and out:
+                        raise OperationFailed("SNMP table walk ended with noSuch after data")
                     stop = True
                     break
                 if not oid.startswith(prefix):
+                    if strict and _oid_tuple(oid) <= cur_tuple:
+                        raise OperationFailed("SNMP table walk ended before its cursor")
                     stop = True
                     break
                 oid_t = _oid_tuple(oid)
                 if oid_t <= cur_tuple:
+                    if strict:
+                        raise OperationFailed("SNMP table walk did not progress")
                     stop = True
                     break
                 suffix = oid[len(prefix):]
@@ -382,6 +392,8 @@ class UdpSnmpClient:
                 cur_tuple = oid_t
                 progressed = True
                 if len(out) >= max_rows:
+                    if strict:
+                        raise OperationFailed("SNMP table walk reached its safety limit")
                     stop = True
                     break
             if stop or not progressed:
@@ -1059,6 +1071,31 @@ class UdpSnmpClient:
                 )
         return 0, 0, ""
 
+    def _poll_huawei_stack(self, sock, addr, pinned_ip, target):
+        """Bounded, strict reads; no partial results can establish missing members."""
+        tables = [
+            ("modern", mib.OID_HW_STACK_ROLE),
+            ("legacy", mib.OID_HW_STACK_LEGACY_ROLE),
+        ]
+        hint = getattr(target, "stack_table", "")
+        tables.sort(key=lambda item: item[0] != hint)
+        try:
+            for table, oid in tables:
+                roles = self._walk(sock, addr, pinned_ip, target, oid,
+                                   max_rows=mib.MAX_STACK_MEMBERS + 1, strict=True)
+                if not roles:
+                    continue
+                ids = (self._walk(sock, addr, pinned_ip, target, mib.OID_HW_STACK_ID,
+                                  max_rows=mib.MAX_STACK_MEMBERS + 1, strict=True)
+                       if table == "modern" else None)
+                members = mib.parse_huawei_stack_members(roles, ids)
+                # Nonempty malformed/partial data is not permission to choose another
+                # table and infer missing rows from a contradictory result.
+                return members, table if members else ""
+        except OperationFailed:
+            pass
+        return None, ""
+
     def poll_inventory(self, target, include_static: bool = True) -> SnmpSnapshot:
         pinned_ip = self._resolve_pinned(target.ip)
         sock, addr = self._open_socket(pinned_ip, target.port, target.timeout_s)
@@ -1204,7 +1241,17 @@ class UdpSnmpClient:
                 chassis_model=chassis_model,
                 ios_xr=ios_xr,
             )
+            stack_checked = vendor == "huawei" and (
+                getattr(target, "stack_hint", False)
+                or mib.is_huawei_s5735(sys_descr, model_name, chassis_model)
+                or any(mib.is_huawei_s5735(mib.decode_text(value, 120)) for value in ent_descrs.values())
+            )
+            stack_members, stack_table = (self._poll_huawei_stack(sock, addr, pinned_ip, target)
+                                           if stack_checked else (None, ""))
             return SnmpSnapshot(
+                stack_checked=stack_checked,
+                stack_members=stack_members,
+                stack_table=stack_table,
                 interfaces=tuple(ports),
                 sys_name=sys_name,
                 sys_descr=sys_descr,

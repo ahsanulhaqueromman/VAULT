@@ -437,6 +437,43 @@ def evaluate_temp_alert(temperature_c, temp_threshold: int = DEFAULT_TEMP_THRESH
     return bool(temperature_c is not None and temperature_c >= temp_threshold)
 
 
+def update_stack_inventory(previous: dict, current, table: str) -> dict:
+    """Keep confirmed member IDs across role changes, incomplete polls and member loss.
+
+    A member is confirmed after two reliable observations; its first appearance
+    is displayed immediately but is not yet a failure baseline. Only a complete
+    ordinary stack table can mark previously confirmed members as missing.
+    """
+    previous = previous or {}
+    old = previous.get("members", {})
+    if current is None:
+        return {**previous, "status": "UNAVAILABLE"}
+    if not old and len(current) < 2:
+        # A singleton table alone does not establish a redundant stack.
+        return {"table": table}
+    members = {
+        key: {"role": role, "confirmed": key in old, "missing": False}
+        for key, role in current.items()
+    }
+    for key, row in old.items():
+        if row["confirmed"] and key not in members:
+            members[key] = {**row, "missing": True}
+    # Never silently evict a known missing member on repeated renumbering.
+    if len(members) > 32:
+        return {**previous, "status": "UNAVAILABLE"}
+    return {"status": "OK", "table": table, "members": members}
+
+
+def stack_slot_result(inventory: dict) -> tuple:
+    members = inventory.get("members", {})
+    # Missing names first so the existing bounded slot_detail field retains
+    # fault IDs even if a customer's stack has many learned members.
+    ordered = sorted(members.items(), key=lambda item: (not item[1]["missing"], int(item[0])))
+    status = lambda row: "DOWN" if row["missing"] else "ON"
+    detail = ", ".join(f"Stack member {key} ({row['role']}): {status(row)}" for key, row in ordered)
+    return len(members), sum(not row["missing"] for row in members.values()), detail[:512]
+
+
 def health_notice(open_count: int, sample_rows: list):
     """Top-bar Notification Bell item for SNMP PSU / CPU / temperature problems, or None."""
     if not open_count:
@@ -461,6 +498,8 @@ def health_notice(open_count: int, sample_rows: list):
             tags.append(f"Temp {r['temperature_c']}°C")
         if r.get("last_status") == "FAILED":
             tags.append("last-known values; latest poll failed")
+        elif r.get("slot_alert_open") and r.get("stack_status") == "UNAVAILABLE":
+            tags.append("last-known stack state; latest stack read unavailable")
         names.append(f"{label} ({', '.join(tags)})" if tags else label)
     extra = f" + {open_count - len(names)} more" if open_count > len(names) else ""
     title = (

@@ -329,6 +329,62 @@ class SnmpUseCaseTests(unittest.TestCase):
             settings_store=self.settings,
         )
 
+    def test_huawei_stack_presence_loss_role_change_and_unavailable(self):
+        def poll(members, serial="STACK-SERIAL-A", **kwargs):
+            return self.uc.record_poll_result(2, SnmpSnapshot(
+                model_name="S5735-L48P4XE-A-V2", serial_number=serial, stack_checked=True,
+                stack_members=members, stack_table="legacy", **kwargs))
+        both = {"0": "Master", "1": "Standby"}
+        first = poll(both, psu_total=2, psu_on=2, port_count=100, ports_up=59,
+                     slot_total=2, slot_on=2, slot_detail="MPU Board 0: OK, MPU Board 1: OK")
+        self.assertEqual((first.slot_total, first.slot_on, first.slot_alert_open), (2, 2, False))
+        self.assertNotIn("MPU Board", first.slot_detail)  # no duplicate board rows
+        self.assertTrue(all(not r["confirmed"] for r in first.stack_inventory["members"].values()))
+        learned = poll(both)
+        self.assertTrue(all(r["confirmed"] for r in learned.stack_inventory["members"].values()))
+        self.uc.create_profile({"name": "RO", "is_default": True, "community": "unit-test"})
+        target = dict(self.uc.due_targets())[2]
+        self.assertEqual((target.stack_hint, target.stack_table), (True, "legacy"))
+        switched = poll({"0": "Standby", "1": "Master"}, serial="STACK-SERIAL-B")
+        self.assertEqual((switched.slot_total, switched.slot_on, switched.slot_alert_open), (2, 2, False))
+        self.assertEqual(switched.stack_rows[1]["role"], "Master")
+        # Incomplete identity information on a master switchover is not a
+        # confirmed whole-device replacement.
+        id_missing = self.uc.record_poll_result(2, SnmpSnapshot(serial_number="STACK-SERIAL-C"))
+        self.assertEqual((id_missing.stack_status, id_missing.slot_total, id_missing.slot_on), ("UNAVAILABLE", 2, 2))
+        pending = poll(None)
+        self.assertEqual((pending.stack_status, pending.slot_total, pending.slot_on, pending.slot_alert_open),
+                         ("UNAVAILABLE", 2, 2, False))
+        missing = poll({"1": "Master"})
+        self.assertEqual((missing.stack_status, missing.slot_total, missing.slot_on, missing.slot_alert_open),
+                         ("OK", 2, 1, True))
+        self.assertIn("Stack member 0 (Standby): DOWN", missing.slot_detail)
+        self.assertEqual((missing.psu_total, missing.psu_on, missing.port_count, missing.ports_up), (2, 2, 100, 59))
+        if_unavailable = poll(None)
+        self.assertTrue(if_unavailable.slot_alert_open)
+        self.assertEqual(if_unavailable.stack_status, "UNAVAILABLE")
+        failed = self.uc.record_poll_result(2, error="timeout")
+        self.assertEqual((failed.stack_status, failed.last_status, failed.slot_on, failed.slot_alert_open),
+                         ("UNAVAILABLE", "FAILED", 1, True))
+        restored = poll(both)
+        self.assertEqual((restored.stack_status, restored.slot_total, restored.slot_on, restored.slot_alert_open),
+                         ("OK", 2, 2, False))
+        self.assertTrue(all(not r["missing"] for r in restored.stack_rows))
+
+    def test_stack_first_observation_cannot_establish_missing_and_modular_unchanged(self):
+        self.uc.record_poll_result(2, SnmpSnapshot(stack_checked=True, stack_members={"0": "Master", "1": "Standby"},
+                                                   stack_table="legacy"))
+        result = self.uc.record_poll_result(2, SnmpSnapshot(stack_checked=True, stack_members={"0": "Master"},
+                                                            stack_table="legacy"))
+        self.assertFalse(result.slot_alert_open)
+        self.assertEqual(result.slot_total, 1)
+        result = self.uc.record_poll_result(1, SnmpSnapshot(slot_total=3, slot_on=2, slot_detail="RSP1: DOWN"))
+        self.assertTrue(result.slot_alert_open)
+        self.assertEqual((result.slot_total, result.slot_on, result.slot_detail, result.stack_status),
+                         (3, 2, "RSP1: DOWN", ""))
+        self.assertEqual(self.uc.record_poll_result(1, SnmpSnapshot()).slot_detail, "RSP1: DOWN")
+        self.assertEqual(self.uc.record_poll_result(1, SnmpSnapshot()).stack_rows, [])
+
     def test_profile_crud_default_exclusivity_and_encrypted_community(self):
         p1 = self.uc.create_profile({"name": "Core-RO", "community": "bdren-sec", "is_default": True})
         self.assertEqual(p1.community, "enc:bdren-sec")

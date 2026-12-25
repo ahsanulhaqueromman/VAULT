@@ -65,6 +65,7 @@ class DeviceSnmp(models.Model):
     slot_total = models.PositiveSmallIntegerField(default=0)
     slot_on = models.PositiveSmallIntegerField(default=0)
     slot_detail = models.CharField(max_length=512, blank=True, default="")
+    stack_inventory = models.JSONField(default=dict, blank=True)
     cpu_percent = models.PositiveSmallIntegerField(null=True, blank=True)
     temperature_c = models.SmallIntegerField(null=True, blank=True)
     temperature_detail = models.CharField(max_length=255, blank=True, default="")

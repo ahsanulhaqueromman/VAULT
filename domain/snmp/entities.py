@@ -68,6 +68,7 @@ class DeviceSnmp:
     slot_total: int = 0
     slot_on: int = 0
     slot_detail: str = ""
+    stack_inventory: dict = field(default_factory=dict)  # learned member IDs and last reliable states
     cpu_percent: Optional[int] = None
     temperature_c: Optional[int] = None
     temperature_detail: str = ""
@@ -105,6 +106,16 @@ class DeviceSnmp:
     @property
     def has_override(self):
         return self.has_credential_override or self.port_override is not None
+
+    @property
+    def stack_status(self):
+        return self.stack_inventory.get("status", "")
+
+    @property
+    def stack_rows(self):
+        members = self.stack_inventory.get("members", {})
+        return [{"id": int(key), "role": row["role"], "missing": row["missing"]}
+                for key, row in sorted(members.items(), key=lambda pair: int(pair[0]))]
 
     @property
     def psu_down(self):
@@ -145,6 +156,8 @@ class SnmpTarget:
     priv_protocol: str = "AES"
     priv_password: str = field(default="", repr=False)  # plaintext USM privacy passphrase
     context_name: str = ""
+    stack_hint: bool = False             # cached S5735 identity; only honored for Huawei
+    stack_table: str = ""               # previously working, documented role table
 
 
 @dataclass(frozen=True)
@@ -173,6 +186,9 @@ class SnmpSnapshot:
     temp_alert: Optional[bool] = None
     interfaces: tuple = ()
     fru_inventory_read: bool = False  # Cisco FRU rows were checked even if none identified a supply
+    stack_checked: bool = False
+    stack_members: Optional[dict] = None  # None = unavailable/incomplete; map = complete member table
+    stack_table: str = ""
 
 
 @dataclass(frozen=True)

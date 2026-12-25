@@ -77,6 +77,12 @@ OID_HW_PWR_STATE = "1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6"       # HUAWEI-ENTITY-E
 OID_HW_PWR_DESC = "1.3.6.1.4.1.2011.5.25.31.1.1.18.1.9"        # HUAWEI-ENTITY-EXTENT-MIB hwEntityPwrDesc
 OID_HW_DEV_PSU_STATUS = "1.3.6.1.4.1.2011.2.23.1.9.1.2.1.2"    # HUAWEI-LswDEVM-MIB hwdevMPowerStatus (1=active, 2=deactive, 3=not-install, 4=unsupport)
 OID_HW_ENT_OPER_STATUS = "1.3.6.1.4.1.2011.5.25.31.1.1.1.1.2"  # HUAWEI-ENTITY-EXTENT-MIB hwEntityOperStatus
+# HUAWEI-STACK-MIB (S5735 family): both tables list CURRENT members, not failed hardware.
+# https://github.com/librenms/librenms/blob/master/mibs/huawei/HUAWEI-STACK-MIB
+OID_HW_STACK_LEGACY_ROLE = "1.3.6.1.4.1.2011.5.25.183.1.20.1.3"
+OID_HW_STACK_ROLE = "1.3.6.1.4.1.2011.5.25.183.1.25.1.3"
+OID_HW_STACK_ID = "1.3.6.1.4.1.2011.5.25.183.1.25.1.6"
+MAX_STACK_MEMBERS = 32
 OID_JNX_OP_DESCR = "1.3.6.1.4.1.2636.3.1.13.1.5"
 OID_JNX_OP_STATE = "1.3.6.1.4.1.2636.3.1.13.1.6"
 OID_JNX_FRU_STATE = "1.3.6.1.4.1.2636.3.1.15.1.8"              # JUNIPER-MIB::jnxFruState (2=empty, 3=present, 6=online, 8=offline, 10=standby)
@@ -1657,6 +1663,35 @@ def parse_cisco_slots(
             return res
 
     return 0, 0, ""
+
+
+def is_huawei_s5735(*labels: str) -> bool:
+    """Fixed switch family with documented iStack support; do not probe unrelated chassis."""
+    return any(re.search(r"\bS5735(?:[-\s]|$)", label or "", re.I) for label in labels)
+
+
+def parse_huawei_stack_members(roles: dict, ids: dict = None):
+    """A complete role table yields active member IDs; malformed/unknown rows invalidate it.
+
+    Legacy table indices are current member IDs (0..16). The newer table provides
+    an explicit read-only current-ID column (0..254); its index need not equal the ID.
+    Leaf/spine roles describe SVF, not the ordinary fixed-switch iStack monitored here.
+    """
+    if not roles or len(roles) > MAX_STACK_MEMBERS or (ids is not None and set(ids) != set(roles)):
+        return None
+    members = {}
+    for idx, raw_role in roles.items():
+        if not re.fullmatch(r"0|[1-9]\d{0,2}", str(idx)):
+            return None
+        member_id = int(idx) if ids is None else ids[idx]
+        if (type(member_id) is not int or not 0 <= member_id <= (16 if ids is None else 254)
+                or type(raw_role) is not int or raw_role not in (1, 2, 3)
+                or str(member_id) in members):
+            return None
+        members[str(member_id)] = {1: "Master", 2: "Standby", 3: "Member"}[raw_role]
+    # A trustworthy ordinary stack has one master. Failover/ambiguous tables are
+    # unavailable, not evidence of missing members.
+    return members if list(members.values()).count("Master") == 1 else None
 
 
 def parse_huawei_slots(

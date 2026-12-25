@@ -532,7 +532,10 @@
       : "";
     const snmpPsu = snmp && snmp.psu_total > 0 ? `${fmtNum(snmp.psu_on || 0)}/${fmtNum(snmp.psu_total)} ON` : "Not reported";
     const snmpCpu = snmp && snmp.cpu_percent != null ? `${snmp.cpu_percent}%` : "-";
-    const snmpSlots = snmp && snmp.slot_total > 0 ? `Slots ${fmtNum(snmp.slot_on || 0)}/${fmtNum(snmp.slot_total)} OK` : "";
+    const snmpSlots = snmp && snmp.slot_total > 0
+      ? ((snmp.stack_members || []).length
+        ? `Stack ${snmp.stack_status === "UNAVAILABLE" ? "last known " : ""}${fmtNum(snmp.slot_on || 0)}/${fmtNum(snmp.slot_total)} UP`
+        : `Slots ${fmtNum(snmp.slot_on || 0)}/${fmtNum(snmp.slot_total)} OK`) : "";
     const snmpTemp = snmp && snmp.temperature_c != null ? `${snmp.temperature_c}°C` : "";
     const snmpHealthVal = `${snmpPsu}${snmpSlots ? ` · ${snmpSlots}` : ""} · CPU ${snmpCpu}${snmpTemp ? ` · ${snmpTemp}` : ""}`;
     const snmpTiles = snmp && snmp.last_status === "OK"
@@ -814,7 +817,9 @@
     const statusParts = [];
     if (snmp && snmp.last_status === "OK") {
       if (snmp.psu_total > 0) statusParts.push(`PSU ${snmp.psu_on}/${snmp.psu_total} ON`);
-      if (snmp.slot_total > 0) statusParts.push(`Slots ${snmp.slot_on}/${snmp.slot_total} OK`);
+      if (snmp.slot_total > 0) statusParts.push((snmp.stack_members || []).length
+        ? `Stack ${snmp.stack_status === "UNAVAILABLE" ? "last known " : ""}${snmp.slot_on}/${snmp.slot_total} UP`
+        : `Slots ${snmp.slot_on}/${snmp.slot_total} OK`);
       if (snmp.cpu_percent != null) statusParts.push(`CPU ${snmp.cpu_percent}%`);
       if (snmp.temperature_c != null) statusParts.push(`${snmp.temperature_c}°C`);
       if (snmp.psu_alert_open || snmp.slot_alert_open || snmp.cpu_alert_open || snmp.temp_alert_open) statusParts.push("ALERT");

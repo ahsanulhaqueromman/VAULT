@@ -68,6 +68,7 @@ def _to_device_entity(row) -> DeviceSnmp:
         slot_total=row.slot_total,
         slot_on=row.slot_on,
         slot_detail=row.slot_detail,
+        stack_inventory=row.stack_inventory or {},
         cpu_percent=row.cpu_percent,
         temperature_c=row.temperature_c,
         temperature_detail=row.temperature_detail,
@@ -199,6 +200,7 @@ class DjangoSnmpRepository:
             "slot_total": max(0, min(65535, int(cfg.slot_total or 0))),
             "slot_on": max(0, min(65535, int(cfg.slot_on or 0))),
             "slot_detail": (cfg.slot_detail or "")[:512],
+            "stack_inventory": cfg.stack_inventory,
             "cpu_percent": max(0, min(100, int(cfg.cpu_percent))) if cfg.cpu_percent is not None else None,
             "temperature_c": max(-40, min(150, int(cfg.temperature_c))) if cfg.temperature_c is not None else None,
             "temperature_detail": (cfg.temperature_detail or "")[:255],
@@ -224,7 +226,12 @@ class DjangoSnmpRepository:
                 prev = DeviceSnmpRow.objects.filter(device_id=device.pk).first()
                 if prev and prev.last_poll_at and prev.last_poll_at > cfg.last_poll_at:
                     raise Conflict("A newer poll is already available")
-                if prev and replaced(prev.serial_number, snapshot.serial_number):
+                # A master change may expose a different member's serial. It
+                # is not a whole-device replacement for an established stack.
+                known_stack = bool(prev and (prev.stack_inventory or {}).get("members")) and (
+                    snapshot.stack_checked or not snapshot.sys_object_id
+                )
+                if prev and replaced(prev.serial_number, snapshot.serial_number) and not known_stack:
                     event = Replacement.objects.create(device=device, ip=device.ip, previous=prev.serial_number,
                                                        current=cfg.serial_number, detected_at=cfg.last_poll_at)
                     PortReading.objects.filter(device=device).delete()
@@ -288,6 +295,8 @@ class DjangoSnmpRepository:
                 "slot_on": r.slot_on,
                 "slot_down": max(0, r.slot_total - r.slot_on),
                 "slot_detail": r.slot_detail,
+                "stack_status": ((r.stack_inventory or {}).get("status", "")
+                                 if (r.stack_inventory or {}).get("members") else ""),
                 "cpu_percent": r.cpu_percent,
                 "temperature_c": r.temperature_c,
                 "temperature_detail": r.temperature_detail,
