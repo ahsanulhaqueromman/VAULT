@@ -57,11 +57,16 @@ class DjangoDeviceRepository:
                 raise NotFound("Device not found")
             yield to_entity(row)
 
+    def atomic(self):
+        return transaction.atomic()
+
     def save(self, device, *, reset_backup=False):
         values = {f: getattr(device, f) for f in FIELDS}
         try:
             if device.id is None:
-                row = DeviceRow.objects.create(created_by_id=device.created_by_id, **values)
+                # Isolate duplicate inserts so the outer import transaction can continue.
+                with transaction.atomic():
+                    row = DeviceRow.objects.create(created_by_id=device.created_by_id, **values)
                 device.id, device.created_at = row.pk, row.created_at
             else:
                 fields = {f: values[f] for f in EDITABLE_FIELDS}

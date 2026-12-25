@@ -30,6 +30,11 @@ class ZipSpoolTests(unittest.TestCase):
         with zipfile.ZipFile(buf) as z:
             return count, {n: z.read(n).decode() for n in z.namelist()}
 
+    def test_unreadable_snapshot_aborts_instead_of_returning_a_partial_zip(self):
+        with mock.patch.object(storage, "read_text", side_effect=["ok", OSError("gone")]):
+            with self.assertRaises(storage.ApiError):
+                storage.zip_of([self.root / "sw1", self.root / "sw2"], transform=str)
+
     def test_small_archive_in_memory(self):
         count, files = self._zip(32 * 1024 * 1024)
         self.assertEqual(count, 2)

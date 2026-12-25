@@ -63,7 +63,17 @@ resumeJob();
     if(remaining<=0){logoutForIdle();return}
     timer=setTimeout(schedule,remaining);
   };
-  const touch=()=>{if(loggingOut)return;writeLast(Date.now());schedule()};
+  let lastSignal=0;
+  const touch=event=>{
+    if(loggingOut||!event.isTrusted)return;
+    const now=Date.now();
+    if(now-readLast()>=timeout){logoutForIdle();return}
+    writeLast(now);schedule();
+    if(now-lastSignal<15000)return;
+    lastSignal=now;
+    fetch("/api/me",{credentials:"same-origin",headers:{"X-Requested-With":"XMLHttpRequest","X-Vault-Activity":"1"}})
+      .then(r=>{if(r.status===401)location.replace("/login?reason=idle")}).catch(()=>{lastSignal=0});
+  };
   activityEvents.forEach(ev=>addEventListener(ev,touch,{passive:true}));
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)schedule()});
   addEventListener("storage",e=>{if(e.key===KEY&&!loggingOut)schedule()});

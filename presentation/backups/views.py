@@ -208,19 +208,17 @@ def review_all_changes(request):
     return JsonResponse({"reviewed": count})
 
 
-@api(GET="viewer")
+@api(POST="operator")
 def config_search(request):
-    """Config search: devices whose newest saved configuration has a line with the typed text. Operators and
-    viewers search the masked text, so a password or key cannot be found by guessing it."""
+    """Search saved configurations with the same access and masking as reading a file."""
     if not _SEARCH_SEM.acquire(timeout=1.0):
         raise ApiError(503, "Too many config searches are running. Please try again in a moment.")
     try:
-        data = backups_uc.search_configs(request.GET.get("q", ""), _masked(request))
+        data = backups_uc.search_configs(parse_json(request).get("q", ""), _masked(request))
     finally:
         _SEARCH_SEM.release()
     record_audit(request, "backup.config_search",
-                 f"{data['matched']} device(s), {data['matched'] - data['in_newest']} only in an older version",
-                 data["query"][:200])
+                 f"{data['matched']} device(s), {data['matched'] - data['in_newest']} only in an older version")
     return JsonResponse(data)
 
 
@@ -278,7 +276,7 @@ def download_all(request):
 
 
 # ---------- reports ----------
-@api(GET="operator")
+@api(GET="viewer")
 def change_report(request):
     """What changed on every device in the last ?months=1|3|6|12, or ?from=YYYY-MM&to=YYYY-MM."""
     return JsonResponse(backups_uc.change_report(request.GET.get("months"), request.GET.get("from"),

@@ -50,7 +50,6 @@ const pUp=d=>pingMap[d.id]&&pingMap[d.id].up,pDown=d=>pingMap[d.id]&&!pingMap[d.
 const devBad=d=>!!pDown(d);
 /* Online / Offline come from the ping monitor's latest sweep (the same numbers as the Dashboard) */
 const FILTERS=[["all","All"],["online","Online"],["offline","Offline"],["failed","Backup failed"]];
-function renderStats(){paintPing()}
 /* filter chips with the server's counts for the whole inventory ("" while the monitor has no sweep yet) */
 function paintChips(){
   const box=$("#devChips");if(!box)return;
@@ -201,7 +200,6 @@ function paintPing(){
   const byId=new Map(devRows.map(d=>[String(d.id),d]));
   document.querySelectorAll(".vt[data-vid]").forEach(el=>{const d=byId.get(el.dataset.vid);if(!d)return;const bad=devBad(d);if(el.classList.contains("st-bad")!==bad){el.classList.toggle("st-bad",bad);el.classList.toggle("st-ok",!bad)}});
   paintChips();
-  const c=devMeta.counts,el=$("#onlineNow");if(el)el.innerHTML=c.online!=null?ofTotal(c.online,c.all):"-";
 }
 const pingActive=()=>PAGE==="devices"&&!!$("#pingOn")?.checked&&!document.hidden;
 async function pingVisible(){   /* only the rows on screen */
@@ -429,16 +427,21 @@ async function submitDevice(f){
       const ips=splitIps(b.ip);delete b.name;
       const r=await api("/api/devices/import",J("POST",{...b,lines:ips.join("\n")}));
       const why=(r.skipped_detail||[]).slice(0,4).map(s=>`${s.ip} (${s.reason})`).join("; ");
-      sound=r.added?"add":"warn";
-      msg=`${r.added} of ${ips.length} devices added`+(r.added?"; their first backups start automatically.":".")+(r.skipped?` Skipped ${r.skipped}: ${why}${r.skipped>4?" and more":""}.`:"");
-      opt={type:!r.added?"warning":r.skipped?"warning":"success",title:r.added?`${r.added} device${r.added===1?"":"s"} added`:"No devices added"};
+      const dispatched=["queued","started"].includes(r.initial_backup);
+      sound=r.added&&dispatched?"add":"warn";
+      msg=`${r.added} of ${ips.length} devices added`+(r.added?dispatched?`. First backups ${r.initial_backup}.`:". First backups could not start. Check Backup Jobs.":".")+(r.skipped?` Skipped ${r.skipped}: ${why}${r.skipped>4?" and more":""}.`:"");
+      opt={type:!r.added||!dispatched?"warning":r.skipped?"warning":"success",title:r.added?`${r.added} device${r.added===1?"":"s"} added`:"No devices added"};
       if(!r.added){sfx.play(sound);toast(msg,opt);return}
       f.dlg.close();sfx.play(sound);toast(msg,opt);loadDevices();
       document.dispatchEvent(new CustomEvent("vault:device-added",{detail:{imported:true,added:r.added}}));
       return;
     }
     else{
-      const res=await api("/api/devices",J("POST",b));sound="add";msg="The device was added. Its first backup will read the device name automatically.";opt={title:"Device added"};
+      const res=await api("/api/devices",J("POST",b));
+      const dispatched=["queued","started"].includes(res.initial_backup);
+      sound=dispatched?"add":"warn";
+      msg=dispatched?`The device was added. First backup ${res.initial_backup}.`:"The device was added. Its first backup could not start. Check Backup Jobs.";
+      opt={title:"Device added",type:dispatched?"success":"warning"};
       f.dlg.close();sfx.play(sound);toast(msg,opt);loadDevices();
       document.dispatchEvent(new CustomEvent("vault:device-added",{detail:{id:res.id,device:res.device||null}}));
       return;

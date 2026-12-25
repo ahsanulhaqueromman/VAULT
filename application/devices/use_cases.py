@@ -4,6 +4,9 @@ They apply the domain rules and talk to the outside only through ports (DeviceRe
 InitialBackup), so they run the same against PostgreSQL or the in-memory fakes of the unit tests.
 Presentation gets an instance from the composition root (config/container.py).
 """
+from contextlib import contextmanager
+import logging
+
 from domain.devices import rules
 from domain.devices.entities import CredentialGroup, Device, ImportResult
 from domain.shared.errors import Conflict, NotFound, OperationFailed, PermissionDenied, ValidationError
@@ -65,6 +68,21 @@ class DeviceUseCases:
         return device
 
     # ---------- add / edit / delete ----------
+    @contextmanager
+    def create_inventory(self, payload, actor, *, lines=None):
+        """Commit inventory, profile assignments and the caller's audit entries together."""
+        profile = payload.get("snmp_profile_id")
+        credential = payload.get("credential_id")
+        with self.repo.atomic():
+            if lines is None:
+                result = ImportResult(created=[self.add(payload, credential, actor)], skipped=[])
+            else:
+                result = self.import_lines(payload, lines, credential, actor)
+            if profile not in (None, "", 0, "0"):
+                for device in result.created:
+                    self.snmp.assign_device_profile(device.id, profile)
+            yield result
+
     def add(self, payload, credential_id, actor):
         """Add one device (the IP must be unique). A saved login is used only by an administrator."""
         self._authorize_destination(actor)
@@ -147,7 +165,11 @@ class DeviceUseCases:
         """Dispatch after the save commits so the worker reads the new connection settings."""
         if not devices:
             return None, "not_needed"
-        job = self.initial_backup.start([d.id for d in devices], actor.username, edited=edited)
+        try:
+            job = self.initial_backup.start([d.id for d in devices], actor.username, edited=edited)
+        except Exception:
+            logging.getLogger("dbms").exception("Backup dispatch failed after saving %d device(s)", len(devices))
+            return None, "failed"
         if not job:
             return None, "not_needed"
         return job, "queued" if job == "queued" else "started"

@@ -7,9 +7,9 @@
 const bkAttr=(a,d,f)=>`data-a="${a}" data-d="${esc(d)}" data-f="${esc(f)}"`;
 const FOLDER_IC='<svg class="bk-ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
 function backupActions(d,f,prev){
-  return `<button class="link" ${bkAttr("view",d,f.file)}>View</button>
+  return `<button class="link op" ${bkAttr("view",d,f.file)}>View</button>
     <a class="link op" href="/api/backups/${encodeURIComponent(d)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a>
-    ${prev?`<button class="link" ${bkAttr("diff",d,f.file)} data-p="${esc(prev)}">Compare with previous</button>`:""}`;
+    ${prev?`<button class="link op" ${bkAttr("diff",d,f.file)} data-p="${esc(prev)}">Compare with previous</button>`:""}`;
 }
 function bkRow(d,f,prev,latest){
   return `<div class="row"><span class="n">${esc(f.name||f.file)}${latest?' <span class="tag">Latest</span>':""}</span><span class="t">${esc(fmtBdDateTime(f.time))} &middot; ${(f.size/1024).toFixed(1)} KB</span>
@@ -76,7 +76,7 @@ async function renderDeviceTree(tree, box){
                 ? `<span class="t">Configuration changed: ${esc(meta.last_change_date)}</span>`
                 : '<span class="t">Configuration saved on this date</span>');
           return `<div class="tree-day"><div class="tree-day-title">${FOLDER_IC}${esc(d.day)} ${isLatest?'<span class="tag latest-tag">Latest</span>':""}${changeLabel}</div>`+
-            (sortedFiles.length?sortedFiles.map(f=>`<div class="row tree-file${String(f.file||"")===latestFilePath?' latest-jump-target':""}"${String(f.file||"")===latestFilePath?' data-latest-file="1"':""}><span class="n">${esc(f.name)}${String(f.file||"")===latestFilePath?' <span class="tag latest-tag">Latest</span>':""}</span><span class="t">${(f.size/1024).toFixed(1)} KB · ${esc(fmtBdDateTime(f.time))}</span><span><button class="link" ${bkAttr("view",tree.device,f.file)}>View</button><a class="link op" data-seen="${esc(f.file)}" href="/api/backups/${encodeURIComponent(tree.device)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a><button class="link d adm" ${bkAttr("del",tree.device,f.file)}>Delete</button></span></div>`).join(""):`<div class="row tree-file"><span class="t">Configuration checked. No changes found. ${meta.last_change_file ? `Last saved: ${esc(meta.last_change_file)}` : 'No configuration has been saved yet.'}</span></div>`)+`</div>`;
+            (sortedFiles.length?sortedFiles.map(f=>`<div class="row tree-file${String(f.file||"")===latestFilePath?' latest-jump-target':""}"${String(f.file||"")===latestFilePath?' data-latest-file="1"':""}><span class="n">${esc(f.name)}${String(f.file||"")===latestFilePath?' <span class="tag latest-tag">Latest</span>':""}</span><span class="t">${(f.size/1024).toFixed(1)} KB · ${esc(fmtBdDateTime(f.time))}</span><span><button class="link op" ${bkAttr("view",tree.device,f.file)}>View</button><a class="link op" data-seen="${esc(f.file)}" href="/api/backups/${encodeURIComponent(tree.device)}/${f.file.split("/").map(encodeURIComponent).join("/")}?download=1">Download</a><button class="link d adm" ${bkAttr("del",tree.device,f.file)}>Delete</button></span></div>`).join(""):`<div class="row tree-file"><span class="t">Configuration checked. No changes found. ${meta.last_change_file ? `Last saved: ${esc(meta.last_change_file)}` : 'No configuration has been saved yet.'}</span></div>`)+`</div>`;
         }).join("")+`</details>`).join("")+`</details>`).join("");
   }catch(err){box.innerHTML=errorState("Could not load the backup folders",err)}
 }
@@ -150,7 +150,7 @@ const bkSearchInput=$("#bkSearch");
 if(bkSearchInput){bkSearchInput.addEventListener("input",()=>{bkFocus=null;PAGES.backups=1;renderBackups()});}
 const bkSearchClear=$("#bkSearchClear");
 if(bkSearchClear){bkSearchClear.addEventListener("click",()=>{if(bkSearchInput)bkSearchInput.value="";bkFocus=null;PAGES.backups=1;renderBackups();bkSearchInput?.focus()});}
-/* ---- Config search (#cfgForm): find text in the saved configurations of every device (/api/config-search):
+/* ---- Config search (#cfgForm): operators and administrators find text in the saved configurations of every device (/api/config-search):
    the newest configuration when it has the text, otherwise the newest older version that has it ---- */
 /* wrap every search piece in <mark>, ignoring case; the text is escaped piece by piece */
 function cfgMark(text,terms){
@@ -183,7 +183,7 @@ if(cfgForm){
     if(!q){$("#cfgQ").focus();return}
     go.disabled=true;go.textContent="Searching…";$("#cfgClear").hidden=false;
     $("#cfgOut").innerHTML='<div class="loading-block" role="status"><span class="spin"></span>Searching configurations…</div>';
-    try{cfgRender(await api("/api/config-search?q="+encodeURIComponent(q)))}
+    try{cfgRender(await api("/api/config-search",J("POST",{q})))}
     catch(err){$("#cfgOut").innerHTML=err.status===400?`<div class="cfg-sum"><span class="t">${esc(err.message)}</span></div>`:errorState("Could not search the configurations",err)}
     finally{go.disabled=false;go.textContent="Search"}
   });
@@ -272,7 +272,7 @@ function deviceCompareControls(folder,files){
   const [latest,previous]=files;
   const action=previous?`${bkAttr("diff",folder,latest.file)} data-p="${esc(previous.file)}"`:
     'disabled aria-describedby="dpCompareHint"';
-  return `<span class="dp-compare">
+  return `<span class="dp-compare op">
     ${previous?"":'<span id="dpCompareHint">Requires 2 saved versions</span>'}
     <button class="b" type="button" id="dpCompare" ${action}>
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -355,7 +355,7 @@ async function loadDevicePage(id){
     let latestRow=files.length?bkRow(folder,latest,"",true):`<div class="row"><span class="t">No configuration backup saved yet.</span></div>`;
     if(latest&&isUnread(latest.file)){latestRow=latestRow.replace('class="row"','class="row latest-blink"').replace('<span class="tag">','<span class="tag blink-tag">')}
     $("#dpGroup").innerHTML=`<div class="group"><h3><span class="tree-open tree-open-lbl">${FOLDER_IC}${esc(folder)}</span><span>${files.length} saved version${files.length===1?"":"s"}${latest?` &middot; last backup ${esc(fmtBdDateTime(latest.time))}`:""}</span>${deviceCompareControls(folder,files)}</h3>`+
-      (files.length>2?`<form id="dpCompareForm" aria-label="Compare saved backups" hidden>
+      (files.length>2?`<form class="op" id="dpCompareForm" aria-label="Compare saved backups" hidden>
         <label>Newer version<select id="dpNewer"></select></label>
         <label>Older version<select id="dpOlder"></select></label>
         <button class="b p" type="submit">Compare versions</button>

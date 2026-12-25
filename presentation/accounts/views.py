@@ -3,6 +3,8 @@
 Views read the request, call the account use cases (config.container.accounts()), record the audit entry
 and answer. Signing a browser in is done with the WebSessions adapter (config.container.web_sessions()).
 """
+import time
+
 from django.contrib.auth import logout
 from django.conf import settings
 from django.http import HttpResponseForbidden, JsonResponse
@@ -88,6 +90,7 @@ def setup(request):
             return redirect("login")
         if user is not None:
             container.web_sessions().sign_in(request, user.id)
+            request.session["_created_at"] = request.session["_last_activity"] = int(time.time())
             record_audit(request, "setup.first_admin", username, "First administrator created")
             return redirect("/")
     return _auth_page(request, title="Create administrator", setup=True, button="Create account",
@@ -135,7 +138,6 @@ def _remember_browser(response, username):
 def login_view(request):
     """Page: sign in. 4 wrong passwords from one address block that address for 5 minutes, except for
     browsers that signed in as the same user before (_known_browser)."""
-    import time
     if container.accounts().needs_setup():
         return redirect("setup")
     if request.user.is_authenticated and request.user.is_active:
@@ -156,7 +158,7 @@ def login_view(request):
                 remember = str(request.POST.get("remember") or "").strip().lower() in ("1", "true", "on", "yes")
                 now_ts = int(time.time())
                 request.session["_created_at"] = now_ts
-                request.session["_last_seen"] = now_ts
+                request.session["_last_seen"] = request.session["_last_activity"] = now_ts
                 request.session["_remember"] = remember
                 # "Keep me signed in": persistent multi-day cookie (DBMS_REMEMBER_DAYS) with no 15-min idle sign-out.
                 request.session.set_expiry(settings.SESSION_REMEMBER_SECONDS if remember else 0)

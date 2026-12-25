@@ -91,7 +91,7 @@ function cmdNote(title,text,steps,dismiss){
              :`<p class="rad-help-end">This note goes away by itself once it is fixed.</p>`}</details></div>`;
 }
 const CMD_DISMISSED={rejected:"It comes back only if a device that is not in NAS sends again.",
-                     dropped:"It comes back only if a device sends too many messages again."};
+                     dropped:"It comes back if more messages are dropped."};
 function renderCmdStatus(){
   const r=cmdData.receiver||{},box=$("#cmdStatus");
   const notes=[],setup=`<a href="${esc(PAGE_URL["radius-setup"]||"/radius/setup")}">Device Setup</a>`;
@@ -113,8 +113,8 @@ function renderCmdStatus(){
       `If it is an old address the device no longer sends from, or not your device, nothing has to change.`,
       `Then dismiss this note.`],"rejected"));
   }
-  if(r.dropped)notes.push(cmdNote(`${fmtNum(r.dropped)} message${r.dropped===1?" was":"s were"} dropped`,"because a device sent more than 200 per second.",[
-    "Reduce the volume of syslog messages that the device sends to VAULT.",
+  if(r.dropped)notes.push(cmdNote(`${fmtNum(r.dropped)} message${r.dropped===1?" was":"s were"} dropped`,"because a sender exceeded the rate limit or the database backlog filled the queue.",[
+    "Check database availability and reduce excessive syslog traffic.",
     `Then dismiss this note.`],"dropped"));
   box.innerHTML=notes.join("");
   box.querySelectorAll("[data-cmd-dismiss]").forEach(b=>b.onclick=async()=>{

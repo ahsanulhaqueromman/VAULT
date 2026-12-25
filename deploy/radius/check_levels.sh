@@ -186,7 +186,7 @@ else
       if [ -n "$lim" ]; then
         where="$lim"
       else
-        bad "user '$u' has no device-access entry in dbms_user_nas (fail-closed policy will deny logins)" "run: sudo -u vault /opt/vault/.venv/bin/python /opt/vault/manage.py radius_init"
+        bad "user '$u' has no device-access entry in dbms_user_nas (fail-closed policy will deny logins)" "review and explicitly set the intended device access for this user in VAULT"
       fi
     else
       where="all devices (no dbms_user_nas table)"

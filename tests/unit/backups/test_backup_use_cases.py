@@ -267,7 +267,7 @@ class UseCaseTests(unittest.TestCase):
         uc.summary_pdf("weekly", show_users=False)
         self.assertFalse(uc.summary.show_users)
 
-    def test_viewer_can_view_config_and_refresh_live_but_cannot_download(self):
+    def test_viewer_can_refresh_live_but_cannot_read_search_or_download_config(self):
         import json
         import sys
         from types import SimpleNamespace
@@ -347,6 +347,18 @@ class UseCaseTests(unittest.TestCase):
                 resp_view = bk_views.backup_file(req_view, "sw1", "a.txt")
                 self.assertEqual(resp_view.status_code, 403)
                 fake_bk.text.assert_not_called()
+                self.assertEqual(bk_views.diff(req_view, "sw1").status_code, 403)
+                search = SimpleNamespace(method="POST", path="/api/config-search", GET={}, user=user)
+                self.assertEqual(bk_views.config_search(search).status_code, 403)
+                fake_bk.search_configs.assert_not_called()
+                search.user = OperatorUser()
+                fake_bk.search_configs.return_value = {"matched": 1, "in_newest": 0, "query": "private-term"}
+                with mock.patch.object(bk_views, "parse_json", return_value={"q": "private-term"}):
+                    self.assertEqual(bk_views.config_search(search).status_code, 200)
+                    fake_bk.search_configs.assert_called_once_with("private-term", True)
+                    self.assertNotIn("private-term", str(bk_views.record_audit.call_args))
+                search.method = "GET"
+                self.assertEqual(bk_views.config_search(search).status_code, 405)
 
                 req_operator = SimpleNamespace(method="GET", path="/api/backups/sw1/a.txt", GET={}, user=OperatorUser())
                 resp_operator = bk_views.backup_file(req_operator, "sw1", "a.txt")

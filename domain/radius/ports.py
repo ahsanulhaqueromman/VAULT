@@ -33,11 +33,11 @@ class RadiusDirectory(Protocol):
 
 
 class RadiusAdmin(Protocol):
-    def create_user(self, username: str, password: str, level: str, devices=(), types=()) -> None: ...
+    def create_user(self, username: str, password: str, level: str, devices=(), types=(), *, allow_all=False) -> None: ...
 
     # None = leave as it is
     def update_user(self, username: str, level: Optional[str] = None, password: Optional[str] = None,
-                    devices=None, types=None) -> None: ...
+                    devices=None, types=None, *, allow_all=False) -> None: ...
 
     def set_user_active(self, username: str, active: bool) -> None: ...   # False = FreeRADIUS refuses every login
 

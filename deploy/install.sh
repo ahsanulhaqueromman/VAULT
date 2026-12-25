@@ -165,12 +165,18 @@ step "Program files"
 mkdir -p "$APP_DIR" "$BACKUP_ROOT"; chmod 700 "$BACKUP_ROOT"
 # the data folder (backups, secret.key, sessions, SSH host keys) is never touched, also when .env moves it
 # somewhere else inside the program folder with DBMS_DATA
-KEEP=(--exclude='/data/'); TAR_KEEP=(--exclude=./data)
-DATA_PATH="$(env_get DBMS_DATA)"
-if [ -n "$DATA_PATH" ] && [[ "$DATA_PATH" == "$APP_DIR"/* ]]; then
-  rel="${DATA_PATH#"$APP_DIR"/}"; rel="${rel%/}"
-  KEEP+=(--exclude="/$rel/"); TAR_KEEP+=(--exclude="./$rel"); KEEP_TOP="${rel%%/*}"
-  ok "data folder $DATA_PATH is kept as it is"
+APP_DIR="$(cd "$APP_DIR" && pwd -P)"
+SRC="$(cd "$SRC" && pwd -P)"
+[ "$APP_DIR" != / ] || die "Refusing to update the filesystem root"
+rel="$(python3 -I -B "$SRC/core/environment.py" "$APP_DIR")" || die "Cannot safely determine DBMS_DATA. No files synchronized."
+KEEP_TOP=data
+KEEP=(--exclude='/data'); TAR_KEEP=(--exclude=./data)
+if [ -n "$rel" ] && [ "$rel" != data ]; then
+  KEEP_TOP="${rel%%/*}"
+  # Protect ancestors too. A source file replacing a parent directory must never remove storage.
+  [ ! -e "$SRC/$KEEP_TOP" ] || [ "$SRC" = "$APP_DIR" ] || die "DBMS_DATA overlaps a release path: $KEEP_TOP"
+  KEEP+=(--exclude="/$KEEP_TOP"); TAR_KEEP+=(--exclude="./$KEEP_TOP")
+  ok "data folder $APP_DIR/$rel is kept as it is"
 fi
 CODE_BACKUP=""
 if [ "$MODE" = update ]; then
@@ -350,13 +356,13 @@ if [ "$WANT_RADIUS" = 1 ]; then
     || warn "could not configure the FreeRADIUS sql module; run: sudo bash $APP_DIR/deploy/radius/setup_sql.sh"
 
   # Make .env readable by $SVC_USER before running radius_init (env_set above may reset ownership to root),
-  # and backfill '*' markers for unrestricted users BEFORE activating the fail-closed dbms_device_limit policy.
+  # and never infer wildcard access for accounts with missing grants during an update.
   chown "root:$SVC_USER" "$APP_DIR/.env"; chmod 640 "$APP_DIR/.env"
-  if py radius_init >/dev/null 2>&1; then
+  if py radius_init >/dev/null; then
     RADIUS_INIT_DONE=1
     ok "RADIUS tables and device-access markers ready"
   else
-    warn "RADIUS database not reachable yet: skipping dbms_device_limit update until radius_init succeeds"
+    warn "RADIUS initialization failed. Check connectivity and unassigned users. Existing policy left unchanged."
   fi
 
   # "where this user may log in" policy (RADIUS / AAA -> AAA Users)
@@ -402,7 +408,7 @@ chown "root:$SVC_USER" "$APP_DIR/.env"; chmod 640 "$APP_DIR/.env"
 if [ -n "$(env_get RADIUS_DB_PASSWORD)" ] && [ "$(env_get RADIUS_DB_PASSWORD)" != "change-me" ]; then
   step "RADIUS / AAA"
   if [ "$RADIUS_INIT_DONE" != 1 ]; then
-    if py radius_init >/dev/null 2>&1; then ok "RADIUS tables ready"; else warn "RADIUS database not reachable: check RADIUS_DB_* in .env (the rest works)"; fi
+    if py radius_init >/dev/null; then ok "RADIUS tables ready"; else warn "RADIUS initialization incomplete. Review the error and existing access assignments."; fi
   fi
   if command -v freeradius >/dev/null 2>&1 || command -v radiusd >/dev/null 2>&1; then
     # radpostauth columns (nasipaddress, nasidentifier, calledstationid, callingstationid = source IP) + the post-auth query
@@ -431,9 +437,9 @@ if [ -n "$(env_get RADIUS_DB_PASSWORD)" ] && [ "$(env_get RADIUS_DB_PASSWORD)" !
       if visudo -cf "$WORK/dbms-radius" >/dev/null; then install -m 440 "$WORK/dbms-radius" /etc/sudoers.d/vault-radius; ok "the app may restart FreeRADIUS after NAS changes"; fi
       rm -f "$WORK/dbms-radius"
     fi
-    if APP_DIR="$APP_DIR" ENV_FILE="$APP_DIR/.env" SVC_USER="$SVC_USER" bash "$APP_DIR/deploy/radius/enable_firewall_sync.sh" >/dev/null 2>&1; then
-      ok "firewall: RADIUS 1812-1813/udp open only for NAS devices"
-    else warn "RADIUS firewall sync not enabled; run: sudo bash $APP_DIR/deploy/radius/enable_firewall_sync.sh"; fi
+    if APP_DIR="$APP_DIR" ENV_FILE="$APP_DIR/.env" SVC_USER="$SVC_USER" bash "$APP_DIR/deploy/radius/enable_firewall_sync.sh"; then
+      ok "managed RADIUS firewall rules synchronized"
+    else warn "RADIUS firewall sync not confirmed. Check ufw and run: sudo bash $APP_DIR/deploy/radius/enable_firewall_sync.sh"; fi
   fi
 fi
 
@@ -557,13 +563,19 @@ if command -v ufw >/dev/null 2>&1 && ! ufw status 2>/dev/null | grep -q "Status:
   if [ "$DO_UFW" = 1 ]; then
     step "Firewall (ufw)"
     # allow SSH FIRST so enabling the firewall never locks the admin out
-    ufw allow OpenSSH >/dev/null 2>&1 || true
-    ufw allow 22/tcp  >/dev/null 2>&1 || true
-    if command -v nginx >/dev/null 2>&1; then ufw allow 80/tcp >/dev/null 2>&1 || true; ufw allow 443/tcp >/dev/null 2>&1 || true; fi
+    ufw allow OpenSSH >/dev/null 2>&1 || ufw allow 22/tcp >/dev/null || die "Could not prepare SSH access. Firewall left inactive."
+    if command -v nginx >/dev/null 2>&1; then
+      ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null || die "Could not prepare web access. Firewall left inactive."
+    fi
     if ufw --force enable >/dev/null 2>&1; then
-      ok "firewall on (SSH and web stay open)"
-      # open RADIUS 1812/1813 only for the devices on NAS Clients (none yet = closed until you add them)
-      [ -x /usr/local/sbin/vault-radius-firewall ] && { /usr/local/sbin/vault-radius-firewall >/dev/null 2>&1 || true; ok "RADIUS 1812-1813/udp opened for NAS devices only"; }
+      ok "firewall enabled"
+      if [ -x /usr/local/sbin/vault-radius-firewall ]; then
+        if /usr/local/sbin/vault-radius-firewall; then
+          ok "managed RADIUS firewall rules synchronized"
+        else
+          warn "RADIUS firewall sync failed. Check NAS connectivity and ufw rules."
+        fi
+      fi
     else warn "could not turn on ufw; later run:  sudo ufw allow OpenSSH && sudo ufw enable"; fi
   fi
 fi

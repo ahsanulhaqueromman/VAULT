@@ -6,7 +6,7 @@
 #
 #  Install / upgrade (Debian/Ubuntu paths; on RHEL use /etc/raddb instead of /etc/freeradius/3.0):
 #
-#    1. python manage.py radius_init                  (creates tables, index, and backfills '*' markers FIRST)
+#    1. python manage.py radius_init                  (creates tables and index; explicitly review access before switching)
 #    2. sudo cp deploy/radius/dbms_device_limit /etc/freeradius/3.0/policy.d/
 #    3. In /etc/freeradius/3.0/sites-enabled/default, inside "authorize { ... }",
 #       add this line directly AFTER the "-sql" (or "sql") line:

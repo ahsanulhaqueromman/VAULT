@@ -31,9 +31,11 @@ class RadiusUseCases:
         devices, groups = rules.devices(data, self._pickable()), rules.device_groups(data)
         if self.directory.user_exists(username):
             raise Conflict("A RADIUS user with this name already exists", field="username")
-        self.admin.create_user(username, password, level, devices, groups)
-        self.admin.audit(actor, "user.create", username, f"{level}; {rules.scope(devices, groups)}", ip)
-        return {"username": username, "level": level, "devices": devices, "types": groups}
+        mode = rules.access_mode(data, devices, groups)
+        allow_all = mode == "all"
+        self.admin.create_user(username, password, level, devices, groups, allow_all=allow_all)
+        self.admin.audit(actor, "user.create", username, f"{level}; {rules.scope(devices, groups, allow_all=allow_all)}", ip)
+        return {"username": username, "level": level, "devices": devices, "types": groups, "access_mode": mode}
 
     def _existing(self, username):
         if hasattr(self.directory, "canonical_username"):
@@ -46,21 +48,22 @@ class RadiusUseCases:
         return username
 
     def update_user(self, actor, ip, username, data):
-        """Change the level, and the password and / or the devices when the form sends them (both "devices" and
-        "types" absent = keep the current access)."""
+        """Preserve grants on edits that omit devices, types and access_mode."""
         username = self._existing(username)
         level, password = rules.level(data), rules.password(data, required=False)
-        access = "devices" in data or "types" in data
+        access = "devices" in data or "types" in data or "access_mode" in data
+        allow_all = False
         if access:
-            current = self.directory.access_of(username) if hasattr(self.directory, "access_of") else {}
+            current = self.directory.access_of(username) if ("devices" in data) != ("types" in data) else {}
             devices = (rules.devices(data, self._pickable()) if "devices" in data
                        else list(current.get("devices") or ()))
             groups = (rules.device_groups(data) if "types" in data
                       else list(current.get("types") or ()))
+            allow_all = rules.access_mode(data, devices, groups) == "all"
         else:
             devices = groups = None
-        self.admin.update_user(username, level, password or None, devices, groups)
-        detail = level + (f"; {rules.scope(devices, groups)}" if access else "") + (" +password" if password else "")
+        self.admin.update_user(username, level, password or None, devices, groups, allow_all=allow_all)
+        detail = level + (f"; {rules.scope(devices, groups, allow_all=allow_all)}" if access else "") + (" +password" if password else "")
         self.admin.audit(actor, "user.update", username, detail, ip)
         return {"username": username, "level": level}
 

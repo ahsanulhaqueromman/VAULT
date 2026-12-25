@@ -21,6 +21,7 @@ $o("#jobsRunAll").onclick=async()=>{await runBackup([]);loadJobs()};     /* the 
 function jobState(j){
   const c=j.counts||{};
   if(!j.finished)return ["run","Running"];
+  if(j.unattempted)return ["warn","Interrupted"];
   if(c.CANCELLED)return ["stop","Stopped"];
   if(c.FAILED&&!((c.SUCCESS||0)+(c.UNCHANGED||0)))return ["bad","Failed"];
   if(c.FAILED)return ["warn","Completed with failures"];
@@ -47,11 +48,12 @@ function jobCard(j,isOpen){
       <span><small>Saved (changed)</small><b class="plus">${c.SUCCESS||0}</b></span><span><small>Unchanged</small><b>${c.UNCHANGED||0}</b></span>
       <span><small>Failed</small><b class="minus">${failed}</b></span><span><small>Stopped</small><b>${c.CANCELLED||0}</b></span>
       <span><small>Avg per device</small><b>${j.avg_device_s!=null?j.avg_device_s+" s":"-"}</b></span><span><small>Job ID</small><b class="mono">${esc(j.id)}</b></span></div>`;
-  const problems=shown.length?`<div class="job-fh"><b>Devices that need attention (${failed+(c.CANCELLED||0)})</b>
+  const missing=j.unattempted?`<p class="rep-note">Interrupted. ${j.unattempted} device(s) have no recorded result. Check the retry queue.</p>`:"";
+  const problems=missing+(shown.length?`<div class="job-fh"><b>Devices that need attention (${failed+(c.CANCELLED||0)})</b>
       ${j.failed_ids&&j.failed_ids.length?`<button type="button" class="b op" data-job-retry="${esc(j.id)}">Retry ${j.failed_ids.length} failed device${j.failed_ids.length===1?"":"s"}</button>`:""}</div>
     <div class="tbl"><table><thead><tr><th>Device</th><th class="ctr">IP address</th><th class="ctr">Result</th><th>Reason</th></tr></thead><tbody>${shown.map(f=>`<tr><td><strong>${esc(f.name||f.ip)}</strong></td><td class="m ctr">${esc(f.ip)}</td><td class="ctr"><span class="pill ${f.status==="FAILED"?"FAILED":""}">${f.status==="FAILED"?"Failed":"Stopped"}</span></td><td class="log-message">${esc(f.message?backupMessage(f.message):"No reason recorded")}</td></tr>`).join("")}</tbody></table></div>
     ${failed+(c.CANCELLED||0)>shown.length?`<p class="rep-note">Showing the first ${shown.length}. Activity Logs lists every failure with its reason.</p>`:""}`
-    :`<p class="rep-note">${!j.finished?`Running: ${j.done} of ${j.total} devices done.`:c.CANCELLED?"The job was stopped; devices that had not finished were skipped and nothing was saved for them.":"Every device in this run finished successfully."}</p>`;
+    :j.unattempted?"":`<p class="rep-note">${!j.finished?`Running: ${j.done} of ${j.total} devices done.`:c.CANCELLED?"The job was stopped; devices that had not finished were skipped and nothing was saved for them.":"Every device in this run finished successfully."}</p>`);
   return `<details class="job ${cls}" data-key="${esc(j.id)}" data-job="${esc(j.id)}"${isOpen?" open":""}>
     <summary>
       <span class="job-st"><i></i>${esc(label)}</span>

@@ -130,7 +130,7 @@ def seed():
     from infrastructure.radius.models import RadCheck
     for username, level, devices in users:
         if not RadCheck.objects.filter(username=username).exists():
-            radius.create_user(username, "Sample-password-2026", level, devices)
+            radius.create_user(username, "Sample-password-2026", level, devices, allow_all=not devices)
     radius.set_user_active("tanvir", False)
 
     events = [  # minutes ago, device, user, from, kind, command

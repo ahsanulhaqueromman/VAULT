@@ -9,47 +9,15 @@ import secrets
 import sys
 from pathlib import Path
 
+from core.environment import data_directory, load_dotenv
 from core.keys import load_or_create_key
 
 BASE_DIR = Path(__file__).resolve().parents[2]          # config/settings/base.py -> project root
 
 
 # ---------- tiny .env loader (no extra dependency) ----------
-def _load_dotenv(path):
-    """Load simple KEY=VALUE entries; tolerate BOM, export, quotes and inline comments.
+load_dotenv(BASE_DIR / ".env", os.environ)
 
-    Existing non-empty process environment variables take precedence. An empty
-    variable in the shell does not suppress a value supplied by the project .env.
-    """
-    if not path.is_file():
-        return
-    for raw in path.read_text(encoding="utf-8-sig").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        if line.startswith("export "):
-            line = line[7:].lstrip()
-        if "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        key = key.strip()
-        value = value.strip()
-        if not key:
-            continue
-        if value and value[0] in ("'", '"'):
-            quote = value[0]
-            end_q = value.find(quote, 1)
-            if end_q != -1 and not value[end_q + 1:].split("#", 1)[0].strip():
-                value = value[1:end_q]
-            else:
-                value = value.split(" #", 1)[0].rstrip()
-        else:
-            value = value.split(" #", 1)[0].rstrip()
-        if not os.environ.get(key):
-            os.environ[key] = value
-
-
-_load_dotenv(BASE_DIR / ".env")
 
 def env_int(name, default):
     raw = os.environ.get(name)
@@ -75,7 +43,7 @@ def env_list(name, default=""):
 
 
 # ---------- data folders (database, backups, keys) ----------
-DATA_DIR = Path((os.environ.get("DBMS_DATA") or "").strip() or (BASE_DIR / "data"))
+DATA_DIR = data_directory(BASE_DIR, os.environ)
 BACKUP_DIR = DATA_DIR / "backups"
 BACKUP_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -197,7 +165,7 @@ RADIUS_DYNAMIC_CLIENTS = env_flag("RADIUS_DYNAMIC_CLIENTS")
 # Keeps UDP 1812/1813 open in ufw only for the devices on NAS Clients, run after a device is added or
 # removed. Set by deploy/radius/enable_firewall_sync.sh (sudo -n /usr/local/sbin/vault-radius-firewall); empty = off
 RADIUS_FIREWALL_CMD = os.environ.get("RADIUS_FIREWALL_CMD", "").strip()
-# RADIUS user passwords are always stored as salted SHA-256 plus the NT hash for MS-CHAPv2 / MikroTik
+# New RADIUS passwords use SHA-512-crypt for PAP and the NT hash for MS-CHAPv2 / MikroTik
 # (infrastructure/radius/services.py password_rows).
 
 # ---------- caches ----------
@@ -234,7 +202,7 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 LOGIN_URL = "login"
 # Authentication lifetime: standard sign-in uses a browser-session cookie + 15-minute idle timeout
-# (refreshing server expiry on activity via SESSION_SAVE_EVERY_REQUEST). Enabling "Keep me signed in"
+# enforced by ActiveUserMiddleware independently of background polls. Enabling "Keep me signed in"
 # issues a persistent cookie for SESSION_REMEMBER_DAYS (default 7 days) and skips the 15-min idle logout.
 SESSION_MINUTES = max(5, min(env_int("DBMS_SESSION_MINUTES", 15), 24 * 60))
 SESSION_COOKIE_AGE = SESSION_MINUTES * 60

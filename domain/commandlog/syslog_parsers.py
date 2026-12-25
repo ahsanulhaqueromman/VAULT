@@ -12,6 +12,8 @@ counted. Device-side settings that make each vendor send these lines: Device Set
 import ipaddress
 import re
 
+from domain.backups.secret_masking import MASK, mask_line
+
 KINDS = ("command", "change", "login", "logout", "login-failed")
 MAX_COMMAND = 1000
 
@@ -192,8 +194,24 @@ def _clean(value, limit=MAX_COMMAND):
     return value[:limit]
 
 
+# CLI command records and unparsed syslog samples are single lines. When a sensitive
+# keyword appears, suppress the remaining arguments, including quoted/encoded values.
+_CREDENTIAL = re.compile(
+    r"\b(?:password|passwd|passphrase|secret|community|key|key-string|private-key|preshared-key|"
+    r"pre-shared-key|auth-pwd|priv-pwd|token|psk|psksecret|authkey|snmp-server\s+user)\b"
+    r"|://[^/\s]+:[^/\s]+@|-----BEGIN [^-]*PRIVATE KEY", re.I)
+
+
+def redact_command(value, limit=MAX_COMMAND):
+    text = _clean(value, limit)
+    sensitive = _CREDENTIAL.search(text)
+    if sensitive:
+        end = sensitive.start() if sensitive.group().startswith("://") else sensitive.end()
+        text = text[:end] + " " + MASK
+    return mask_line(text)[:limit]
+
+
 def _event(vendor, kind, username, command="", source_ip="", result=""):
-    import ipaddress
     username = _clean(username, 64).strip("'\"")
     if not username:
         return None
@@ -206,7 +224,7 @@ def _event(vendor, kind, username, command="", source_ip="", result=""):
         except ValueError:
             cleaned_ip = ""
     return {"vendor": vendor, "kind": kind, "username": username, "source_ip": cleaned_ip,
-            "command": _clean(command), "result": _clean(result, 32)}
+            "command": redact_command(command), "result": _clean(result, 32)}
 
 
 # ---- Huawei VRP 5 / VRP 8 ----------------------------------------------------------------------------------

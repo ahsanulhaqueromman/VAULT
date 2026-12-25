@@ -100,6 +100,7 @@ sudo journalctl -u vault -n 200 --no-pager | grep -i <device-ip>
 |---|---|
 | Timeout / unreachable | Device offline, wrong IP, or a firewall between the server and the device |
 | Authentication failed | Wrong username or password saved for the device; edit the device and save it again |
+| Missing or invalid pinned SSH host key | An empty, unreadable or quarantined key file blocks automatic trust. Verify the fingerprint through an independent trusted channel and restore the verified known_hosts entry for that device in `DBMS_DATA/hostkeys/`. Keep any corrupt copy for investigation. |
 | `SSH host key CHANGED` | Possible man-in-the-middle, or the device was replaced / re-keyed. Only if that is expected, remove its saved key: `sudo grep -l "<device-ip>" /opt/vault/data/hostkeys/*` and delete the file it lists; the next backup saves the new key |
 | Backup succeeds but the file is short | The backup account may see only part of the configuration. Give it permission to view the full configuration (see [DEPLOY.md](DEPLOY.md#backup-account-on-the-devices)) |
 | Whole run is slow | Raise **Parallel SSH sessions** in System Settings (and `DBMS_MAX_WORKERS` in `.env`, max 200) |

@@ -6,7 +6,7 @@ from django.db.models import Count, Max, Q
 from django.db.models.functions import Lower
 
 from domain.commandlog import rules
-from domain.commandlog.syslog_parsers import change_state, real_change_users, saves_config
+from domain.commandlog.syslog_parsers import change_state, real_change_users, redact_command, saves_config
 from domain.shared.errors import Unavailable
 from infrastructure.commandlog.models import BreakGlassLogin, CommandEvent, HardwareAlarm, ReceiverState, SyslogSource
 from infrastructure.commandlog import services
@@ -38,9 +38,18 @@ class DjangoSessionLogStore:
             if named:
                 match |= Q(device_ip__in=named)
             rows = rows.filter(match)
-        events = [{"id": e.id, "ts": e.received_at, "device_ip": e.device_ip, "device": name_of(e.device_ip),
-                   "username": e.username, "source_ip": rules.user_source(e.source_ip), "kind": e.kind,
-                   "command": e.command, "result": e.result, "vendor": e.vendor} for e in rows[:limit]]
+        events = []
+        for e in (rows.iterator(chunk_size=500) if q else rows[:limit]):
+            command, device = redact_command(e.command), name_of(e.device_ip)
+            # Older records may still contain credentials. Only match visible text.
+            if q and not any(q.lower() in (v or "").lower() for v in
+                             (e.username, e.device_ip, device, e.source_ip, command)):
+                continue
+            events.append({"id": e.id, "ts": e.received_at, "device_ip": e.device_ip, "device": device,
+                           "username": e.username, "source_ip": rules.user_source(e.source_ip), "kind": e.kind,
+                           "command": command, "result": e.result, "vendor": e.vendor})
+            if len(events) >= limit:
+                break
         top = list(period.filter(kind="change").order_by().values("username").annotate(n=Count("id"))
                    .order_by("-n")[:5])
         return {"totals": totals, "events": events, "top_changers": top}
@@ -52,7 +61,7 @@ class DjangoSessionLogStore:
         if device:
             rows = rows.filter(device_ip=device)
         events = [{"id": r["id"], "ts": r["received_at"], "username": r["username"], "device_ip": r["device_ip"],
-                   "kind": r["kind"], "command": r["command"], "result": r["result"],
+                   "kind": r["kind"], "command": redact_command(r["command"]), "result": r["result"],
                    "source_ip": rules.user_source(r["source_ip"]), "vendor": r["vendor"]}
                   for r in rows.order_by("-received_at", "-id").values(
                       "id", "received_at", "username", "device_ip", "kind", "command", "source_ip", "result",
@@ -116,7 +125,7 @@ class DjangoSessionLogStore:
 
     def syslog_sources(self, limit):
         return [{"ip": s.ip, "first_seen": s.first_seen, "last_seen": s.last_seen, "received": s.received,
-                 "recognized": s.recognized, "sample": s.last_unrecognized}
+                 "recognized": s.recognized, "sample": redact_command(s.last_unrecognized, 500)}
                 for s in SyslogSource.objects.order_by("-last_seen")[:limit]]
 
     def dismiss_note(self, note):

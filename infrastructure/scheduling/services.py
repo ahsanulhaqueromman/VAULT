@@ -2,6 +2,7 @@
 The rules are in domain/scheduling/rules.py; the Settings page goes through application/scheduling."""
 from contextlib import contextmanager
 import json
+import logging
 import threading
 import time
 from datetime import datetime
@@ -63,6 +64,30 @@ def is_due(values, now=None):
     return rules.is_due(values, now or datetime.now(timezone.get_current_timezone()))
 
 
+def _record_expirations(devices, days):
+    """Persist an audit row per device in the same transaction as removal from the queue."""
+    from infrastructure.audit.models import AuditEvent
+    AuditEvent.objects.bulk_create([
+        AuditEvent(username="System", action="backup.retry_expired", target=d.ip,
+                   detail=f"Device #{d.id} offline for over {days} days. Automatic retries stopped.")
+        for d in devices
+    ], batch_size=500)
+
+
+def _notify_expirations(expired, days):
+    from core.alerts import send_alert
+    from infrastructure.devices.queries import maintenance_ids
+    try:
+        muted = maintenance_ids()
+        addresses = [d.ip for d in expired if d.id not in muted]
+        if addresses:
+            send_alert(f"VAULT stopped retrying {len(addresses)} offline device(s)",
+                       f"Offline for over {days} days. Check reachability and run a backup. "
+                       + ", ".join(addresses[:25]) + (" (see audit log for all devices)" if len(addresses) > 25 else ""))
+    except Exception:
+        logging.getLogger("dbms").exception("Could not notify operators of expired retries")
+
+
 def scheduler_tick():
     """One check of the timer: start a backup of every device when the schedule says it is due."""
     # imported here because backups.jobs imports this module (avoids a circular import)
@@ -104,6 +129,9 @@ def scheduler_tick():
             if gone:
                 info = {k: v for k, v in info.items() if not (str(k).isdigit() and int(k) in gone)}
             kept_ids, info, expired = rules.prune_expired_offline(existing_ids, info, now, settings.RETRY_MAX_DAYS)
+            expired_devices = [d for d in candidates if d.id in expired]
+            if expired_devices:
+                _record_expirations(expired_devices, settings.RETRY_MAX_DAYS)
             if gone or expired:
                 candidates = [d for d in candidates if int(d.id) in kept_ids]
                 updates = {"pending_backup_device_ids": json.dumps(sorted(kept_ids)),
@@ -112,6 +140,8 @@ def scheduler_tick():
                     updates["pending_retry_after"] = "0"
                 put_settings(updates)
         # Only devices whose back-off has passed (offline ones: every RECONNECT_RETRY_SECONDS).
+        if expired_devices:
+            _notify_expirations(expired_devices, settings.RETRY_MAX_DAYS)
         candidates = [d for d in candidates if _safe_float((info.get(str(d.id)) or {}).get("next", 0)) <= now]
         # Recheck only the due devices concurrently (default every 60 seconds).
         # Never open SSH until ICMP is successful; the backup job performs a fresh

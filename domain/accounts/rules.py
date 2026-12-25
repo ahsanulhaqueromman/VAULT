@@ -35,6 +35,11 @@ def session_absolute_max_seconds(
     return int(standard_max_seconds or 0)
 
 
+def idle_expired(last_activity, now, remember, idle_seconds):
+    """Polling may update online presence but must not extend an unattended standard session."""
+    return not remember and int(now) - int(last_activity) >= idle_seconds
+
+
 def session_expired(
     created_at,
     now: int,

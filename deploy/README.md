@@ -13,13 +13,13 @@ Run every script with `sudo` from the installed folder (`/opt/vault` unless you 
 | `systemd/` | Service | `vault.service` (web application), `vault-syslog.service` (Session Log receiver) |
 | `nginx/` | Web server | `nginx-dbms.conf`: the HTTPS site in front of the application |
 | `radius/` | FreeRADIUS | Policies (`dbms_device_limit`, `dbms_dynamic_clients`, `dbms_huawei_levels`) and their setup / check scripts |
-| `build/` | Build | `build_release.py` (release zip), `build_compiled.sh` (package without readable `.py` files) |
+| `build/` | Build | `build_release.py` (release zip), `build_compiled.sh` (compiled package with migration and setup sources retained) |
 
 ## Maintenance scripts (`maintenance/`)
 
 | Script | When to run | What it does |
 |---|---|---|
-| `backup_vault.sh` | Before every update, and nightly | Backs up both databases, the keys and settings to `/var/backups/vault-dr/` (`--with-configs` adds the saved configurations) |
+| `backup_vault.sh` | Before every update, and nightly | Requires an existing `DBMS_DR_GPG_RECIPIENT` or explicit `--allow-plaintext`. Saves database dumps and recovery keys to `/var/backups/vault-dr/` (`--with-configs` adds the saved configurations) |
 | `after_os_update.sh` | After an Ubuntu / Debian upgrade | Read-only check: Python environment, services, FreeRADIUS configuration, health page |
 | `restrict_device_networks.py` | Migrating an older static snapshot | Use `--inventory` to preview switching to live inventory. See [vault.W005](../docs/operations/DEPLOY.md#restrict-device-destinations-vaultw005) before using `--apply`. |
 | `harden.sh` | Run by `install.sh`; again after a fix | Firewall, sign-in rate limit, automatic security updates |

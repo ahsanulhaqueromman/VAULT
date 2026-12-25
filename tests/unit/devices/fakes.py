@@ -41,6 +41,15 @@ class FakeRepo:
         return {d.ip for d in self.rows.values()}
 
     @contextmanager
+    def atomic(self):
+        previous = copy.deepcopy(self.rows)
+        try:
+            yield
+        except Exception:
+            self.rows = previous
+            raise
+
+    @contextmanager
     def edit(self, device_id):
         device = self.get(device_id)
         if device is None:

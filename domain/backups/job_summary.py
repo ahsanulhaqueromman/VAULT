@@ -1,7 +1,12 @@
 """A finished backup job in a few numbers: the summary the Backup Jobs page shows. Pure rule, no I/O."""
 
 
-def summarize(results):
+def unattempted(total, done, finished):
+    """Only a closed job can have missing final results. Also works with older stored summaries."""
+    return max(0, total - done) if finished else 0
+
+
+def summarize(results, *, total=None):
     """Compact summary of a finished job for the Backup Jobs page (stored in BackupJob.summary).
 
     counts per status, average seconds per device that finished, the first 20 problem devices with
@@ -23,5 +28,8 @@ def summarize(results):
                 problems.append({"device_id": row.get("device_id"), "ip": row.get("ip", ""), "status": status,
                                  "name": row.get("name") or row.get("hostname") or row.get("ip", ""),
                                  "message": str(row.get("message", ""))[:300]})
-    return {"counts": counts, "avg_device_s": round(sum(secs) / len(secs), 1) if secs else None,
-            "problems": problems, "failed_ids": failed_ids}
+    summary = {"counts": counts, "avg_device_s": round(sum(secs) / len(secs), 1) if secs else None,
+               "problems": problems, "failed_ids": failed_ids}
+    if total is not None:
+        summary["unattempted"] = unattempted(total, sum(counts.values()), True)
+    return summary

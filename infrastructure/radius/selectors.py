@@ -38,11 +38,13 @@ _LOGIN_COLS = {"at": None, "cols": set(), "offset": 0, "acct": set()}
 is_single_ip = rules.is_single_ip
 
 
-def user_devices():
+def user_devices(unrestricted=None):
     """{username: [ip, ...]}: the addresses FreeRADIUS lets each limited user log in on (dbms_user_nas)."""
     limits = {}
     for name, ip in UserDevice.objects.order_by("id").values_list("username", "nasname"):
         if ip == ALL_DEVICES:
+            if unrestricted is not None:
+                unrestricted.add(name)
             continue
         if ip != NO_DEVICE:
             limits.setdefault(name, []).append(ip)
@@ -61,9 +63,14 @@ def user_grants():
 
 
 def access_of(username, grants=None):
-    """{"types": [...], "devices": [...]} for one user; both empty = every device."""
+    """Selected grants only. Only an explicit wildcard in UserDevice grants all access."""
     grants = user_grants() if grants is None else grants
-    return grants.get(username) or {"types": [], "devices": []}
+    if username in grants:
+        return grants[username]
+    # Older installations can have explicit per-address limits without UserGrant rows.
+    devices = list(UserDevice.objects.filter(username=username).exclude(
+        nasname__in=(ALL_DEVICES, NO_DEVICE)).values_list("nasname", flat=True))
+    return {"types": [], "devices": devices}
 
 
 def usernames_with_type_grants():
@@ -99,13 +106,17 @@ def list_users(query=""):
         names = names.filter(username__icontains=query)
     names = sorted(set(names.values_list("username", flat=True)), key=str.lower)
     groups = dict(RadUserGroup.objects.values_list("username", "groupname"))
-    limits, grants = user_devices(), user_grants()
+    unrestricted = set()
+    limits, grants = user_devices(unrestricted), user_grants()
     disabled = disabled_users()
     out = []
     for n in names:
-        access = access_of(n, grants)
+        access = grants.get(n) or {"types": [], "devices": limits.get(n, [])}
+        if n in unrestricted:
+            access = {"types": [], "devices": []}
         out.append({"username": n, "level": groups.get(n, "-"), "types": access["types"], "active": n not in disabled,
                     "devices": access["devices"],
+                    "access_mode": ("all" if n in unrestricted else "restricted" if access["devices"] or access["types"] else "none"),
                     # every address the user can log in on right now (types expanded); [] with types = none yet
                     "effective": limits.get(n, [])})
     return out

@@ -16,7 +16,6 @@ server never needs the privileged port. Rules:
 """
 import ipaddress
 import logging
-import re
 import selectors as io_select
 import socket
 import time
@@ -27,6 +26,7 @@ from django.utils import timezone
 
 from domain.commandlog import hardware_alarms, syslog_parsers
 from domain.commandlog.syslog_framing import FramingError, is_digit_line_prefix, split_frames
+from domain.commandlog.syslog_parsers import redact_command
 from infrastructure.commandlog import selectors
 from infrastructure.commandlog import services
 
@@ -193,7 +193,7 @@ class Receiver:
             self.alarms.append(alarm)
         else:
             text = data.decode("utf-8", "replace") if isinstance(data, bytes) else data
-            stat["sample"] = re.sub(r"[\x00-\x1f\x7f]", " ", text).strip()[:500]
+            stat["sample"] = redact_command(text, 500)
 
     def is_repeat(self, ip, event):
         """Huawei (and others) report one login or logout in two messages (SHELL and SSH): keep one, with the
@@ -326,6 +326,7 @@ class Receiver:
         except DatabaseError:
             logger.warning("Syslog receiver: database not reachable; %s events and %s hardware alarms wait in memory",
                            len(self.events), len(self.alarms), exc_info=True)
+            self.dropped += max(0, len(self.events) - MAX_PENDING) + max(0, len(self.alarms) - MAX_PENDING)
             if len(self.events) > MAX_PENDING:
                 self.events = self.events[-MAX_PENDING:]
             if len(self.alarms) > MAX_PENDING:

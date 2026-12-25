@@ -1,6 +1,6 @@
 """Build the release zip of this project:  python deploy/build/build_release.py [output.zip]
 
-Packs the project folder as vault/... with forward-slash paths (Linux unzip friendly), leaving out only what
+Packs the project folder as vault/... with forward-slash paths (Linux unzip friendly), including the release roots declared below and excluding what
 is created at run time or must never ship:
   - top-level runtime folders: data/, logs/ (an empty logs/README.md is kept), staticfiles/, .venv/, venv/
   - top-level tool folders: .git/, .idea/, .vscode/, .claude/ (editor and assistant files, may hold keys)
@@ -13,15 +13,21 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-TOP_LEVEL_SKIP = {"data", "logs", "staticfiles", ".venv", "venv", ".git", ".idea", ".vscode", ".claude"}
-ANYWHERE_SKIP_DIRS = {"__pycache__"}
+RELEASE_DIRS = {"application", "config", "core", "deploy", "docs", "domain", "infrastructure", "presentation",
+                "tests", ".github"}
+RELEASE_FILES = {".dockerignore", ".editorconfig", ".env.example", ".gitattributes", ".gitignore", "CITATION.cff",
+                 "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "docker-compose.yml", "Dockerfile", "LICENSE", "manage.py",
+                 "README.md", "requirements-e2e.txt", "requirements.txt", "SECURITY.md"}
+ANYWHERE_SKIP_DIRS = {"__pycache__", ".ruff_cache", ".pytest_cache", ".mypy_cache", ".cache", "node_modules", ".codex", ".agents"}
 SKIP_FILES = {".env", "tests.py"}
 SKIP_SUFFIXES = {".pyc", ".key", ".zip"}
 
 
 def wanted(rel):
     parts = rel.parts
-    if parts[0] in TOP_LEVEL_SKIP:
+    if len(parts) == 1:
+        return rel.name in RELEASE_FILES
+    if parts[0] not in RELEASE_DIRS:
         return rel.as_posix() == "logs/README.md"
     if any(p in ANYWHERE_SKIP_DIRS for p in parts):
         return False
@@ -33,7 +39,7 @@ def wanted(rel):
 def build(out):
     out_resolved = Path(out).resolve()
     files = sorted(p for p in ROOT.rglob("*")
-                   if p.is_file() and p.resolve() != out_resolved and wanted(p.relative_to(ROOT)))
+                   if wanted(p.relative_to(ROOT)) and not p.is_symlink() and p.is_file() and p.resolve() != out_resolved)
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for p in files:
             # Fixed Linux permissions inside the zip: owner may write, everyone else may only read

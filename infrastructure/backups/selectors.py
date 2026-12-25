@@ -18,7 +18,7 @@ from infrastructure.scheduling import selectors as scheduling
 from infrastructure.backups import repositories as storage
 from domain.backups import change_alert, secret_masking
 from infrastructure.backups.models import BackupJob, BackupLog, ConfigChange
-from domain.backups.job_summary import summarize
+from domain.backups.job_summary import summarize, unattempted
 
 GOOD = ("SUCCESS", "UNCHANGED")
 LOG_PERIODS = {"24H": 1, "7D": 7, "30D": 30, "90D": 90}
@@ -55,6 +55,7 @@ def job_progress(job_id):
     if not job:
         raise ApiError(404, "Not found")
     return {"total": job.total, "done": job.done, "finished": job.finished,
+            "unattempted": unattempted(job.total, job.done, job.finished),
             "phase": "" if job.finished else job_phase(job.pk),
             "results": job.results if job.finished else []}
 
@@ -108,6 +109,7 @@ def job_history(limit=200):
             "finished": job.finished, "finished_at": fmt_dt(job.finished_at) if job.finished_at else "",
             "duration_s": round((end - job.created).total_seconds()) if end else None,
             "total": job.total, "done": job.done, "counts": summ.get("counts", {}),
+            "unattempted": summ.get("unattempted", unattempted(job.total, job.done, job.finished)),
             "avg_device_s": summ.get("avg_device_s"), "problems": summ.get("problems", []),
             "failed_ids": summ.get("failed_ids", []),
         })
@@ -258,16 +260,14 @@ def all_configs(masked=False, skip=()):
 
 def zip_selected(names, every_version, masked=False):
     """(zip buffer, file count) of the chosen devices: newest file of each, or every version."""
-    buf, count = storage.zip_of(storage.folders_of(names), every_version,
-                                transform=secret_masking.mask if masked else None)
-    if not count:
-        buf.close()
-        raise ApiError(404, "No backup files found for the selected devices")
-    return buf, count
+    folders = storage.folders_of(names)
+    if {folder.name for folder in folders} != set(names):
+        raise ApiError(409, "A selected backup folder is unavailable. Refresh and retry the download.")
+    return storage.zip_of(folders, every_version, transform=secret_masking.mask if masked else None)
 
 
 def zip_all_latest(masked=False):
-    return storage.zip_of([f for f, _ in storage.device_folders()],
+    return storage.zip_of((f for f, _ in storage.device_folders(strict=True)),
                           transform=secret_masking.mask if masked else None)
 
 

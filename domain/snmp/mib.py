@@ -242,11 +242,6 @@ def format_mac(val) -> str:
     return str(val).strip()
 
 
-def oid_suffix(oid: str, prefix: str) -> str:
-    p = prefix.rstrip(".") + "."
-    return oid[len(p):] if oid.startswith(p) else ""
-
-
 def _int_val(val, default: int = 0) -> int:
     if not is_valid_val(val):
         return default

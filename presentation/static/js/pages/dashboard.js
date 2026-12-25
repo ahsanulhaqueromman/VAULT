@@ -262,7 +262,7 @@ function bgRow(r){
 /* one saved configuration change nobody has reviewed: when, what changed and who (Session Log);
    operators open the diff and mark it reviewed */
 function rvRow(r,can){
-  const extra=`<span class="rv-acts"><button class="link" type="button" data-rv-diff data-d="${esc(r.name)}" data-a="${esc(r.previous)}" data-b="${esc(r.file)}">Diff</button>${can?`<button class="hw-x rv-ok" type="button" data-rv-ok="${r.id}" title="Mark reviewed" aria-label="Mark the change on ${esc(r.name||r.ip)} reviewed">✓</button>`:""}</span>`;
+  const extra=`<span class="rv-acts"><button class="link op" type="button" data-rv-diff data-d="${esc(r.name)}" data-a="${esc(r.previous)}" data-b="${esc(r.file)}">Diff</button>${can?`<button class="hw-x rv-ok" type="button" data-rv-ok="${r.id}" title="Mark reviewed" aria-label="Mark the change on ${esc(r.name||r.ip)} reviewed">✓</button>`:""}</span>`;
   return devRow({id:r.device_id,name:r.name,ip:r.ip,issue:r.issue},"warn",esc(fmtBdDateTime(r.at)),
     r.what+(r.changed_by?` · by ${r.changed_by}`:""),extra);
 }
@@ -582,6 +582,7 @@ function backupOverview(d) {
   const duration=job?.duration_s;
   const details=[
     job&&!job.finished&&`${fmtNum(job.done)} of ${fmtNum(total)} processed`,
+    job?.unattempted&&`${fmtNum(job.unattempted)} without a recorded result`,
     counts.CANCELLED&&`${fmtNum(counts.CANCELLED)} cancelled`,
     job?.finished&&duration!=null&&(duration<60?`Duration ${duration} s`:`Duration ${Math.round(duration/60)} min`)
   ].filter(Boolean);
@@ -590,7 +591,7 @@ function backupOverview(d) {
       <strong>${total?dashboardPercent(percent(good)):"&mdash;"}</strong><small>${total?"Successful":"No results"}</small>
     </div>
     <div class="run-info">
-      <b>${!job?"No runs yet":job.finished?"Last run":"In progress"}</b>
+      <b>${!job?"No runs yet":job.unattempted?"Last run interrupted":job.finished?"Last run":"In progress"}</b>
       <span>${job?esc(fmtBdDateTime(job.started)):"Waiting for the first backup"}</span>
       ${total?`<div class="run-results"><span>${fmtNum(good)} successful</span><span>${fmtNum(failed)} failed</span></div>`:""}
       ${details.length?`<small>${details.join(" &middot; ")}</small>`:""}

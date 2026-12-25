@@ -5,6 +5,17 @@ from domain.commandlog.syslog_framing import MAX_FRAME, MAX_MESSAGE, FramingErro
 
 
 class FramingTests(unittest.TestCase):
+    def test_command_and_sample_redaction(self):
+        from domain.commandlog.syslog_parsers import _event, redact_command
+        for line in ('username lab secret 5 sensitive', 'snmp-server community sensitive ro',
+                     '/user set password="sensitive words"', 'unparsed message token=sensitive',
+                     'radius-server host 192.0.2.1 key sensitive', 'copy ftp://name:sensitive@example.test'):
+            event = _event("cisco", "change", "lab", line)
+            self.assertNotIn("sensitive", event["command"])
+            self.assertEqual(redact_command(event["command"]), event["command"])
+            self.assertNotIn("sensitive", redact_command(line, 500))
+        self.assertEqual(redact_command("show interfaces"), "show interfaces")
+
     def test_octet_counting(self):
         frames, rest = split_frames(b"5 <13>a7 <13>b\nc")
         self.assertEqual((frames, rest), ([b"<13>a", b"<13>b\nc"], b""))
@@ -91,6 +102,13 @@ class FramingTests(unittest.TestCase):
                 r.tcp_devices["10.0.0.9"] = time.monotonic() - (syslog_receiver.TCP_DEVICE_TTL + 10)
                 r.close_idle(time.monotonic())
                 self.assertNotIn("10.0.0.9", r.tcp_devices)
+                r.events, r.alarms = [{}] * 4, [{}] * 5
+                before = r.dropped
+                with mock.patch.object(syslog_receiver, "MAX_PENDING", 2), \
+                        mock.patch.object(syslog_receiver.services, "record", side_effect=syslog_receiver.DatabaseError):
+                    self.assertFalse(r.flush())
+                    self.assertEqual(r.dropped, before + 5)
+                    self.assertEqual((len(r.events), len(r.alarms)), (2, 2))
             finally:
                 sys.modules.pop("infrastructure.commandlog.syslog_receiver", None)
 

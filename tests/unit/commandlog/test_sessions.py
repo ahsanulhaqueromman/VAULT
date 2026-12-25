@@ -29,7 +29,7 @@ def shape(sessions):
     return [(s["closed"], s["end"] and int((s["end"] - T0).total_seconds())) for s in sessions]
 
 
-class RadiusStopTests(unittest.TestCase):
+class RadiusRefreshTests(unittest.TestCase):
     def test_refresh_does_not_log_the_user_out(self):
         # WebFig refresh: a second login, then the Stop of the first accounting session
         self.assertEqual(shape(build([radius_login(0), radius_login(20), radius_stop(21, 0)])), [(False, None)])

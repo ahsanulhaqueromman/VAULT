@@ -35,7 +35,7 @@ class DjangoBackupStats:
         if not jobs:
             return None
         j = jobs[0]
-        return {k: j[k] for k in ("started", "finished", "finished_at", "duration_s", "total", "done", "counts",
+        return {k: j[k] for k in ("started", "finished", "finished_at", "duration_s", "total", "done", "counts", "unattempted",
                                   "reason_label")}
 
     def last_failure_messages(self, ips):

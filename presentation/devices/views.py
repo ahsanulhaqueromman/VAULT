@@ -83,11 +83,11 @@ def devices(request):
         return JsonResponse(data)
     data, actor = parse_json(request), actor_of(request)
     container.snmp().validate_profile_id(data.get("snmp_profile_id"))
-    device = container.devices().add(data, data.get("credential_id"), actor)
-    if data.get("snmp_profile_id") not in (None, "", 0, "0"):
-        container.snmp().assign_device_profile(device.id, data.get("snmp_profile_id"))
-    job, state = container.devices().start_save_backup([device], actor)
-    record_audit(request, "device.add", device.label, "Device created; initial backup queued")
+    devices_uc = container.devices()
+    with devices_uc.create_inventory(data, actor) as result:
+        device = result.created[0]
+        record_audit(request, "device.add", device.label, "Device created")
+    job, state = devices_uc.start_save_backup(result.created, actor)
     return JsonResponse({"ok": True, "id": device.id, "device": serializers.device_json(device), "initial_backup": state, "job": job})
 
 
@@ -109,12 +109,7 @@ def device_detail(request, pk):
     actor = actor_of(request)
     devices_uc = container.devices()
     device = devices_uc.update(pk, data, data.get("credential_id"), actor)
-    # The edit is committed. A dispatch error must not prompt a second save of the same changes.
-    try:
-        job, state = devices_uc.start_save_backup([device], actor, edited=True)
-    except Exception:
-        logger.exception("Could not dispatch backup after editing device %s", pk)
-        job, state = None, "failed"
+    job, state = devices_uc.start_save_backup([device], actor, edited=True)
     clear_notif_cache()
     action = "Hardware replacement" if data.get("hardware_replaced") is True else "Device updated"
     record_audit(request, "device.update", device.label, f"{action}, backup {state}")
@@ -150,16 +145,13 @@ def import_devices(request):
     if not isinstance(raw_lines, str):
         raise ApiError(400, "lines must be text")
     data = {k: v for k, v in data.items() if k != "ip"}           # the addresses come from "lines"
-    result = container.devices().import_lines(data, raw_lines, data.get("credential_id"), actor)
-    created, skipped = result.created, len(result.skipped)
-    if data.get("snmp_profile_id") not in (None, "", 0, "0"):
+    devices_uc = container.devices()
+    with devices_uc.create_inventory(data, actor, lines=raw_lines) as result:
+        created, skipped = result.created, len(result.skipped)
         for device in created:
-            container.snmp().assign_device_profile(device.id, data.get("snmp_profile_id"))
-    job, state = container.devices().start_save_backup(created, actor)
-    for device in created:
-        record_audit(request, "device.add", device.label, "Device created by bulk import; initial backup queued")
-    record_audit(request, "device.bulk_import", "device inventory",
-                 f"added={len(created)}; skipped={skipped}; initial_backup={state}")
+            record_audit(request, "device.add", device.label, "Device created by bulk import")
+        record_audit(request, "device.bulk_import", "device inventory", f"added={len(created)}; skipped={skipped}")
+    job, state = devices_uc.start_save_backup(created, actor)
     return JsonResponse({"added": len(created), "skipped": skipped, "skipped_detail": result.skipped[:50],
                          "added_ips": [d.ip for d in created][:50], "initial_backup": state, "job": job})
 

@@ -13,6 +13,7 @@ from infrastructure.scheduling.selectors import get_setting, retention_cutoff
 
 from infrastructure.commandlog.models import BreakGlassLogin, CommandEvent, HardwareAlarm, ReceiverState, SyslogSource
 from domain.commandlog.rules import REJECTED_FOR
+from domain.commandlog.syslog_parsers import redact_command
 
 logger = logging.getLogger("dbms")
 
@@ -30,7 +31,7 @@ def record(events, stats, now=None):
         if events:
             CommandEvent.objects.bulk_create([CommandEvent(received_at=e.get("at", now), device_ip=e["device_ip"],
                                                            username=e["username"], source_ip=e["source_ip"],
-                                                           kind=e["kind"], command=e["command"],
+                                                           kind=e["kind"], command=redact_command(e["command"]),
                                                            result=e["result"], vendor=e["vendor"])
                                               for e in events], batch_size=500)
         for ip, s in stats.items():
@@ -38,7 +39,7 @@ def record(events, stats, now=None):
             changes = {"last_seen": now, "received": F("received") + s["received"],
                        "recognized": F("recognized") + s["recognized"]}
             if s.get("sample"):
-                changes["last_unrecognized"] = s["sample"][:500]
+                changes["last_unrecognized"] = redact_command(s["sample"], 500)
             if s.get("hostname"):
                 changes["hostname"] = s["hostname"][:64]
             SyslogSource.objects.filter(pk=source.pk).update(**changes)

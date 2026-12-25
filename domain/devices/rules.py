@@ -2,6 +2,7 @@
 import ipaddress
 import re
 
+from domain.shared.addresses import is_single_ip
 from domain.devices.command_policy import command_problem
 from domain.devices.entities import DeviceInput
 from domain.devices.vendors import ALIASES, HOSTRX, VENDORS
@@ -16,17 +17,9 @@ NEW_ADDRESS_NEEDS_PASSWORD = ("To change the address or SSH port, type the devic
                               "(or ask an administrator). The saved one is only sent to the address it was saved for.")
 
 
-def _is_ip_literal(value):
-    try:
-        ipaddress.ip_address(value)
-        return True
-    except ValueError:
-        return False
-
-
 def is_valid_host(value):
     """True for a valid IPv4/IPv6 literal or DNS hostname."""
-    return bool(value) and (_is_ip_literal(value) or bool(HOSTRX.match(value)))
+    return bool(value) and (is_single_ip(value) or bool(HOSTRX.match(value)))
 
 
 def is_special_use(value):
@@ -115,7 +108,7 @@ def parse_lines(text):
     out = []
     for line in (text or "").splitlines():
         tokens = [x for x in re.split(r"[,;\s]+", line.strip()) if x]
-        if len(tokens) == 2 and _is_ip_literal(tokens[0]) and not _is_ip_literal(tokens[1]):
+        if len(tokens) == 2 and is_single_ip(tokens[0]) and not is_single_ip(tokens[1]):
             out.append((tokens[0], tokens[1]))
         else:
             out += [(x, "") for x in tokens]

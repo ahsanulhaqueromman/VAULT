@@ -79,7 +79,7 @@ def close_stale_jobs(force=False):
     for job in stale:
         results = job.results if isinstance(job.results, list) else []
         claimed = BackupJob.objects.filter(pk=job.pk, finished=False).update(
-            finished=True, finished_at=now, summary=summarize(results))
+            finished=True, finished_at=now, done=len(results), summary=summarize(results, total=job.total))
         if not claimed:
             continue
         try:
@@ -369,11 +369,8 @@ def _run_pass(job_id, batch, reason, workers, ping_workers, force, record, stall
                               "status": "FAILED", "message": f"Worker error: {type(exc).__name__}",
                               "failure": "transient"})
                 if kind == "pre":
-                    if value["approved_ip"] and value["ping"].get("up"):
-                        pending[ssh_pool.submit(_backup_task, device, reason, value, abort)] = ("ssh", device)
-                    else:
-                        # Record offline/invalid targets on the pool so the coordinator stays free for heartbeats & stop.
-                        pending[ssh_pool.submit(_backup_task, device, reason, value, abort)] = ("ssh", device)
+                    # The worker records a failed preflight or performs the SSH backup.
+                    pending[ssh_pool.submit(_backup_task, device, reason, value, abort)] = ("ssh", device)
                 else:
                     record(value, device)
                 if time.monotonic() - last_beat >= HEARTBEAT_EVERY:
@@ -533,7 +530,7 @@ def run_job(job_id, devices, reason=""):
             logger.exception("Could not update the retry queue")
         _set_phase(job_id, "")
         final_fields = dict(finished=True, done=len(results), results=results,
-                            finished_at=timezone.now(), summary=summarize(results))
+                            finished_at=timezone.now(), summary=summarize(results, total=len(devices)))
         if not _update_job(job_id, **final_fields):
             logger.error("Job %s final completion update failed; retrying after DB reset", job_id)
             connections.close_all()

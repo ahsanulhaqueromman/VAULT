@@ -140,6 +140,22 @@ For fixing problems, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
   sudo bash /opt/vault/deploy/maintenance/after_os_update.sh # read-only check: environment, services, FreeRADIUS, health
   ```
 
+- Check disaster recovery jobs before upgrading. Set `DBMS_DR_GPG_RECIPIENT` to the fingerprint of a public
+  key already available to root. Keep its private key off the VAULT server and verify that a recovery copy
+  can be decrypted in an isolated environment. If no recipient is configured the script exits before
+  dumping anything. `--allow-plaintext` is an explicit exception for independently protected destinations.
+  Existing recovery archives remain sensitive, including after encryption is enabled.
+- Relative `DBMS_DATA` is anchored at the installation root. Use a dedicated directory outside the code
+  tree or a dedicated top-level folder within it. The installer stops before synchronization on ambiguous
+  paths, symlinks or deployment environment conflicts. Check service-specific environment overrides too.
+- Review NAS access before switching FreeRADIUS policies. `radius_init` stops on ambiguous usernames or
+  users missing both grants and access rows. Assign each account its intended devices. The optional
+  `--grant-legacy-all` migration grants every unassigned legacy account all NAS access. Use it only if
+  every such account has been reviewed and requires unrestricted access. Existing NT-Password rows remain
+  available for MikroTik MS-CHAPv2.
+- API clients must use `POST /api/config-search` with JSON `{"q":"search text"}`, a CSRF token and at
+  least Operator access. RADIUS clients should send `access_mode` as `all`, `none` or `restricted` with
+  matching device and type lists. Omit all three fields on unrelated edits.
 - Before a release upgrade take a VM snapshot and run `sudo bash /opt/vault/deploy/maintenance/backup_vault.sh`.
 
 ## Back up the server (disaster recovery)

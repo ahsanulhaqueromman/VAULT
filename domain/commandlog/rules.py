@@ -4,6 +4,8 @@ row its From address. Pure Python."""
 import ipaddress
 from datetime import timedelta
 
+from domain.shared.addresses import is_single_ip as is_single_ip  # public rule used by Session Log
+
 WINDOWS = (24, 24 * 7, 24 * 30, 24 * 90, 24 * 365)   # hours the page can cover (= core.period.PRESETS)
 HEARTBEAT_SECONDS = 30                   # the receiver writes its heartbeat this often
 REJECTED_FOR = timedelta(hours=24)       # refused messages are reported this long after the newest one
@@ -40,15 +42,6 @@ def parse_allowed(addresses):
         elif net.prefixlen:
             networks.append((net, vendor))
     return exact, networks
-
-
-def is_single_ip(value):
-    """True for one IPv4 or IPv6 address (not a network) - a NAS Clients entry RADIUS logins can be read for."""
-    try:
-        ipaddress.ip_address(value)
-        return True
-    except ValueError:
-        return False
 
 
 def is_allowed(ip, exact, networks):

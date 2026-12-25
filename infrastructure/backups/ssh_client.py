@@ -396,12 +396,20 @@ def device_known_hosts_path(device, connect_host):
     return root / f"device-{digest}.known_hosts"
 
 
-def _prepare_device_known_hosts(device, connect_host, target):
-    """Make sure this device's own host-key file exists (empty until the first login pins the key)."""
-    target = Path(target)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.touch(exist_ok=True)
-    return target
+def _strict_host_key(target):
+    """Only a genuinely new endpoint can use trust on first use. Called under its file lock."""
+    try:
+        target.lstat()
+    except FileNotFoundError:
+        if not any(p.name.startswith(target.name + ".corrupt-") for p in target.parent.iterdir()):
+            return False
+    else:
+        if not target.is_symlink():
+            repair_known_hosts_file(target)
+            if _has_pinned_host_key(target):
+                return True
+    raise ValueError(f"Missing or invalid pinned SSH host key in {target.name}. "
+                     "Verify the device fingerprint and restore a trusted key in data/hostkeys/ before retrying.")
 
 
 def repair_known_hosts_file(path=None):
@@ -462,8 +470,8 @@ def _has_pinned_host_key(path):
     """True when `path` already holds at least one valid SSH host key entry."""
     try:
         lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return False
+    except OSError as exc:
+        raise ValueError(f"Cannot read pinned SSH host key file {Path(path).name}") from exc
     for line_number, line in enumerate(lines, start=1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
@@ -479,10 +487,14 @@ def _has_pinned_host_key(path):
 def _remember_host_key(conn, host_key_file):
     """Atomically persist a first-seen key to this device's isolated file only."""
     target = Path(host_key_file)
+    # A failed save must leave a visible, untrusted file that blocks subsequent attempts.
+    target.touch(exist_ok=False)
     fd, tmp_name = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=str(target.parent))
     os.close(fd)
     try:
         conn.remote_conn_pre.save_host_keys(tmp_name)
+        if not _has_pinned_host_key(tmp_name):
+            raise ValueError("SSH client did not save a usable host key")
         os.replace(tmp_name, target)
     except Exception:
         try:
@@ -491,7 +503,7 @@ def _remember_host_key(conn, host_key_file):
             pass
         # Do not turn a successful read-only SSH session into a backup failure merely
         # because persistence failed; log loudly so the operator can fix permissions.
-        logger.warning("Could not save SSH host key to %s", host_key_file, exc_info=True)
+        raise
 
 
 @dataclass
@@ -531,7 +543,6 @@ def open_session(device, approved_ip=None, login_guard=None):
         # break Paramiko while it loads another device's host keys.
         hostkey_file = device_known_hosts_path(device, connect_ip)
         hostkey_lock_file = hostkey_file.with_suffix(hostkey_file.suffix + ".lock")
-        params.update(alt_host_keys=True, alt_key_file=str(hostkey_file))
     secret = crypto.decrypt(device.secret)
     if secret:
         params["secret"] = secret
@@ -540,18 +551,18 @@ def open_session(device, approved_ip=None, login_guard=None):
         # Lock before file preparation and keep the lock through Paramiko's handshake;
         # AutoAddPolicy may write the first-seen key while connect() is in progress.
         with _cross_process_file_lock(hostkey_lock_file):
-            _prepare_device_known_hosts(device, connect_ip, hostkey_file)
-            repair = repair_known_hosts_file(hostkey_file)
-            pinned = _has_pinned_host_key(hostkey_file)
-            if repair["quarantined"] > 0 and not pinned:
-                raise RuntimeError(
-                    f"Pinned SSH host key file {hostkey_file.name} was corrupted and quarantined; "
-                    f"inspect and delete {hostkey_file.name} in data/hostkeys/ before re-trusting this device."
-                )
-            params["ssh_strict"] = pinned
+            pinned = _strict_host_key(hostkey_file)
+            params.update(ssh_strict=pinned, alt_host_keys=pinned, alt_key_file=str(hostkey_file))
             conn = _login(params, login_guard, device.username)
             if not pinned:
-                _remember_host_key(conn, hostkey_file)
+                try:
+                    _remember_host_key(conn, hostkey_file)
+                except Exception as exc:
+                    try:
+                        conn.disconnect()
+                    finally:
+                        raise ValueError(f"Could not persist SSH host key in {hostkey_file.name}. "
+                                         "Verify the device fingerprint before retrying.") from exc
     else:
         conn = _login(params, login_guard, device.username)
 

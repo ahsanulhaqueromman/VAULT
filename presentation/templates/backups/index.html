@@ -5,13 +5,14 @@
     <div class="title">
       <div>
         <h1 class="page-heading">{% include "components/icons/backups.svg" %}Configuration Backups</h1>
-        <p>{% if page_urls.users %}View, compare, download or delete{% elif request.user.role == "viewer" %}View and compare{% else %}View, compare or download{% endif %} every saved version of each device's configuration.</p>
+        <p>{% if page_urls.users %}View, compare, download or delete{% elif request.user.role == "viewer" %}See the backup history for{% else %}View, compare or download{% endif %} every saved version of each device's configuration.</p>
       </div>
       <div class="tacts op">
         <a class="b" href="/api/download-all" title="Download the latest configuration of every device">Download latest of all (zip)</a>
         <button class="b d adm" id="delBk" type="button">Delete all backups</button>
       </div>
     </div>
+    {% if request.user.role != "viewer" %}
     <nav class="backup-tabs" aria-label="Backup views">
       <button type="button" aria-controls="folderPanel" aria-pressed="true">Device backups</button>
       <button type="button" aria-controls="cfgForm" aria-pressed="false">Search file contents</button>
@@ -21,6 +22,7 @@
       <div class="backup-search"><input id="cfgQ" type="search" maxlength="200" spellcheck="false" placeholder='e.g. snmp-server community, ip route 10.20, "ntp server"' aria-label="Text to find inside configurations"><button class="b p" type="submit" id="cfgGo">Search</button><button class="b" id="cfgClear" type="button" hidden>Clear</button></div>
       <div id="cfgOut" aria-live="polite"></div>
     </form>
+    {% endif %}
     <div id="folderPanel">
     <div class="search backup-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="bkSearch" autocomplete="off" spellcheck="false" type="search" placeholder="Find a device or date" aria-label="Search backups by device name or date"><button class="b" id="bkSearchClear" type="button" title="Clear search">Clear</button></div>
     <div class="bar op" id="bkBar"><label class="ck"><input type="checkbox" id="bkAll"> Select all</label><span class="selcount" id="bkCount"></span><span class="sp"></span>

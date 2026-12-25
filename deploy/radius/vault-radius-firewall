@@ -31,11 +31,11 @@ SYSLOG_PORT="@SYSLOG_PORT@"            # filled in by enable_firewall_sync.sh (S
 exec 9>/run/dbms-radius-firewall.lock
 flock -w 60 9 || { echo "another firewall sync is still running" >&2; exit 1; }
 
-command -v ufw >/dev/null 2>&1 || { echo "ufw is not installed: nothing to do"; exit 0; }
-ufw status 2>/dev/null | grep -q "Status: active" || { echo "ufw is not active: nothing to do"; exit 0; }
+command -v ufw >/dev/null 2>&1 || { echo "ufw is not installed" >&2; exit 1; }
+status="$(LC_ALL=C ufw status)" || { echo "cannot determine ufw status" >&2; exit 1; }
+grep -qx "Status: active" <<< "$status" || { echo "ufw is inactive; rules are not enforced" >&2; exit 2; }
 
-# ---- addresses that should reach RADIUS -------------------------------------------------------------------
-# Any database error stops here, before a single rule is touched.
+# Read all clients before changing rules. Never reconcile a partial or invalid client list.
 PSQL=(psql -X -q -t -A -v ON_ERROR_STOP=1)
 if [ -f "$DB_CONN" ] && [ -f "$DB_PASS" ]; then
   rows="$(PGPASSFILE="$DB_PASS" "${PSQL[@]}" -d "$(cat "$DB_CONN")" -c "SELECT nasname FROM nas")" \
@@ -48,67 +48,49 @@ conf=""
 if [ -r "$CLIENTS_CONF" ]; then
   conf="$(sed -nE 's/^[[:space:]]*(ipaddr|ipv4addr|ipv6addr)[[:space:]]*=[[:space:]]*([^[:space:]#]+).*/\2/p' "$CLIENTS_CONF")"
 fi
-# Normalise with Python's ipaddress module: "OK <address or network>" or "BAD". Loopback and
-# "everyone" entries (0.0.0.0/0, the dynamic-clients catch-all) are left out: they need no rule.
-# Only non-IP entries in the database `nas` table count toward BAD (clients.conf may contain localhost / *).
-parsed_db="$(printf '%s\n' "$rows" | python3 -I -c '
+# Refuse ambiguous clients before any change. Loopback clients need no external rule.
+parsed="$(printf '%s\n%s\n' "$rows" "$conf" | python3 -I -c '
 import ipaddress, sys
 for line in sys.stdin:
     s = line.strip().strip("\"\x27")
-    if not s:
+    if not s or s.lower() == "localhost":
         continue
     try:
         n = ipaddress.ip_network(s, strict=False)
     except ValueError:
-        print("BAD")
-        continue
-    if n.prefixlen == 0 or n.is_loopback:
-        continue
-    print("OK", n.network_address if n.num_addresses == 1 else n.with_prefixlen)
-')"
-parsed_conf="$(printf '%s\n' "$conf" | python3 -I -c '
-import ipaddress, sys
-for line in sys.stdin:
-    s = line.strip().strip("\"\x27")
-    if not s:
-        continue
-    try:
-        n = ipaddress.ip_network(s, strict=False)
-    except ValueError:
-        continue
-    if n.prefixlen == 0 or n.is_loopback:
-        continue
-    print("OK", n.network_address if n.num_addresses == 1 else n.with_prefixlen)
-')"
-mapfile -t WANT < <(printf '%s\n%s\n' "$parsed_db" "$parsed_conf" | awk '$1=="OK"{print $2}' | sort -u)
-BAD=$(printf '%s\n' "$parsed_db" | grep -c '^BAD' || true)
+        sys.exit("Invalid RADIUS client address. Review NAS and clients.conf before firewall sync.")
+    if n.prefixlen == 0:
+        sys.exit("Unrestricted RADIUS client network. Review NAS and clients.conf before firewall sync.")
+    if not n.is_loopback:
+        print(n.network_address if n.num_addresses == 1 else n.with_prefixlen)
+' | sort -u)" || exit 1
+WANT=()
+if [ -n "$parsed" ]; then mapfile -t WANT <<< "$parsed"; fi
 
 # ---- rules this script made before -----------------------------------------------------------------------
-added_rules="$(ufw show added 2>/dev/null || true)"
+added_rules="$(ufw show added)" || { echo "cannot list ufw rules" >&2; exit 1; }
 mapfile -t HAVE < <(printf '%s\n' "$added_rules" | grep -F "comment '$TAG'" | sed -nE 's/.* from ([^ ]+) to .*/\1/p' | sort -u)
 
 in_list() { local x="$1"; shift; local y; for y in "$@"; do [ "$x" = "$y" ] && return 0; done; return 1; }
 added=0; removed=0
 for a in "${WANT[@]}"; do
   in_list "$a" "${HAVE[@]}" && continue
-  ufw allow proto udp from "$a" to any port "$PORTS" comment "$TAG" >/dev/null && added=$((added + 1))
+  ufw allow proto udp from "$a" to any port "$PORTS" comment "$TAG" >/dev/null || exit 1
+  added=$((added + 1))
 done
 for a in "${HAVE[@]}"; do
   in_list "$a" "${WANT[@]}" && continue
-  ufw --force delete allow proto udp from "$a" to any port "$PORTS" >/dev/null && removed=$((removed + 1))
+  ufw --force delete allow proto udp from "$a" to any port "$PORTS" >/dev/null || exit 1
+  removed=$((removed + 1))
 done
 
 # ---- close RADIUS to everyone else, once every device has its own rule -------------------------------------
-if [ "$BAD" -eq 0 ]; then
-  for r in "1812/udp" "1813/udp" "1812" "1813" "1812:1813/udp"; do
-    if printf '%s\n' "$added_rules" | grep -qxF "ufw allow $r"; then
-      ufw --force delete allow "$r" >/dev/null && echo "removed the rule that let anyone reach $r"
-    fi
-  done
-else
-  echo "WARNING: $BAD NAS entr$( [ "$BAD" -eq 1 ] && echo y || echo ies) are not an IP address or network;" \
-       "RADIUS stays open to everyone until they are fixed on NAS" >&2
-fi
+for r in "1812/udp" "1813/udp" "1812" "1813" "1812:1813/udp"; do
+  if grep -qxF "ufw allow $r" <<< "$added_rules"; then
+    ufw --force delete allow "$r" >/dev/null || exit 1
+    echo "removed the rule that let anyone reach $r"
+  fi
+done
 echo "RADIUS firewall: ${#WANT[@]} device address(es) allowed on UDP $PORTS (added $added, removed $removed)"
 
 # ---- syslog (Session Log): the same addresses on UDP and TCP 514, only while the receiver is installed -------
@@ -122,7 +104,7 @@ if [[ "$SYSLOG_PORT" =~ ^[0-9]+$ ]] && [ -f /etc/systemd/system/vault-syslog.ser
       rule_body="${stale_rule#ufw }"
       rule_body="${rule_body% comment *}"
       # shellcheck disable=SC2086
-      ufw --force delete $rule_body >/dev/null 2>&1 || true
+      ufw --force delete $rule_body >/dev/null || exit 1
     fi
   done < <(printf '%s\n' "$added_rules" | grep -F "comment '$SYSLOG_TAG'" || true)
   for proto in udp tcp; do
@@ -132,11 +114,13 @@ if [[ "$SYSLOG_PORT" =~ ^[0-9]+$ ]] && [ -f /etc/systemd/system/vault-syslog.ser
     added=0; removed=0
     for a in "${WANT[@]}"; do
       in_list "$a" "${HAVE_LOG[@]}" && continue
-      ufw allow proto "$proto" from "$a" to any port "$SYSLOG_PORT" comment "$SYSLOG_TAG" >/dev/null && added=$((added + 1))
+      ufw allow proto "$proto" from "$a" to any port "$SYSLOG_PORT" comment "$SYSLOG_TAG" >/dev/null || exit 1
+      added=$((added + 1))
     done
     for a in "${HAVE_LOG[@]}"; do
       in_list "$a" "${WANT[@]}" && continue
-      ufw --force delete allow proto "$proto" from "$a" to any port "$SYSLOG_PORT" >/dev/null && removed=$((removed + 1))
+      ufw --force delete allow proto "$proto" from "$a" to any port "$SYSLOG_PORT" >/dev/null || exit 1
+      removed=$((removed + 1))
     done
     echo "Syslog firewall: ${#WANT[@]} device address(es) allowed on ${proto^^} $SYSLOG_PORT (added $added, removed $removed)"
   done

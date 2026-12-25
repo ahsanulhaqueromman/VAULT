@@ -79,15 +79,9 @@ if grep -qE '^RADIUS_FIREWALL_CMD=' "$ENV_FILE"; then
 else
   printf 'RADIUS_FIREWALL_CMD=sudo -n %s\n' "$DEST" >> "$ENV_FILE"
 fi
-ok "the app keeps the firewall in step with NAS"
-
-# 4. first sync now
-if ufw status 2>/dev/null | grep -q "Status: active"; then
-  "$DEST"
-  echo; ufw status | grep -E '1812|1813' || true
-else
-  warn "ufw is not active, so nothing is filtered yet. Rules are added automatically once you run: sudo ufw enable"
-  warn "(allow SSH first so you do not lock yourself out:  sudo ufw allow OpenSSH)"
+ok "firewall sync helper installed"
+if systemctl is-active --quiet vault; then
+  systemctl restart vault || die "could not restart the application"
 fi
-systemctl is-active --quiet vault && systemctl restart vault && ok "application restarted"
-printf '\nDone. Add or remove a device on NAS: its RADIUS access in the firewall follows within seconds.\n'
+"$DEST" || die "Firewall sync did not complete. Check ufw status and the NAS list before relying on these rules."
+ok "managed NAS rules synchronized. Review any other allow rules separately."

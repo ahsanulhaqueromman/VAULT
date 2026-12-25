@@ -119,6 +119,26 @@ class DeviceUseCaseTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             self.uc.import_lines(payload(device_type=""), "10.0.0.5", None, ADMIN)
 
+    def test_failed_profile_rolls_back_inventory_before_dispatch(self):
+        for lines in (None, "10.0.0.1\n10.0.0.2"):
+            self.uc.snmp = Mock()
+            self.uc.snmp.assign_device_profile.side_effect = RuntimeError("profile unavailable")
+            with self.assertRaises(RuntimeError), self.uc.create_inventory(payload(snmp_profile_id=7), ADMIN, lines=lines):
+                self.fail("assignment should have failed")
+            self.assertEqual(self.repo.list_all(), [])
+            self.assertEqual(self.backup.calls, [])
+
+    def test_audit_failure_rolls_back_but_dispatch_failure_keeps_inventory(self):
+        with self.assertRaises(RuntimeError), self.uc.create_inventory(payload(), ADMIN):
+            raise RuntimeError("audit failed")
+        self.assertFalse(self.repo.list_all())
+        with self.uc.create_inventory(payload(), ADMIN, lines="10.0.0.1\n10.0.0.1") as result:
+            self.assertEqual(len(result.skipped), 1)
+        self.backup.start = Mock(side_effect=RuntimeError("dispatcher unavailable"))
+        with self.assertLogs("dbms", level="ERROR"):
+            self.assertEqual(self.uc.start_save_backup(result.created, ADMIN), (None, "failed"))
+        self.assertEqual(len(self.repo.list_all()), 1)
+
     def test_initial_backup(self):
         d = self.uc.add(payload(), None, ADMIN)
         self.assertEqual(self.uc.start_save_backup([d], ADMIN), ("job-1", "started"))

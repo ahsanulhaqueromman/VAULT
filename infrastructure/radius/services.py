@@ -150,19 +150,19 @@ def _write_effective(username, access, by_role):
     """Rewrite the user's dbms_user_nas rows (what FreeRADIUS checks) from their grants."""
     UserDevice.objects.filter(username=username).delete()
     if not access["devices"] and not access["types"]:
-        UserDevice.objects.create(username=username, nasname=ALL_DEVICES)
+        UserDevice.objects.create(username=username, nasname=ALL_DEVICES if access.get("allow_all") else NO_DEVICE)
         return
     ips = _effective_ips(access["devices"], access["types"], by_role) or [NO_DEVICE]
     UserDevice.objects.bulk_create([UserDevice(username=username, nasname=ip) for ip in ips], batch_size=2000)
 
 
-def _set_access(username, devices, types):
-    """Limit the user to these device types and/or addresses; both empty allows every device again.
+def _set_access(username, devices, types, *, allow_all=False):
+    """Empty grants deny access unless the administrator explicitly chose all devices.
     A type also covers devices of that type added later (resync_devices)."""
     from infrastructure.shared.db_locks import advisory_xact_lock
     with advisory_xact_lock(0x52414453, using=DB):
         UserGrant.objects.filter(username=username).delete()
-        access = {"devices": list(dict.fromkeys(devices)),
+        access = {"allow_all": allow_all, "devices": list(dict.fromkeys(devices)),
                   "types": list(dict.fromkeys(selectors.canonical_role(t) for t in types))}
         UserGrant.objects.bulk_create(
             [UserGrant(username=username, kind=UserGrant.TYPE, value=t) for t in access["types"]]
@@ -218,10 +218,10 @@ def resync_devices(nasnames):
                                            ignore_conflicts=True)
 
 
-def ensure_all_device_markers():
+def ensure_all_device_markers(*, grant_legacy_all=False):
     """Backfill `ALL_DEVICES` ("*") in dbms_user_nas for existing unrestricted RADIUS users that have
     neither UserGrant nor UserDevice rows yet (needed before activating the fail-closed policy).
-    Idempotent; returns (added_count, case_collisions) where case_collisions is a sorted list of
+    Dry run unless explicitly authorized. Returns (missing_count, case_collisions) where case_collisions is a sorted list of
     lowercase usernames that appear with more than one casing in radcheck."""
     from infrastructure.shared.db_locks import advisory_xact_lock
     with advisory_xact_lock(0x52414453, using=DB):
@@ -233,7 +233,7 @@ def ensure_all_device_markers():
         with_grant = set(UserGrant.objects.values_list("username", flat=True))
         with_device = set(UserDevice.objects.values_list("username", flat=True))
         missing = sorted(users - with_grant - with_device)
-        if missing:
+        if missing and grant_legacy_all and not collisions:
             UserDevice.objects.bulk_create(
                 [UserDevice(username=u, nasname=ALL_DEVICES) for u in missing],
                 batch_size=2000,
@@ -245,25 +245,24 @@ def ensure_all_device_markers():
 
 
 
-def create_user(username, password, level, devices=(), types=()):
+def create_user(username, password, level, devices=(), types=(), *, allow_all=False):
     from infrastructure.shared.db_locks import advisory_xact_lock
     with transaction.atomic(using=DB), advisory_xact_lock(0x52414453, using=DB):
         if selectors.user_exists(username):
             raise Conflict("That username already exists")
         _set_password(username, password)
-        _set_access(username, list(devices), list(types))
+        _set_access(username, list(devices), list(types), allow_all=allow_all)
         RadUserGroup.objects.filter(username=username).delete()
         RadUserGroup.objects.create(username=username, groupname=level, priority=1)
 
 
-def update_user(username, level=None, password=None, devices=None, types=None):
-    """`devices` / `types`: both None = leave access as it is; otherwise the new access
-    (both empty = every device)."""
+def update_user(username, level=None, password=None, devices=None, types=None, *, allow_all=False):
+    """Omitted grants preserve existing access. Empty grants require an explicit access decision."""
     with transaction.atomic(using=DB):
         if password:
             _set_password(username, password)
         if devices is not None or types is not None:
-            _set_access(username, list(devices or []), list(types or []))
+            _set_access(username, list(devices or []), list(types or []), allow_all=allow_all)
         if level:
             RadUserGroup.objects.filter(username=username).delete()
             RadUserGroup.objects.create(username=username, groupname=level, priority=1)
@@ -426,15 +425,17 @@ def delete_nas(device):
         direct_users = set(
             UserGrant.objects.filter(kind=UserGrant.DEVICE, value=nasname).values_list("username", flat=True)
         )
+        # Include accounts with older per-NAS rows and type-only access, too.
+        affected = direct_users | set(UserDevice.objects.filter(nasname=nasname).values_list("username", flat=True))
         if direct_users:
             UserGrant.objects.filter(kind=UserGrant.DEVICE, value=nasname).delete()
         UserDevice.objects.filter(nasname=nasname).delete()
         resync_devices([nasname])
-        if direct_users:
+        if affected:
             remaining = set(
-                UserDevice.objects.filter(username__in=direct_users).values_list("username", flat=True)
+                UserDevice.objects.filter(username__in=affected).values_list("username", flat=True)
             )
-            missing = direct_users - remaining
+            missing = affected - remaining
             if missing:
                 UserDevice.objects.bulk_create(
                     [UserDevice(username=u, nasname=NO_DEVICE) for u in missing],

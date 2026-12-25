@@ -213,6 +213,11 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(saved.role, "viewer")
         self.assertFalse(saved.is_active)
 
+    def test_standard_session_idle_limit_is_independent_of_remembered_lifetime(self):
+        self.assertFalse(rules.idle_expired(100, 999, False, 900))
+        self.assertTrue(rules.idle_expired(100, 1000, False, 900))
+        self.assertFalse(rules.idle_expired(100, 1000, True, 900))
+
     def test_keep_signed_in_session_lifetime_rules(self):
         # Standard sign-in: browser-session cookie (0), 24-hour absolute server limit
         self.assertEqual(rules.session_expiry_seconds(False), 0)

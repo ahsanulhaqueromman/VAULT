@@ -269,7 +269,8 @@ Re-take them with <a href="docs/screenshots/capture.py">docs/screenshots/capture
 ### RADIUS / AAA
 - Device login accounts with three access levels: **super-admin**, **read-write**, **read-only**, mapped
   per vendor (Cisco privilege, Huawei level, Juniper class, MikroTik group, Fortinet profile)
-- Limit a user to specific devices or to a device type; new devices of that type are covered automatically
+- Limit a user to specific devices or to a device type. New devices of that type are covered automatically.
+  New users start with no device access. Select **All devices** explicitly for unrestricted login.
 - **Deactivate / Activate** a user from its Action menu: a deactivated user cannot log in to any device (a
   `Auth-Type := Reject` row in `radcheck`), keeps its password, level and devices, and is shown faded with a
   **Deactivated** badge; both are audited. If FreeRADIUS still accepts a deactivated user, Users shows a warning
@@ -738,6 +739,10 @@ The history of changes is the Git log (`git log --oneline`).
 For problems, see **[docs/operations/TROUBLESHOOTING.md](docs/operations/TROUBLESHOOTING.md)**.
 
 ### Disaster-recovery backup
+
+Set `DBMS_DR_GPG_RECIPIENT` to the fingerprint of an existing recovery public key in root's GPG keyring.
+Keep the private key off this server. Check existing scheduled jobs before upgrading. Without a recipient,
+the job exits before creating any dumps unless you explicitly pass `--allow-plaintext` for protected storage.
 
 ```bash
 sudo bash /opt/vault/deploy/maintenance/backup_vault.sh            # add --with-configs to include saved configurations

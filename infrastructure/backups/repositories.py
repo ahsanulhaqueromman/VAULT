@@ -75,7 +75,7 @@ def _order_key(path, stem=None):
     return (path.stat().st_mtime, str(path))
 
 
-def _walk_versions(folder):
+def _walk_versions(folder, *, strict=False):
     """Every *.txt snapshot under `folder`, oldest first (os.scandir: far faster than Path.rglob)."""
     found, stack = [], [str(folder)]
     while stack:
@@ -88,6 +88,8 @@ def _walk_versions(folder):
                         path = Path(entry.path)
                         found.append((_order_key(path, entry.name[:-4]), path))
         except (FileNotFoundError, NotADirectoryError):
+            if strict:
+                raise
             continue
     found.sort(key=lambda item: item[0])
     return [path for _, path in found]
@@ -157,7 +159,7 @@ def versions(folder, stamp=None):
     return list(files)
 
 
-def device_folders():
+def device_folders(*, strict=False):
     """[(folder Path, mtime_ns)] of every device folder under the backup root (one directory listing)."""
     out = []
     try:
@@ -167,6 +169,8 @@ def device_folders():
                     if entry.is_dir(follow_symlinks=False):
                         out.append((root() / entry.name, entry.stat(follow_symlinks=False).st_mtime_ns))
                 except OSError:
+                    if strict:
+                        raise
                     continue
     except FileNotFoundError:
         pass
@@ -657,28 +661,32 @@ def zip_of(folders, every_version=False, transform=None):
     try:
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             for folder in folders:
-                files = versions(folder)
+                files = _walk_versions(folder, strict=True)
+                if not files:
+                    raise ApiError(409, f"No snapshots available for {folder.name}. Refresh the list or select other devices.")
                 for f in (files if every_version else files[-1:]):
-                    try:
-                        if every_version:
-                            arc = f"{safe_name(folder.name)}/{_rel_to(f, folder)}"
-                        else:
-                            arc = _archive_snapshot_name(folder, f)
-                            # two devices whose folder names clean to the same text must not replace each other
-                            if arc in used_names:
-                                stem, suffix = arc[:-4], arc[-4:]
-                                index = 2
-                                while f"{stem}_{index}{suffix}" in used_names:
-                                    index += 1
-                                arc = f"{stem}_{index}{suffix}"
-                            used_names.add(arc)
-                        if transform:
-                            z.writestr(arc, transform(read_text(f)))
-                        else:
-                            z.write(f, arc)
-                        count += 1
-                    except OSError:
-                        continue                  # file removed concurrently by retention or another user
+                    if every_version:
+                        arc = f"{safe_name(folder.name)}/{_rel_to(f, folder)}"
+                    else:
+                        arc = _archive_snapshot_name(folder, f)
+                        # two devices whose folder names clean to the same text must not replace each other
+                        if arc in used_names:
+                            stem, suffix = arc[:-4], arc[-4:]
+                            index = 2
+                            while f"{stem}_{index}{suffix}" in used_names:
+                                index += 1
+                            arc = f"{stem}_{index}{suffix}"
+                        used_names.add(arc)
+                    if transform:
+                        z.writestr(arc, transform(read_text(f)))
+                    else:
+                        z.write(f, arc)
+                    count += 1
+        if not count:
+            raise ApiError(404, "No backup files found")
+    except OSError as exc:
+        buf.close()
+        raise ApiError(409, "Could not read every backup. Refresh and retry the download.") from exc
     except BaseException:
         buf.close()
         raise

@@ -18,11 +18,12 @@
 # It does NOT copy the saved device configuration backups themselves (data/backups/, which can be large) -
 # back those up with your normal file backup/snapshot, or add --with-configs to include them here too.
 #
-# Usage:  sudo bash /opt/vault/deploy/maintenance/backup_vault.sh [destination-dir] [--with-configs]
+# Usage:  sudo bash /opt/vault/deploy/maintenance/backup_vault.sh [destination-dir] [--with-configs] [--allow-plaintext]
 #         Reads DBMS_DB_* / RADIUS_DB_* / DBMS_DATA from /opt/vault/.env (ENV_FILE=... to use another file).
 #         Keeps the newest DR_KEEP_DAYS (default 14) days of archives in the destination directory.
 #
-# Encryption (recommended): these files hold secret.key next to the database with the encrypted device
+# Encryption is required unless --allow-plaintext explicitly permits unencrypted output.
+# These files hold secret.key next to the database with the encrypted device
 # passwords, so whoever gets a copy can read every device password. Set DBMS_DR_GPG_RECIPIENT (in .env or the
 # environment) to a GPG key id / e-mail whose PUBLIC key is imported for root (sudo gpg --import key.asc):
 # every file is then saved only as <name>.gpg. Keep the private key OFF this server; restore with
@@ -31,16 +32,20 @@
 # Run it daily from root's crontab for an automatic, unattended backup, for example:
 #   0 3 * * * bash /opt/vault/deploy/maintenance/backup_vault.sh >> /var/log/dbms-dr-backup.log 2>&1
 set -euo pipefail
+umask 077
 
 APP_DIR="${APP_DIR:-/opt/vault}"
 ENV_FILE="${ENV_FILE:-$APP_DIR/.env}"
 KEEP_DAYS="${DR_KEEP_DAYS:-14}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 WITH_CONFIGS=0
+ALLOW_PLAINTEXT=0
 DEST=""
 for a in "$@"; do
   case "$a" in
     --with-configs) WITH_CONFIGS=1 ;;
+    --allow-plaintext) ALLOW_PLAINTEXT=1 ;;
+    --*) echo "Unknown option: $a" >&2; exit 1 ;;
     *) DEST="$a" ;;
   esac
 done
@@ -55,27 +60,37 @@ die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 command -v pg_dump >/dev/null || die "pg_dump is not installed (apt install postgresql-client)"
 
 env_get() { grep -E "^$1=" "$ENV_FILE" | tail -n1 | cut -d= -f2- | sed -E -e 's/[[:space:]]+#.*$//' -e 's/^[[:space:]]+|[[:space:]]+$//g' -e 's/^["'\'']//' -e 's/["'\'']$//' || true; }
-DATA_DIR="$(env_get DBMS_DATA)"; DATA_DIR="${DATA_DIR:-$APP_DIR/data}"
-case "$DATA_DIR" in /*) ;; *) DATA_DIR="$APP_DIR/$DATA_DIR" ;; esac
-DATA_DIR="$(realpath -m "$DATA_DIR")"
+DATA_DIR="$(python3 -I -B "$APP_DIR/core/environment.py" "$APP_DIR" --env-file "$ENV_FILE" --data-dir)" \
+  || die "Cannot safely determine the recovery data directory"
+[ -e "$DATA_DIR/secret.key" ] || die "secret.key missing under $DATA_DIR. Check DBMS_DATA and APP_DIR."
 GPG_TO="${DBMS_DR_GPG_RECIPIENT:-$(env_get DBMS_DR_GPG_RECIPIENT)}"
 if [ -n "$GPG_TO" ]; then
   command -v gpg >/dev/null || die "DBMS_DR_GPG_RECIPIENT is set but gpg is not installed (apt install gnupg)"
   gpg --batch --list-keys -- "$GPG_TO" >/dev/null 2>&1 \
     || die "No GPG public key for '$GPG_TO' in root's keyring (sudo gpg --import key.asc); nothing was saved"
+elif [ "$ALLOW_PLAINTEXT" != 1 ]; then
+  die "Set DBMS_DR_GPG_RECIPIENT to an existing recovery key or explicitly pass --allow-plaintext on protected storage. No dumps created."
 fi
-# protect FILE: chmod 600 and, with DBMS_DR_GPG_RECIPIENT, replace it by FILE.gpg (public-key encrypted).
-# Prints the name that was kept.
-protect() {
-  chmod 600 "$1"
-  if [ -n "$GPG_TO" ]; then
-    # --trust-model always: the recipient is the key the administrator named and imported on purpose
-    gpg --batch --yes --trust-model always --encrypt --recipient "$GPG_TO" --output "$1.gpg" -- "$1" \
-      || { rm -f "$1" "$1.gpg"; die "GPG encryption of $(basename "$1") failed; the unencrypted file was removed"; }
-    chmod 600 "$1.gpg"; rm -f "$1"
-    echo "$1.gpg"
+
+# Pipe the producer into encryption. Publish only a complete archive and never
+# stage an unencrypted database or key archive when encryption is configured.
+archive() {
+  local target="$1" tmp
+  shift
+  if [ -n "$GPG_TO" ]; then target="$target.gpg"; fi
+  tmp="$(mktemp "$DEST/.vault-dr.XXXXXXXX")" || return 1
+  if "$@" | {
+    if [ -n "$GPG_TO" ]; then
+      gpg --batch --trust-model always --encrypt --recipient "$GPG_TO" --output -
+    else
+      cat
+    fi
+  } > "$tmp" && ln -- "$tmp" "$target"; then
+    rm -f -- "$tmp"
+    echo "$target"
   else
-    echo "$1"
+    rm -f -- "$tmp"
+    die "Could not create $(basename "$target"). Check the producer, encryption and destination."
   fi
 }
 
@@ -86,38 +101,33 @@ mkdir -p "$DEST"; chmod 700 "$DEST"
 say "1. Database dumps"
 pg_login DBMS "$ENV_FILE" || exit 1
 DBMS_SQL="$DEST/dbms-$STAMP.sql.gz"
-pg_dump_db "$DBMS_SQL" || die "pg_dump of $PG_DB failed"
-DBMS_SQL="$(protect "$DBMS_SQL")"
+DBMS_SQL="$(archive "$DBMS_SQL" pg_dump_stream)"
 ok "$PG_DB -> $(basename "$DBMS_SQL") ($(du -h "$DBMS_SQL" | cut -f1))"
 
 RAD_PASS="$(env_get RADIUS_DB_PASSWORD)"
 if [ -n "$RAD_PASS" ] && [ "$RAD_PASS" != "change-me" ]; then
   pg_login RADIUS "$ENV_FILE" || exit 1
   RAD_SQL="$DEST/radius-$STAMP.sql.gz"
-  pg_dump_db "$RAD_SQL" || die "pg_dump of $PG_DB failed"
-  RAD_SQL="$(protect "$RAD_SQL")"
+  RAD_SQL="$(archive "$RAD_SQL" pg_dump_stream)"
   ok "$PG_DB -> $(basename "$RAD_SQL") ($(du -h "$RAD_SQL" | cut -f1))"
 else
   echo "  RADIUS_DB_PASSWORD is not configured in $ENV_FILE; skipping the radius database dump."
 fi
 
 say "2. Encryption keys and SSH host keys"
-[ -e "$DATA_DIR/secret.key" ] || die "secret.key was not found under $DATA_DIR - check DBMS_DATA / APP_DIR"
 KEEP_LIST=()
 for f in "$DATA_DIR/secret.key" "$DATA_DIR/secret.key.old" "$DATA_DIR/session.key" "$DATA_DIR/known_hosts"; do
   [ -e "$f" ] && KEEP_LIST+=("$f")
 done
 [ -d "$DATA_DIR/hostkeys" ] && KEEP_LIST+=("$DATA_DIR/hostkeys")
 KEYS_TAR="$DEST/keys-$STAMP.tar.gz"
-(umask 077; tar -czf "$KEYS_TAR" -C / "${KEEP_LIST[@]#/}")
-KEYS_TAR="$(protect "$KEYS_TAR")"
+KEYS_TAR="$(archive "$KEYS_TAR" tar -czf - -C / "${KEEP_LIST[@]#/}")"
 ok "secret.key, session.key and SSH host keys -> $(basename "$KEYS_TAR")"
 
 if [ "$WITH_CONFIGS" = 1 ] && [ -d "$DATA_DIR/backups" ]; then
   say "Optional: saved device configuration backups (--with-configs)"
   CONF_TAR="$DEST/device-configs-$STAMP.tar.gz"
-  (umask 077; tar -czf "$CONF_TAR" -C "$DATA_DIR" backups)
-  CONF_TAR="$(protect "$CONF_TAR")"
+  CONF_TAR="$(archive "$CONF_TAR" tar -czf - -C "$DATA_DIR" backups)"
   ok "data/backups/ -> $(basename "$CONF_TAR") ($(du -h "$CONF_TAR" | cut -f1))"
 fi
 

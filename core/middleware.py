@@ -11,7 +11,7 @@ from django.contrib.auth import logout
 from django.http import JsonResponse
 from django.shortcuts import redirect, resolve_url
 
-from domain.accounts.rules import DEFAULT_REMEMBER_DAYS, SESSION_ABSOLUTE_MAX_SECONDS, session_expired
+from domain.accounts.rules import DEFAULT_REMEMBER_DAYS, SESSION_ABSOLUTE_MAX_SECONDS, idle_expired, session_expired
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; "
@@ -43,11 +43,19 @@ class ActiveUserMiddleware:
             created_at = request.session.get("_created_at")
             if created_at is None:
                 request.session["_created_at"] = now
-            elif session_expired(created_at, now, remember, remember_days=remember_days, standard_max_seconds=standard_max):
+            last_activity = request.session.setdefault("_last_activity", request.session.get("_last_seen") or created_at or now)
+            if (idle_expired(last_activity, now, remember, settings.SESSION_MINUTES * 60)
+                    or session_expired(created_at, now, remember, remember_days=remember_days,
+                                       standard_max_seconds=standard_max)):
                 logout(request)
                 if request.path.startswith("/api/"):
                     return JsonResponse({"error": "Session expired. Please sign in again."}, status=401)
                 return redirect(f"{resolve_url(settings.LOGIN_URL)}?reason=idle")
+            if not remember and (
+                (request.path == "/api/me" and request.headers.get("X-Vault-Activity") == "1")
+                or (not request.path.startswith("/api/") and request.headers.get("Sec-Fetch-Mode") == "navigate")
+            ):
+                request.session["_last_activity"] = now
             if now - int(request.session.get("_last_seen") or 0) >= 60:
                 request.session["_last_seen"] = now
         return self.get_response(request)

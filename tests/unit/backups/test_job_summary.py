@@ -1,7 +1,7 @@
 """Backup Jobs page: a finished job's results -> its summary (domain/backups/job_summary.py)."""
 import unittest
 
-from domain.backups.job_summary import summarize
+from domain.backups.job_summary import summarize, unattempted
 
 
 class JobSummaryTests(unittest.TestCase):
@@ -24,6 +24,13 @@ class JobSummaryTests(unittest.TestCase):
         s = summarize([{"device_id": i, "status": "FAILED", "message": "x" * 1000} for i in range(30)])
         self.assertEqual((len(s["problems"]), len(s["failed_ids"])), (20, 30))
         self.assertEqual(len(s["problems"][0]["message"]), 300)
+
+    def test_interrupted_jobs_do_not_count_missing_as_success_or_retryable_failure(self):
+        result = summarize([{"device_id": 1, "status": "SUCCESS"}], total=3)
+        self.assertEqual(result["unattempted"], 2)
+        self.assertEqual(result["failed_ids"], [])
+        self.assertEqual(unattempted(3, 1, False), 0)
+        self.assertEqual(unattempted(3, 1, True), 2)
 
     def test_nothing_finished(self):
         self.assertEqual(summarize(None), {"counts": {"SUCCESS": 0, "UNCHANGED": 0, "FAILED": 0, "CANCELLED": 0},

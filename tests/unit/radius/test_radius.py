@@ -34,6 +34,9 @@ class Directory:
                 return k
         return None
 
+    def access_of(self, username):
+        return self.users[username]
+
     def selectable_devices(self):
         return [{"name": "sw1", "ip": "10.0.0.1", "single": True, "role": "Core switch"},
                 {"name": "lan", "ip": "10.1.0.0/24", "single": False, "role": "Other"}]
@@ -70,10 +73,12 @@ class Admin:
     def audit(self, actor, action, target="", detail="", ip=None):
         self.lines.append((action, target, detail))
 
-    def create_user(self, username, password, level, devices=(), types=()):
+    def create_user(self, username, password, level, devices=(), types=(), *, allow_all=False):
+        self.allow_all = allow_all
         self.d.users[username] = {"username": username, "level": level}
 
-    def update_user(self, username, level=None, password=None, devices=None, types=None):
+    def update_user(self, username, level=None, password=None, devices=None, types=None, *, allow_all=False):
+        self.allow_all = allow_all
         self.calls.append(("update", username, level, password, devices, types))
 
     def set_user_active(self, username, active):
@@ -132,7 +137,7 @@ class RuleTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             rules.devices({"devices": ["10.9.9.9"]}, {"10.0.0.1"})
         self.assertEqual(rules.device_groups({"types": ["Core", " core ", "", "Lab"]}), ["Core", "Lab"])
-        self.assertEqual(rules.scope([], []), "all devices")
+        self.assertEqual(rules.scope([], []), "no devices")
         self.assertEqual(rules.scope(["10.0.0.1"], ["Core"]), "only type Core, 10.0.0.1")
 
     def test_roles(self):
@@ -182,7 +187,8 @@ class UserTests(unittest.TestCase):
     def test_create_audits_the_scope(self):
         uc = make()
         out = uc.create_user("admin", "203.0.113.1", {**GOOD, "devices": ["10.0.0.1"], "types": ["Lab"]})
-        self.assertEqual(out, {"username": "alice", "level": "read-only", "devices": ["10.0.0.1"], "types": ["Lab"]})
+        self.assertEqual(out, {"username": "alice", "level": "read-only", "devices": ["10.0.0.1"],
+                               "types": ["Lab"], "access_mode": "restricted"})
         self.assertEqual(uc.admin.lines, [("user.create", "alice", "read-only; only type Lab, 10.0.0.1")])
 
     def test_create_refuses_a_network_entry_and_a_taken_name(self):
@@ -212,10 +218,30 @@ class UserTests(unittest.TestCase):
                                           ("user.delete", "bob", "")])
         self.assertNotIn("bob", uc.directory.users)
 
+    def test_partial_update_retains_other_grants(self):
+        uc = make()
+        uc.directory.users["bob"]["types"] = ["Core"]
+        uc.update_user("admin", None, "bob", {"level": "read-only", "devices": []})
+        self.assertEqual(uc.admin.calls[-1][-2:], ([], ["Core"]))
+        self.assertFalse(uc.admin.allow_all)
+
+    def test_empty_access_cannot_silently_grant_all(self):
+        uc = make()
+        for payload in ({"devices": [], "types": []}, {"access_mode": "restricted"},
+                        {"access_mode": "all", "types": ["Core"]}):
+            with self.assertRaises(ValidationError):
+                uc.update_user("admin", None, "bob", {"level": "read-only", **payload})
+        self.assertFalse(uc.admin.calls)
+        uc.update_user("admin", None, "bob", {"level": "read-only", "access_mode": "none"})
+        self.assertFalse(uc.admin.allow_all)
+        self.assertIn("no devices", uc.admin.lines[-1][2])
+        uc.create_user("admin", None, {**GOOD, "access_mode": "all"})
+        self.assertTrue(uc.admin.allow_all)
+
     def test_update_keeps_access_when_not_sent(self):
         uc = make()
         uc.update_user("admin", None, "bob", {"level": "super-admin"})
-        uc.update_user("admin", None, "bob", {"level": "read-only", "password": "newpassword", "devices": []})
+        uc.update_user("admin", None, "bob", {"level": "read-only", "password": "newpassword", "devices": [], "types": [], "access_mode": "all"})
         self.assertEqual(uc.admin.calls, [("update", "bob", "super-admin", None, None, None),
                                           ("update", "bob", "read-only", "newpassword", [], [])])
         self.assertEqual([x[2] for x in uc.admin.lines], ["super-admin", "read-only; all devices +password"])
@@ -369,6 +395,9 @@ class FailClosedMarkerTests(unittest.TestCase):
             from infrastructure.radius import services
             try:
                 services._write_effective("alice", {"devices": [], "types": []}, {})
+                models_mod.UserDevice.objects.create.assert_called_once_with(username="alice", nasname="none")
+                models_mod.UserDevice.reset_mock()
+                services._write_effective("alice", {"devices": [], "types": [], "allow_all": True}, {})
                 models_mod.UserDevice.objects.create.assert_called_once_with(username="alice", nasname="*")
                 models_mod.UserDevice.objects.bulk_create.assert_not_called()
 
@@ -403,14 +432,19 @@ class FailClosedMarkerTests(unittest.TestCase):
             sys.modules.pop("infrastructure.radius.services", None)
             from infrastructure.radius import services
             try:
-                added, collisions = services.ensure_all_device_markers()
+                missing, collisions = services.ensure_all_device_markers(grant_legacy_all=True)
+                models_mod.UserDevice.objects.bulk_create.assert_not_called()
+                models_mod.RadCheck.objects.filter.return_value.values_list.return_value = ["alice", "charlie", "dave"]
+                services.ensure_all_device_markers()
+                models_mod.UserDevice.objects.bulk_create.assert_not_called()
+                services.ensure_all_device_markers(grant_legacy_all=True)
             finally:
                 sys.modules.pop("infrastructure.radius.services", None)
-        self.assertEqual(added, 3)
+        self.assertEqual(missing, 3)
         self.assertEqual(collisions, ["bob"])
         created = models_mod.UserDevice.objects.bulk_create.call_args[0][0]
         self.assertEqual([(r.username, r.nasname) for r in created],
-                         [("Bob", "*"), ("alice", "*"), ("bob", "*")])
+                         [("alice", "*")])
 
     def test_user_devices_selector_hides_wildcard_and_none_rows(self):
         models_mod = self._fake_models()
@@ -428,7 +462,18 @@ class FailClosedMarkerTests(unittest.TestCase):
             sys.modules.pop("infrastructure.radius.selectors", None)
             from infrastructure.radius import selectors
             try:
-                limits = selectors.user_devices()
+                unrestricted = set()
+                limits = selectors.user_devices(unrestricted)
+                self.assertEqual(unrestricted, {"admin"})
+                models_mod.RadCheck.objects.filter.return_value.values_list.return_value = [
+                    "admin", "limited", "empty_type", "missing"]
+                with mock.patch.object(selectors, "user_grants", return_value={}), \
+                        mock.patch.object(selectors, "disabled_users", return_value=set()):
+                    rows = {row["username"]: row for row in selectors.list_users()}
+                self.assertEqual(rows["admin"]["access_mode"], "all")
+                self.assertEqual(rows["limited"]["devices"], ["10.0.0.1"])
+                self.assertEqual(rows["empty_type"]["access_mode"], "none")
+                self.assertEqual(rows["missing"]["access_mode"], "none")
             finally:
                 sys.modules.pop("infrastructure.radius.selectors", None)
         self.assertEqual(limits, {"limited": ["10.0.0.1"], "empty_type": []})

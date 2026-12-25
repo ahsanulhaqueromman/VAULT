@@ -32,10 +32,12 @@ async function trackJob(job){
       $("#jobChipTx").textContent=jobStopping?"Stopping backup":j.phase?j.phase.replace(/ that failed.*/,""):`Backup ${j.done} / ${j.total}`;
       if(j.finished){
         const c=s=>j.results.filter(r=>r.status===s).length;
-        const bad=c("FAILED"),good=c("SUCCESS")+c("UNCHANGED"),skipped=c("CANCELLED");sfx.play(!bad&&!skipped?"done":good?"warn":"error");
-        toast(`${c("SUCCESS")} saved with changes, ${c("UNCHANGED")} unchanged, ${bad} failed`+(skipped?`, ${skipped} skipped because the job was stopped`:"")+".",
-              {type:!bad&&!skipped?"success":good?"warning":"error",title:!bad&&!skipped?"Backup completed":good?"Backup finished with problems":"Backup failed",
-               action:bad?{label:"See why in Backup Jobs",run:()=>showTab("jobs")}:null});break}
+        const bad=c("FAILED"),good=c("SUCCESS")+c("UNCHANGED"),skipped=c("CANCELLED"),missing=j.unattempted||0;
+        const complete=!bad&&!skipped&&!missing;
+        sfx.play(complete?"done":good?"warn":"error");
+        toast(`${c("SUCCESS")} saved with changes, ${c("UNCHANGED")} unchanged, ${bad} failed`+(skipped?`, ${skipped} skipped because the job was stopped`:"")+(missing?`, ${missing} without a recorded result`:"")+".",
+              {type:complete?"success":good?"warning":"error",title:missing?"Backup interrupted":complete?"Backup completed":good?"Backup finished with problems":"Backup failed",
+               action:bad||missing?{label:"See why in Backup Jobs",run:()=>showTab("jobs")}:null});break}
       await new Promise(r=>setTimeout(r,1000));
     }
   }catch(err){toast(err.message,{type:"error"})}

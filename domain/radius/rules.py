@@ -4,6 +4,7 @@ raises domain.shared.errors.ValidationError with a message for the person."""
 import ipaddress
 import re
 
+from domain.shared.addresses import is_single_ip as is_single_ip
 from domain.shared.errors import ValidationError
 
 # Reply attributes per access level. ":=" replaces whatever is there; "=" only adds an attribute that is not
@@ -92,15 +93,6 @@ def vendor(value):
     return value
 
 
-def is_single_ip(value):
-    """One IPv4 or IPv6 address (not a network)."""
-    try:
-        ipaddress.ip_address(value)
-        return True
-    except ValueError:
-        return False
-
-
 def _ip_sort_key(value):
     try:
         addr = ipaddress.ip_address(value)
@@ -110,7 +102,7 @@ def _ip_sort_key(value):
 
 
 def devices(data, known):
-    """The switch addresses picked in the form, sorted; [] = every switch. `known`: the single-address NAS
+    """The switch addresses picked in the form, sorted. An empty list grants no individual devices. `known`: the single-address NAS
     Clients entries that may be picked."""
     raw = data.get("devices", [])
     if not isinstance(raw, list) or not all(isinstance(ip, str) for ip in raw):
@@ -139,10 +131,18 @@ def device_groups(data):
     return out
 
 
-def scope(devices_, groups=()):
+def access_mode(data, devices_, groups):
+    """Empty lists alone must never expand access, including requests from older clients."""
+    mode = data.get("access_mode", "restricted" if devices_ or groups else None)
+    if mode not in ("none", "restricted", "all") or (mode == "restricted") != bool(devices_ or groups):
+        raise ValidationError("Choose specific devices, all devices or no access explicitly.")
+    return mode
+
+
+def scope(devices_, groups=(), *, allow_all=False):
     """How the audit line names a user's access: "all devices" or "only type Core router, 10.0.0.1"."""
     if not devices_ and not groups:
-        return "all devices"
+        return "all devices" if allow_all else "no devices"
     return "only " + ", ".join([f"type {t}" for t in groups] + list(devices_))
 
 

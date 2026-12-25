@@ -1,4 +1,4 @@
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import connections
 
 from infrastructure.radius.models import AuditLog, NasRole, UserDevice, UserGrant
@@ -10,6 +10,10 @@ class Command(BaseCommand):
     help = ("Prepare an existing FreeRADIUS database for the RADIUS Admin pages: create the panel's "
             "tables when they are missing (audit log, per-switch login limits, device types) and seed the "
             "access-level groups. Safe to run again.")
+
+    def add_arguments(self, parser):
+        parser.add_argument("--grant-legacy-all", action="store_true",
+                            help="One-time migration only. Allow all NAS for reviewed users with no grants or markers.")
 
     def handle(self, *args, **opts):
         connection = connections[DB]
@@ -28,16 +32,16 @@ class Command(BaseCommand):
         seed_groups()
         self.stdout.write(self.style.SUCCESS("Access-level groups seeded."))
         if "radcheck" in existing:
-            added, collisions = ensure_all_device_markers()
-            if added:
-                self.stdout.write(self.style.SUCCESS(
-                    f"dbms_user_nas: added '*' marker for {added} unrestricted user(s)."
-                ))
+            migrate = opts.get("grant_legacy_all", False)
+            missing, collisions = ensure_all_device_markers(grant_legacy_all=migrate)
             if collisions:
-                self.stdout.write(self.style.WARNING(
-                    "radcheck has usernames differing only by case (" + ", ".join(collisions)
-                    + "); remove or rename duplicates so fail-closed device limits match unambiguously."
-                ))
+                raise CommandError("Resolve RADIUS username case collisions before applying device limits: "
+                                   + ", ".join(collisions))
+            if missing and not migrate:
+                raise CommandError(f"{missing} RADIUS user(s) lack device-access rows. Review their access in "
+                                   "VAULT before switching policies. No wildcard grants were added.")
+            if missing:
+                self.stdout.write(self.style.SUCCESS(f"Added wildcard markers for {missing} reviewed legacy user(s)."))
 
     @staticmethod
     def _has_index(connection, table, column):

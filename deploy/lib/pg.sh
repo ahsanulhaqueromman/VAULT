@@ -52,7 +52,11 @@ pg_sql_in() { # pg_sql_in PREFIX "SQL"
   PGSSLMODE="$s" psql -X -q -t -A -F $'\t' -v ON_ERROR_STOP=1 -h "$h" -p "$p" -U "$u" -d "$d" -c "$2"
 }
 
-pg_dump_db() { # pg_dump_db OUT.sql.gz   (the last database logged in to)
+pg_dump_stream() { # gzip-compressed dump of the last database logged in to
   set -o pipefail
-  PGSSLMODE="$PG_SSLMODE" pg_dump --no-owner --no-privileges -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$PG_DB" | gzip > "$1"
+  PGSSLMODE="$PG_SSLMODE" pg_dump --no-owner --no-privileges -h "$PG_HOST" -p "$PG_PORT" -U "$PG_USER" -d "$PG_DB" | gzip
+}
+
+pg_dump_db() {
+  pg_dump_stream > "$1"
 }

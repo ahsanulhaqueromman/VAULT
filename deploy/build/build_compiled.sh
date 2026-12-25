@@ -2,12 +2,12 @@
 # =====================================================================================================
 #  Build a SOURCE-HIDDEN distribution of VAULT (for giving the app to others to RUN without the code).
 #
-#  Every .py under presentation/, domain/, application/, infrastructure/, core/ and config/ (except __init__.py and migrations/) is compiled to a native
+#  Every .py under presentation/, domain/, application/, infrastructure/, core/ and config/ (except __init__.py, migrations/ and core/environment.py) is compiled to a native
 #  .so with Cython, then the .py sources are removed from the OUTPUT copy. What stays, because Django
 #  needs it or it is visible anyway:
 #      - presentation/templates/ (HTML), presentation/static/ (CSS, JS)   <- always readable in the browser
 #      - */migrations/                            <- Django imports these as modules
-#      - manage.py, __init__.py, .env.example
+#      - manage.py, __init__.py, .env.example, core/environment.py (installer and recovery scripts)
 #
 #  IMPORTANT - build where you will run:
 #      A .so file is tied to the OS, CPU and Python version. Build on the SAME Ubuntu + Python as the
@@ -50,7 +50,7 @@ esac
 
 rm -rf "$OUT"; mkdir -p "$OUT"
 rsync -a --exclude='/.venv/' --exclude='/data/' --exclude='/logs/' --exclude='/staticfiles/' \
-         --exclude='/.env' --exclude='*.key' \
+         --exclude='/.env' --exclude='*.key' --exclude='/Microsoft/' --exclude='.ruff_cache/' --exclude='.pytest_cache/' \
          --exclude='__pycache__/' --exclude='*.pyc' --exclude='/.git/' --exclude='*.zip' \
          "$SRC/" "$OUT/"
 
@@ -63,7 +63,7 @@ from Cython.Build import cythonize
 
 files = [f for top in ("presentation", "domain", "application", "infrastructure", "core", "config")
          for f in glob.glob(top + "/**/*.py", recursive=True)
-         if not f.endswith("__init__.py") and "/migrations/" not in f]
+         if f != "core/environment.py" and not f.endswith("__init__.py") and "/migrations/" not in f]
 if not files:
     raise SystemExit("No .py files found to compile - is this the project root?")
 setup(
@@ -75,8 +75,8 @@ setup(
 print("Compiled %d modules." % len(files))
 PY
 
-echo "Removing the .py sources that were compiled (keeping __init__.py, migrations, manage.py)..."
-find presentation domain application infrastructure core config -name '*.py' ! -name '__init__.py' ! -path '*/migrations/*' -delete
+echo "Removing the .py sources that were compiled (keeping __init__.py, migrations, manage.py and the installer environment helper)..."
+find presentation domain application infrastructure core config -name '*.py' ! -name '__init__.py' ! -path 'core/environment.py' ! -path '*/migrations/*' -delete
 find presentation domain application infrastructure core config -name '*.c' -delete
 find . -type d -name '__pycache__' -prune -exec rm -rf {} + 2>/dev/null || true
 rm -rf "$OUT/build"

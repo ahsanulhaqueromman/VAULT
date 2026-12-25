@@ -165,6 +165,8 @@ sudo -u postgres pg_restore --clean --if-exists --no-owner --role=dbms -d dbms ~
 sudo systemctl start vault
 ```
 
+> Configure `DBMS_DR_GPG_RECIPIENT` before scheduling encrypted recovery backups. Without it the script
+> requires an explicit `--allow-plaintext` on protected storage.
 > `deploy/maintenance/backup_vault.sh` makes the same dumps (plus the encryption keys) every night if
 > you put it in root's crontab. VAULT uses PostgreSQL only; there is no import from a MySQL / MariaDB
 > installation.

@@ -77,7 +77,7 @@ function renderRadUsers(){
     :`<div class="empty"><b>${radUsers.length?"No matching users":"No RADIUS users yet"}</b>${radUsers.length?"Try changing the search or the access level.":"Use Add user to create the first device login."}${radUsers.length?"":emptyAct("Add user","#radAddUser")}</div>`;
 }
 /* Access is granted by device TYPE (follows the type: a device of that type added later is included at once)
-   and/or by individual device. Both empty = every device. Types compare without case, like the server. */
+   and/or by individual device. Only an explicit wildcard grants all devices. Types compare without case, like the server. */
 const radDevName=ip=>(radDevices.find(d=>d.ip===ip)||{}).name||ip;
 const radTypeKey=t=>String(t||"Other").trim().toLowerCase();
 const radDevsOfType=t=>radDevices.filter(d=>d.single&&radTypeKey(d.role)===radTypeKey(t));
@@ -85,7 +85,7 @@ const radPlural=(n,w)=>`${n} ${w}${n===1?"":"s"}`;
 /* "Can log in on" column: the types (with how many devices they cover now), then single devices */
 function radScope(u){
   const types=u.types||[],ips=u.devices||[];
-  if(!types.length&&!ips.length)return '<span class="none">All devices</span>';
+  if(!types.length&&!ips.length)return `<span class="none">${u.access_mode==="all"?"All devices":"No devices"}</span>`;
   const tags=types.map(t=>`<span class="tag ty" title="Every ${esc(t)}, including ones added later">${esc(t)} &middot; ${radDevsOfType(t).length}</span>`)
     .concat(ips.map(ip=>`<span class="tag" title="${esc(ip)}">${esc(radDevName(ip))}</span>`));
   const now=u.effective||[];
@@ -95,7 +95,10 @@ function radScope(u){
 /* the "Where this user can log in" drop-down: search, "All devices", device types, individual devices.
    A device covered by a ticked type shows ticked + "via <type>" and cannot be unticked on its own.
    Network entries (10.0.0.0/24) cannot be picked one by one. */
+let radAccessChanged=false;
 function radPickList(access){
+  radAccessChanged=false;
+  $("#ruPickBody").querySelector("[data-all]").checked=access.access_mode==="all";
   const types=[...radRoles];
   (access.types||[]).forEach(t=>{if(!types.some(x=>radTypeKey(x)===radTypeKey(t)))types.push(t)});
   const wantT=new Set((access.types||[]).map(radTypeKey)),wantD=new Set(access.devices||[]);
@@ -107,8 +110,8 @@ function radPickList(access){
   $("#ruPick").open=false;radPickFilter();radPickPaint();
 }
 const radPickedTypes=()=>[...$("#ruTypeList").querySelectorAll("input[data-type]:checked")].map(i=>i.dataset.type);
-/* devices picked one by one (those also covered by a ticked type are left out: the type already gives them) */
-const radPicked=()=>[...$("#ruDevList").querySelectorAll("input[value]")].filter(i=>i.dataset.explicit==="1"&&!i.dataset.via).map(i=>i.value);
+/* Keep individually selected grants even if they currently overlap a group. */
+const radPicked=()=>[...$("#ruDevList").querySelectorAll("input[value]")].filter(i=>i.dataset.explicit==="1").map(i=>i.value);
 function radPickPaint(){
   const types=radPickedTypes(),keys=new Set(types.map(radTypeKey));
   const live=new Set();
@@ -126,13 +129,13 @@ function radPickPaint(){
     }
     if(i.checked)live.add(i.value);
   });
-  const ips=radPicked(),all=!types.length&&!ips.length;
-  $("#ruPickBody").querySelector("[data-all]").checked=all;
+  const ips=radPicked(),all=$("#ruPickBody").querySelector("[data-all]").checked;
   const parts=[...types,...(ips.length<=2?ips.map(radDevName):[radPlural(ips.length,"device")])];
-  $("#ruPickTx").textContent=all?"All devices":parts.join(", ");
+  $("#ruPickTx").textContent=all?"All devices":parts.join(", ")||"No devices";
   const note=$("#ruAccessNote");
   note.classList.toggle("warn",!all&&!live.size);
   note.textContent=all?"No limit: this user can log in on every NAS device, including ones added later."
+    :!parts.length?"No device access. Select devices, a group or All devices to allow login."
     :!live.size?"No device of the chosen group is registered yet, so this user cannot log in anywhere until one is added."
     :`Can log in on ${radPlural(live.size,"device")} now`+(types.length?`; new ${types.join(" / ")} devices are included automatically.`:".");
 }
@@ -152,8 +155,11 @@ $("#ruPickBody").addEventListener("change",e=>{
   const t=e.target;if(t.id==="ruPickQ")return;
   if(t.matches("[data-all]")){
     if(t.checked){$("#ruTypeList").querySelectorAll("input:checked").forEach(i=>i.checked=false);$("#ruDevList").querySelectorAll("input[value]").forEach(i=>i.dataset.explicit="0")}
-    else t.checked=true;                                         /* "All" cannot be cleared on its own */
-  }else if(t.matches("input[value]"))t.dataset.explicit=t.checked?"1":"0";
+  }else{
+    $("#ruPickBody").querySelector("[data-all]").checked=false;
+    if(t.matches("input[value]"))t.dataset.explicit=t.checked?"1":"0";
+  }
+  radAccessChanged=true;
   radPickPaint();
 });
 document.addEventListener("click",e=>{const p=$("#ruPick");if(p.open&&!p.contains(e.target))p.open=false});   /* click outside closes the drop-down */
@@ -165,7 +171,7 @@ function openRadUser(u){
   const want=u?u.level:"read-only";if(radLevels.includes(want))f.level.value=want;
   f.password.required=!u;f.password.type="password";f.password.placeholder=u?"Leave empty to keep the current password":"At least 8 characters";
   rudlg.querySelector(".eye").textContent="Show";
-  radPickList({types:u&&u.types||[],devices:(u&&u.devices||[]).filter(ip=>radDevices.some(d=>d.ip===ip&&d.single))});
+  radPickList({access_mode:u?.access_mode,types:u&&u.types||[],devices:(u&&u.devices||[]).filter(ip=>radDevices.some(d=>d.ip===ip&&d.single))});
   rudlg.showModal();
 }
 $o("#radAddUser").onclick=()=>radDown?toast(radDown):openRadUser();
@@ -173,10 +179,14 @@ $o("#radUserRefresh").onclick=loadRadUsers;
 $o("#radQ").oninput=$o("#radLevel").onchange=()=>{PAGES.radUsers=1;renderRadUsers()};
 rufrm.onsubmit=async e=>{
   e.preventDefault();const f=rufrm.elements;
-  const b={username:f.username.value.trim(),level:f.level.value,password:f.password.value,devices:radPicked(),types:radPickedTypes()};   /* both [] = all devices */
+  const b={username:f.username.value.trim(),level:f.level.value,password:f.password.value};
+  if(!radEdit||radAccessChanged){
+    b.devices=radPicked();b.types=radPickedTypes();
+    b.access_mode=$("#ruPickBody").querySelector("[data-all]").checked?"all":(b.devices.length||b.types.length?"restricted":"none");
+  }
   try{
     await api(radEdit?"/api/radius/users/"+encodeURIComponent(radEdit):"/api/radius/users",J(radEdit?"PUT":"POST",b));
-    sfx.play(radEdit?"ok":"add");rudlg.close();toast(radEdit?"The changes apply to the next device login.":"The new user can log in to the selected devices now.",{title:radEdit?"RADIUS user updated":"RADIUS user added"});loadRadUsers();
+    sfx.play(radEdit?"ok":"add");rudlg.close();toast(b.access_mode==="none"?"This user has no device access.":"The changes apply to the next device login.",{title:radEdit?"RADIUS user updated":"RADIUS user added"});loadRadUsers();
   }catch(err){formError(rufrm,err)}
 };
 

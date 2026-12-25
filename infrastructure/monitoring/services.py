@@ -18,6 +18,7 @@ from functools import partial
 from django.utils import timezone
 
 from infrastructure.devices import queries as devices
+from domain.shared.addresses import is_single_ip
 from domain.devices.vendors import HOSTRX
 
 from infrastructure.monitoring.cache_keys import DOWN_SINCE_KEY, EVENT_SEQ_KEY, EVENTS_KEY, FAILS_KEY, LATEST_KEY
@@ -167,14 +168,6 @@ def _ping_targets(targets, recheck=True, timeout_ms=None, attempts=None):
     return results
 
 
-def _is_ip_literal(value):
-    try:
-        ipaddress.ip_address(value)
-        return True
-    except ValueError:
-        return False
-
-
 def ping_many(ips, recheck=True, timeout_ms=None, attempts=None):
     """Ping a list of hosts concurrently with a bounded worker pool; preserve input order.
 
@@ -187,11 +180,11 @@ def ping_many(ips, recheck=True, timeout_ms=None, attempts=None):
         return []
     from core.netguard import batch_policy, resolve_ping_target
     resolve = partial(resolve_ping_target, policy=batch_policy(ips))
-    host_idx = [i for i, ip in enumerate(ips) if not _is_ip_literal(ip)]
+    host_idx = [i for i, ip in enumerate(ips) if not is_single_ip(ip)]
     if len(host_idx) > 1:
         targets = [None] * len(ips)
         for i, ip in enumerate(ips):
-            if _is_ip_literal(ip):
+            if is_single_ip(ip):
                 targets[i] = resolve(ip)
         with ThreadPoolExecutor(max_workers=min(16, len(host_idx)), thread_name_prefix="dbms-dns") as pool:
             for i, resolved in zip(host_idx, pool.map(resolve, [ips[i] for i in host_idx])):
