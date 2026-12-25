@@ -357,8 +357,8 @@
       const state = `${unavailable ? "Last known " : ""}${it.missing ? badLabel : goodLabel}`;
       return `<div class="snmp-slot-card${it.missing && !visibility ? " is-down" : ""}">
         <div class="snmp-slot-meta"><div class="snmp-slot-top">
-          <b>Stack member ${esc(String(it.id))}</b>
-          ${visibility ? '<span class="snmp-if-tag tone-muted">Role not reported</span>' : `<span class="snmp-if-tag tone-${roleTone}">${esc(it.role)}</span>`}
+          <b${visibility ? ' title="Stack member; role and physical health not reported"' : ""}>${visibility ? "Member" : "Stack member"} ${esc(String(it.id))}</b>
+          ${visibility ? "" : `<span class="snmp-if-tag tone-${roleTone}">${esc(it.role)}</span>`}
         </div></div>${tightPill(it.missing ? (visibility ? "warn" : "bad") : unavailable ? "warn" : visibility ? "info" : "ok", state)}
       </div>`;
     }).join("")}</div>` : "";
