@@ -353,9 +353,10 @@
     const cardsHTML = items.length
       ? `<div class="snmp-slots-grid">${items.map(it => {
           const tagText = it.role || (it.kind === "lc" && hasRpOrFab ? "Line Card" : (it.kind === "fabric" ? "Fabric" : ""));
-          const tagTone = it.role === "Active" ? "info" : (it.role === "Standby" ? "neutral" : "muted");
+          const tagTone = it.role === "Active" ? "active" : (it.role === "Standby" ? "standby" : (it.kind === "fabric" ? "info" : "muted"));
+          const roleCls = it.role ? ` role-${it.role.toLowerCase()}` : "";
           return `
-          <div class="snmp-slot-card${it.ok ? "" : " is-down"}" title="${esc(it.raw)}">
+          <div class="snmp-slot-card kind-${it.kind}${roleCls}${it.ok ? "" : " is-down"}" title="${esc(it.raw)}">
             <div class="snmp-slot-meta">
               <div class="snmp-slot-top">
                 <b>${esc(it.slot)}</b>

@@ -18,8 +18,8 @@
 <link rel="icon" type="image/png" href="{% static 'img/bdren-logo.png' %}">
 {% include "components/_web_app.html" %}
 <link rel="preload" href="{% static 'fonts/inter-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="{% static 'css/app.css' %}?v=1354">
-<link rel="stylesheet" href="{% static 'css/workspace.css' %}?v=12">
+<link rel="stylesheet" href="{% static 'css/app.css' %}?v=1355">
+<link rel="stylesheet" href="{% static 'css/workspace.css' %}?v=13">
 <script src="{% static 'js/core/transition.js' %}?v=125"></script>
 </head>
 <body class="r-{{ request.user.role }}" data-user-id="{{ request.user.id }}" data-alarm-sound="{% static 'sounds/hardware-alarm.mp3' %}" data-page="{% if denied %}denied{% else %}{{ page.key }}{% endif %}" data-idle-timeout-ms="{{ session_idle_ms|default:900000 }}"{% if session_remember %} data-session-remember="1"{% endif %}{% if device_id %} data-device-id="{{ device_id }}"{% endif %}{% if denied %} data-denied="1"{% endif %}>
@@ -113,7 +113,7 @@
 <script src="{% static 'js/pages/users.js' %}?v=133" defer></script>
 <script src="{% static 'js/pages/settings.js' %}?v=147" defer></script>
 <script src="{% static 'js/pages/radius.js' %}?v=168" defer></script>
-<script src="{% static 'js/pages/snmp.js' %}?v=127" defer></script>
+<script src="{% static 'js/pages/snmp.js' %}?v=128" defer></script>
 <script src="{% static 'js/pages/commands.js' %}?v=165" defer></script>
 <script src="{% static 'js/pages/reports.js' %}?v=130" defer></script>
 <script src="{% static 'js/pages/jobs.js' %}?v=129" defer></script>
