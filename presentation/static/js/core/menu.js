@@ -9,6 +9,7 @@
 const NAV_DRAWER=matchMedia("(max-width:1024px)");
 function closeSide(restoreFocus){
   document.body.classList.remove("nav-open");
+  $("#side").inert=NAV_DRAWER.matches;
   const main=$("#main");if(main)main.inert=false;
   if(NAV_DRAWER.matches){$("#menuBtn").setAttribute("aria-expanded","false");if(restoreFocus)$("#menuBtn").focus()}
 }
@@ -19,20 +20,30 @@ function setMin(on){
 }
 function paintMenuBtn(){
   const b=$("#menuBtn");
+  $("#side").inert=NAV_DRAWER.matches&&!document.body.classList.contains("nav-open");
   if(NAV_DRAWER.matches){b.title="Menu";b.setAttribute("aria-label","Open menu");b.setAttribute("aria-expanded",document.body.classList.contains("nav-open"))}
   else setMin(document.body.classList.contains("side-min"));
 }
 $("#menuBtn").onclick=()=>{
   if(NAV_DRAWER.matches){
     const o=document.body.classList.toggle("nav-open");
+    $("#side").inert=!o;
     $("#menuBtn").setAttribute("aria-expanded",o);
     const main=$("#main");if(main)main.inert=o;
-    if(o){const first=document.querySelector("#side nav a[href],#side nav button:not([disabled])");first?.focus()}
+    if(o)$("#side .drawer-close").focus();
   }
   else setMin(!document.body.classList.contains("side-min"));
 };
 NAV_DRAWER.addEventListener("change",()=>{closeSide(false);paintMenuBtn()});
 $("#scrim").onclick=()=>closeSide(true);
+$(".drawer-close").onclick=()=>closeSide(true);
+const densityBtn=$("#densityBtn");
+densityBtn.setAttribute("aria-pressed",String(document.body.classList.contains("compact-tables")));
+densityBtn.onclick=()=>{
+  const compact=document.body.classList.toggle("compact-tables");
+  densityBtn.setAttribute("aria-pressed",String(compact));
+  try{localStorage.setItem("vault_compact_"+document.body.dataset.userId,compact?"1":"0")}catch(e){}
+};
 document.addEventListener("keydown",e=>{
   if(!document.body.classList.contains("nav-open"))return;
   if(e.key==="Escape"){e.preventDefault();closeSide(true);return}

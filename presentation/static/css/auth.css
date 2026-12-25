@@ -3,7 +3,7 @@
    The animated background is drawn by presentation/static/js/pages/auth.js on <canvas id="scene">.
    Fonts: Inter from this server (static/fonts); the Content-Security-Policy does not allow fonts from other sites.
 
-   Motion, in order: the header and the card come in (0-0.8 s), the form rows follow one after another, the
+   Motion: the header and form appear together; the
    background scene fades in once its first frame is drawn. While signing in, a thin bar runs along the top of
    the card. A wrong password shakes the card once. prefers-reduced-motion turns all of it off. */
 
@@ -21,11 +21,11 @@
   /* slate neutrals and cobalt brand blue with cyan highlight; emerald / amber / rose only for status (Design System v4) */
   --ink:#eef2f8;
   --ink-2:#cfd8e6;
-  --muted:#94a3b8;
+  --muted:#b1c2db;
   --accent:#4f81ff;
   --accent-2:#1d4ed8;
   --cyan:#22c1dc;
-  --card:rgba(11,18,32,.72);         /* frosted glass: canvas glows softly behind while text stays razor-sharp */
+  --card:rgba(10,25,49,.92);
   --line:rgba(160,185,225,.20);
   --danger:#fb7185;
   --ok:#34d399;
@@ -103,7 +103,7 @@ body{
 main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;padding:clamp(8px,2.5vh,24px) 16px}
 .card{
   position:relative;
-  width:min(432px,100%);
+  width:min(448px,100%);
   min-width:0;max-width:100%;
   padding:32px 30px 24px;
   border:1px solid var(--line);border-radius:20px;
@@ -111,16 +111,8 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);place-
   backdrop-filter:blur(18px) saturate(160%);
   -webkit-backdrop-filter:blur(18px) saturate(160%);
   box-shadow:0 36px 80px -14px rgba(0,4,16,.82),0 0 60px -24px rgba(79,140,255,.26),0 2px 6px rgba(0,4,14,.35),inset 0 1px 0 rgba(255,255,255,.16),inset 0 0 0 1px rgba(255,255,255,.04);
-  animation:cardIn .8s var(--ease-out) .12s both;
+  animation:cardIn .32s var(--ease-out) both;
 }
-.card::before{ /* slow light travelling round the border */
-  content:"";position:absolute;inset:-1px;border-radius:inherit;padding:1px;pointer-events:none;
-  background:conic-gradient(from var(--a,0deg),transparent 0 70%,rgba(110,165,255,.5) 80%,rgba(34,184,214,.32) 85%,transparent 92%);
-  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
-  -webkit-mask-composite:xor;mask-composite:exclude;
-  animation:spinBorder 26s linear infinite;
-}
-@property --a{syntax:"<angle>";inherits:false;initial-value:0deg}
 .card::after{ /* accent line on top; becomes a running progress bar while signing in (.busy) */
   content:"";position:absolute;top:-1px;left:28px;right:28px;height:2px;border-radius:2px;pointer-events:none;
   background:linear-gradient(90deg,transparent,rgba(110,165,255,.9) 35%,rgba(34,184,214,.75) 65%,transparent);
@@ -132,17 +124,6 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);place-
 .card.busy .field,.card.busy .row{opacity:.6;transition:opacity .3s}
 .card.shake{animation:shake .45s ease}
 
-.card > *{animation:rise .5s var(--ease-out) both}
-.card > :nth-child(1){animation-delay:.32s}
-.card > :nth-child(2){animation-delay:.37s}
-.card > :nth-child(3){animation-delay:.42s}
-.card > :nth-child(4){animation-delay:.47s}
-.card > :nth-child(5){animation-delay:.52s}
-.card > :nth-child(6){animation-delay:.57s}
-.card > :nth-child(7){animation-delay:.62s}
-.card > :nth-child(8){animation-delay:.67s}
-.card > :nth-child(9){animation-delay:.72s}
-.card > :nth-child(n+10){animation-delay:.77s}
 
 .card-head{display:flex;align-items:center;gap:14px;margin-bottom:24px}
 .badge-icon{
@@ -156,7 +137,7 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);place-
   content:"";position:absolute;inset:-1px;border-radius:inherit;border:1px solid rgba(96,160,255,.65);
   opacity:0;animation:ring 1.4s var(--ease-out) .9s both}
 .badge-icon svg{width:20px;height:22px}
-.card h1{margin:0 0 4px;font-size:23px;font-weight:720;letter-spacing:-.022em;color:#fff}
+.card h1{margin:0 0 5px;font-size:25px;font-weight:720;letter-spacing:-.035em;color:#fff}
 .card p.lead{margin:0;font-size:13.5px;color:var(--muted);line-height:1.45;text-wrap:pretty}
 .card h1 svg{display:none}
 
@@ -165,7 +146,7 @@ label.lbl:has(+ .field:focus-within){color:#fff}
 .field{
   position:relative;
   display:flex;align-items:center;gap:10px;height:48px;padding:0 13px;margin-bottom:15px;
-  border:1px solid rgba(154,178,216,.24);border-radius:11px;
+  border:1px solid #617898;border-radius:12px;
   background:rgba(6,11,22,.76);
   box-shadow:inset 0 1px 2px rgba(0,0,0,.35);
   transition:border-color .2s,box-shadow .25s,background .2s,opacity .3s;
@@ -181,11 +162,11 @@ label.lbl:has(+ .field:focus-within){color:#fff}
 .field.invalid::after{background:linear-gradient(90deg,transparent,var(--danger) 30% 70%,transparent)}
 .field > svg{width:18px;height:18px;flex:none;color:#7f90a8;transition:color .2s,transform .25s var(--ease-out)}
 .field:focus-within > svg{color:var(--accent);transform:scale(1.08)}
-.field input{flex:1;min-width:0;height:100%;border:0;outline:0;background:transparent;color:var(--ink);font:inherit;font-size:15px}
+.field input{flex:1;min-width:0;height:100%;border:0;outline:0;background:transparent;color:var(--ink);font:inherit;font-size:16px}
 .field input::placeholder{color:#9aacc5;transition:opacity .2s}
 .field input:focus::placeholder{opacity:.9}
 .field input:-webkit-autofill{-webkit-text-fill-color:var(--ink);transition:background-color 9999s}
-.peek{border:0;background:none;padding:6px;margin-right:-6px;cursor:pointer;color:#7f8ca1;display:grid;place-items:center;border-radius:8px;transition:color .2s,background .2s}
+.peek{border:0;background:none;min-width:44px;min-height:44px;margin-right:-10px;cursor:pointer;color:#b3c9e6;display:grid;place-items:center;border-radius:8px;transition:color .2s,background .2s}
 .peek:hover{color:var(--ink);background:rgba(150,175,210,.1)}
 .peek:focus-visible{outline:2px solid var(--accent)}
 .peek svg{width:18px;height:18px}
@@ -218,7 +199,7 @@ label.lbl:has(+ .field:focus-within){color:#fff}
   width:100%;height:48px;border:0;border-radius:11px;cursor:pointer;
   display:flex;align-items:center;justify-content:center;gap:9px;
   font:inherit;font-size:15.5px;font-weight:650;color:#fff;letter-spacing:.01em;
-  background:linear-gradient(180deg,#4f81ff 0%,#1d4ed8 100%);
+  background:linear-gradient(110deg,#2863db,#204ac0);
   box-shadow:0 8px 22px -6px rgba(29,78,216,.72),inset 0 1px 0 rgba(255,255,255,.26),0 0 0 1px rgba(120,168,255,.25);
   transition:transform .15s,box-shadow .22s,filter .2s;
 }
@@ -286,7 +267,6 @@ footer .tag{color:#a8c8ff}
 @keyframes progress{from{background-position:-40% 0}to{background-position:140% 0}}
 @keyframes auroraA{to{transform:translate(18%,12%) scale(1.15)}}
 @keyframes auroraB{to{transform:translate(-14%,-8%) scale(.9)}}
-@keyframes spinBorder{to{--a:360deg}}
 @keyframes sheen{0%{transform:translateX(-130%)}100%{transform:translateX(130%)}}
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes ripple{to{transform:scale(4);opacity:0}}
