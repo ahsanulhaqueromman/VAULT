@@ -46,7 +46,29 @@ else                                        # local server: the postgres superus
 fi
 conf=""
 if [ -r "$CLIENTS_CONF" ]; then
-  conf="$(sed -nE 's/^[[:space:]]*(ipaddr|ipv4addr|ipv6addr)[[:space:]]*=[[:space:]]*([^[:space:]#]+).*/\2/p' "$CLIENTS_CONF")"
+  # The installer-managed dynamic SQL lookup block is not a static client grant:
+  # it resolves exact source addresses through NAS. Never add its wildcard to UFW.
+  # Accept only the exact generated shape and reject duplicate or modified blocks.
+  conf="$(python3 -I - "$CLIENTS_CONF" <<'PYCONF'
+import re, sys
+from pathlib import Path
+
+text = Path(sys.argv[1]).read_text()
+declarations = re.findall(r"(?m)^[ \t]*client[ \t]+dbms_dynamic(?=[ \t\r\n{]|$)", text)
+managed = re.compile(
+    r"(?m)^[ \t]*client[ \t]+dbms_dynamic[ \t]*\{[ \t]*\n"
+    r"[ \t]*ipaddr[ \t]*=[ \t]*0\.0\.0\.0/0[ \t]*\n"
+    r"[ \t]*dynamic_clients[ \t]*=[ \t]*dbms_dynamic_clients[ \t]*\n"
+    r"[ \t]*lifetime[ \t]*=[ \t]*60[ \t]*\n"
+    r"[ \t]*\}[ \t]*$"
+)
+text, count = managed.subn("", text)
+if len(declarations) > 1 or len(declarations) != count:
+    sys.exit("Invalid or duplicate VAULT dynamic client block. Review clients.conf before firewall sync.")
+for match in re.finditer(r"(?m)^[ \t]*(?:ipaddr|ipv4addr|ipv6addr)[ \t]*=[ \t]*([^ \t\r\n#]+)", text):
+    print(match.group(1))
+PYCONF
+  )" || exit 1
 fi
 # Refuse ambiguous clients before any change. Loopback clients need no external rule.
 parsed="$(printf '%s\n%s\n' "$rows" "$conf" | python3 -I -c '
