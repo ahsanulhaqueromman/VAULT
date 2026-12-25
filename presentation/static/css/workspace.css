@@ -115,7 +115,11 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 .backup-tabs,.inventory-filters .chips{min-width:0}
 
 /* Organization branding and the permanent publisher credit. */
-.vault-credit{display:flex;align-items:center;gap:7px;width:max-content;margin:16px 0 0 auto;padding:3px 10px 3px 13px;border:1px solid #dbe4f1;border-radius:12px;background:white;color:#465875;font-size:11px;font-weight:600;box-shadow:0 3px 12px #10274712;pointer-events:none}
+.vault-credit{display:flex;align-items:center;gap:8px;width:max-content;margin:16px 0 0 auto;color:var(--mute);font-size:12px;font-weight:650;letter-spacing:.025em;pointer-events:none}
+@supports (background-clip:text){
+  .vault-credit{background:linear-gradient(105deg,light-dark(#233960,#e0edff),light-dark(#285bb3,#89c4ff) 36%,light-dark(#11665d,#87e2cb) 60%);background-clip:text;color:transparent}
+}
+@media(forced-colors:active){.vault-credit{background:none;color:CanvasText}}
 .vault-credit img{object-fit:contain}
 @media screen and (min-width:761px){
   .vault-credit{position:fixed;bottom:10px;right:16px;z-index:2}
