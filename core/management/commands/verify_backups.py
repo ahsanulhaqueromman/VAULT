@@ -5,6 +5,9 @@ from pathlib import Path
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
+from infrastructure.backups import repositories as storage
+from core.exceptions import ApiError
+
 
 def _sha256_file(path):
     h = hashlib.sha256()
@@ -45,7 +48,9 @@ class Command(BaseCommand):
             try:
                 expected = sidecar.read_text(encoding="utf-8", errors="replace").split()[0].lower()
                 actual = _sha256_file(path)
-            except (OSError, ValueError, IndexError) as exc:
+                # A matching ciphertext digest is not enough if the snapshot cannot authenticate/decrypt.
+                storage.read_snapshot_bytes(path)
+            except (OSError, ValueError, IndexError, ApiError) as exc:
                 mismatch += 1
                 self.stdout.write(self.style.ERROR(f"READ ERROR: {path.relative_to(root)} ({exc})"))
                 continue

@@ -267,6 +267,53 @@ class DeviceToolsTests(TestCase):
         self.poll("ABC123", (replace(ports[0], name="Gi0/2"),))
         self.assertIsNone(PortReading.objects.get().rx)
 
+    def test_encrypted_new_snapshots_and_legacy_reads_exports_and_authentication(self):
+        import zipfile
+        from cryptography.fernet import Fernet
+        from infrastructure.backups import envelope, selectors
+        from core.exceptions import ApiError
+
+        key_path = Path(storage.root()) / "secret.key"
+        with self.settings(FERNET_KEY_FILE=key_path):
+            config = "hostname edge\nusername demo password TEST-ONLY-SECRET\nend\n"
+            staged = storage.stage_backup("edge", config)
+            self.assertTrue(staged.tmp.read_bytes().startswith(envelope.MAGIC))
+            self.assertNotIn(b"TEST-ONLY-SECRET", staged.tmp.read_bytes())
+            storage.publish_staged(staged)
+            storage.finalize_backup(staged)
+            self.assertTrue(staged.final.read_bytes().startswith(envelope.MAGIC))
+            self.assertEqual(storage.read_text(staged.final), config)
+            self.assertEqual(container.backups().verify("edge", staged.rel)["status"], "verified")
+            self.assertEqual(container.backups().download("edge", staged.rel, False),
+                             ("bytes", staged.final.name, config.encode()))
+            legacy = staged.final.with_name("edge_20000101_000000.txt")
+            legacy.write_bytes(b"hostname previous\nend\n")
+            legacy_rel = legacy.relative_to(storage.device_folder("edge")).as_posix()
+            self.assertEqual(storage.read_text(legacy), "hostname previous\nend\n")
+            self.assertIn("+hostname edge", selectors.version_diff("edge", legacy_rel, staged.rel))
+            buf, count = storage.zip_of([storage.device_folder("edge")], every_version=True)
+            self.addCleanup(buf.close)
+            self.assertEqual(count, 2)
+            with zipfile.ZipFile(buf) as archive:
+                self.assertIn(config.encode(), [archive.read(name) for name in archive.namelist()])
+                self.assertIn(b"hostname previous\nend\n", [archive.read(name) for name in archive.namelist()])
+            missing = key_path.with_name("missing.key")
+            with self.settings(FERNET_KEY_FILE=missing):
+                with self.assertRaises(ApiError):
+                    storage.read_snapshot_bytes(staged.final)
+                self.assertFalse(missing.exists())
+            # Existing ciphertext remains readable after the normal key rotation.
+            key_path.with_name("secret.key.old").write_bytes(key_path.read_bytes())
+            key_path.write_bytes(Fernet.generate_key())
+            self.assertEqual(storage.read_text(staged.final), config)
+            raw = bytearray(staged.final.read_bytes())
+            i = len(envelope.MAGIC) + 20
+            raw[i] = ord("A") if raw[i] != ord("A") else ord("B")
+            staged.final.write_bytes(raw)
+            with self.assertRaises(ApiError):
+                storage.read_text(staged.final)
+            self.assertEqual(container.backups().verify("edge", staged.rel)["status"], "invalid")
+
     def test_snapshot_verification_distinguishes_unverified_and_corrupt_files(self):
         staged = storage.stage_backup("edge", "hostname edge\nend\n")
         storage.publish_staged(staged)

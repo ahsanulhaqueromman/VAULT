@@ -133,12 +133,11 @@ class BackupUseCases:
         return self.queries.version_text(device, filename, masked)
 
     def download(self, device, filename, masked):
-        """One saved version to download: ("text", file name, masked text) for non-administrators, else
-        ("file", path) - the file as saved."""
+        """Authorized export: masked text or original decrypted bytes (never the storage envelope)."""
         path = self.queries.version_path(device, filename)
         if masked:
             return "text", path.name, self.queries.version_text(device, filename, True)
-        return "file", path
+        return "bytes", path.name, self.queries.version_bytes(device, filename)
 
     def diff(self, device, a, b, masked):
         if not a or not b:

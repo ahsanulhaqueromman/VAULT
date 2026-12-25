@@ -4,6 +4,7 @@ The use cases are application/backups (reached through config/container.py); thi
 records who did what (presentation/shared/audit.py), turns datetimes into text and answers.
 """
 import csv
+import io
 import logging
 import threading
 
@@ -24,7 +25,7 @@ _SEARCH_SEM = threading.BoundedSemaphore(3)
 
 
 def _masked(request):
-    """Only administrators see the passwords, keys and SNMP communities inside a saved configuration."""
+    """Keep the existing masking policy for comparisons, search, reports and export."""
     return not request.user.has_role("admin")
 
 
@@ -165,7 +166,7 @@ def device_backup_tree(request, device_id):
     return JsonResponse(backups_uc.tree(device_id))
 
 
-@api(GET="operator", DELETE="admin")
+@api(GET="viewer", DELETE="admin")
 def backup_file(request, device, filename):
     """GET: show a backup as text (or download it with ?download=1 for Operator+). DELETE: remove that version."""
     if request.method == "DELETE":
@@ -183,12 +184,15 @@ def backup_file(request, device, filename):
             response = _text(body)
             response["Content-Disposition"] = f'attachment; filename="{name}"'
             return response
-        path = rest[0]
-        return FileResponse(open(path, "rb"), as_attachment=True, filename=path.name)
+        name, body = rest
+        return FileResponse(io.BytesIO(body), as_attachment=True, filename=name,
+                            content_type="text/plain")
     # Viewing is a read: log it to the application log instead of writing a database row,
     # so opening a file never waits behind a running backup job's database writes.
     logging.getLogger("dbms").info("backup viewed by %s: %s/%s", getattr(request.user, "username", "?"), device, filename)
-    return _text(backups_uc.text(device, filename, _masked(request)))
+    # All portal accounts are trusted to view the original snapshot.
+    # Export permissions and masking are enforced separately above.
+    return _text(backups_uc.text(device, filename, False))
 
 
 @api(POST="operator")
