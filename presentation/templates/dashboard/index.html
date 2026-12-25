@@ -4,14 +4,16 @@
     <header class="network-head">
       {% include "dashboard/_skyline.html" %}
       <div class="dash-intro">
+        <div class="dash-meta">
         <div class="dash-date"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18"/></svg><time id="dashDate"></time></div>
+          <span id="dashUpd" class="dash-upd" role="status">Loading status&hellip;</span>
+        </div>
         <div class="dash-heading">
           <h1><span class="sr-only">Dashboard. </span><span id="dashGreeting">Welcome</span>, <span class="dash-name">{{ request.user.username }}</span></h1>
           <a href="#alertsPanel" id="alertsJump" hidden></a>
         </div>
         <div class="dash-context">
           <span id="dashBrief"></span>
-          <span id="dashUpd" class="dash-upd" role="status">Loading status&hellip;</span>
         </div>
       </div>
       <div class="network-actions" role="group" aria-label="Network tools">

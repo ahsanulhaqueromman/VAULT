@@ -62,7 +62,10 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
   position:absolute;inset:auto 0 0 auto;z-index:-1;pointer-events:none;width:min(52%,540px);height:auto;
   mask-image:linear-gradient(90deg,transparent,#000 28%)
 }
-.dash-date{display:flex;align-items:center;gap:7px;color:var(--mute);font-size:12px;font-weight:550;margin-bottom:8px}
+.dash-meta{display:flex;align-items:center;flex-wrap:wrap;gap:5px 14px;color:var(--mute);font-size:12px;margin-bottom:12px}
+.dash-date{display:flex;align-items:center;gap:7px;font-weight:550}
+.dash-upd{display:flex;align-items:center;gap:14px}
+.dash-upd::before{content:"";width:1px;height:12px;background:currentColor;opacity:.4}
 .dash-date svg{color:var(--blue)}
 .network-head h1{font-size:clamp(24px,2.2vw,32px);letter-spacing:-.04em;margin:0;line-height:1.22;min-width:0;overflow-wrap:anywhere}
 .dash-intro{max-width:62%;min-width:0}
@@ -76,9 +79,7 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 #alertsJump::after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-top:-3px}
 #alertsJump:hover{border-color:currentColor}
 .dash-context{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 12px;margin-top:5px;font-size:13.5px;color:var(--mute)}
-.dash-context .dash-upd{font-size:12px;white-space:normal}
-#dashBrief:empty{display:none}
-#dashBrief:not(:empty)+.dash-upd{border-left:1px solid var(--line-2);padding-left:12px}
+.dash-context:has(#dashBrief:empty){display:none}
 .network-actions{justify-content:flex-start;gap:9px}
 .network-actions .b{gap:7px;min-height:38px;background-color:var(--panel);font-size:13px;border-radius:10px}
 .network-actions .b.p{background-color:var(--primary)}
@@ -391,7 +392,7 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
   .dash-intro{max-width:none}
   .dash-skyline{width:44%;opacity:.85}
   .dash-context{max-width:65%;display:grid;gap:3px}
-  #dashBrief:not(:empty)+.dash-upd{padding-left:0;border:0}
+  .dash-upd::before{display:none}
   .overview-panels,#dashboard .network-view .grid2{grid-template-columns:minmax(0,1fr)}
   #kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   #kpis .sk{min-height:110px}
@@ -482,11 +483,27 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 .network-head[data-sky="twilight"] .dash-skyline{--sun:#ff9d56}
 .network-head[data-sky="day"] .sky-disc{transform:translateY(-27px)}
 .network-head[data-sky="night"]{
-  background:linear-gradient(90deg,var(--panel) 48%,#243e69 67%,#101e41)
+  --ink:#f6f9ff;--mute:#bfd1ed;--blue:#9fcaff;--line-2:#ffffff38;
+  --bad:#ffc1c9;--bad-bg:#fb718524;
+  color:var(--ink);border-color:#294773;
+  background:radial-gradient(ellipse 44% 125% at 78% 104%,#4976aa 0%,#244779 43%,transparent 84%),
+    linear-gradient(112deg,#0b1934,#132c55 54%,#0b1835);
+  box-shadow:inset 0 1px 0 #ffffff14,0 9px 24px -13px #071b46a6
 }
+.network-head[data-sky="night"]::before{display:none}
+.network-head[data-sky="night"] h1{color:var(--ink)}
+.network-head[data-sky="night"] .dash-name{background-image:linear-gradient(100deg,#9dbaff,#74e2ff)}
+.network-head[data-sky="night"] .dash-meta{color:#adc4e4}
+.network-head[data-sky="night"] #alertsJump{border-color:#fb8e9e59}
+.network-head[data-sky="night"] .b{background:#ffffff0f;border-color:#ffffff38;color:#f4f8ff;box-shadow:inset 0 1px 0 #ffffff0a}
+.network-head[data-sky="night"] .b:hover{background:#ffffff21;border-color:#ffffff6b}
+.network-head[data-sky="night"] .b.p{background:linear-gradient(110deg,#e5f1ff,#b9ddff);border-color:#e0efff;color:#102e5b;box-shadow:0 4px 14px #04122a40}
+.network-head[data-sky="night"] .b.p:hover{background:#fff}
+.network-head[data-sky="night"] :is(a,button):focus-visible{outline:2px solid #a3e5ff;outline-offset:3px}
 .network-head[data-sky="night"] .dash-skyline{
-  --sun:#e1eeff;--distant:#385883;--mid:#456b9e;--city:#5984be;
-  --near:#101f3e;--window:#ffe4a2;--river:#315283;--beacon:#ffac61
+  --sun:#e1eeff;--distant:#395983;--mid:#5076a5;--city:#719bd0;
+  --near:#0a1a35;--window:#ffe4a2;--river:#193762;--beacon:#ffac61;
+  mask-image:linear-gradient(90deg,transparent 3%,#000 32%)
 }
 .sky-night,.network-head[data-sky="night"] .sky-day{display:none}
 .network-head[data-sky="night"] .sky-night{display:inline}
@@ -536,11 +553,16 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
   .run-summary{padding-block:20px}
 }
 @container (max-width:760px){
-  .network-head[data-sky="night"]{background:linear-gradient(90deg,var(--panel) 64%,#243e69 86%,#101e41)}
+  .network-head[data-sky="night"] .dash-skyline{mask-image:linear-gradient(90deg,transparent 10%,#000 50%)}
   .trend-period button{min-height:38px}
 }
+@container (max-width:900px){
+  .dash-meta{display:grid}
+  .dash-upd::before{display:none}
+  .network-head[data-sky="night"] .network-actions .b:not(.p){background:#1b3459}
+}
 @container (max-width:670px){
-  .network-head[data-sky="night"]{background:linear-gradient(115deg,var(--panel),var(--soft))}
+  .network-head[data-sky="night"]{background:radial-gradient(ellipse at top right,#254b7f,transparent 75%),#0c1d3b}
 }
 @container (max-width:460px){
   .network-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
