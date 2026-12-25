@@ -3,7 +3,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.db import OperationalError
-from django.test import TestCase
+from django.test import TransactionTestCase
 from django.utils import timezone
 
 from infrastructure.backups import backup_jobs
@@ -12,7 +12,7 @@ from infrastructure.scheduling.selectors import get_id_list, get_setting, retry_
 from infrastructure.scheduling.services import put_settings, update_retry_queue
 
 
-class BackupRecoveryTests(TestCase):
+class BackupRecoveryTests(TransactionTestCase):
     def new_job(self, job_id="dead0001"):
         row = BackupJob.objects.create(id=job_id, total=2, device_ids=[11, 12],
                                        results=[{"device_id": 11, "status": "SUCCESS"}], done=1)
