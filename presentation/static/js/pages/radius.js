@@ -740,12 +740,15 @@ $o("#suBody").addEventListener("click",async e=>{
 
 /* ---- Authentication Audit: the period summary and every device login (changes on the RADIUS pages
    are in Activity Logs > Administrative audit trail) ---- */
-let radLoggingOn=true,radSummary=null,radAuditSeq=0;
+let radLoggingOn=true,radSummary=null,radAuditSeq=0,radAuditAnchor=null,radAuditMeta={total:0,page:1,pages:1,size:10};
 async function loadRadAudit(){
   const seq=++radAuditSeq,q=($("#radLoginQ")?.value||"").trim(),res=$("#radLoginRes")?.value||"ALL";
-  try{const d=await api("/api/radius/audit?"+new URLSearchParams({...periodQuery("#radAuditHours"),...(q?{q}:{}),...(res!=="ALL"?{result:res}:{})}));
+  try{const d=await api("/api/radius/audit?"+new URLSearchParams({...periodQuery("#radAuditHours"),
+    page:PAGES.radLogins,size:SIZES.radLogins,...(radAuditAnchor!==null?{anchor:radAuditAnchor}:{}),
+    ...(q?{q}:{}),...(res!=="ALL"?{result:res}:{})}));
     if(seq!==radAuditSeq)return;
     radLogins=d.logins;radLoggingOn=d.device_logging!==false;
+    radAuditMeta=d.pagination;radAuditAnchor=radAuditMeta.anchor;PAGES.radLogins=radAuditMeta.page;
     radSummary=d.summary?{...d.summary,label:(d.period&&d.period.label)||""}:null;
     renderRadSummary();renderRadLogins()}
   catch(e){if(seq!==radAuditSeq)return;radFail("#radLoginList","the RADIUS audit log",e);{const el=$("#radAuditKpis");if(el)el.innerHTML=""}}
@@ -761,25 +764,28 @@ function renderRadSummary(){
     ["Users",s.users,"Different usernames that tried","","ki-users"],
     ["Devices",s.device_logging?s.devices:"-",s.device_logging?"Different devices logged in to":"Device not recorded yet","","ki-server"]]);
 }
-periodPicker("#radAuditHours",loadRadAudit);
+function resetRadAudit(){
+  clearTimeout(radLoginT);PAGES.radLogins=1;radAuditAnchor=null;return loadRadAudit();
+}
+periodPicker("#radAuditHours",resetRadAudit);
 /* search runs on the server (user, device IP, or a device name from NAS / Device Inventory) */
 let radLoginT=0;
-$("#radLoginQ")?.addEventListener("input",()=>{clearTimeout(radLoginT);radLoginT=setTimeout(()=>{PAGES.radLogins=1;loadRadAudit()},350)});
-$("#radLoginRes")?.addEventListener("change",()=>{PAGES.radLogins=1;loadRadAudit()});   /* the server filters, so the newest 500 are of the chosen result */
+$("#radLoginQ")?.addEventListener("input",()=>{clearTimeout(radLoginT);radAuditSeq++;radAuditAnchor=null;PAGES.radLogins=1;radLoginT=setTimeout(resetRadAudit,350)});
+$("#radLoginRes")?.addEventListener("change",resetRadAudit);
 const radAccepted=r=>/accept/i.test(r.reply||"");
 function renderRadLogins(){
   $("#radLoginNote").innerHTML=radLoggingOn?"":`<div class="rad-note"><b>The device is not recorded yet.</b> FreeRADIUS's standard login table stores only the user, result and time.
     Ask the server administrator to enable device logging for future sign-ins. Older entries will keep an empty Device column.</div>`;
   const res=$("#radLoginRes")?.value||"ALL";
-  const list=radLogins.filter(r=>res==="ALL"||(res==="accept")===radAccepted(r));
+  const list=radLogins;
   const q=($("#radLoginQ")?.value||"").trim();
-  $("#radLoginCount").textContent=radLogins.length?`${fmtNum(list.length)} attempt${list.length===1?"":"s"}${radLogins.length>=20000?" shown (newest 20,000)":""}`:"";
+  $("#radLoginCount").textContent=radAuditMeta.total?`${fmtNum(radAuditMeta.total)} attempt${radAuditMeta.total===1?"":"s"}`:"";
   if(!list.length){$("#radLoginList").innerHTML=`<div class="empty"><b>${q||res!=="ALL"?"No matching logins":"No device logins recorded yet"}</b>${q||res!=="ALL"?"Try another user, device name or IP.":"Logins appear here when users sign in to the network devices."}</div>`;return}
-  const {rows,bar}=paginate("radLogins",list);
+  const rows=list,bar=pagerBar("radLogins",radAuditMeta);
   morph($("#radLoginList"),`<div class="tbl"><table><thead><tr><th>Time</th><th>User</th><th>Device</th><th class="ctr">From</th><th class="ctr">Result</th></tr></thead><tbody>`+
-    rows.map(r=>`<tr data-key="${esc([r.ts,r.username,r.nas_ip,r.reply].join("|"))}"><td class="when">${fmtWhen(r.ts)}</td><td><strong>${esc(r.username||"-")}</strong></td>
+    rows.map(r=>`<tr data-key="${esc(r.id)}"><td class="when">${fmtWhen(r.ts)}</td><td><strong>${esc(r.username||"-")}</strong></td>
       <td>${r.nas_ip||r.device?`<span class="dn">${esc(r.device||r.nas_ip)}</span>${[r.device&&r.device!==r.nas_ip?r.nas_ip:"",r.station].filter(Boolean).length?`<span class="sub m">${esc([r.device&&r.device!==r.nas_ip?r.nas_ip:"",r.station].filter(Boolean).join(" · "))}</span>`:""}`:'<span class="none">Not recorded</span>'}</td>
       <td class="ctr">${r.from_ip?`<span class="m">${esc(r.from_ip)}</span>`:'<span class="none">-</span>'}</td>
       <td class="ctr"><span class="pill ${radAccepted(r)?"UP":"DOWN"}">${radAccepted(r)?"Accepted":"Rejected"}</span></td></tr>`).join("")+`</tbody></table></div>`+bar);
 }
-$o("#radAuditRefresh").onclick=loadRadAudit;
+$o("#radAuditRefresh").onclick=resetRadAudit;

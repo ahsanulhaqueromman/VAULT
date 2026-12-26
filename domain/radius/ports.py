@@ -29,6 +29,9 @@ class RadiusDirectory(Protocol):
     # (logins newest first as dicts with authdate, whether the devices log the NAS address)
     def recent_logins(self, q: str = "", limit: int = 20000, since=None, until=None, result: str = "") -> tuple: ...
 
+    def paged_logins(self, q: str = "", since=None, until=None, result: str = "",
+                     page: int = 1, size: int = 10, anchor=None) -> tuple: ...
+
     def login_summary(self, hours: int = 24, since=None, until=None) -> dict: ...
 
 

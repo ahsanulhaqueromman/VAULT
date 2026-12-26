@@ -134,11 +134,23 @@ class RadiusUseCases:
         return device.secret
 
     # ---------- Authentication Audit ----------
-    def audit_page(self, q="", since=None, until=None, hours=24, result=""):
-        """Every device login of the period (newest first; From filled from the Session Log when RADIUS has
-        none), whether the devices log their address, and the period's summary."""
-        logins, logging_on = self.directory.recent_logins(q=q, limit=20000, since=since, until=until,
-                                                          result=result if result in ("accept", "reject") else "")
+    def audit_page(self, q="", since=None, until=None, hours=24, result="", page=1, size=10, anchor=None):
+        """One page of device logins; the summary still covers the whole selected period."""
+        def number(value, fallback):
+            try:
+                return int(value)
+            except (TypeError, ValueError, OverflowError):
+                return fallback
+
+        page = max(1, min(number(page, 1), 2147483647))
+        size = number(size, 10)
+        size = size if size in (10, 50, 100) else 10
+        anchor = number(anchor, None)
+        if anchor is not None and not 0 <= anchor <= 9223372036854775807:
+            anchor = None
+        logins, logging_on, pagination = self.directory.paged_logins(
+            q=q, since=since, until=until, result=result if result in ("accept", "reject") else "",
+            page=page, size=size, anchor=anchor)
         self.session_log.fill_login_sources(logins)
-        return {"logins": logins, "device_logging": logging_on,
+        return {"logins": logins, "device_logging": logging_on, "pagination": pagination,
                 "summary": self.directory.login_summary(hours or 24, since=since, until=until)}

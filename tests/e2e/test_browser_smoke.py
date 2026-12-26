@@ -2,7 +2,7 @@ import os
 import unittest
 from urllib.parse import parse_qs, urlparse
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 
 BASE_URL = os.environ.get("VAULT_E2E_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
@@ -56,6 +56,41 @@ class BrowserSmokeTests(unittest.TestCase):
 
         self.assertEqual(self.page.locator("body").get_attribute("data-page"), "dashboard")
         self.page.locator("#dashStatus").wait_for(state="visible", timeout=20000)
+
+    def test_authentication_audit_requests_server_pages(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        queries = []
+        def audit(route):
+            query = parse_qs(urlparse(route.request.url).query)
+            queries.append(query)
+            size, page = int(query["size"][0]), int(query["page"][0])
+            total = 35 if query.get("q") else 30000
+            start = (page - 1) * size
+            rows = [{"id": str(i), "ts": "26 Dec 2026, 12:00 PM", "username": f"user-{i}",
+                     "nas_ip": "192.0.2.10", "device": "Lab Router", "from_ip": "192.0.2.20",
+                     "reply": "Access-Accept"} for i in range(start, min(total, start + size))]
+            route.fulfill(json={"logins": rows, "device_logging": True, "period": {"label": "today"},
+                                "summary": {"total": 30000, "accepted": 30000, "rejected": 0,
+                                            "users": 30000, "devices": 1, "device_logging": True},
+                                "pagination": {"total": total, "page": page, "size": size,
+                                               "pages": (total + size - 1) // size, "anchor": "30000"}})
+        self.page.route("**/api/radius/audit?*", audit)
+        self.page.goto(f"{BASE_URL}/radius/audit")
+        pager = self.page.locator("#radLoginList .pager")
+        pager.wait_for()
+        self.assertEqual(self.page.locator("#radLoginList tbody tr").count(), 10)
+        self.assertIn("30,000", pager.inner_text())
+        with self.page.expect_response(lambda r: "/api/radius/audit?" in r.url and "page=2" in r.url):
+            pager.get_by_role("button", name="Next").click()
+        self.page.locator("#radLoginList tbody tr").first.get_by_text("user-10", exact=True).wait_for()
+        self.assertEqual(queries[-1]["anchor"], ["30000"])
+        pager.get_by_label("Rows per page").select_option("100")
+        expect(self.page.locator("#radLoginList tbody tr")).to_have_count(100)
+        self.page.locator("#radLoginQ").fill("lab")
+        expect(self.page.locator("#radLoginList tbody tr")).to_have_count(35)
+        self.assertEqual(queries[-1]["page"], ["1"])
+        self.assertNotIn("anchor", queries[-1])
+        self.assert_no_page_errors()
 
     def test_admin_can_load_dashboard_settings_and_change_theme(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)

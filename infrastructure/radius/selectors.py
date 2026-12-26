@@ -267,7 +267,7 @@ def _db_clock(moment):
     return moment.astimezone(dt_tz.utc).replace(tzinfo=None) + timedelta(seconds=_LOGIN_COLS.get("offset", 0))
 
 
-def recent_logins(q="", limit=20000, since=None, until=None, result=""):
+def recent_logins(q="", limit=20000, since=None, until=None, result="", *, page=None, anchor=None):
     """Newest logins first: username, result, time and - when recorded - the device (IP, name).
     `q` matches the username, the device IP, or a device name from NAS Clients / Device Inventory;
     since / until (aware datetimes) limit it to a period; result "accept" / "reject" keeps only those logins
@@ -321,14 +321,30 @@ def recent_logins(q="", limit=20000, since=None, until=None, result=""):
     if until is not None:
         where.append("authdate < %s")
         params.append(_db_clock(until))
-    sql = ("SELECT username, reply, authdate, " + ("nasipaddress" if has_ip else "''") + ", "
+    # A page keeps a stable upper ID while browsing, so newer logins do not shift previous pages.
+    if page is not None and anchor is not None:
+        where.append("id <= %s")
+        params.append(anchor)
+    clause = " WHERE " + " AND ".join(where) if where else ""
+    sql = ("SELECT id, username, reply, authdate, " + ("nasipaddress" if has_ip else "''") + ", "
            + ("nasidentifier" if has_id else "''") + ", "
            + ("calledstationid" if has_st else "''") + ", "
-           + ("callingstationid" if has_from else "''") + " FROM radpostauth"
-           + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT %s")
-    params.append(max(1, min(int(limit), 20000)))
+           + ("callingstationid" if has_from else "''") + " FROM radpostauth")
+    size = max(1, min(int(limit), 20000))
     with connections[DB].cursor() as cur:
-        cur.execute(sql, params)
+        if page is not None:
+            cur.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM radpostauth" + clause, params)
+            total, latest = cur.fetchone()
+            if anchor is None:
+                anchor = latest
+                clause += (" AND " if clause else " WHERE ") + "id <= %s"
+                params.append(anchor)
+            pages = max(1, (total + size - 1) // size)
+            page = min(max(1, page), pages)
+            cur.execute(sql + clause + " ORDER BY id DESC LIMIT %s OFFSET %s",
+                        [*params, size, (page - 1) * size])
+        else:
+            cur.execute(sql + clause + " ORDER BY id DESC LIMIT %s", [*params, size])
         rows = cur.fetchall()
     from datetime import timedelta, timezone as dt_tz
     shift = timedelta(seconds=_LOGIN_COLS.get("offset", 0))
@@ -336,8 +352,16 @@ def recent_logins(q="", limit=20000, since=None, until=None, result=""):
     # name: NAS Clients / Device Inventory first, then the name the device itself sent (NAS-Identifier)
     out = [{"username": u, "reply": r or "", "authdate": as_utc(t), "nas_ip": ip or "", "nas_id": nid or "",
             "station": rules.readable_station(st), "from_ip": rules.readable_station(fr), "device": name_of(ip) or (nid or "")}
-           for u, r, t, ip, nid, st, fr in rows]
+           for _, u, r, t, ip, nid, st, fr in rows]
+    if page is not None:
+        for row, raw in zip(out, rows):
+            row["id"] = str(raw[0])
+        return out, has_ip, {"total": total, "page": page, "pages": pages, "size": size, "anchor": str(anchor)}
     return out, has_ip
+
+
+def paged_logins(q="", since=None, until=None, result="", page=1, size=10, anchor=None):
+    return recent_logins(q=q, limit=size, since=since, until=until, result=result, page=page, anchor=anchor)
 
 
 def accepted_logins(since, nas_ips, username="", limit=20000, until=None):
