@@ -20,8 +20,6 @@ from infrastructure.shared.db_locks import advisory_xact_lock
 
 _RETRY_LOCK = threading.Lock()
 _RETRY_ADVISORY_KEY = 0x5641554C54525459   # "VAULTRTY" in hex
-_LAST_LOG_TRIM = 0.0
-_LOG_TRIM_INTERVAL_S = 3600.0
 
 
 def _safe_float(value, default=0.0):
@@ -92,18 +90,9 @@ def scheduler_tick():
     """One check of the timer: start a backup of every device when the schedule says it is due."""
     # imported here because backups.jobs imports this module (avoids a circular import)
     from infrastructure.backups.backup_jobs import job_running, start_job
-    from infrastructure.backups.services import trim_log_table
     from infrastructure.devices import queries as devices
 
-    global _LAST_LOG_TRIM
-    values = all_settings()
-    if rules.retention_months(values.get("log_retention_months")) > 0:
-        mono = time.monotonic()
-        if _LAST_LOG_TRIM == 0.0 or (mono - _LAST_LOG_TRIM) >= _LOG_TRIM_INTERVAL_S:
-            # keep the log table from growing forever, but never below ~6 weeks of nightly runs: with 20,000 devices
-            # a fixed 20,000 rows held less than one night (the Dashboard chart and Activity Logs lost their history)
-            trim_log_table(max(20000, devices.device_count() * 45))
-            _LAST_LOG_TRIM = mono
+    # Daily run_retention owns the calendar cutoff. Volume must never shorten it.
     # Recover database state from a prior process crash before deciding what to run.
     from infrastructure.backups.backup_jobs import close_stale_jobs
     close_stale_jobs()

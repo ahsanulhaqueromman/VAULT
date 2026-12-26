@@ -48,7 +48,7 @@ class HostTrustTests(unittest.TestCase):
 
     def test_save_failure_disconnects_before_commands(self):
         client = offline_client()
-        device = SimpleNamespace(device_type="cisco_ios", username="fixture", password="", secret="", port=22)
+        device = SimpleNamespace(id=1, device_type="cisco_ios", username="fixture", password="", secret="", port=22)
         client.settings = SimpleNamespace(SSH_TIMEOUT=5, SLOW_DEVICES=False, SSH_HOSTKEY_CHECK=True)
         client.crypto = mock.Mock()
         client.device_known_hosts_path = mock.Mock(return_value=Path("device.known_hosts"))

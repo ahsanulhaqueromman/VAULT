@@ -73,6 +73,8 @@ class DjangoDeviceRepository:
                 if reset_backup:
                     from django.utils import timezone
                     from infrastructure.devices.models import PortReading, Replacement
+                    from infrastructure.backups.models import RecoveryPoint
+                    RecoveryPoint.objects.filter(device_id=device.id).delete()
                     fields.update(last_status="", last_run=None, maintenance_until=None, ports_polled_at=None)
                     PortReading.objects.filter(device_id=device.id).delete()
                     Replacement.objects.filter(device_id=device.id, acknowledged_at=None).update(
@@ -110,4 +112,4 @@ class DjangoDeviceRepository:
         rows = DeviceRow.objects.filter(pk=device_id)
         if expected_ip is not None:
             rows = rows.filter(ip=expected_ip)
-        rows.update(**fields)
+        return rows.update(**fields)

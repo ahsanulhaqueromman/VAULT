@@ -47,8 +47,38 @@ later rejections are about one device and block nothing else (domain/backups/log
 **Smaller configuration guard.** A reply can look like a configuration and still be incomplete (a login without
 full privilege, a wrong view, a session that ended early). A configuration smaller than
 `DBMS_SHRINK_GUARD_PERCENT` (50) % of the last saved one (when that one has at least 2,000 characters) is not
-saved; the device gets a `permanent` failure that says so. When the configuration really was reduced, back up
-only that device by hand (select it alone, then Back up now): that saves it (domain/backups/config_guard.py).
+saved. Manual jobs, single-device retries and forced SSH use the same guard. Empty, binary and
+pager-ended replies are always rejected.
+
+For an independently confirmed reduction, an administrator can select one visible device in **Device
+Inventory**, choose **Approve smaller config…** and type its management address. VAULT records
+`backup.shrink_approved` before dispatch. The approval applies only to the first pass for that device.
+If needed, VAULT records `backup.shrink_applied` in the publication transaction. The previous file gets a
+`.txt.keep` marker. Version limits, daily cleanup and `backup_retention` preserve that file and checksum.
+Include the markers in recovery copies. Only deliberate deletion removes a protected version. Monitor
+storage consumption, especially with frequent approved reductions.
+
+### Snapshot verification
+
+Migration `0006_recoverypoint` adds one reference per device. Existing devices start **Unknown**
+until the next successful collection binds a specific file, including an unchanged collection.
+The dashboard shows the age of the latest successful collection separately from verification.
+A device can have a failed collection and a valid earlier snapshot.
+
+Checks run after collection and in bounded background batches of up to 500 records, due after
+10 minutes, with a 15-second pause between batches. Each check reads the exact file, authenticates
+encrypted data, checks for empty, binary or pager-ended output and matches its SHA-256 sidecar.
+The result is evidence as of the displayed check time. **Missing** means the file could not be found,
+**Invalid** includes mismatches and failed authentication, **No checksum** identifies unverified files,
+and **Unknown** includes unavailable records and read failures. Results expire after 30 minutes.
+A portal deletion invalidates the reference immediately. Changes outside VAULT are visible on recheck.
+Earlier versions remain available for manual review. VAULT does not assume they match the latest collection.
+
+These checks cannot prove completeness for every vendor or replace an isolated restore exercise.
+Plan database and disk capacity for check traffic and the full selected log retention period.
+The daily cleanup uses time only, preserving the latest successful entry per IP. If pruning removes
+the previous side of a configuration change, the dashboard retains counts and attribution while
+the newer version exists, and marks the diff unavailable.
 
 ### 3. Second pass inside the same job (infrastructure/backups/backup_jobs.py)
 After the run, devices whose failure was `transient` or `auth` are tried **again in the same job**:

@@ -14,6 +14,10 @@ def device_protection(app_configs, **kwargs):
         warnings.append(Warning("SSH device host key verification is disabled.",
                                 hint="Enable DBMS_SSH_HOSTKEY_CHECK and verify trusted device identities.",
                                 id="vault.W001"))
+    policy = getattr(settings, "SSH_ENROLLMENT", "compat")
+    if policy not in ("compat", "verified") or (policy == "verified" and not settings.SSH_HOSTKEY_CHECK):
+        warnings.append(Warning("Invalid SSH enrollment configuration. Device logins will be blocked.",
+                                hint="Use compat or verified and enable host key checks.", id="vault.W006"))
     if settings.REVEAL_SAVED_PASSWORDS:
         warnings.append(Warning("Saved device passwords can be revealed to administrators.",
                                 hint="Set DBMS_REVEAL_PASSWORDS=0 unless password display is required.",

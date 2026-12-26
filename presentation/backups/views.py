@@ -13,7 +13,7 @@ from django.http import FileResponse, HttpResponse, JsonResponse
 from django.utils import timezone
 
 from config import container
-from core.api import ApiError, api
+from core.api import ApiError, actor_of, api
 from core.utils import csv_safe, fmt_dt, fmt_dt_ampm, parse_json
 from domain.backups import rules
 from presentation.shared.audit import record_audit
@@ -39,6 +39,11 @@ def start_backup(request):
     """Start a backup of the selected devices (all devices when none are selected)."""
     payload = parse_json(request)
     force_ssh = payload.get("force_ssh") is True
+    if "confirm_smaller_for" in payload:
+        if force_ssh:
+            raise ApiError(400, "A smaller configuration approval cannot skip reachability checks")
+        job_id, _ = backups_uc.start_reduced(payload.get("ids"), payload["confirm_smaller_for"], actor_of(request))
+        return JsonResponse({"job": job_id})  # approval audited in the job creation transaction
     job_id, count = backups_uc.start(payload.get("ids"), force_ssh, request.user.username)
     record_audit(request, "backup.manual_force_start" if force_ssh else "backup.manual_start",
                  f"{count} device(s)", f"job_id={job_id}; force_ssh={force_ssh}")

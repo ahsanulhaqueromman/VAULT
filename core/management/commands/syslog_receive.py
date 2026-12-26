@@ -12,6 +12,15 @@ from django.core.management.base import BaseCommand, CommandError
 from infrastructure.commandlog.syslog_receiver import Receiver
 
 
+def _switch(name, default):
+    value = os.environ.get(name, default).strip().lower()
+    if value in ("0", "false", "no", "off"):
+        return False
+    if value in ("1", "true", "yes", "on"):
+        return True
+    raise CommandError(f"Use 0 or 1 for {name}. Check the intended syslog transport before starting.")
+
+
 class Command(BaseCommand):
     help = "Receive syslog from the network devices and keep the commands users ran (Command History)."
 
@@ -27,8 +36,9 @@ class Command(BaseCommand):
 
         signal.signal(signal.SIGTERM, ask_stop)
         signal.signal(signal.SIGINT, ask_stop)
-        udp = os.environ.get("DBMS_SYSLOG_UDP", "1").strip().lower() not in ("0", "false", "no", "off")
-        receiver = Receiver(opts["host"], opts["port"], out=lambda msg: self.stdout.write(msg), udp=udp)
+        receiver = Receiver(opts["host"], opts["port"], out=self.stdout.write,
+                            udp=_switch("DBMS_SYSLOG_UDP", "1"),
+                            exact_only=_switch("DBMS_SYSLOG_EXACT_ONLY", "0"))
         try:
             receiver.bind()
         except PermissionError:

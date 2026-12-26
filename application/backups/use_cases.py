@@ -31,6 +31,17 @@ class BackupUseCases:
         """Back up the chosen devices (every device when none are chosen) -> (job id, device count)."""
         return self.actions.start_manual_backup(rules.device_ids(ids), force_ssh is True, started_by)
 
+    def start_reduced(self, ids, confirmation, actor):
+        """Administrator approval applies only to this address and one manual collection."""
+        from domain.shared.errors import PermissionDenied, ValidationError
+
+        if not actor.is_admin or not actor.id:
+            raise PermissionDenied("Only an administrator can approve a reduced configuration")
+        ids = rules.device_ids(ids)
+        if len(ids) != 1 or ids[0] <= 0 or not isinstance(confirmation, str) or not confirmation.strip():
+            raise ValidationError("Select one device and confirm its management address")
+        return self.actions.start_manual_backup(ids, False, actor.username, confirmed_address=confirmation)
+
     def stop(self):
         """Stop the running backup (devices that have not started are skipped) -> its job id."""
         return self.actions.stop_backup()

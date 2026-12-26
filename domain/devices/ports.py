@@ -29,7 +29,7 @@ class DeviceRepository(Protocol):
 
     def set_login(self, ids: Iterable[int], username: str, password: str) -> int: ...   # password encrypted
 
-    def record_backup_status(self, device_id: int, status: str, name: str = "", *, expected_ip=None) -> None: ...
+    def record_backup_status(self, device_id: int, status: str, name: str = "", *, expected_ip=None) -> int: ...
 
 
 class InitialBackup(Protocol):

@@ -38,7 +38,9 @@ function dashboardBrief(d){
   if(!last?.total)return "Waiting for the first ping results.";
   return `${fmtNum(last.up)} of ${fmtNum(last.total)} devices responded to the last ping.`;
 }
+let dashboardRequest=0;
 async function loadDashboard(manual){
+  const request=++dashboardRequest;
   clearTimeout(dashTimer);
   updateDashboardHeader(new Date());
   const btn=$o("#dashRefresh");if(manual===true)setBusy(btn,true);
@@ -48,6 +50,7 @@ async function loadDashboard(manual){
   clearTimeout(sshTimer);
   try{
     const d=await api("/api/dashboard");
+    if(request!==dashboardRequest)return;
     if(sessionRequest===sshRequest)updateSessions(d.ssh,d.health?.syslog);
     renderDashboard(d);
     const ping=d.ping_seconds&&d.ping.at(-1)?.ts;
@@ -56,12 +59,22 @@ async function loadDashboard(manual){
     $("#dashUpd").textContent="Updated "+updated+(lastPing&&lastPing!==updated?" · Last ping "+lastPing:"");
   }
   catch(e){
+    if(request!==dashboardRequest)return;
     if(sessionRequest===sshRequest)updateSessions(null);
+    const tile=$("#kpis .network-stat.backups");
+    if(tile){
+      tile.classList.remove("healthy","issue");
+      tile.classList.add("idle");
+      tile.querySelector(".stat-body").textContent="Verification unknown";
+      tile.querySelector(".stat-gauge")?.remove();
+    }
+    setHTML("#age",noData("Verification unavailable. Refresh to check again."));
     $("#dashBrief").textContent="";
     $("#dashUpd").textContent="Refresh failed. Data may be stale.";
     toast(e.message,{type:"error",title:"Dashboard could not refresh"});
   }
   await Promise.allSettled(extras);
+  if(request!==dashboardRequest)return;
   setBusy(btn,false);
   clearTimeout(dashTimer);     /* two loads can overlap (tab shown again, Refresh): keep one timer, not two chains */
   dashTimer=setTimeout(()=>{if(!document.hidden)loadDashboard()},30000);
@@ -108,9 +121,9 @@ function donut(st,total){
   const parts=[["SUCCESS","Saved","var(--ok)"],["UNCHANGED","Unchanged","var(--info)"],["FAILED","Failed","var(--bad)"],["NONE","Not run","var(--idle)"]];
   const r=52,C=2*Math.PI*r;let off=0,arcs="";
   parts.forEach(([k,,c])=>{const v=st[k];if(!v)return;const len=v/total*C;arcs+=`<circle cx="70" cy="70" r="${r}" fill="none" stroke="${c}" stroke-width="18" stroke-dasharray="${len} ${C-len}" stroke-dashoffset="${-off}" transform="rotate(-90 70 70)"/>`;off+=len});
-  const done=st.SUCCESS+st.UNCHANGED,pct=Math.round(done/total*100);
-  return `<div class="donut"><svg viewBox="0 0 140 140" width="150" height="150" role="img" aria-label="Backup result per device: ${pct}% healthy (${done} of ${total})"><circle cx="70" cy="70" r="${r}" fill="none" stroke="var(--line)" stroke-width="18"/>${arcs}
-    <text x="70" y="68" text-anchor="middle" class="dn1">${pct}%</text><text x="70" y="86" text-anchor="middle" class="ax">healthy</text></svg>
+  const done=st.SUCCESS+st.UNCHANGED,pct=dashboardPercent(done/total*100);
+  return `<div class="donut"><svg viewBox="0 0 140 140" width="150" height="150" role="img" aria-label="Most recent collection succeeded for ${pct} (${done} of ${total})"><circle cx="70" cy="70" r="${r}" fill="none" stroke="var(--line)" stroke-width="18"/>${arcs}
+    <text x="70" y="68" text-anchor="middle" class="dn1">${pct}</text><text x="70" y="86" text-anchor="middle" class="ax">collected</text></svg>
     <ul>${parts.map(([k,l,c])=>`<li><i style="background:${c}"></i>${l}<b>${st[k]}</b></li>`).join("")}</ul></div>`;
 }
 let dashboardPing=[],dashboardInterval=0;
@@ -221,17 +234,29 @@ const devRow=(d,kind,right,why,extra="",hash="")=>{const label=esc(d.name||d.ip)
 const more=(n,shown,href,what)=>n>shown?`<a class="dl-more" href="${href}">+ ${fmtNum(n-shown)} more ${what}</a>`:"";
 /* 3700 -> "1 h 1 m"; seconds as a short duration */
 const ago=s=>s<90?"1 min":s<3600?Math.round(s/60)+" min":s<86400?Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" m":Math.floor(s/86400)+" d "+Math.floor(s%86400/3600)+" h";
-/* Backup age: one stacked bar (24 h / 7 d / 30 d / older / never) and the devices with the oldest backup */
+function recoveryHTML(r,total){
+  if(!r||r.total!==total)return noData("Verification unknown. Refresh to check the current inventory.");
+  const names={verified:"Verified",missing:"Missing",invalid:"Invalid",unverified:"No checksum",stale:"Check expired",unknown:"Unknown"};
+  const checks=Object.entries(names).map(([key,name])=>
+    '<li><span>'+name+'</span><b>'+fmtNum(r.counts[key])+'</b></li>').join("");
+  const issues=r.issues.map(row=>devRow(row,"bad",names[row.state])).join("");
+  const oldest=r.oldest_check?"Oldest passing check "+esc(fmtBdDateTime(r.oldest_check))+
+    ". Oldest verified file "+esc(fmtBdDateTime(r.oldest_snapshot))+".":"No current passing checks.";
+  return '<div class="age"><ul class="age-lg">'+checks+'</ul></div><p class="d">'+oldest+
+    ' Checks expire after 30 minutes. File checks do not prove a device restore.</p>'+
+    (issues?'<h3><span>Needs verification</span></h3><ul class="dl">'+issues+'</ul>':"");
+}
+/* Successful collections are history, independent of snapshot verification. */
 function ageHTML(x,total){
   if(!total)return noData("No devices yet");
-  const parts=[["day","Last 24 h","ok"],["week","1 to 7 days","info"],["month","8 to 30 days","warn"],["older","Over 30 days","bad"],["never","Never","idle"]];
+  const parts=[["day","Last 24 h","ok"],["week","1 to 7 days","info"],["month","8 to 30 days","warn"],["older","Over 30 days","bad"],["never","No success logged","idle"]];
   const b=x.buckets,fresh=b.day+b.week;
   const bar=parts.map(([k,l,c])=>b[k]?`<i class="ag-${c}" style="width:${b[k]/total*100}%" title="${l}: ${fmtNum(b[k])}"></i>`:"").join("");
   const lg=parts.map(([k,l,c])=>`<li><i class="ag-${c}"></i><span>${l}</span><b>${fmtNum(b[k])}</b></li>`).join("");
-  const rows=x.oldest.length?`<h3><span>Oldest backups</span></h3><ul class="dl">${x.oldest.map(r=>devRow(r,r.days==null||r.days>30?"bad":"warn",
-    r.days==null?`<span class="tagx bad">Never</span>`:`${fmtNum(r.days)} day${r.days===1?"":"s"}`)).join("")}</ul>`:"";
-  return `<div class="age"><div class="age-top"><strong>${Math.round(fresh/total*100)}%</strong><span>backed up in the last 7 days</span></div>
-    <div class="age-bar" role="img" aria-label="Backup age of ${fmtNum(total)} devices">${bar}</div><ul class="age-lg">${lg}</ul></div>${rows}`;
+  const rows=x.oldest.length?`<h3><span>Oldest collections</span></h3><ul class="dl">${x.oldest.map(r=>devRow(r,r.days==null||r.days>30?"bad":"warn",
+    r.days==null?`<span class="tagx bad">No success logged</span>`:`${fmtNum(r.days)} day${r.days===1?"":"s"}`)).join("")}</ul>`:"";
+  return recoveryHTML(x.recovery,total)+`<h3><span>Last successful collection</span></h3><div class="age"><div class="age-top"><strong>${dashboardPercent(fresh/total*100)}</strong><span>collected in the last 7 days</span></div>
+    <div class="age-bar" role="img" aria-label="Collection age of ${fmtNum(total)} devices">${bar}</div><ul class="age-lg">${lg}</ul></div>${rows}`;
 }
 /* Response time: median, 95th percentile, how many are slow, and the slowest devices */
 function rttHTML(r,monitorOn){
@@ -262,7 +287,7 @@ function bgRow(r){
 /* one saved configuration change nobody has reviewed: when, what changed and who (Session Log);
    operators open the diff and mark it reviewed */
 function rvRow(r,can){
-  const extra=`<span class="rv-acts"><button class="link op" type="button" data-rv-diff data-d="${esc(r.name)}" data-a="${esc(r.previous)}" data-b="${esc(r.file)}">Diff</button>${can?`<button class="hw-x rv-ok" type="button" data-rv-ok="${r.id}" title="Mark reviewed" aria-label="Mark the change on ${esc(r.name||r.ip)} reviewed">✓</button>`:""}</span>`;
+  const extra=`<span class="rv-acts">${r.previous?`<button class="link op" type="button" data-rv-diff data-d="${esc(r.name)}" data-a="${esc(r.previous)}" data-b="${esc(r.file)}">Diff</button>`:"Previous version expired"}${can?`<button class="hw-x rv-ok" type="button" data-rv-ok="${r.id}" title="Mark reviewed" aria-label="Mark the change on ${esc(r.name||r.ip)} reviewed">✓</button>`:""}</span>`;
   return devRow({id:r.device_id,name:r.name,ip:r.ip,issue:r.issue},"warn",esc(fmtBdDateTime(r.at)),
     r.what+(r.changed_by?` · by ${r.changed_by}`:""),extra);
 }
@@ -589,7 +614,7 @@ function backupOverview(d) {
   ].filter(Boolean);
   return `<div class="run-summary">
     <div class="run-ring" style="--good:${percent(good)}%;--done:${percent(good+failed)}%">
-      <strong>${total?dashboardPercent(percent(good)):"&mdash;"}</strong><small>${total?"Successful":"No results"}</small>
+      <strong>${total?dashboardPercent(percent(good)):"&mdash;"}</strong><small>${total?"Collected":"No results"}</small>
     </div>
     <div class="run-info">
       <b>${!job?"No runs yet":job.unattempted?"Last run interrupted":job.finished?"Last run":"In progress"}</b>
@@ -627,18 +652,24 @@ function networkStat(icon,label,value,note,tone,href,fraction){
 }
 function networkStats(d){
   const last=d.ping_seconds&&d.ping.at(-1);
-  const sn=d.snmp||{},st=d.status;
+  const sn=d.snmp||{};
   const offline=last?last.total-last.up:0;
   const onlineNote=!d.ping_seconds?"Ping monitor off":!last?.total?"Awaiting ping":offline?`${fmtNum(offline)} offline`:
     last.avg_ms==null?"All reachable":`${esc(last.avg_ms)} ms avg. ping`;
   const psuNote=(!sn.psu_total?"No readings":sn.psu_down?`${fmtNum(sn.psu_down)} PSU down`:"All reported units on")+(sn.failed?` · ${failedPollLabel(sn.failed)} excluded`:"");
-  const backupNote=[st.FAILED&&`${fmtNum(st.FAILED)} failed`,st.NONE&&`${fmtNum(st.NONE)} not run`].filter(Boolean).join(" &middot; ");
   const vendors=d.vendors.length;
-  const backedUp=st.SUCCESS+st.UNCHANGED;
+  const r=d.age?.recovery,c=r?.total===d.total?r.counts:null;
+  const old=c&&(d.age.buckets?.older||d.age.buckets?.month||d.age.buckets?.never);
+  const note=!d.total?"No devices":!c?"Verification unknown":
+    c.missing+c.invalid?fmtNum(c.missing+c.invalid)+" missing or invalid":
+    c.stale?fmtNum(c.stale)+" expired checks":c.unknown+c.unverified?fmtNum(c.unknown+c.unverified)+" not verified":
+    old?"Check collection age":"Checked within 30 min";
   return networkStat("inventory","Total devices",fmtNum(d.total),`${fmtNum(vendors)} vendor${vendors===1?"":"s"}`,"","/devices")
     +networkStat("ping","Online",last?.total?ofTotal(last.up,last.total):"&mdash;",onlineNote,!last?.total?"idle":offline?"issue":"healthy",!last?.total?"/devices":offline?"/devices?filter=offline":"/devices?filter=online",last?.total?last.up/last.total:null)
     +networkStat("power","Power supplies",sn.psu_total?ofTotal(sn.psu_on,sn.psu_total):"&mdash;",psuNote,!sn.psu_total?"idle":sn.psu_down?"issue":sn.failed?"pending":"healthy",null,sn.psu_total?sn.psu_on/sn.psu_total:null)
-    +networkStat("backups","Backups OK",d.total?ofTotal(backedUp,d.total):"&mdash;",backupNote||(d.total?"Saved or unchanged":"No devices"),!d.total?"idle":st.FAILED?"issue":st.NONE?"pending":"healthy",st.FAILED?"/devices?filter=failed":"/backups",d.total?backedUp/d.total:null);
+    +networkStat("backups","Verified snapshots",d.total&&c?ofTotal(c.verified,d.total):"&mdash;",note,
+      !d.total||!c?"idle":c.missing+c.invalid?"issue":c.verified<d.total||old?"pending":"healthy",
+      "/backups",d.total&&c?c.verified/d.total:null);
 }
 // The dashboard includes the first page. Only fetch other pages when Hardware is open.
 let unpolledFirst=null,unpolledRequest=0;
@@ -667,7 +698,7 @@ function monitoringDetails(d){
     <span>${title}</span><strong>${value}</strong><small class="${warn?"reading-warn":""}">${hint}</small></button>`;
   const peak=[s.max_cpu_percent!=null&&`${esc(s.max_cpu_percent)}% CPU`,s.max_temp_c!=null&&`${esc(s.max_temp_c)}&deg;C`].filter(Boolean);
   const pollHint=s.failed?failedPollLabel(s.failed):!s.polled?"No readings":`${fmtNum(s.ok)} devices responding`;
-  const ageNote=b?[b.month+b.older&&`${fmtNum(b.month+b.older)} over 7 days old`,b.never&&`${fmtNum(b.never)} never backed up`].filter(Boolean).join(" &middot; "):"";
+  const ageNote=b?[b.month+b.older&&`${fmtNum(b.month+b.older)} over 7 days old`,b.never&&`${fmtNum(b.never)} without a collection`].filter(Boolean).join(" &middot; "):"";
   const first=u?.rows?.[0];
   const failedBadge=s.failed?` <span class="tagx bad">${fmtNum(s.failed)} failed</span>`:"";
   const unpolledNote=!d.total?"No devices":!u?"Unavailable":!first?"None pending":
@@ -676,8 +707,8 @@ function monitoringDetails(d){
     (s.ports_total?fmtNum(s.ports_down)+" down":"No current port readings")+(s.failed?` · ${failedPollLabel(s.failed)} excluded`:""),!!s.failed)
     +reading("dashSnmp","Hardware peaks",peak.join(" &middot; ")||"&mdash;",pollHint,s.failed)
     +reading("snmpUnpolled","SNMP not polled",u?`${fmtNum(u.total)} device${u.total===1?"":"s"}${failedBadge}`:"&mdash;",unpolledNote,u?.total)
-    +reading("age","Backed up in 7 days",d.total&&b?ofTotal(b.day+b.week,d.total):"&mdash;",
-      !d.total?"No devices":!b?"Unavailable":ageNote||"All devices covered",!!ageNote);
+    +reading("age","Collected in 7 days",d.total&&b?ofTotal(b.day+b.week,d.total):"&mdash;",
+      !d.total?"No devices":!b?"Unavailable":ageNote||"All recently collected",!!ageNote);
 }
 $("#networkReadings")?.addEventListener("click",e=>{
   const btn=e.target.closest("button");
@@ -724,8 +755,8 @@ function renderDashboard(d){
   const keep=h.retention_months?h.retention_months+" months":"Forever",sl=h.syslog;
   setHTML("#systemHealth",`<div class="kpi" title="Warning below 15% free; critical below 5% or 2 GB"><small>Disk</small><strong class="${diskClass}">${esc(diskLabel)}${disk.used_percent==null?"":" · "+esc(disk.used_percent)+"% used"}</strong><span class="d">${disk.free_bytes?esc(fmtBytes(disk.free_bytes))+" free of "+esc(fmtBytes(disk.total_bytes)):"Could not read disk capacity"}</span></div>
    <div class="kpi"><small>Database size</small><strong>${h.database_bytes==null?"Unavailable":esc(fmtBytes(h.database_bytes))}</strong><span class="d">${esc(h.database_engine||"Database")}${h.database_name?" · "+esc(h.database_name):""} (data + indexes)</span></div>
-   <div class="kpi"><small>Backup storage</small><strong class="${h.backup_dir_exists?"g":"r"}">${h.backup_dir_exists?"Available":"Missing"}</strong><span class="d">Configured backup directory</span></div>
-   <div class="kpi"><small>Logs kept for</small><strong>${esc(keep)}</strong><span class="d">${h.retention_months?"Older logs and backups are deleted daily":"Nothing is deleted automatically"}</span></div>
+   <div class="kpi"><small>Backup storage</small><strong class="${h.backup_dir_exists?"g":"r"}">${h.backup_dir_exists?"Present":"Missing"}</strong><span class="d">Configured backup directory</span></div>
+   <div class="kpi"><small>Logs kept for</small><strong>${esc(keep)}</strong><span class="d">${h.retention_months?"Older logs and backups are deleted daily":"Age-based cleanup is off"}</span></div>
    ${sl?`<div class="kpi"><small>Session Log receiver</small><strong class="${sl.running?"g":"r"}">${sl.running?"Running":sl.seen?"Not running":"Not set up"}</strong><span class="d">${sl.heartbeat?"Last report "+esc(fmtBdDateTime(sl.heartbeat)):"Receives device syslog"}</span></div>`:""}`);
   /* charts animate in on the first draw only; later 30-second refreshes update quietly (see app.css "Motion") */
   if(!renderDashboard.drawn){renderDashboard.drawn=true;setTimeout(()=>$("#dashboard")?.classList.add("charts-ready"),1600)}

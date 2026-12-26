@@ -164,9 +164,7 @@ For fixing problems, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 sudo bash /opt/vault/deploy/maintenance/backup_vault.sh
 ```
 
-Dumps both databases (`dbms`, `radius`) and copies `secret.key` / `session.key` / the SSH host-key files into
-`/var/backups/vault-dr/` (add `--with-configs` to also include the saved device configuration backups). Keeps the
-newest 14 days there and prints what to do next. **This alone is not enough**: that directory is on the same
-disk as everything else, so copy it to another machine or off-site storage too (the script's own output shows
-an `rsync` example), and add it to root's crontab for a backup every night without having to remember. Without
-`secret.key`, every saved device password becomes permanently unreadable - there is no way to "reset" it.
+The default job stages local dumps and key files under `/var/backups/vault-dr/` for 14 days.
+For an encrypted set including both databases, keys and configurations, see [the transfer checklist](SSH_TRUST.md#encrypted-recovery).
+Schedule independent off-host copies and test restoration in isolation. Avoid copying the entire directory.
+Without `secret.key`, every saved device password becomes permanently unreadable - there is no way to "reset" it.

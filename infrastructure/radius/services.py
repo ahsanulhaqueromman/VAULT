@@ -40,12 +40,16 @@ MAX_NAS_BATCH = rules.MAX_NAS_BATCH
 
 
 def audit(actor, action, target="", detail="", ip=None):
-    """Write one audit line. The action itself has already happened, so a failed write is only logged."""
+    """Secret disclosure can still be stopped. Do not report completed mutations as undone."""
     try:
         AuditLog.objects.create(actor=actor[:150], action=action[:40], target=target[:200],
                                 detail=detail[:300], ip=ip or None)
-    except Exception:
-        logger.exception("Could not write the RADIUS audit line %s %s", action, target)
+    except Exception as exc:
+        # Database exceptions can contain parameter values. Keep only the action and failure class.
+        logger.error("RADIUS audit unavailable for %s (%s)", action, type(exc).__name__)
+        if action == "nas.secret.view":
+            from domain.shared.errors import Unavailable
+            raise Unavailable("Audit storage is unavailable. The shared secret was not displayed.") from None
 
 
 # rejected logins are kept 24 hours whatever the retention setting (selectors.REJECTED_KEEP); accepted ones follow it

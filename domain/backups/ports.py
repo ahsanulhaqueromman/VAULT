@@ -45,7 +45,7 @@ class BackupQueries(Protocol):
 
 
 class BackupActions(Protocol):
-    def start_manual_backup(self, ids: list, force_ssh: bool, started_by: str) -> tuple: ...    # (job id, count)
+    def start_manual_backup(self, ids: list, force_ssh: bool, started_by: str, *, confirmed_address=None) -> tuple: ...    # (job id, count)
 
     def stop_backup(self): ...                                                                 # the job id
 

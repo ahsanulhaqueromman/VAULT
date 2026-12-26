@@ -152,16 +152,20 @@ class DashboardUseCases:
         ids = {d.ip: d.id for d in self.devices.devices_with_ips({r["ip"] for r in rows})}
         return [{**r, "id": ids.get(r["ip"])} for r in rows]
 
-    def _newest_good(self):
-        """{ip: newest good backup}; one grouped query, kept 2 minutes."""
-        return self.cache.remember("dash-newest-good", 120, self.backups.newest_good)
-
-    def backup_age(self):
-        """How old the last good backup of every device is, and the devices with the oldest one."""
-        def compute():
-            devices = [(d.id, d.name, d.ip) for d in self.devices.devices_by_id()]
-            return rules.backup_age(devices, self._newest_good(), self.clock())
-        return self.cache.remember("dash-age", 120, compute)
+    def backup_age(self, storage_available=True):
+        """Keep collection recency separate from verification. No cached green recovery counts."""
+        devices = [(d.id, d.name, d.ip) for d in self.devices.devices_by_id()]
+        now = self.clock()
+        # Cache only the expensive historical aggregation. Verification uses a fresh device binding.
+        collected = self.cache.remember("dash-newest-good", 120, self.backups.newest_good)
+        age = rules.backup_age(devices, collected, now)
+        try:
+            points = self.backups.recovery_points() if storage_available else {}
+        except Exception:
+            logger.exception("Dashboard: recovery records unavailable")
+            points = {}
+        age["recovery"] = rules.recovery_summary(devices, points, now)
+        return age
 
     def response_times(self):
         """Median and slowest ping replies of the last sweep (None before the first sweep)."""
@@ -289,6 +293,6 @@ class DashboardUseCases:
                 "snmp": self.snmp_overview(),
                 "access": self.device_access() if show_internals else None,
                 "ssh": self.active_sessions() if show_internals else None,
-                "age": self.backup_age(), "rtt": self.response_times(),
+                "age": self.backup_age(health["backup_dir_exists"]), "rtt": self.response_times(),
                 "unsaved": self.unsaved_changes() if show_internals else None,
                 "break_glass": self.break_glass() if show_internals else None}

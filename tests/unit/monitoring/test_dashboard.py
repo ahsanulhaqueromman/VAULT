@@ -58,6 +58,9 @@ class Backups:
     def newest_good(self, ips=None):
         return {"10.0.0.1": NOW - timedelta(hours=30)}               # sw2 was never backed up
 
+    def recovery_points(self):
+        return {}
+
     def recent_changes(self, limit):
         return [{"ip": "10.0.0.1", "name": "sw1", "ts": "2026-11-30 10:00:00"}, {"ip": "10.9.9.9", "name": "x", "ts": ""}]
 
@@ -187,6 +190,39 @@ class RuleTests(unittest.TestCase):
                                                         lambda t: t.upper())
         self.assertEqual((vendors, status["NONE"], status["FAILED"], total), ([("A", 2), ("B", 1)], 1, 1, 3))
 
+
+    def test_recent_collection_never_proves_snapshot_integrity(self):
+        devices = [(1, "edge", "192.0.2.1")]
+        point = dict(ip=devices[0][2], checked_at=NOW, captured_at=NOW - timedelta(days=50), state="verified")
+        for update, expected in [
+            ({}, "verified"), ({"checked_at": None}, "unknown"),
+            ({"checked_at": NOW - timedelta(minutes=31)}, "stale"),
+            ({"ip": "192.0.2.2"}, "unknown"), ({"state": "mismatch"}, "invalid"),
+            ({"state": "incomplete"}, "invalid"), ({"state": "missing"}, "missing"),
+            ({"state": "unverified"}, "unverified"), ({"state": "unreadable"}, "unknown")
+        ]:
+            with self.subTest(change=update):
+                result = rules.recovery_summary(devices, {1: {**point, **update}}, NOW)
+                self.assertEqual(result["counts"][expected], 1)
+                self.assertEqual(sum(result["counts"].values()), 1)
+                self.assertEqual(bool(result["oldest_snapshot"]), expected == "verified")
+
+    def test_dashboard_separates_successful_collection_from_deleted_file(self):
+        uc = make()
+        uc.backups.recovery_points = lambda: {1: dict(ip="10.0.0.1", state="missing", checked_at=NOW)}
+        age = uc.dashboard(False)["age"]
+        self.assertEqual(age["buckets"]["week"], 1)
+        self.assertEqual(age["recovery"]["counts"]["verified"], 0)
+        self.assertEqual(age["recovery"]["counts"]["missing"], 1)
+        self.assertEqual(age["recovery"]["counts"]["unknown"], 1)
+
+    def test_missing_storage_overrides_a_previous_successful_check(self):
+        uc = make()
+        uc.backups.recovery_points = lambda: {1: dict(ip="10.0.0.1", state="verified", checked_at=NOW, captured_at=NOW)}
+        uc.health.backup_dir_exists = lambda: False
+        result = uc.dashboard(False)["age"]["recovery"]
+        self.assertEqual(result["counts"]["unknown"], 2)
+        self.assertEqual(result["counts"]["verified"], 0)
 
     def test_backup_age_buckets_and_oldest(self):
         devices = [(1, "a", "10.0.0.1"), (2, "b", "10.0.0.2"), (3, "c", "10.0.0.3"), (4, "d", "10.0.0.4"),
