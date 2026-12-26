@@ -200,6 +200,37 @@ class CodecTests(unittest.TestCase):
         self.assertNotIn("secret-auth-pw", repr(tgt))
         self.assertNotIn("secret-priv-pw", repr(tgt))
 
+    def test_v3_rejects_malformed_inner_decrypted_scoped_pdu_as_privacy_error(self):
+        # A wrong privacy key can randomly decode to a valid outer SEQUENCE. Its inner
+        # BER, context or PDU still must be rejected as a privacy failure, not generic BER.
+        eng = b"test-engine"
+        auth_key = codec.derive_auth_key("synthetic-auth-key", eng, "SHA-256")
+        packet = codec.build_v3_request(
+            codec.TAG_GET_RESPONSE, msg_id=5, request_id=6, oids=("1.3.6.1.2.1.1.1.0",),
+            engine_id=eng, engine_boots=1, engine_time=2, sec_level="authPriv",
+            username="fixture", auth_key=auth_key, encrypt_fn=lambda scoped: (b"ciphertext", b"salt"),
+        )
+        contexts = codec._tlv(codec.TAG_OCTET_STRING, eng) + codec._tlv(codec.TAG_OCTET_STRING, b"")
+        malformed = (
+            b"\x04\xff",  # valid outer SEQUENCE, invalid inner BER length
+            codec._tlv(codec.TAG_INTEGER, b"\x01") + codec._tlv(codec.TAG_OCTET_STRING, b""),
+            contexts + codec._tlv(codec.TAG_GET_REQUEST, b""),
+            contexts + codec._tlv(codec.TAG_GET_RESPONSE, b"\x02\xff"),
+        )
+        for body in malformed:
+            with self.subTest(body=body), self.assertRaises(codec.SnmpPrivError):
+                codec.parse_v3_response(packet, auth_key=auth_key, expected_msg_id=5,
+                                        decrypt_fn=lambda *_args: codec._tlv(codec.TAG_SEQUENCE, body))
+
+    def test_v3_malformed_plaintext_scoped_pdu_remains_codec_error(self):
+        packet = codec.build_v3_request(
+            codec.TAG_GET_REQUEST, msg_id=5, request_id=6, oids=("1.3.6.1.2.1.1.1.0",),
+            engine_id=b"test-engine", engine_boots=1, engine_time=2,
+        )
+        with self.assertRaises(codec.SnmpCodecError) as error:
+            codec.parse_v3_response(packet, expected_msg_id=5)
+        self.assertNotIsInstance(error.exception, codec.SnmpPrivError)
+
     def test_v3_client_discovery_two_stage_time_sync_and_spoof_rejection(self):
         from domain.shared.errors import OperationFailed
         from domain.snmp.entities import SnmpTarget
