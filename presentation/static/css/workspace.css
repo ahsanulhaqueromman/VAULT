@@ -136,8 +136,8 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
     position:fixed;inset:auto 0 0;z-index:2;
     box-sizing:border-box;width:100%;height:var(--mobile-credit-h);margin:0;
     justify-content:flex-end;padding:0 max(14px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(14px,env(safe-area-inset-left));
-    background:var(--bg);background-clip:border-box;color:var(--mute);
-    border-top:1px solid var(--line);pointer-events:auto;
+    background:none;background-clip:border-box;color:var(--mute);
+    border:0;pointer-events:none;
   }
   main .vault-credit img{width:38px;height:25px}
   #toasts{bottom:calc(var(--mobile-credit-h) + 12px)}

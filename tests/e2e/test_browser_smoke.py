@@ -775,6 +775,11 @@ class BrowserSmokeTests(unittest.TestCase):
                 self.page.set_viewport_size({"width": width, "height": 780})
                 self.page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
                 expect(credit).to_be_in_viewport()
+                # No opaque strip or invisible touch targets behind the mobile credit.
+                expect(credit).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+                expect(credit).to_have_css("background-image", "none")
+                expect(credit).to_have_css("border-top-width", "0px")
+                expect(credit).to_have_css("pointer-events", "none")
                 bounds = credit.bounding_box()
                 self.assertAlmostEqual(bounds["y"] + bounds["height"], 780, delta=1)
                 self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), width)
