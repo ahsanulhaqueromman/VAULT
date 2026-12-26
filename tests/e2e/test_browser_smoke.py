@@ -126,6 +126,12 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(settings_response.status, 200)
         self.assertEqual(self.page.locator("body").get_attribute("data-page"), "settings")
 
+        cards = self.page.locator("#settings .schedule-card")
+        self.assertGreater(cards.count(), 0)
+        for card in cards.all():
+            self.assertIn(card.evaluate("(el) => getComputedStyle(el, '::before').content"), ("none", "normal"))
+            self.assertEqual(card.evaluate("(el) => getComputedStyle(el).borderLeftWidth"), "1px")
+
         self.page.locator("#userMenu summary").click()
         self.page.locator("#themeBtn").click()
         self.assertEqual(self.page.locator("html").get_attribute("data-theme"), "light")
