@@ -65,13 +65,20 @@ class BackupUseCases:
     def audit_trail(self, limit=None):
         """Every administrative action, the panel's own and the RADIUS pages', newest first ("when" is a
         datetime). With the RADIUS database down the panel's own are still shown."""
+        return self.audit_page(limit)["rows"]
+
+    def audit_page(self, limit=None):
+        """Read one extra row per source to distinguish an exact fit from a capped history."""
         limit = rules.limit(limit, 200, 1000)
+        partial = False
         try:
-            radius = self.radius.admin_events(limit)
+            radius = self.radius.admin_events(limit + 1)
         except Unavailable:
             logger.warning("Audit trail: the RADIUS changes could not be read; showing the panel's own only")
+            partial = True
             radius = []
-        return rules.audit_trail(self.audit.recent(limit), radius, limit)
+        merged = rules.audit_trail(self.audit.recent(limit + 1), radius, limit + 1)
+        return {"rows": merged[:limit], "partial": partial, "truncated": len(merged) > limit, "limit": limit}
 
     def alerts(self):
         return self.queries.alerts()
@@ -95,12 +102,19 @@ class BackupUseCases:
                 logger.warning("Notifications: break-glass logins could not be read", exc_info=True)
         if show_radius:
             try:
-                notice = rules.limit_notice(self.radius.limit_violations())
+                status, violations = self.radius.limit_diagnostic()
             except Exception:                   # RADIUS down or unreadable: the backup ones are still shown
                 logger.warning("Notifications: RADIUS device limits could not be read", exc_info=True)
-                notice = None
+                status, violations = "unavailable", []
+            notice = rules.limit_notice(violations)
             if notice:
                 items.append(notice)
+            if status not in ("checked", "not_applicable"):
+                items.append({"key": "radius-diagnostic-unavailable", "severity": "warning", "icon": "shield",
+                              "title": "RADIUS device limits could not be checked",
+                              "detail": "Device login log lacks NAS addresses." if status == "unsupported" else
+                                        "RADIUS diagnostic unavailable; absence of alerts does not confirm compliance.",
+                              "page": "radius-users"})
         offline = {"sound": False, "seq": 0, "events": []}
         if self.pings is not None:
             try:
@@ -113,6 +127,12 @@ class BackupUseCases:
                     "events": list(state.get("events") or []),
                 }
             except Exception:
+                # A missing sequence leaves the browser's last confirmed cursor intact.
+                offline["seq"] = None
+                items.append({"key": "ping-state-unavailable", "severity": "warning", "icon": "offline",
+                              "title": "Device monitoring status unavailable",
+                              "detail": "Offline devices cannot be verified right now. Refresh to retry.",
+                              "page": "devices"})
                 logger.warning("Notifications: device ping state could not be read", exc_info=True)
         if self.snmp is not None:
             try:

@@ -108,7 +108,9 @@ class RadiusAccess:
     def summary(self, hours):
         from infrastructure.radius import selectors as radius
         try:
-            return {**radius.login_summary(hours), "violations": len(radius.limit_violations(hours))}
+            summary = radius.login_summary(hours)
+            status, rows = radius.limit_diagnostic(hours)
+            return {**summary, "violations": len(rows) if status == "checked" else None}
         except DatabaseError as exc:
             raise Unavailable("The RADIUS database is not reachable.") from exc
 

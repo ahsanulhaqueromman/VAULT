@@ -100,10 +100,12 @@ def audit_events(request):
     settings, panel users) and the changes made on the RADIUS pages (users, NAS), newest first.
     Sign-ins are not here (User Management -> Sign-in history). Secrets and raw configurations are never
     recorded."""
-    rows = backups_uc.audit_trail(request.GET.get("limit"))
-    for r in rows:
+    page = backups_uc.audit_page(request.GET.get("limit"))
+    for r in page["rows"]:
         r["ts"] = fmt_dt(r.pop("when"))
-    return JsonResponse(rows, safe=False)
+    if request.GET.get("coverage") == "1":
+        return JsonResponse(page)
+    return JsonResponse(page["rows"], safe=False)
 
 
 @api(GET="viewer")

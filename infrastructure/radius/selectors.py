@@ -7,7 +7,7 @@ import logging
 from datetime import timedelta
 
 from domain.radius import rules
-from domain.shared.errors import NotFound
+from domain.shared.errors import NotFound, Unavailable
 from domain.audit.entities import AuditEntry
 from domain.radius.entities import NasClient
 
@@ -127,7 +127,15 @@ def disabled_users():
     return set(RadCheck.objects.filter(**DISABLED_ROW).values_list("username", flat=True))
 
 
-def disabled_but_accepted(hours=24):
+def deactivation_diagnostic(hours=24):
+    try:
+        return _deactivation_diagnostic(hours)
+    except Exception:
+        logger.warning("Could not check logins of deactivated RADIUS users", exc_info=True)
+        return "unavailable", []
+
+
+def _deactivation_diagnostic(hours=24):
     """Deactivated users FreeRADIUS still ACCEPTED after they were deactivated (last `hours`). Any row means the
     radcheck Auth-Type is not applied (an authorize { } that skips sql, or a module run after it that sets
     Auth-Type again): the deactivation does not work and the server must be checked."""
@@ -136,31 +144,30 @@ def disabled_but_accepted(hours=24):
     from django.db.models import Max
     names = disabled_users()
     if not names:
-        return []
-    try:
-        _login_columns()                              # also reads the database clock offset
-        lower_names = sorted({n.lower() for n in names})
-        from django.db.models.functions import Lower
-        off = (AuditLog.objects.annotate(target_lower=Lower("target"))
-               .filter(action="user.disable", target_lower__in=lower_names)
-               .order_by().values("target_lower").annotate(at=Max("created_at")))
-        off = {r["target_lower"]: _db_clock(r["at"]) for r in off if r["at"]}
-        if not off:
-            return []
-        cutoff = _db_clock(datetime.now(dt_tz.utc) - timedelta(hours=int(hours)))
-        sql = ("SELECT username, MAX(authdate), COUNT(*) FROM radpostauth WHERE reply = 'Access-Accept' "
-               "AND LOWER(BTRIM(username)) = ANY(%s) AND authdate >= %s GROUP BY username")
-        with connections[DB].cursor() as cur:
-            cur.execute(sql, [sorted(off), cutoff])
-            rows = cur.fetchall()
-    except Exception:
-        logger.warning("Could not check logins of deactivated RADIUS users", exc_info=True)
-        return []
+        return "not_applicable", []
+    _login_columns()                              # also reads the database clock offset
+    lower_names = sorted({n.lower() for n in names})
+    from django.db.models.functions import Lower
+    off = (AuditLog.objects.annotate(target_lower=Lower("target"))
+           .filter(action="user.disable", target_lower__in=lower_names)
+           .order_by().values("target_lower").annotate(at=Max("created_at")))
+    off = {r["target_lower"]: _db_clock(r["at"]) for r in off if r["at"]}
+    if not off:
+        return "unavailable", []
+    cutoff = _db_clock(datetime.now(dt_tz.utc) - timedelta(hours=int(hours)))
+    sql = ("SELECT username, MAX(authdate), COUNT(*) FROM radpostauth WHERE reply = 'Access-Accept' "
+           "AND LOWER(BTRIM(username)) = ANY(%s) AND authdate >= %s GROUP BY username")
+    with connections[DB].cursor() as cur:
+        cur.execute(sql, [sorted(off), cutoff])
+        rows = cur.fetchall()
     from django.utils import timezone as dj_tz
     local = lambda t: dj_tz.localtime(t) if getattr(t, "tzinfo", None) is not None else t
-    return [{"username": u, "count": n,
-             "last": local(t).strftime("%d %b %Y, %I:%M %p") if hasattr(t, "strftime") else str(t or "")}
-            for u, t, n in rows if t is not None and not _before(t, off.get((u or "").strip().lower()))]
+    status = "checked" if len(off) == len(lower_names) else "unavailable"
+    return status, [
+        {"username": u, "count": n,
+         "last": local(t).strftime("%d %b %Y, %I:%M %p") if hasattr(t, "strftime") else str(t or "")}
+        for u, t, n in rows if t is not None and not _before(t, off.get((u or "").strip().lower()))
+    ]
 
 
 def roles_by_nasname():
@@ -548,34 +555,43 @@ def login_summary(hours=24, since=None, until=None):
 
 
 def limit_violations(hours=24):
+    """Keep the list-only contract for notification consumers."""
+    return limit_diagnostic(hours)[1]
+
+
+def limit_diagnostic(hours=24):
+    try:
+        return _limit_diagnostic(hours)
+    except Exception:
+        logger.warning("Could not check per-device login limits", exc_info=True)
+        return "unavailable", []
+
+
+def _limit_diagnostic(hours=24):
     """Logins FreeRADIUS ACCEPTED on a device outside the user's allowed list, in the last `hours`.
     Any row means the per-device limit is not enforced (dbms_device_limit policy missing from
     authorize { }) or a switch sends its requests from an address that is not the one in NAS Clients.
-    Needs the device columns of radpostauth (deploy/radius/enable_login_log.sh); [] without them."""
+    Needs the device columns of radpostauth (deploy/radius/enable_login_log.sh); unsupported without them."""
     from datetime import datetime, timedelta, timezone as dt_tz
     from django.db import connections
-    try:
-        if "nasipaddress" not in _login_columns():
-            return []
-        cutoff = _db_clock(datetime.now(dt_tz.utc) - timedelta(hours=int(hours)))
-        sql = ("SELECT p.username, p.nasipaddress, MAX(p.authdate), COUNT(*) FROM radpostauth p "
-               "WHERE p.reply = 'Access-Accept' AND p.nasipaddress <> '' "
-               "AND p.authdate >= %s "
-               "AND EXISTS (SELECT 1 FROM dbms_user_nas a WHERE LOWER(a.username) = LOWER(BTRIM(p.username))) "
-               "AND NOT EXISTS (SELECT 1 FROM dbms_user_nas d WHERE LOWER(d.username) = LOWER(BTRIM(p.username)) "
-               "AND d.nasname IN (%s, p.nasipaddress)) "
-               "GROUP BY p.username, p.nasipaddress "
-               # already fixed: FreeRADIUS has REFUSED this user on this device after the last accepted login
-               "HAVING MAX(p.id) > COALESCE((SELECT MAX(r.id) FROM radpostauth r "
-               "WHERE LOWER(BTRIM(r.username)) = LOWER(BTRIM(p.username)) "
-               "AND r.nasipaddress = p.nasipaddress AND r.reply = 'Access-Reject'), 0) "
-               "ORDER BY MAX(p.authdate) DESC LIMIT 20")
-        with connections[DB].cursor() as cur:
-            cur.execute(sql, [cutoff, ALL_DEVICES])
-            rows = cur.fetchall()
-    except Exception:
-        logger.warning("Could not check per-device login limits", exc_info=True)
-        return []
+    if "nasipaddress" not in _login_columns():
+        return "unsupported", []
+    cutoff = _db_clock(datetime.now(dt_tz.utc) - timedelta(hours=int(hours)))
+    sql = ("SELECT p.username, p.nasipaddress, MAX(p.authdate), COUNT(*) FROM radpostauth p "
+           "WHERE p.reply = 'Access-Accept' AND p.nasipaddress <> '' "
+           "AND p.authdate >= %s "
+           "AND EXISTS (SELECT 1 FROM dbms_user_nas a WHERE LOWER(a.username) = LOWER(BTRIM(p.username))) "
+           "AND NOT EXISTS (SELECT 1 FROM dbms_user_nas d WHERE LOWER(d.username) = LOWER(BTRIM(p.username)) "
+           "AND d.nasname IN (%s, p.nasipaddress)) "
+           "GROUP BY p.username, p.nasipaddress "
+           # already fixed: FreeRADIUS has REFUSED this user on this device after the last accepted login
+           "HAVING MAX(p.id) > COALESCE((SELECT MAX(r.id) FROM radpostauth r "
+           "WHERE LOWER(BTRIM(r.username)) = LOWER(BTRIM(p.username)) "
+           "AND r.nasipaddress = p.nasipaddress AND r.reply = 'Access-Reject'), 0) "
+           "ORDER BY MAX(p.authdate) DESC LIMIT 20")
+    with connections[DB].cursor() as cur:
+        cur.execute(sql, [cutoff, ALL_DEVICES])
+        rows = cur.fetchall()
     # a login accepted BEFORE the user's devices were last changed was allowed then (e.g. "All devices"
     # until an hour ago): only a login after the change can break the current limit
     changed = _last_user_change({u for u, _, _, _ in rows})
@@ -588,9 +604,11 @@ def limit_violations(hours=24):
     from django.utils import timezone as dj_tz
     name_of = device_namer()
     local = lambda t: dj_tz.localtime(t) if getattr(t, "tzinfo", None) is not None else t   # timestamptz is UTC
-    return [{"username": u, "ip": ip, "device": name_of(ip), "count": n,
-             "last": local(t).strftime("%d %b %Y, %I:%M %p") if hasattr(t, "strftime") else str(t or "")}
-            for u, ip, t, n in rows]
+    return "checked", [
+        {"username": u, "ip": ip, "device": name_of(ip), "count": n,
+         "last": local(t).strftime("%d %b %Y, %I:%M %p") if hasattr(t, "strftime") else str(t or "")}
+        for u, ip, t, n in rows
+    ]
 
 
 def _last_user_change(usernames):
@@ -654,5 +672,12 @@ def nas_exists(nasname):
 def admin_events(limit=500):
     """Changes made on the RADIUS pages, newest first, as AuditEntry values (Activity Logs > Administrative audit
     trail shows them beside the panel's own). The action keeps a "radius." prefix to tell the two apart."""
+    from django.db import DatabaseError
+    try:
+        rows = list(AuditLog.objects.all()[:limit])
+    except DatabaseError as exc:
+        # A missing table or denied read also makes this source unavailable.
+        logger.warning("Could not read RADIUS audit history (%s)", type(exc).__name__)
+        raise Unavailable("RADIUS history is unavailable.") from exc
     return [AuditEntry(id=r.id, ts=r.created_at, username=r.actor, action="radius." + r.action, target=r.target,
-                       detail=r.detail, remote_addr=r.ip) for r in AuditLog.objects.all()[:limit]]
+                       detail=r.detail, remote_addr=r.ip) for r in rows]

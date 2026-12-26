@@ -600,7 +600,8 @@ function accessHTML(x){
     +kpi("Rejected",fmtNum(x.rejected),x.rejected?"r":"g","Wrong password or no access")
     +kpi("Users",fmtNum(x.users),"","Different usernames")
     +(x.device_logging?kpi("Devices",fmtNum(x.devices),"","Logged in to"):"")
-    +kpi("Outside allowed devices",fmtNum(x.violations),x.violations?"r":"g",x.violations?"Check Authentication Audit":"None");
+    +(x.violations==null?kpi("Outside allowed devices","—","","Check unavailable")
+      :kpi("Outside allowed devices",fmtNum(x.violations),x.violations?"r":"g",x.violations?"Check Authentication Audit":"None"));
 }
 /* Show the latest run separately from the current schedule. */
 function backupOverview(d) {

@@ -5,6 +5,12 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from infrastructure.monitoring.cache_keys import (
+    EVENTS_KEY,
+    FAILS_KEY,
+    LATEST_KEY,
+)
+
 
 class FakeCache:
     def __init__(self, initial=None):
@@ -46,12 +52,14 @@ def _with_services(cache_obj, ping_seconds=300, ping_timeout_ms=1500, ping_attem
     fake = {
         "django": mock.MagicMock(),
         "django.conf": django_conf,
+        "django.db": mock.MagicMock(),
         "django.core": mock.MagicMock(),
         "django.core.cache": django_cache,
         "django.utils": mock.MagicMock(),
         "infrastructure.devices": mock.MagicMock(queries=devices_mod),
         "infrastructure.devices.queries": devices_mod,
         "infrastructure.monitoring.models": mock.MagicMock(),
+        "infrastructure.scheduling.selectors": SimpleNamespace(get_setting=lambda key: "1"),
         "core.netguard": netguard_mod,
     }
     _clear_services_module()
@@ -191,6 +199,202 @@ class PingServiceTests(unittest.TestCase):
             self.assertIsNone(off_state["notice"])
             self.assertEqual(off_state["events"], [])
             self.assertFalse(off_state["sound"])
+
+    def test_failed_maintenance_read_retries_down_and_recovery_once_in_order(self):
+        cache = FakeCache({LATEST_KEY: {"1": {"up": True}}, FAILS_KEY: {"1": 1}})
+        with _with_services(cache) as s, mock.patch.object(s, "_setting_on", return_value=True), \
+                mock.patch("core.alerts.send_alert") as alert:
+            s.devices.maintenance_ids.side_effect = [RuntimeError(), RuntimeError(), set()]
+            s._merge_live_ping_cache({"1": {"up": False}})
+            self.assertFalse(cache.get(LATEST_KEY)["1"]["up"])
+            s._merge_live_ping_cache({"1": {"up": True}})
+            self.assertFalse(cache.get(EVENTS_KEY))
+            alert.assert_not_called()
+            for _ in range(3):
+                s._merge_live_ping_cache({"1": {"up": True}})
+            events = cache.get(EVENTS_KEY) or []
+            self.assertEqual([(e["kind"], e["seq"]) for e in events], [("down", 1), ("up", 2)])
+            self.assertIsNotNone(events[1]["down_s"])
+            self.assertEqual([c.kwargs["dedup_key"] for c in alert.call_args_list], ["ping:down:1", "ping:up:1"])
+
+    def test_scheduled_retry_checks_maintenance_again_and_suppresses_muted(self):
+        cache = FakeCache({LATEST_KEY: {"1": {"up": True}, "2": {"up": True}}, FAILS_KEY: {"1": 1, "2": 1}})
+        with _with_services(cache, pairs=[(1, "192.0.2.1"), (2, "192.0.2.2")]) as s, \
+                mock.patch.object(s, "_setting_on", return_value=True), mock.patch("core.alerts.send_alert") as alert, \
+                mock.patch.object(s, "ping_many", return_value=[{"up": False}, {"up": False}]):
+            s.devices.maintenance_ids.side_effect = [RuntimeError(), {2}]
+            s.ping_monitor_tick()
+            alert.assert_not_called()
+            s.ping_monitor_tick()
+            s._merge_live_ping_cache({"1": {"up": False}})
+            self.assertEqual([e["id"] for e in cache.get(EVENTS_KEY)], ["1"])
+            alert.assert_called_once()
+
+    def test_alert_admission_retry_does_not_republish_bell_or_repeat_accepted_alert(self):
+        cache = FakeCache({LATEST_KEY: {"1": {"up": True}, "2": {"up": True}}, FAILS_KEY: {"1": 1, "2": 1}})
+        with _with_services(cache) as s, mock.patch.object(s, "_setting_on", return_value=True), \
+                mock.patch("core.alerts.send_alert", side_effect=[True, False, RuntimeError(), True]) as alert:
+            s.devices.maintenance_ids.return_value = set()
+            for _ in range(5):
+                s._merge_live_ping_cache({"1": {"up": False}, "2": {"up": False}})
+            self.assertEqual([e["seq"] for e in cache.get(EVENTS_KEY)], [1, 2])
+            self.assertEqual([c.kwargs["dedup_key"] for c in alert.call_args_list],
+                             ["ping:down:1", "ping:down:2", "ping:down:2", "ping:down:2"])
+
+    def test_concurrent_live_and_scheduled_retry_publishes_once(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        cache = FakeCache({LATEST_KEY: {"1": {"up": True}}, FAILS_KEY: {"1": 1}})
+        with _with_services(cache, pairs=[(1, "192.0.2.1")]) as s, \
+                mock.patch.object(s, "_setting_on", return_value=True), mock.patch("core.alerts.send_alert") as alert:
+            s.devices.maintenance_ids.side_effect = [TimeoutError(), set()]
+            s._merge_live_ping_cache({"1": {"up": False}})
+            gate = Barrier(2, timeout=5)
+
+            def sweep(*args):
+                gate.wait()
+                return [{"up": False}]
+
+            with mock.patch.object(s, "ping_many", side_effect=sweep), ThreadPoolExecutor(1) as pool:
+                tick = pool.submit(s.ping_monitor_tick)
+                gate.wait()
+                s._merge_live_ping_cache({"1": {"up": False}})
+                tick.result(timeout=5)
+            self.assertEqual([e["kind"] for e in cache.get(EVENTS_KEY)], ["down"])
+            alert.assert_called_once()
+
+    def test_temporary_setting_failure_waits_for_explicit_enablement(self):
+        for enabled in ("0", "1"):
+            cache = FakeCache({LATEST_KEY: {"1": {"up": True}}, FAILS_KEY: {"1": 1}})
+            settings = mock.MagicMock()
+            settings.get_setting.side_effect = [TimeoutError(), enabled, "1"]
+            with _with_services(cache) as s, mock.patch("core.alerts.send_alert") as alert, \
+                    mock.patch.dict(sys.modules, {"infrastructure.scheduling.selectors": settings}):
+                s.devices.maintenance_ids.return_value = set()
+                s._merge_live_ping_cache({"1": {"up": False}})
+                alert.assert_not_called()
+                for _ in range(2):
+                    s._merge_live_ping_cache({"1": {"up": False}})
+                self.assertEqual(alert.call_count, int(enabled))
+                self.assertEqual(len(cache.get(EVENTS_KEY) or []), int(enabled))
+
+    def test_bell_cache_failure_retries_without_duplicate_publication(self):
+        cache = FakeCache({LATEST_KEY: {"1": {"up": True}}, FAILS_KEY: {"1": 1}})
+        save = cache.set
+
+        def fail_after_write(key, value, timeout):
+            save(key, value, timeout)
+            if key == EVENTS_KEY:
+                raise TimeoutError()
+
+        with _with_services(cache) as s, mock.patch.object(s, "_setting_on", return_value=True), \
+                mock.patch("core.alerts.send_alert") as alert:
+            s.devices.maintenance_ids.return_value = set()
+            with mock.patch.object(cache, "set", side_effect=fail_after_write):
+                s._merge_live_ping_cache({"1": {"up": False}})
+            for _ in range(2):
+                s._merge_live_ping_cache({"1": {"up": False}})
+            self.assertEqual([ev["seq"] for ev in cache.get(EVENTS_KEY)], [1])
+            alert.assert_called_once()
+
+    def test_rejected_alert_holds_recovery_but_not_other_devices(self):
+        cache = FakeCache({LATEST_KEY: {"1": {"up": True}, "2": {"up": True}}, FAILS_KEY: {"1": 1, "2": 1}})
+        with _with_services(cache) as s, mock.patch("core.alerts.send_alert", side_effect=[
+                False, True, False, True, True]) as alert:
+            s.devices.maintenance_ids.return_value = set()
+            s._merge_live_ping_cache({"1": {"up": False}, "2": {"up": False}})
+            s._merge_live_ping_cache({"1": {"up": True}})
+            self.assertEqual(alert.call_count, 3)
+            for _ in range(2):
+                s._merge_live_ping_cache({"1": {"up": True}})
+            self.assertEqual([e["seq"] for e in cache.get(EVENTS_KEY)], [1, 2, 3])
+            self.assertEqual([c.kwargs["dedup_key"] for c in alert.call_args_list],
+                             ["ping:down:1", "ping:down:2", "ping:down:1", "ping:down:1", "ping:up:1"])
+
+    def test_zero_interval_does_not_merge_or_sweep_even_with_old_cache(self):
+        cache = FakeCache({LATEST_KEY: {"1": {"up": True}}, FAILS_KEY: {"1": 1}})
+        with _with_services(cache, ping_seconds=0, pairs=[(1, "192.0.2.1")]) as s, \
+                mock.patch.object(s, "ping_many", return_value=[{"up": False}]) as probe, \
+                mock.patch("core.alerts.send_alert") as alert:
+            s._merge_live_ping_cache({"1": {"up": False}})
+            s.ping_monitor_tick()
+            probe.assert_not_called()
+            self.assertTrue(cache.get(LATEST_KEY)["1"]["up"])
+            alert.assert_not_called()
+
+    def test_latest_cache_timeout_after_write_preserves_transition(self):
+        cache = FakeCache({LATEST_KEY: {"1": {"up": True}}, FAILS_KEY: {"1": 1}})
+        save = cache.set
+
+        def timeout(key, value, ttl):
+            save(key, value, ttl)
+            if key == LATEST_KEY:
+                raise TimeoutError()
+
+        with _with_services(cache) as s, mock.patch("core.alerts.send_alert") as alert:
+            s.devices.maintenance_ids.return_value = set()
+            with mock.patch.object(cache, "set", side_effect=timeout):
+                s._merge_live_ping_cache({"1": {"up": False}})
+            s._merge_live_ping_cache({"1": {"up": True}})
+            self.assertEqual([ev["kind"] for ev in cache.get(EVENTS_KEY)], ["down", "up"])
+            self.assertEqual(alert.call_count, 2)
+
+    def test_uncommitted_bell_entry_is_not_replayed_after_maintenance(self):
+        from infrastructure.monitoring.cache_keys import EVENT_SEQ_KEY
+
+        cache = FakeCache({LATEST_KEY: {"1": {"up": True}, "2": {"up": True}}, FAILS_KEY: {"1": 1, "2": 1}})
+        save = cache.set
+
+        def timeout(key, value, ttl):
+            if key == EVENT_SEQ_KEY:
+                raise TimeoutError()
+            save(key, value, ttl)
+
+        with _with_services(cache) as s, mock.patch("core.alerts.send_alert") as alert:
+            s.devices.maintenance_ids.side_effect = [set(), {1}, set()]
+            with mock.patch.object(cache, "set", side_effect=timeout):
+                s._merge_live_ping_cache({"1": {"up": False}, "2": {"up": False}})
+            s._merge_live_ping_cache({"1": {"up": False}})
+            self.assertEqual([ev["id"] for ev in s.offline_notification_state()["events"]], ["2"])
+            alert.assert_called_once()
+
+    def test_ambiguous_latest_write_and_failed_readback_keep_transition(self):
+        cache = FakeCache({LATEST_KEY: {"1": {"up": True}}, FAILS_KEY: {"1": 1}})
+        save, get = cache.set, cache.get
+        failed = False
+
+        def timeout(key, value, ttl):
+            nonlocal failed
+            save(key, value, ttl)
+            if key == LATEST_KEY:
+                failed = True
+                raise TimeoutError("write outcome unknown")
+
+        def readback(key):
+            if failed and key == LATEST_KEY:
+                raise TimeoutError("readback unavailable")
+            return get(key)
+
+        with _with_services(cache) as s, mock.patch("core.alerts.send_alert", return_value=True) as alert:
+            s.devices.maintenance_ids.return_value = set()
+            with mock.patch.object(cache, "set", side_effect=timeout), mock.patch.object(cache, "get", side_effect=readback):
+                s._merge_live_ping_cache({"1": {"up": False}})
+            s._merge_live_ping_cache({"1": {"up": True}})
+            self.assertEqual([ev["kind"] for ev in cache.get(EVENTS_KEY) or []], ["down", "up"])
+            self.assertEqual(alert.call_count, 2)
+
+    def test_backlog_over_fifty_keeps_all_bell_events(self):
+        ids = [str(i) for i in range(1, 61)]
+        cache = FakeCache({LATEST_KEY: {i: {"up": True} for i in ids}, FAILS_KEY: {i: 1 for i in ids}})
+        with _with_services(cache) as s, mock.patch("core.alerts.send_alert", return_value=True) as alert:
+            s.devices.maintenance_ids.side_effect = [TimeoutError(), set(), set()]
+            s._merge_live_ping_cache({i: {"up": False} for i in ids})
+            self.assertEqual(len(s._PENDING), 60)
+            s._merge_live_ping_cache({"1": {"up": False}})
+            state = s.offline_notification_state()
+            self.assertEqual([ev["seq"] for ev in state["events"]], list(range(1, 61)))
+            self.assertEqual(alert.call_count, 60)
 
     def test_ping_devices_deduplicates_rapid_multi_tab_probes(self):
         from infrastructure.monitoring.cache_keys import FAILS_KEY, LATEST_KEY
