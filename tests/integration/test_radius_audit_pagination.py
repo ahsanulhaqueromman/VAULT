@@ -1,0 +1,76 @@
+"""Real PostgreSQL audit paging, with synthetic logins in a disposable test table."""
+from unittest.mock import patch
+
+from django.db import connection
+from django.test import TestCase
+
+from infrastructure.accounts.models import User
+from infrastructure.radius import selectors
+
+
+class RadiusAuditPagingTests(TestCase):
+    def setUp(self):
+        self.client.force_login(User.objects.create_user(username="audit-admin", role="admin"))
+        # CI need not install FreeRADIUS. Use the test database's temporary table and real SQL.
+        with connection.cursor() as cur:
+            cur.execute("""CREATE TEMP TABLE radpostauth (
+                id bigint PRIMARY KEY, username varchar(64), reply varchar(32), authdate timestamp,
+                nasipaddress varchar(45), nasidentifier varchar(64),
+                calledstationid varchar(64), callingstationid varchar(64)
+            ) ON COMMIT DROP""")
+            cur.execute("""INSERT INTO radpostauth
+                SELECT n, CASE WHEN n % 2 = 0 THEN 'even-user' ELSE 'odd-user' END,
+                CASE WHEN n % 3 = 0 THEN 'Access-Reject' ELSE 'Access-Accept' END,
+                (now() AT TIME ZONE 'UTC') - interval '1 hour',
+                '192.0.2.10', 'lab-router', '', '192.0.2.20'
+                FROM generate_series(1, 30000) n""")
+        cols = {"nasipaddress", "nasidentifier", "calledstationid", "callingstationid"}
+        for p in (
+            patch.object(selectors, "DB", "default"),
+            patch.object(selectors, "_login_columns", return_value=cols),
+            patch.object(selectors, "_LOGIN_COLS", {"offset": 0}),
+            patch.object(selectors, "device_namer", return_value=lambda ip: "Lab Router"),
+            patch.object(selectors.Nas.objects, "values_list", return_value=[("192.0.2.10", "Lab Router")]),
+            patch("infrastructure.devices.queries.names_by_ip", return_value={"192.0.2.10": "Lab Router"}),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def page(self, **params):
+        r = self.client.get("/api/radius/audit", params)
+        self.assertEqual(r.status_code, 200)
+        return r.json()
+
+    def test_pages_and_stable_snapshot(self):
+        first = self.page(size=100)
+        self.assertEqual(len(first["logins"]), 100)
+        self.assertEqual(first["pagination"], {
+            "total": 30000, "page": 1, "pages": 300, "size": 100, "anchor": "30000",
+        })
+        self.assertEqual(first["summary"]["total"], 30000)
+        with connection.cursor() as cur:
+            cur.execute("INSERT INTO radpostauth SELECT 30001, username, reply, authdate, "
+                        "nasipaddress, nasidentifier, calledstationid, callingstationid FROM radpostauth WHERE id=1")
+        second = self.page(page=2, size=100, anchor=first["pagination"]["anchor"])
+        self.assertEqual(second["logins"][0]["id"], "29900")
+        self.assertEqual(second["pagination"]["total"], 30000)
+        self.assertFalse({r["id"] for r in first["logins"]} & {r["id"] for r in second["logins"]})
+        self.assertEqual(second["summary"]["total"], 30001)
+        self.assertEqual(self.page()["logins"][0]["id"], "30001")
+        last = self.page(page=999999, size=100, anchor="30000")
+        self.assertEqual(last["pagination"]["page"], 300)
+        self.assertEqual(last["logins"][-1]["id"], "1")
+
+    def test_filters_and_summary(self):
+        data = self.page(q="Lab Router", result="reject", page=2, size=50)
+        self.assertEqual(data["pagination"]["total"], 10000)
+        self.assertEqual(len(data["logins"]), 50)
+        self.assertTrue(all(r["reply"] == "Access-Reject" for r in data["logins"]))
+        self.assertEqual(data["summary"]["total"], 30000)
+        self.assertEqual(self.page(q="even-user", result="accept")["pagination"]["total"], 10000)
+        self.assertEqual(self.page(q="unlikely-no-match")["pagination"]["total"], 0)
+        self.assertEqual(len(self.page(size=20000)["logins"]), 10)
+        legacy, on = selectors.recent_logins(limit=2)
+        self.assertTrue(on)
+        self.assertEqual(len(legacy), 2)
+        self.assertNotIn("id", legacy[0])

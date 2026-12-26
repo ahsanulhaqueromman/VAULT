@@ -77,7 +77,9 @@ def audit(request):
     on the RADIUS pages are shown in Activity Logs (presentation/backups/views.py audit_events)."""
     period = periods.from_request(request)
     data = radius.audit_page(q=request.GET.get("q", ""), since=period["since"], until=period["until"],
-                             hours=period["hours"], result=request.GET.get("result", ""))
+                             hours=period["hours"], result=request.GET.get("result", ""),
+                             page=request.GET.get("page", 1), size=request.GET.get("size", 10),
+                             anchor=request.GET.get("anchor"))
     for row in data["logins"]:
         row["ts"] = fmt_dt(row.pop("authdate"))
     return JsonResponse({**data, "period": periods.public(period)})

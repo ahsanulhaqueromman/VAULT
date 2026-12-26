@@ -62,6 +62,11 @@ class Directory:
         self.asked = result
         return [{"username": "bob", "authdate": datetime(2026, 11, 30, 10, 0), "from": ""}], True
 
+    def paged_logins(self, q="", since=None, until=None, result="", page=1, size=10, anchor=None):
+        self.page_args = (page, size, anchor)
+        rows, on = self.recent_logins(q=q, since=since, until=until, result=result)
+        return rows, on, {"page": page, "size": size, "pages": 3, "total": 25, "anchor": "90"}
+
     def login_summary(self, hours=24, since=None, until=None):
         return {"hours": hours}
 
@@ -335,6 +340,15 @@ class AuditTests(unittest.TestCase):
                          ("192.0.2.7", True, {"hours": 24}))
         uc.audit_page(result="reject")
         self.assertEqual(uc.directory.asked, "reject")
+
+    def test_audit_page_validates_paging_and_keeps_summary(self):
+        uc = make()
+        page = uc.audit_page(page="2", size="50", anchor="90", hours=168)
+        self.assertEqual(uc.directory.page_args, (2, 50, 90))
+        self.assertEqual(page["pagination"]["total"], 25)
+        self.assertEqual(page["summary"], {"hours": 168})
+        uc.audit_page(page="-3", size="20000", anchor="invalid")
+        self.assertEqual(uc.directory.page_args, (1, 10, None))
 
     def test_device_limit_policy_uses_user_name_not_sql_user_name(self):
         policy_path = Path(__file__).resolve().parents[3] / "deploy" / "radius" / "dbms_device_limit"

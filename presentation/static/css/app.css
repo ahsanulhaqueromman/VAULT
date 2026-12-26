@@ -1269,6 +1269,8 @@ kbd{display:inline-block;padding:2px 6px;border:1px solid var(--line);border-bot
 @media (max-width:760px){.gs{margin:0 auto auto;border-radius:0 0 18px 18px;width:100%;max-width:100%}.gs-f{display:none}}
 /* RADIUS device logins: search bar inside the card + one-time setup note */
 .rad-login-bar{margin:4px 0 12px;box-shadow:none}
+.cmd-freshness{margin:2px 0 12px;font-size:12.5px;font-variant-numeric:tabular-nums}
+.cmd-coverage{margin:8px 0 12px}
 /* a deactivated RADIUS user: badge by the name, the rest of the row faded */
 /* AAA Users > Status */
 .pill.rad-st{min-width:104px;justify-content:flex-start}

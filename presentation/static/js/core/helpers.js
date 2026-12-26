@@ -474,7 +474,7 @@ function pagerBar(key,{page:p,pages,total,size}){
     <span class="pg-num">Page ${fmtNum(p)} of ${fmtNum(pages)}</span>
     <button type="button" class="b" data-pg="${p+1}"${p>=pages?" disabled":""}>Next</button></div>`;
 }
-const REDRAW={devices:()=>renderDevices(),backups:()=>renderBackups(),logs:()=>renderLogs(),audit:()=>renderAudit(),radUsers:()=>renderRadUsers(),radNas:()=>renderRadNas(),radLogins:()=>renderRadLogins(),reports:()=>renderReport(),signins:()=>renderSignins(),jobs:()=>renderJobs(),retry:()=>renderRetryQueue(),rackSites:()=>window.renderRackSubpage&&window.renderRackSubpage(),rackEquip:()=>window.renderRackSubpage&&window.renderRackSubpage(),rackCap:()=>window.renderRackSubpage&&window.renderRackSubpage(),snmpUnpolled:()=>renderUnpolled(),snmpPorts:()=>window.updateSnmpPortsTable&&window.updateSnmpPortsTable()};
+const REDRAW={devices:()=>renderDevices(),backups:()=>renderBackups(),logs:()=>renderLogs(),audit:()=>renderAudit(),radUsers:()=>renderRadUsers(),radNas:()=>renderRadNas(),radLogins:()=>loadRadAudit(),reports:()=>renderReport(),signins:()=>renderSignins(),jobs:()=>renderJobs(),retry:()=>renderRetryQueue(),rackSites:()=>window.renderRackSubpage&&window.renderRackSubpage(),rackEquip:()=>window.renderRackSubpage&&window.renderRackSubpage(),rackCap:()=>window.renderRackSubpage&&window.renderRackSubpage(),snmpUnpolled:()=>renderUnpolled(),snmpPorts:()=>window.updateSnmpPortsTable&&window.updateSnmpPortsTable()};
 /* after a page change the new page starts at the top of its list: when the list's top has scrolled out of
    sight (the pager sits under it), bring it back below the sticky header */
 function pagerTop(key){
