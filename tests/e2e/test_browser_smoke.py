@@ -280,6 +280,42 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.assert_no_page_errors()
 
+    def test_device_backup_pause_control_preserves_saved_versions_and_snmp_view(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        device = {"id": 1, "name": "Core", "ip": "192.0.2.1", "device_type": "cisco_ios",
+                  "backup_enabled": True, "last_status": "SUCCESS"}
+        fixtures = {
+            "/api/devices/1": device,
+            "/api/backup-tree/1": {"device": "Core", "years": []},
+            "/api/backups/Core": [{"file": "2026/12/21/Core.txt", "time": "2026-12-21 12:30:00", "size": 1500}],
+            "/api/snmp/devices/1": {"enabled": True, "last_status": "OK"},
+            "/api/snmp/devices/1/live": {"interfaces": []},
+        }
+        for path in fixtures:
+            self.page.route(f"**{path}", lambda route: route.fulfill(json=fixtures[urlparse(route.request.url).path]))
+        def toggle(route):
+            device["backup_enabled"] = route.request.post_data_json["enabled"]
+            route.fulfill(json={"ok": True, "backup_enabled": device["backup_enabled"],
+                                "backup": "not_needed" if device["backup_enabled"] else "paused", "job": None})
+        self.page.route("**/api/devices/1/backup-enabled", toggle)
+        self.page.goto(f"{BASE_URL}/devices/1")
+        button = self.page.locator("#dpBackupToggle")
+        expect(button).to_have_text("Pause backups")
+        expect(self.page.locator("#dpGroup")).to_contain_text("1 saved version")
+        button.click()
+        expect(button).to_have_text("Resume backups")
+        expect(self.page.locator("#dpBackupPaused")).to_be_visible()
+        expect(self.page.locator("#dpGroup")).to_contain_text("1 saved version")
+        self.page.locator("#dpTabBtnSnmp").click()
+        expect(self.page.locator("#dpTabSnmp")).to_be_visible()
+        button.click()
+        expect(button).to_have_text("Pause backups")
+        self.page.locator("#dpTabBtnBackups").click()
+        expect(self.page.locator("#dpBackupPaused")).to_be_hidden()
+        self.page.set_viewport_size({"width": 360, "height": 800})
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 361)
+        self.assert_no_page_errors()
+
     def test_device_backup_header_compares_previous_and_selected_versions(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         files = [{"file": f"2026/12/{day}/Core_{day}.txt", "time": f"2026-12-{day} 12:30:00", "size": 1500}

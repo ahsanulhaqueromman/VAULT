@@ -47,7 +47,10 @@ def inventory_counts(type_and_status, vendor_group):
     for device_type, last_status in type_and_status:
         group = vendor_group(device_type)
         vendors[group] = vendors.get(group, 0) + 1
-        status[last_status if last_status in RESULTS else "NONE"] += 1
+        if last_status == "PAUSED":
+            status["PAUSED"] = status.get("PAUSED", 0) + 1
+        else:
+            status[last_status if last_status in RESULTS else "NONE"] += 1
     return sorted(vendors.items(), key=lambda x: -x[1]), status, len(type_and_status)
 
 

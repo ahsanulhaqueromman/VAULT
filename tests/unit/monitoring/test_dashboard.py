@@ -216,6 +216,20 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(age["recovery"]["counts"]["missing"], 1)
         self.assertEqual(age["recovery"]["counts"]["unknown"], 1)
 
+    def test_paused_device_is_not_missing_backup_or_removed_from_inventory(self):
+        uc = make()
+        uc.devices = Devices()
+        uc.devices.rows = [SimpleNamespace(id=1, name="sw1", ip="10.0.0.1", backup_enabled=True),
+                           SimpleNamespace(id=2, name="sw2", ip="10.0.0.2", backup_enabled=False)]
+        uc.devices.type_and_status = lambda: [("cisco_ios", "SUCCESS"), ("huawei", "PAUSED")]
+        data = uc.dashboard(False)
+        self.assertEqual(data["total"], 2)
+        self.assertEqual(data["status"]["PAUSED"], 1)
+        self.assertEqual(data["status"]["FAILED"], 0)
+        self.assertEqual(data["age"]["paused"], 1)
+        self.assertEqual(data["age"]["buckets"]["never"], 0)
+        self.assertEqual(data["age"]["recovery"]["total"], 1)
+
     def test_missing_storage_overrides_a_previous_successful_check(self):
         uc = make()
         uc.backups.recovery_points = lambda: {1: dict(ip="10.0.0.1", state="verified", checked_at=NOW, captured_at=NOW)}

@@ -62,6 +62,21 @@ class DeviceUseCaseTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             self.uc.add(payload(password=""), 999, ADMIN)
 
+    def test_backup_pause_is_boolean_and_kept_on_ordinary_edit(self):
+        d = self.uc.add(payload(backup_enabled=False), None, ADMIN)
+        self.assertFalse(d.backup_enabled)
+        self.assertEqual(self.uc.start_save_backup([d], ADMIN), (None, "paused"))
+        self.assertEqual(self.backup.calls, [])
+        d = self.uc.update(d.id, payload(name="renamed", password=""), None, OPERATOR)
+        self.assertFalse(self.repo.get(d.id).backup_enabled)
+        with self.assertRaises(ValidationError):
+            self.uc.set_backup_enabled(d.id, "false")
+        d, changed = self.uc.set_backup_enabled(d.id, True)
+        self.assertTrue(changed)
+        self.assertTrue(d.backup_enabled)
+        self.assertEqual(self.repo.get(d.id).password, "enc:p")
+        self.assertEqual(self.uc.start_save_backup([d], ADMIN), ("job-1", "started"))
+
     # ---- update ----
     def test_empty_password_keeps_saved_one(self):
         d = self.uc.add(payload(), None, ADMIN)

@@ -14,6 +14,7 @@ class Device(models.Model):
     password = models.TextField(blank=True, help_text="Fernet-encrypted")
     secret = models.TextField("enable password", blank=True, help_text="Fernet-encrypted")
     command = models.CharField("custom command", max_length=500, blank=True)
+    backup_enabled = models.BooleanField(default=True)
     last_status = models.CharField(max_length=20, blank=True)
     last_run = models.DateTimeField(null=True, blank=True)
     maintenance_until = models.DateTimeField(null=True, blank=True, db_index=True)

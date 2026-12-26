@@ -75,6 +75,8 @@ RETRY_KIND_TEXT = {"offline": "Offline: waiting for the device to answer ping",
 def retry_queue():
     """Devices that wait for an automatic retry: why, since when, how many tries, when the next check is."""
     ids = scheduling.get_id_list("pending_backup_device_ids")
+    paused = devices.backup_disabled_ids(ids)
+    ids = [i for i in ids if i not in paused]
     info = scheduling.retry_info()
     tz = timezone.get_current_timezone()
     when = lambda ts: fmt_dt(datetime.fromtimestamp(float(ts), tz)) if ts else ""

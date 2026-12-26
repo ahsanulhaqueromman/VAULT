@@ -29,15 +29,15 @@ def inventory_flags(user_id, ids):
 
 
 def overview(user_id):
-    fields = ("id", "name", "ip", "last_status", "last_run", "maintenance_until")
+    fields = ("id", "name", "ip", "last_status", "last_run", "maintenance_until", "backup_enabled")
     pins = Device.objects.filter(favourite__user_id=user_id).values(*fields)
     alarms = (Replacement.objects.filter(acknowledged_at=None).exclude(device__in=maintained())
               .select_related("device").defer("device__password", "device__secret").order_by("-id"))
     return {"pins": list(pins), "maintenance": list(maintained().values(*fields)),
             "replacements": [{"id": r.pk, "device_id": r.device_id, "name": r.device.name, "ip": r.ip,
                               "previous": r.previous, "current": r.current, "at": r.detected_at,
-                              "backup": "saved" if r.snapshot_at else (
-                                  "failed" if r.device.last_status == "FAILED" else r.dispatch)} for r in alarms]}
+                              "backup": "paused" if not r.device.backup_enabled else ("saved" if r.snapshot_at else (
+                                  "failed" if r.device.last_status == "FAILED" else r.dispatch))} for r in alarms]}
 
 
 def set_pin(user_id, pk, enabled):
@@ -131,7 +131,11 @@ def dispatch_replacement(event_id):
     status = "failed"
     try:
         targets = [d for d in devices_with_pks([event.device_id]) if d.ip == event.ip]
-        job = start_job(targets, reason="device-replaced", started_by="SNMP")
+        if targets and not targets[0].backup_enabled:
+            status = "paused"
+            job = None
+        else:
+            job = start_job(targets, reason="device-replaced", started_by="SNMP")
         if job:
             status = "queued" if job == "queued" else "started"
     except Exception:

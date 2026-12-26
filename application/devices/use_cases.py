@@ -122,6 +122,13 @@ class DeviceUseCases:
                     self.snmp.reset_device_snapshot(device_id)
             return saved
 
+    def set_backup_enabled(self, device_id, value):
+        enabled = rules.backup_enabled(value)
+        with self.repo.edit(device_id) as device:
+            changed = device.backup_enabled != enabled
+            device.backup_enabled = enabled
+            return self.repo.save(device), changed
+
     def delete(self, device_id):
         """Remove one device (its backup files stay on disk). Returns it, for the audit text."""
         device = self.get(device_id)
@@ -165,6 +172,9 @@ class DeviceUseCases:
         """Dispatch after the save commits so the worker reads the new connection settings."""
         if not devices:
             return None, "not_needed"
+        devices = [d for d in devices if d.backup_enabled]
+        if not devices:
+            return None, "paused"
         try:
             job = self.initial_backup.start([d.id for d in devices], actor.username, edited=edited)
         except Exception:

@@ -162,6 +162,7 @@ def device_json(device, hw_alarms=None):
     row = {"id": device.id, "name": device.name, "ip": device.ip, "device_type": device.device_type,
            "port": device.port, "username": device.username, "command": device.command,
            "last_status": device.last_status, "last_run": fmt_dt(device.last_run),
+           "backup_enabled": device.backup_enabled,
            "has_password": device.has_password, "has_secret": device.has_secret,
            "schedule_override": device.schedule_override, "schedule_days": device.schedule_days,
            "schedule_time": device.schedule_time, "created_at": fmt_dt(device.created_at),

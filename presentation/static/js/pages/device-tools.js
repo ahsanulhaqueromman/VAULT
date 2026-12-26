@@ -15,7 +15,7 @@ const deviceTools=(()=>{
       const cards=pins.map(d=>`<div class="watch-item">
         <a href="/devices/${d.id}"><b><span class="pin-mark">&#9733;</span> ${esc(d.name||d.ip)}</b>
           <small>${esc(d.ip)} &middot; ${d.last_run?formatTime(d.last_run):"No backup yet"}</small></a>
-        ${pill(d.last_status)}<button class="link" data-unpin="${d.id}" aria-label="Unpin ${esc(d.name||d.ip)}">Unpin</button></div>`).join("");
+        ${d.backup_enabled===false?'<span class="pill">Paused</span>':pill(d.last_status)}<button class="link" data-unpin="${d.id}" aria-label="Unpin ${esc(d.name||d.ip)}">Unpin</button></div>`).join("");
       const work=maintenance.map(d=>`<div class="watch-item">
         <a href="/devices/${d.id}"><b>${esc(d.name||d.ip)}</b><small>Maintenance until ${formatTime(d.maintenance_until)}</small></a>
         <button class="link op" data-end="${d.id}">End now</button></div>`).join("");

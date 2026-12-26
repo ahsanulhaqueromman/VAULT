@@ -111,7 +111,7 @@ class DeviceEditTests(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(json.loads(response.content), {
                 "id": self.device.pk, "ip": self.device.ip, "name": "core",
-                "device_type": "cisco_ios", "last_status": "SUCCESS",
+                "device_type": "cisco_ios", "last_status": "SUCCESS", "backup_enabled": True,
             })
             self.assertEqual(views.device_detail(req, self.device.pk + 1).status_code, 404)
             fetch_all.assert_not_called()
