@@ -456,10 +456,24 @@ async function submitDevice(f){
         It lives outside the table so the scrolling table never cuts it off. ---- */
 const rowMenu=document.createElement("div");
 rowMenu.id="rowMenu";rowMenu.hidden=true;rowMenu.setAttribute("role","menu");
-rowMenu.innerHTML='<button type="button" role="menuitem" data-do="pin">Pin to dashboard</button><button type="button" role="menuitem" class="op" data-do="maintenance">Maintenance</button><button type="button" role="menuitem" class="op" data-do="edit">Edit</button><button type="button" role="menuitem" class="d adm" data-do="del">Delete</button>';
+rowMenu.innerHTML='<button type="button" role="menuitem" data-do="pin">Pin to dashboard</button><button type="button" role="menuitem" class="op" data-do="maintenance">Maintenance</button><button type="button" role="menuitem" class="op" data-do="edit">Edit</button><button type="button" role="menuitem" class="op" data-do="backup-toggle">Pause backups</button><button type="button" role="menuitem" class="d adm" data-do="del">Delete</button>';
 document.body.append(rowMenu);
 const visibleMenuItems=m=>[...m.querySelectorAll('[role="menuitem"]')].filter(el=>el.offsetParent!==null&&!el.disabled);
 let menuId=null,menuAt=0,menuBtn=null;
+const pendingBackupToggle=new Set();
+async function toggleInventoryBackups(device){
+  const id=device.id,enabled=device.backup_enabled===false;
+  if(pendingBackupToggle.has(id))return;
+  pendingBackupToggle.add(id);
+  try{
+    const saved=await api("/api/devices/"+id+"/backup-enabled",J("POST",{enabled}));
+    if(saved.job&&saved.backup==="started")trackJob(saved.job);
+    toast(enabled?(saved.backup==="failed"?"Backups enabled; could not start the first collection.":"Configuration backups resumed."):"Configuration backups paused. SNMP is unchanged; an already-running SSH collection may finish.",{type:saved.backup==="failed"?"warning":"success"});
+    await loadDevices();
+  }catch(e){toast(e.message,{type:"error"})}
+  finally{pendingBackupToggle.delete(id)}
+}
+
 const closeMenu=(restoreFocus=false)=>{
   rowMenu.hidden=true;
   if(menuBtn){
@@ -472,7 +486,11 @@ function openMenu(btn){
   const id=+btn.dataset.id;
   if(menuId===id)return closeMenu(true);           /* clicking the same button again closes it */
   closeMenu(false);
-  rowMenu.querySelector('[data-do="pin"]').textContent=devRows.find(d=>d.id===id)?.favourite?"Unpin from dashboard":"Pin to dashboard";
+  const device=devRows.find(d=>d.id===id);
+  rowMenu.querySelector('[data-do="pin"]').textContent=device?.favourite?"Unpin from dashboard":"Pin to dashboard";
+  const toggle=rowMenu.querySelector('[data-do="backup-toggle"]');
+  toggle.textContent=device?.backup_enabled===false?"Resume backups":"Pause backups";
+  toggle.disabled=!device||pendingBackupToggle.has(id);
   menuId=id;menuAt=Date.now();menuBtn=btn;btn.setAttribute("aria-expanded","true");rowMenu.hidden=false;
   const r=btn.getBoundingClientRect(),w=rowMenu.offsetWidth,hgt=rowMenu.offsetHeight;
   const below=r.bottom+4+hgt<=innerHeight;          /* open upwards when there is no room underneath */
@@ -492,6 +510,7 @@ rowMenu.addEventListener("click",e=>{
     case "pin": deviceTools.pin(id,!device.favourite);break;
     case "maintenance": deviceTools.maintenance(device);break;
     case "edit": editDev(id);break;
+    case "backup-toggle": toggleInventoryBackups(device);break;
     case "del": delDev(id);break;
   }
 });

@@ -280,6 +280,39 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.assert_no_page_errors()
 
+    def test_inventory_action_menu_pauses_and_resumes_backups(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        device = {"id": 1, "name": "Core", "ip": "192.0.2.1", "port": 22,
+                  "device_type": "cisco_ios", "last_status": "SUCCESS", "backup_enabled": True}
+        data = {"rows": [device], "page": 1, "pages": 1, "size": 10, "total": 1, "ping": {},
+                "counts": {"all": 1, "online": 0, "offline": 0, "failed": 0}}
+        attempts = []
+        def toggle(route):
+            body = route.request.post_data_json
+            attempts.append(body)
+            device["backup_enabled"] = body["enabled"]
+            route.fulfill(json={"ok": True, "backup_enabled": body["enabled"], "backup": "paused" if not body["enabled"] else "not_needed", "job": None})
+        self.page.route("**/api/devices?*", lambda route: route.fulfill(json=data))
+        self.page.route("**/api/ping*", lambda route: route.fulfill(json={}))
+        self.page.route("**/api/devices/1/backup-enabled", toggle)
+        self.page.goto(f"{BASE_URL}/devices")
+        menu_button = self.page.locator("#devList .menu-btn").first
+        action = self.page.locator('#rowMenu [data-do="backup-toggle"]')
+        menu_button.click()
+        expect(action).to_have_text("Pause backups")
+        self.assertEqual(action.evaluate("(el) => el.previousElementSibling.dataset.do"), "edit")
+        action.click()
+        expect(self.page.locator("#devList td.st")).to_have_text("Paused")
+        self.assertEqual(attempts, [{"enabled": False}])
+        self.page.set_viewport_size({"width": 360, "height": 780})
+        menu_button.click()
+        expect(action).to_have_text("Resume backups")
+        action.click()
+        expect(self.page.locator("#devList td.st")).not_to_have_text("Paused")
+        self.assertEqual(attempts, [{"enabled": False}, {"enabled": True}])
+        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assert_no_page_errors()
+
     def test_device_backup_pause_control_preserves_saved_versions_and_snmp_view(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         device = {"id": 1, "name": "Core", "ip": "192.0.2.1", "device_type": "cisco_ios",
