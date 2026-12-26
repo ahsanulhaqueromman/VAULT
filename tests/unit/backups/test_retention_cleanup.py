@@ -54,13 +54,56 @@ class PruneTests(unittest.TestCase):
         storage.prune_older_than(datetime(2025, 1, 1).timestamp())
         self.assertEqual(storage.missing_files(sw1, rows), [1, 2])  # now the first one's too
 
+    def test_previous_snapshot_survives_both_automatic_pruners_after_approval(self):
+        folder = self.root / "edge"
+        old = _snapshot(folder, "20230101_020000")
+        old.with_suffix(".txt.sha256").write_text("checksum")
+        storage.protect_previous(old)
+        other = _snapshot(folder, "20240101_020000")
+        current = _snapshot(folder, "20260101_020000")
+        with mock.patch.object(storage, "settings", SimpleNamespace(KEEP_VERSIONS=1, configured=False)):
+            self.assertTrue(storage.prune_versions("edge"))
+        self.assertFalse(other.exists())
+        storage.prune_older_than(datetime(2027, 1, 1).timestamp())
+        self.assertTrue(old.exists() and old.with_suffix(".txt.sha256").exists() and current.exists())
+        storage.delete_file(old)
+        self.assertFalse(old.with_suffix(".txt.keep").exists())
+
+    def test_age_limit_keeps_last_verified_file_when_newest_fails_integrity(self):
+        import hashlib
+        folder = self.root / "edge"
+        good = _snapshot(folder, "20230101_020000")
+        digest = hashlib.sha256(good.read_bytes()).hexdigest()
+        good.with_suffix(".txt.sha256").write_text(f"{digest}  {good.name}\n")
+        broken = _snapshot(folder, "20260101_020000")
+        broken.write_bytes(b"")
+        storage.prune_older_than(datetime(2025, 1, 1).timestamp())
+        self.assertTrue(good.exists() and broken.exists())
+
+    def test_real_file_integrity_and_missing_snapshot(self):
+        import hashlib
+        from core.exceptions import ApiError
+        path = _snapshot(self.root / "edge", "20260101_020000")
+        rel = path.relative_to(self.root / "edge").as_posix()
+        check = lambda: storage.verify_snapshot("edge", rel)[0]
+        self.assertEqual(check(), "unverified")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        path.with_suffix(".txt.sha256").write_text(f"{digest}  {path.name}\n")
+        self.assertEqual(check(), "verified")
+        for content, expected in [(b"changed", "mismatch"), (b"", "empty"), (b"--More--", "incomplete")]:
+            path.write_bytes(content)
+            self.assertEqual(check(), expected)
+        path.unlink()
+        with self.assertRaises(ApiError):
+            check()
+
     def test_keep_versions_prune_removes_emptied_date_folders_with_run_json(self):
         sw1 = self.root / "sw1"
         old = _snapshot(sw1, "20240101_020000")
         (old.parent / "run.json").write_text('{"status": "SUCCESS"}')
         newest = _snapshot(sw1, "20260101_020000")
         with mock.patch.object(storage, "settings", SimpleNamespace(KEEP_VERSIONS=1, configured=False)):
-            self.assertTrue(storage._prune("sw1"))
+            self.assertTrue(storage.prune_versions("sw1"))
         self.assertFalse(old.exists())
         self.assertFalse((self.root / "sw1" / "2024").exists())
         self.assertTrue(newest.exists())

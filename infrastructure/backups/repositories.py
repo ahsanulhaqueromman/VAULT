@@ -22,6 +22,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from core.exceptions import ApiError
+from domain.backups.config_guard import content_problem
 from core.utils import DT_FORMAT
 from infrastructure.backups import envelope
 
@@ -245,7 +246,7 @@ class StagedBackup:
                              (".part"; versions() only lists *.txt, so nobody can see or download it yet)
       2. publish_staged()  - one atomic rename, done INSIDE the database transaction that records the
                              backup, so the file and the database row appear together or not at all
-      3. finalize_backup() - checksum, run.json and pruning, only after both are committed
+      3. finalize_backup() - checksum and run.json; pruning follows verification
     discard_staged() removes every trace when anything before the commit fails.
     """
     name: str
@@ -342,7 +343,7 @@ def _remove_empty_parents(folder, name):
 
 
 def finalize_backup(staged):
-    """Checksum, day metadata and pruning for a snapshot that is already committed."""
+    """Write integrity and day metadata. Version pruning follows verification."""
     path = staged.final
     # SHA-256 sidecar for later integrity checks (hidden from the UI: versions() only lists *.txt).
     checksum = hashlib.sha256()
@@ -354,18 +355,32 @@ def finalize_backup(staged):
     write_run_metadata(path.parent, status="SUCCESS", backup_at=staged.when,
                        last_change_at=staged.when.strftime(DT_FORMAT), last_change_file=staged.rel,
                        message="Configuration changed; a new snapshot was saved.")
-    return _prune(staged.name)
 
 
 def _write_text_atomic(path, text):
     _write_atomic(path, text)
 
 
-def _prune(name):
+def protect_previous(path):
+    """A planned reduction must leave a rollback copy even under a one-version or age limit."""
+    _write_text_atomic(path.with_suffix(".txt.keep"), "Previous configuration before an approved reduction\n")
+
+
+def protected(path):
+    try:
+        path.with_suffix(".txt.keep").lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True  # uncertain protection state: never prune
+    return True
+
+
+def prune_versions(name):
     keep = settings.KEEP_VERSIONS
     if keep > 0:
         dev_folder = device_folder(name)
-        old_files = versions(dev_folder)[:-keep]
+        old_files = [p for p in versions(dev_folder)[:-keep] if not protected(p)]
         for old in old_files:
             old.unlink(missing_ok=True)
             old.with_suffix(old.suffix + ".sha256").unlink(missing_ok=True)
@@ -571,6 +586,7 @@ def delete_file(path):
     while device_root.parent != root().resolve() and device_root.parent != device_root:
         device_root = device_root.parent
     path.unlink()
+    path.with_suffix(".txt.keep").unlink(missing_ok=True)
     # Remove the matching checksum when a configuration snapshot is deleted.
     path.with_suffix(path.suffix + ".sha256").unlink(missing_ok=True)
     for parent in path.parents:
@@ -585,6 +601,20 @@ def delete_file(path):
     _changed(device_root)
 
 
+def retention_fallback(folder, files, cutoff):
+    """Protect the last verifiable file if a newer snapshot has become unreadable or corrupt."""
+    if len(files) < 2 or _order_key(files[0])[0] >= cutoff:
+        return None
+    for path in reversed(files):
+        try:
+            status, _ = verify_snapshot(folder.name, path.relative_to(folder).as_posix())
+        except (ApiError, OSError):
+            continue
+        if status == "verified":
+            return path
+    return None
+
+
 def prune_older_than(cutoff, removed_from=None):
     """Delete configuration snapshots taken before `cutoff` (a Unix timestamp) in every device folder.
 
@@ -595,11 +625,14 @@ def prune_older_than(cutoff, removed_from=None):
     count = freed = 0
     for folder, _ in device_folders():
         files = versions(folder)
+        fallback = retention_fallback(folder, files, cutoff)
         removed = False
         for path in files[:-1]:                       # oldest first; the last one is never touched
             try:
                 if _order_key(path)[0] >= cutoff:
                     break                             # sorted oldest first: everything after is newer
+                if path == fallback or protected(path):
+                    continue
                 size = path.stat().st_size
                 path.unlink()
                 path.with_suffix(path.suffix + ".sha256").unlink(missing_ok=True)
@@ -718,13 +751,8 @@ def verify_snapshot(device, filename):
             plain = envelope.open_snapshot(raw)
         except envelope.BackupEnvelopeError:
             return "invalid", "Encrypted configuration authentication failed"
-        if b"\x00" in plain:
-            return "invalid", "Unexpected binary data in configuration"
-        tail = plain[-512:]
-        if not plain.strip():
-            return "empty", "Empty configuration"
-        if re.search(rb"(?i)(--\s*more\s*--|press any key to continue|---- more ----)\s*$", tail):
-            return "incomplete", "The file ends at a paging prompt"
+        if problem := content_problem(plain):
+            return problem
         if sidecar.is_symlink():
             return "invalid", "Invalid checksum file"
         if not sidecar.is_file():

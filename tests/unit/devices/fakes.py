@@ -93,10 +93,11 @@ class FakeRepo:
     def record_backup_status(self, device_id, status, name="", *, expected_ip=None):
         d = self.rows[device_id]
         if expected_ip is not None and d.ip != expected_ip:
-            return
+            return 0
         d.last_status, d.last_run = status, datetime.now(timezone.utc)
         if name:
             d.name = name
+        return 1
 
 
 class FakeInitialBackup:

@@ -19,6 +19,7 @@ from infrastructure.shared.db_locks import advisory_xact_lock
 
 from infrastructure.backups import ssh_client
 from infrastructure.backups.models import BackupJob
+from domain.backups.config_guard import ReductionApproval
 from domain.backups.job_alert import job_alert
 from domain.backups.job_summary import summarize
 from domain.backups.login_guard import LoginGuard
@@ -177,11 +178,16 @@ def drop_queued_ids(ids):
         put_settings({_QUEUE_KEY: json.dumps(remaining)})
 
 
-def start_job(devices, reason="", started_by=""):
+def start_job(devices, reason="", started_by="", *, confirmed_address=None):
     """Start one backup job; returns its id, or None when another job is still running."""
     devices = list(devices)
     if not devices:
         return None
+    if confirmed_address is not None and (
+        reason != "manual-reduced" or len(devices) != 1 or devices[0].ip != confirmed_address or not started_by
+    ):
+        from core.exceptions import ApiError
+        raise ApiError(400, "Confirm the current address of exactly one selected device")
     with _start_guard():
         if reason in ("device-added", "device-edited", "device-replaced"):
             # Repeated saves during one job need only one backup of the latest settings.
@@ -201,6 +207,10 @@ def start_job(devices, reason="", started_by=""):
         job = BackupJob.objects.create(id=uuid.uuid4().hex[:8], total=len(devices),
                                        device_ids=[int(d.id) for d in devices], reason=str(reason)[:40],
                                        started_by=str(started_by or "")[:150])
+        if confirmed_address is not None:
+            from infrastructure.audit.models import AuditEvent
+            AuditEvent.objects.create(username=started_by, action="backup.shrink_approved", target=confirmed_address,
+                                      detail=f"device_id={devices[0].id} job_id={job.pk} one manual collection")
         if reason in ("device-added-queue", "device-edited", "device-replaced"):
             started = {int(d.id) for d in devices}
             queued = get_id_list(_QUEUE_KEY)
@@ -213,7 +223,9 @@ def start_job(devices, reason="", started_by=""):
         recent = list(BackupJob.objects.order_by("-created").values_list("pk", flat=True)[:250])
         BackupJob.objects.filter(pk__in=recent[200:]).delete()
         BackupJob.objects.filter(pk__in=recent[20:200], finished=True).update(results=[])
-    threading.Thread(target=run_job, args=(job.pk, devices, reason), daemon=True, name=f"backup-job-{job.pk}").start()
+    approval = ReductionApproval(job.pk, started_by, devices[0].id, confirmed_address) if confirmed_address else None
+    threading.Thread(target=run_job, args=(job.pk, devices, reason), kwargs={"approval": approval},
+                     daemon=True, name=f"backup-job-{job.pk}").start()
     return job.pk
 
 
@@ -283,10 +295,10 @@ class JobControl(threading.Event):
     """Set when the job stops early (late answers are then discarded). `defer_retryable` is True during the
     first pass: a temporary failure is then kept out of the database until the second try decides.
     `login_guard` limits rejected logins per username in this job (domain/backups/login_guard.py);
-    `accept_smaller` is True when an operator backs up one device by hand (domain/backups/config_guard.py)."""
+    `shrink_approval` is scoped to the approved device in the first pass only."""
     defer_retryable = False
     login_guard = None
-    accept_smaller = False
+    shrink_approval = None
 
 
 def _finalize_deferred(results, devices, reason, job_id=None):
@@ -483,7 +495,7 @@ def _second_pass(job_id, results, devices, reason, workers, ping_workers, force,
                          ping_workers, force, replace, stall_limit, abort)
 
 
-def run_job(job_id, devices, reason=""):
+def run_job(job_id, devices, reason="", *, approval=None):
     """Run one backup job: a first pass over every device, then a second pass for the temporary failures.
 
     Large inventories: bounded SSH concurrency, a separate ping pool and batched progress writes.
@@ -522,10 +534,10 @@ def run_job(job_id, devices, reason=""):
         abort = JobControl()
         abort.defer_retryable = bool(settings.RETRY_PASS)
         abort.login_guard = LoginGuard(settings.AUTH_REJECT_LIMIT)
-        # an operator backing up ONE device by hand accepts a much smaller configuration (config_guard.py)
-        abort.accept_smaller = reason in ("manual", "manual-force") and len(devices) == 1
+        abort.shrink_approval = approval
         stopped = _run_pass(job_id, devices, reason, safe_workers, ping_workers, force, add_result,
                             stall_limit, abort)
+        abort.shrink_approval = None          # no implicit approval on retry
         abort.defer_retryable = False         # the second pass is final for every device it tries
         if not stopped:
             stopped = _second_pass(job_id, results, devices, reason, safe_workers, ping_workers, force,

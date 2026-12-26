@@ -3,8 +3,31 @@
 A reply can look like a configuration and still be incomplete: a login without full privilege shows only part of
 `show running-config`, a wrong view or context shows almost nothing, a session can end early. Saved as the newest
 version it would hide the good one. So a configuration much smaller than the last saved one is refused; the
-operator accepts it by backing up only that device by hand (services.backup_device).
+only exception is an explicit, audited administrator approval for a single device and run.
 """
+import re
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ReductionApproval:
+    job_id: str
+    username: str
+    device_id: int
+    address: str
+
+
+def content_problem(data):
+    """Structural failures cannot be waived, even for a planned reduction."""
+    if b"\x00" in data:
+        return "invalid", "Unexpected binary data in configuration"
+    if not data.strip():
+        return "empty", "Empty configuration"
+    if re.search(rb"(?i)(--\s*more\s*--|press any key to continue|---- more ----)\s*$", data.rstrip()[-512:]):
+        return "incomplete", "The file ends at a paging prompt"
+    return None
+
+
 SHRINK_MIN_CHARS = 2000      # a smaller previous configuration is not compared: small configurations vary a lot
 
 

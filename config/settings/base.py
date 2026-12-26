@@ -292,7 +292,7 @@ RETRY_MAX_DAYS = max(1, min(env_int("DBMS_RETRY_MAX_DAYS", 7), 90))   # how long
 # so a wrong saved password cannot lock a shared AAA / RADIUS account (domain/backups/login_guard.py)
 AUTH_REJECT_LIMIT = max(1, min(env_int("DBMS_AUTH_REJECT_LIMIT", 3), 20))
 # a configuration smaller than this percent of the last saved one is not saved (domain/backups/config_guard.py);
-# 0 = off. Backing up only that device by hand accepts it.
+# 0 = off. Only an explicit, audited administrator approval can waive this check for one job.
 SHRINK_GUARD_PERCENT = max(0, min(env_int("DBMS_SHRINK_GUARD_PERCENT", 50), 95))
 
 # ---------- security switches (all default to the safe choice) ----------
@@ -308,7 +308,9 @@ DEVICE_INVENTORY_LOOKUP = "infrastructure.devices.queries.inventory_destinations
 # Recheck offline scheduled devices every 60 seconds by default (minimum 60 seconds).
 RECONNECT_RETRY_SECONDS = max(60, min(env_int("DBMS_RECONNECT_RETRY_SECONDS", 60), 86400))
 # 1 = remember each device's SSH host key on first contact and refuse a changed key (detects MITM).
-SSH_HOSTKEY_CHECK = env_flag("DBMS_SSH_HOSTKEY_CHECK", True)
+SSH_HOSTKEY_CHECK = os.environ.get("DBMS_SSH_HOSTKEY_CHECK", "1").strip().lower() not in ("0", "false", "off", "no")
+# compat preserves first contact for new endpoints. verified requires independent enrollment.
+SSH_ENROLLMENT = os.environ.get("DBMS_SSH_ENROLLMENT", "compat").strip().lower()
 SSH_KNOWN_HOSTS = DATA_DIR / "known_hosts"
 
 # ---------- logging ----------

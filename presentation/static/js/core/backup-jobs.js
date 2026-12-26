@@ -74,6 +74,19 @@ $o("#delAll").onclick=async()=>{
   let r;
   if(await confirmAction({title:`Delete ALL ${fmtNum(total)} devices?`,message:"This cannot be undone. Saved backup files stay on disk.",confirm:"Delete all devices",typed:"DELETE",run:async()=>{r=await api("/api/devices/delete",J("POST",{all:true}))}})){selected.clear();pingMap={};toast(r.deleted+" device(s) deleted");sfx.play("del");loadDevices()}
 };
+$o("#approveSmaller").onclick=async()=>{
+  const d=devRows.find(row=>selected.has(row.id));
+  if(selected.size!==1||!d||jobTracking)return;
+  let job;
+  const ok=await confirmAction({
+    title:"Approve a smaller configuration for "+d.ip+"?",
+    message:"Use only after independently confirming a planned reduction. A partial reply can look like a valid configuration.",
+    detail:"One collection only. The previous snapshot is protected from automatic pruning. This approval is audited.",
+    typed:d.ip,confirm:"Approve and collect",danger:false,warn:true,
+    run:async()=>{({job}=await api("/api/backup",J("POST",{ids:[d.id],confirm_smaller_for:d.ip})))}
+  });
+  if(ok)trackJob(job);
+};
 $o("#runAll").onclick=()=>runBackup([]);
 $o("#runSel").onclick=()=>{const ids=[...selected];ids.length?runBackup(ids):toast("Select one or more devices first.",{type:"warning",title:"No device selected"})};
 $o("#retryFailed").onclick=async()=>{

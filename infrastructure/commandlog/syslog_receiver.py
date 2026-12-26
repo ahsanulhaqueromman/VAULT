@@ -10,9 +10,8 @@ server never needs the privileged port. Rules:
   * only user actions are stored; other messages (link up/down, routing ...) are only counted per device
   * hardware alarms (power supply, fan, temperature, CPU: domain/commandlog/hardware_alarms.py) open and close
     a HardwareAlarm, while System Settings > Hardware alarms is on
-  * the sender address of a UDP message can be forged; a TCP one cannot (the handshake needs the real
-    address). So once a device has sent over TCP, UDP messages carrying its address are refused, and
-    DBMS_SYSLOG_UDP=0 turns UDP off completely when every device sends over TCP
+  * neither UDP nor plain TCP authenticates the device. A recent TCP sender suppresses UDP copies;
+    exact_only can require a single-host NAS entry instead of trusting an entire network.
 """
 import ipaddress
 import logging
@@ -50,7 +49,8 @@ def _plain(ip):
 
 
 class Receiver:
-    def __init__(self, host="0.0.0.0", port=514, out=None, udp=True):
+    def __init__(self, host="0.0.0.0", port=514, out=None, udp=True, *, exact_only=False):
+        self.exact_only = exact_only
         self.host, self.port, self.out, self.udp = host, port, out or (lambda msg: None), udp
         self.exact, self.networks, self.net_cache = {}, [], {}
         self.events, self.stats = [], {}
@@ -97,7 +97,8 @@ class Receiver:
         """Re-read the allowed devices (NAS Clients) and the Hardware alarms switch; keeps the old values on a
         database error."""
         try:
-            self.exact, self.networks = selectors.allowed_sources()
+            exact, networks = selectors.allowed_sources()
+            self.exact, self.networks = exact, [] if self.exact_only else networks
             self.net_cache = {}
             self.alarms_on = services.hardware_alarms_on()
             for conn, state in list(self.conns.items()):
@@ -134,6 +135,9 @@ class Receiver:
 
     # ---- one message -----------------------------------------------------------------------------------------
     def handle(self, data, ip, tcp=False):
+        if not tcp and not self.udp:
+            self.dropped += 1
+            return
         ip = _plain(ip)
         vendor = self.vendor_of(ip)
         if vendor is None:
@@ -351,7 +355,8 @@ class Receiver:
             if sock is not None:
                 self.poll.register(sock, io_select.EVENT_READ)
         ways = " and ".join(name for name, sock in (("UDP", self.sock), ("TCP", self.listener)) if sock is not None)
-        self.out(f"VAULT syslog receiver on {ways} {self.host}:{self.port} - {n} device address(es) allowed")
+        self.out(f"VAULT syslog receiver on {ways} {self.host}:{self.port} - {n} allowed source(s), "
+                 f"exact-only={self.exact_only}. Plain transport: no encryption or authenticated identity.")
         last_flush = last_refresh = last_beat = time.monotonic()
         while not should_stop():
             try:

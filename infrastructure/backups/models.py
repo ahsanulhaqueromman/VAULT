@@ -63,3 +63,15 @@ class ConfigChange(models.Model):
     class Meta:
         ordering = ["-at", "-id"]
         indexes = [models.Index(fields=["reviewed_at"], name="cfgchange_open")]
+
+
+class RecoveryPoint(models.Model):
+    """Exact snapshot referenced by the device's latest successful collection."""
+    device = models.OneToOneField("devices.Device", primary_key=True, on_delete=models.CASCADE)
+    ip = models.CharField(max_length=253)
+    folder = models.CharField(max_length=100)
+    file = models.CharField(max_length=300)
+    collected_at = models.DateTimeField()
+    captured_at = models.DateTimeField()
+    checked_at = models.DateTimeField(null=True, db_index=True)
+    state = models.CharField(max_length=16, default="unknown")

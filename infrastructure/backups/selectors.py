@@ -17,12 +17,13 @@ from infrastructure.scheduling import selectors as scheduling
 
 from infrastructure.backups import repositories as storage
 from domain.backups import change_alert, secret_masking
-from infrastructure.backups.models import BackupJob, BackupLog, ConfigChange
+from infrastructure.backups.models import BackupJob, BackupLog, ConfigChange, RecoveryPoint
 from domain.backups.job_summary import summarize, unattempted
 
 GOOD = ("SUCCESS", "UNCHANGED")
 LOG_PERIODS = {"24H": 1, "7D": 7, "30D": 30, "90D": 90}
-JOB_REASONS = {"manual": "Manual backup", "manual-force": "Manual backup (forced SSH)", "scheduled": "Scheduled backup",
+JOB_REASONS = {"manual-reduced": "Manual backup (reduction approved)",
+               "manual": "Manual backup", "manual-force": "Manual backup (forced SSH)", "scheduled": "Scheduled backup",
                "device-added": "New device", "device-edited": "Device edited",
                "device-replaced": "Device replacement", "device-added-queue": "Inventory update (queued)",
                "initial-rollout": "Initial rollout", "retry-after-reconnect": "Retry after reconnect",
@@ -403,8 +404,18 @@ def recent_changes(limit=6):
             for r in BackupLog.objects.filter(status="SUCCESS").order_by("-ts")[:limit]]
 
 
+def recovery_points():
+    """Reject points for changed addresses or reset devices."""
+    from django.db.models import Exists, F, OuterRef
+    from infrastructure.devices.models import Replacement
+    replaced = Replacement.objects.filter(device_id=OuterRef("device_id"), detected_at__gt=OuterRef("collected_at"))
+    points = RecoveryPoint.objects.filter(~Exists(replaced), device__ip=F("ip"), device__last_run__isnull=False)
+    return {p["device_id"]: p for p in points.values(
+        "device_id", "ip", "collected_at", "captured_at", "state", "checked_at")}
+
+
 def newest_good_backups(ips=None):
-    """{ip: time of that device's newest saved or unchanged backup} - one grouped query (Dashboard: backup age;
+    """{ip: time of that device's newest successful collection}, independent of file integrity (Dashboard collection age;
     backup on change, for the changed addresses only)."""
     rows = BackupLog.objects.filter(status__in=GOOD)
     if ips is not None:

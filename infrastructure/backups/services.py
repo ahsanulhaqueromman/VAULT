@@ -10,7 +10,7 @@ All-or-nothing rule: a backup changes the database and the backup folder ONLY wh
   * Stopped by an operator, or abandoned after a hang: nothing at all is written for that device, even
     if its SSH session answers later.
   * Much smaller than the last saved configuration (domain/backups/config_guard.py): not saved, logged as a
-    failure for a person; backing up only that device by hand accepts it.
+    failure unless an administrator explicitly approved that one reduction.
 """
 import logging
 import re
@@ -22,11 +22,11 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from infrastructure.backups import ssh_client
+from infrastructure.backups import recovery, ssh_client
 from infrastructure.backups import repositories as storage
 from infrastructure.backups.models import BackupLog, ConfigChange, Status
 from domain.backups import change_alert
-from domain.backups.config_guard import shrink_problem
+from domain.backups.config_guard import content_problem, shrink_problem
 from domain.backups.folder_ownership import NAME_MAX, folder_for
 
 logger = logging.getLogger("dbms")
@@ -56,8 +56,8 @@ class SaveFailed(Exception):
     """The configuration was read but could not be stored; everything was rolled back."""
 
 
-class ConfigShrunk(Exception):
-    """The configuration read is much smaller than the last saved one: not saved, a person decides."""
+class IncompleteConfig(Exception):
+    """A partial response requires review. Only a size reduction can be explicitly approved."""
 
 
 _CLAIMS, _CLAIMS_LOCK = {}, threading.Lock()     # folder -> address, for devices of one job racing in parallel
@@ -104,7 +104,8 @@ def _devices():
     return DjangoDeviceRepository()
 
 
-def commit_result(device, name, status, message, *, staged=None, abort=None, replacement_id=None):
+def commit_result(device, name, status, message, *, staged=None, abort=None, replacement_id=None,
+                  previous_file=None, approval=None):
     """Record a COMPLETED backup in one transaction: log line + device status/name (+ publish the file).
 
     Raises when anything fails; then nothing of it is kept (database rolled back, file removed)."""
@@ -113,13 +114,27 @@ def commit_result(device, name, status, message, *, staged=None, abort=None, rep
         with transaction.atomic():
             if _stopped(abort):
                 raise BackupStopped()
-            BackupLog.objects.create(ip=device.ip, name=name, status=status, message=message)
-            _devices().record_backup_status(device.id, status, name, expected_ip=device.ip)
+            log = BackupLog.objects.create(ip=device.ip, name=name, status=status, message=message)
+            current_device = _devices().record_backup_status(device.id, status, name, expected_ip=device.ip)
             if staged is not None:
-                if replacement_id:
+                if approval:
+                    from infrastructure.audit.models import AuditEvent
+                    # A failed audit or protection write must prevent publication.
+                    AuditEvent.objects.create(
+                        username=approval.username, action="backup.shrink_applied", target=device.ip,
+                        detail=f"device_id={device.id} job_id={approval.job_id} preserved={previous_file.name}")
+                    storage.protect_previous(previous_file)
+                if replacement_id and current_device:
                     from infrastructure.devices.models import Replacement
                     Replacement.objects.filter(pk=replacement_id, device_id=device.id).update(snapshot_at=staged.when)
-                storage.publish_staged(staged)          # last step: a failed rename rolls the rows back
+                storage.publish_staged(staged)
+            # Keep historical results at their original address, never bind them to a changed device.
+            if not current_device:
+                return None
+            path = staged.final if staged else previous_file
+            if path is None:
+                raise SaveFailed("No snapshot reference was available. " + NOTHING_SAVED)
+            return recovery.bind(device, name, path, log.ts)
     except BaseException as exc:
         if staged is not None:
             storage.discard_staged(staged)              # also covers a commit that failed after the rename
@@ -151,8 +166,7 @@ def _changed_by(ip, since):
 
 
 def record_change(device, name, last, staged, new_text):
-    """Open a "change to review" for a backup that saved a changed configuration. Never raises: the backup is
-    already saved, and a failure here only loses the reminder."""
+    """Return False on a failed write so the caller retains both versions for investigation."""
     try:
         if not change_alert_on():
             return None
@@ -165,7 +179,7 @@ def record_change(device, name, last, staged, new_text):
             changed_by=", ".join(_changed_by(device.ip, since))[:300], at=staged.when)
     except Exception:
         logger.exception("Could not record the configuration change of %s", device.ip)
-        return None
+        return False
 
 
 def review_change(change_id, username):
@@ -219,7 +233,7 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
     login failure is NOT written: the row carries "deferred": True and the job writes it only if the second
     try fails as well (finalize_failure).
     The job also hands over, on `abort`: its LoginGuard (`login_guard`, limits rejected logins per username) and
-    `accept_smaller` (an operator backed up only this device: a much smaller configuration is saved)."""
+    `shrink_approval` (optional administrator approval, one device and one pass)."""
     label = device.name or device.ip
     suffix = f" ({reason})" if reason else ""
     try:
@@ -273,6 +287,8 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
             last = storage.latest_file(storage.device_folder(name))
             previous = normalize(storage.read_text(last)) if last else None
             current = normalize(fetched.text)
+            if problem := content_problem(fetched.text.encode("utf-8")):
+                raise IncompleteConfig(f"{problem[1]}. {NOTHING_SAVED}")
             if not current.strip():
                 raise SaveFailed("Empty configuration received. No snapshot was saved.")
             if not replacement and previous is not None and previous == current:
@@ -280,7 +296,12 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
                 changed = last_dt.strftime("%Y-%m-%d %H:%M:%S")
                 message = (f"No configuration change since {changed}; the saved version {last.name} is kept "
                            f"as the latest{suffix}")
-                commit_result(device, name, Status.UNCHANGED, message, abort=abort)
+                point = commit_result(device, name, Status.UNCHANGED, message, abort=abort, previous_file=last)
+                try:
+                    if point is not None:
+                        recovery.check(point)
+                except Exception:
+                    logger.exception("Pending verification for unchanged backup of %s", device.ip)
                 try:                             # day metadata for the Backups tree; the database is already correct
                     meta = storage.record_unchanged(name, now, last, changed)
                 except Exception:
@@ -288,22 +309,29 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
                     meta = {"last_change_date": changed}
                 return _result(device, name, Status.UNCHANGED, last_change_date=meta.get("last_change_date") or changed)
 
-            if previous is not None and not getattr(abort, "accept_smaller", False):
-                if problem := shrink_problem(previous, current, settings.SHRINK_GUARD_PERCENT):
-                    raise ConfigShrunk(f"{problem} If the configuration really was reduced, back up only this device "
-                                       f"(select it alone, then Back up now) to accept it. {NOTHING_SAVED}")
+            approval = None
+            if previous is not None and (problem := shrink_problem(previous, current, settings.SHRINK_GUARD_PERCENT)):
+                approval = getattr(abort, "shrink_approval", None)
+                if (reason != "manual-reduced" or not approval or approval.device_id != device.id
+                        or approval.address != device.ip):
+                    raise IncompleteConfig(f"{problem} For a planned reduction, an administrator can select this "
+                                           f"device and choose Approve smaller config. {NOTHING_SAVED}")
             staged = storage.stage_backup(name, fetched.text, now)
             action = "Replacement snapshot" if replacement else "Configuration changed"
-            commit_result(device, name, Status.SUCCESS,
-                          f"{action}; new version saved as {staged.rel}{suffix}", staged=staged, abort=abort,
-                          replacement_id=replacement.pk if replacement else None)
-            try:                                 # checksum + run.json + pruning; the backup itself is already safe
-                if storage.finalize_backup(staged):
+            point = commit_result(device, name, Status.SUCCESS,
+                                  f"{action}; new version saved as {staged.rel}{suffix}", staged=staged, abort=abort,
+                                  replacement_id=replacement.pk if replacement else None,
+                                  previous_file=last, approval=approval)
+            try:
+                # Capture the diff metadata while both sides exist. Only prune after verification.
+                recorded = True
+                if previous != current and last:
+                    recorded = record_change(device, name, last, staged, fetched.text) is not False
+                storage.finalize_backup(staged)
+                if point is not None and recovery.check(point) == "verified" and recorded and storage.prune_versions(staged.name):
                     drop_changes_without_files([storage.device_folder(name)])
             except Exception:
-                logger.exception("Saved %s but could not write its checksum / day metadata", staged.rel)
-            if previous != current and last and last.exists():
-                record_change(device, name, last, staged, fetched.text)
+                logger.exception("Saved %s but could not complete verification or retention", staged.rel)
             return _result(device, name, Status.SUCCESS, file=staged.rel)
         finally:
             _release_claim(name, device.ip)
@@ -311,10 +339,19 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
         return _stopped_result(device, label)
     except SaveFailed as exc:
         message, kind = str(exc), "transient"
-    except ConfigShrunk as exc:
+    except IncompleteConfig as exc:
         message, kind = str(exc), "permanent"
     except Exception as exc:
         message, kind = ssh_client.explain_failure(exc, device), ssh_client.failure_kind(exc)
+        from infrastructure.backups.host_trust import TrustError
+        if isinstance(exc, TrustError):
+            logger.warning("SSH trust refusal for device %s: %s", device.id, message)
+            try:
+                from infrastructure.audit.models import AuditEvent
+                AuditEvent.objects.create(username="System", action="ssh.hostkey.refused", target=device.ip,
+                                          detail=f"device={device.id} port={device.port or 22} {message}")
+            except Exception:
+                logger.error("Could not persist SSH refusal audit for device %s", device.id)
     if defer_retryable and kind in ("transient", "auth"):
         # Not final yet: the job tries this device again; nothing is written to the database now.
         return _result(device, label, Status.FAILED, message=message, failure=kind, deferred=True)
@@ -324,7 +361,7 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
 
 # ---------- operator actions (called by views.py) ----------
 # backup_jobs.py imports this module, so the job runner is imported inside the functions (no import cycle).
-def start_manual_backup(ids, force_ssh, started_by):
+def start_manual_backup(ids, force_ssh, started_by, *, confirmed_address=None):
     """Start a backup of the selected devices (all when none are selected). Returns (job id, device count).
     Force mode only skips the ping pre-check; SSH host-key and security checks still apply."""
     from infrastructure.devices import queries as devices
@@ -333,7 +370,13 @@ def start_manual_backup(ids, force_ssh, started_by):
     targets = devices.devices_with_ids(ids)
     if not targets:
         raise ApiError(400, "No devices selected")
-    job_id = start_job(targets, reason="manual-force" if force_ssh else "manual", started_by=started_by)
+    if confirmed_address is not None:
+        if force_ssh or len(ids) != 1 or len(targets) != 1 or targets[0].ip != confirmed_address:
+            raise ApiError(400, "The selected device or its address changed. Refresh and confirm again.")
+        job_id = start_job(targets, reason="manual-reduced", started_by=started_by,
+                           confirmed_address=confirmed_address)
+    else:
+        job_id = start_job(targets, reason="manual-force" if force_ssh else "manual", started_by=started_by)
     if not job_id:
         raise ApiError(409, "A backup is already running. Please wait for it to finish.")
     return job_id, len(targets)
@@ -355,13 +398,16 @@ def delete_version(device, filename):
     path = storage.resolve(device, filename)
     folder = storage.folder_of(device)
     rel = path.relative_to(folder).as_posix()
+    recovery.invalidate(folder=folder.name, file=rel)
     storage.delete_file(path)
-    ConfigChange.objects.filter(name=folder.name).filter(Q(file=rel) | Q(previous=rel)).delete()
+    ConfigChange.objects.filter(name=folder.name, file=rel).delete()
+    ConfigChange.objects.filter(name=folder.name, previous=rel).update(previous="")
 
 
 def delete_device_backups(device):
     """Delete every saved version of one device folder. Returns (folder name, files deleted)."""
     folder = storage.folder_of(device)
+    recovery.invalidate(folder=folder.name)
     count = storage.delete_folders([folder])
     ConfigChange.objects.filter(name=folder.name).delete()
     return folder.name, count
@@ -370,6 +416,7 @@ def delete_device_backups(device):
 def delete_selected_backups(names):
     """Delete every saved version of the chosen devices. Returns (folders, files deleted)."""
     folders = storage.folders_of(names)
+    recovery.invalidate(folder__in=[f.name for f in folders])
     count = storage.delete_folders(folders)
     ConfigChange.objects.filter(name__in=[f.name for f in folders]).delete()
     return len(folders), count
@@ -377,26 +424,13 @@ def delete_selected_backups(names):
 
 def delete_all_backups():
     """Delete every backup of every device. Returns the number of files deleted."""
+    recovery.invalidate()
     count = storage.delete_folders([f for f, _ in storage.device_folders()])
     ConfigChange.objects.all().delete()
     return count
 
 
-# ---------- log housekeeping (called by the scheduler and the background retention task) ----------
-def trim_log_table(keep=20000):
-    """Keep the log table from growing forever: only the newest `keep` rows stay, plus each device's newest
-    saved / unchanged line. That line is the device's last good backup (Dashboard: backup age, changed since
-    the last backup; backup on change): a device that has failed for weeks must not turn into "never backed up"."""
-    if keep <= 0:
-        return
-    from django.db.models import Exists, OuterRef
-    cutoff = list(BackupLog.objects.order_by("-id").values_list("id", flat=True)[keep - 1:keep])
-    if cutoff:
-        newer_good = BackupLog.objects.filter(ip=OuterRef("ip"), status__in=GOOD_STATUSES, id__gt=OuterRef("id"))
-        (BackupLog.objects.filter(id__lt=cutoff[0])
-         .exclude(Q(status__in=GOOD_STATUSES) & ~Exists(newer_good)).delete())
-
-
+# ---------- daily log housekeeping ----------
 def prune_old_logs(now=None):
     """Delete backup log rows older than the number of months set on the Settings page. Returns rows removed.
     Only the Activity Logs records are removed here (old configuration files: prune_old_backup_files; the audit
@@ -457,12 +491,16 @@ def backup_files_changed(folder):
 
 
 def drop_changes_without_files(folders):
-    """Remove the "changes to review" of these device folders whose new or previous version file is gone
-    (deleted by retention or outside the app): their Diff could no longer open. Returns how many."""
+    """Keep change counts/attribution if only the older side of a diff has expired."""
     from pathlib import Path
-    gone = []
+    gone, unavailable = [], []
     for folder in folders:
         folder = Path(folder)
-        gone += storage.missing_files(folder, ConfigChange.objects.filter(name=folder.name)
-                                      .values_list("id", "file", "previous"))
+        for pk, file, previous in ConfigChange.objects.filter(name=folder.name).values_list("id", "file", "previous"):
+            if not (folder / file).is_file():
+                gone.append(pk)
+            elif previous and not (folder / previous).is_file():
+                unavailable.append(pk)
+    if unavailable:
+        ConfigChange.objects.filter(pk__in=unavailable).update(previous="")
     return ConfigChange.objects.filter(pk__in=gone).delete()[0] if gone else 0

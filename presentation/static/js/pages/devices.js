@@ -130,6 +130,7 @@ selectMode?.addEventListener("click",()=>{
 function updSel(){
   const rows=[...document.querySelectorAll(".sel")],n=rows.filter(c=>c.checked).length;
   if(selected.size)setSelectionMode(true);
+  $o("#approveSmaller").hidden=selected.size!==1||!devRows.some(d=>selected.has(d.id));
   $("#selCount").textContent=selected.size+" selected";$("#selBar").hidden=!selected.size;
   ["#all","#allM"].forEach(i=>{const a=$(i);if(a){a.checked=n>0&&n===rows.length;a.indeterminate=n>0&&n<rows.length}})   /* "all" = this page */
 }

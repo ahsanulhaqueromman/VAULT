@@ -59,8 +59,40 @@ SLOW_MS = 200                       # a reply slower than this is listed under R
 AGE_BUCKETS = (("day", 1), ("week", 7), ("month", 30))   # last good backup at most N days old; older -> "older"
 
 
+CHECK_MAX_SECONDS = 30 * 60
+CHECK_STATES = ("verified", "missing", "invalid", "unverified", "stale", "unknown")
+
+
+def recovery_summary(devices, points, now):
+    """Current device identity and a recent check are both required for verified coverage."""
+    counts = dict.fromkeys(CHECK_STATES, 0)
+    issues, verified_since, oldest_snapshot = [], None, None
+    for device_id, name, ip in devices:
+        point = points.get(device_id)
+        state = "unknown"
+        if point and point["ip"] == ip and point.get("checked_at"):
+            seconds = (now - point["checked_at"]).total_seconds()
+            if not 0 <= seconds <= CHECK_MAX_SECONDS:
+                state = "stale"
+            else:
+                state = point["state"]
+                if state in ("empty", "incomplete", "mismatch"):
+                    state = "invalid"
+                if state not in CHECK_STATES:
+                    state = "unknown"
+            if state == "verified":
+                verified_since = min(verified_since or now, point["checked_at"])
+                oldest_snapshot = min(oldest_snapshot or point["captured_at"], point["captured_at"])
+        counts[state] += 1
+        if state != "verified":
+            issues.append({"id": device_id, "name": name, "ip": ip, "state": state})
+    issues.sort(key=lambda row: CHECK_STATES.index(row["state"]))
+    return {"counts": counts, "total": len(devices), "issues": issues[:SHOW],
+            "oldest_check": verified_since, "oldest_snapshot": oldest_snapshot}
+
+
 def backup_age(devices, newest_good, now):
-    """How old each device's last good backup is (saved or unchanged).
+    """Age of the last completed collection, regardless of file availability.
     devices: [(id, name, ip)]; newest_good: {ip: datetime}. Returns {"buckets": {day, week, month, older, never},
     "oldest": the SHOW devices with the oldest backup (never backed up first), each {id, name, ip, ts, days}}."""
     buckets = {**{k: 0 for k, _ in AGE_BUCKETS}, "older": 0, "never": 0}

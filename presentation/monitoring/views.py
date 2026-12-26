@@ -44,6 +44,9 @@ def dashboard(request):
         data["health"]["syslog"]["heartbeat"] = fmt_dt(data["health"]["syslog"]["heartbeat"])
     data["ssh"] = _ssh(data["ssh"])
     data["age"]["oldest"] = [{**r, "ts": fmt_dt(r["ts"])} for r in data["age"]["oldest"]]
+    recovery = data["age"]["recovery"]
+    for key in ("oldest_check", "oldest_snapshot"):
+        recovery[key] = fmt_dt(recovery[key])
     rv = data["attention"]["review"]
     if rv:
         rv["rows"] = [{**r, "at": fmt_dt(r["at"])} for r in rv["rows"]]

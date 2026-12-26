@@ -7,7 +7,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
-from infrastructure.backups.repositories import _order_key
+from infrastructure.backups.repositories import _order_key, protected, retention_fallback
 from infrastructure.backups.services import backup_files_changed
 
 
@@ -37,11 +37,13 @@ class Command(BaseCommand):
             except OSError as exc:
                 self.stderr.write(f'Could not scan {device_dir}: {exc}')
                 continue
+            fallback = retention_fallback(device_dir, snapshots, cutoff)
             removed_here = False
             for path in snapshots[:-1]:  # always preserve the latest snapshot for each device
                 try:
                     resolved = path.resolve()
-                    if root not in resolved.parents or _order_key(path)[0] >= cutoff:
+                    if (root not in resolved.parents or _order_key(path)[0] >= cutoff
+                            or path == fallback or protected(path)):
                         continue
                     size = path.stat().st_size
                     count += 1
@@ -56,7 +58,7 @@ class Command(BaseCommand):
                         for parent in path.parents:
                             if parent == device_dir or parent == root:
                                 break
-                            if any(parent.rglob('*.txt')):
+                            if any(parent.rglob('*.txt')) or any(parent.rglob('*.part')):
                                 break
                             shutil.rmtree(parent)
                 except OSError as exc:

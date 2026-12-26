@@ -28,21 +28,19 @@ from core import crypto
 from core.netguard import resolve_allowed_host
 from domain.backups.login_guard import LoginBlocked
 from domain.devices.vendors import ALIASES, get_vendor
+from infrastructure.backups import host_trust
 
 logger = logging.getLogger("dbms")
 
 PARAMIKO_VER = pkg_version("paramiko")
 # requirements.txt holds paramiko 4.0.0: 5.x has no SHA-1 key exchange or ssh-rsa host key, which old devices need
+PARAMIKO_HINT = ("Compare SSH settings with the approved device profile. Review legacy exceptions "
+                 "for this endpoint before changing algorithms.")
 if int(PARAMIKO_VER.split(".")[0]) >= 5:
-    PARAMIKO_HINT = (f"Installed paramiko {PARAMIKO_VER} has no SHA-1 SSH algorithms. Run: "
-                     'python -m pip install "paramiko==4.0.0" and restart VAULT')
-    logger.warning("paramiko %s cannot connect to old devices that offer only SHA-1 SSH algorithms. "
-                   'Fix: python -m pip install "paramiko==4.0.0"', PARAMIKO_VER)
-else:
-    PARAMIKO_HINT = ("Check the SSH key exchange, host key and cipher settings on the device "
-                     "(VAULT also accepts the older SHA-1 algorithms).")
+    logger.warning("Paramiko %s may exclude legacy SSH devices. Check compatibility against VAULT's "
+                   "pinned dependencies before rollout.", PARAMIKO_VER)
 
-# First lines of CLI error replies (Cisco, Huawei, Junos, MikroTik, Fortinet ...)
+
 BAD_OUTPUT = re.compile(
     r"(?im)^\s*(?:%\s*(?:invalid|incomplete|ambiguous|unrecognized|authorization failed|access denied|bad)\b"
     r"|syntax error|error:|unknown command|unrecognized command|invalid (?:input|command)"
@@ -280,6 +278,8 @@ def connect_with_retry(params, attempts=3):
                 return driver_class(**own_params)
             return ConnectHandler(**params)
         except retryable as exc:
+            if _is_host_key_mismatch(exc):
+                raise
             last_error = exc
             if attempt + 1 >= attempts or (isinstance(exc, slow) and attempt >= 1):
                 raise
@@ -296,7 +296,7 @@ def connect_with_retry(params, attempts=3):
     raise last_error
 
 def _is_rejection(exc):
-    return isinstance(exc, NetmikoAuthenticationException)
+    return isinstance(exc, NetmikoAuthenticationException) and not _is_host_key_mismatch(exc)
 
 
 def _login(params, login_guard, username):
@@ -392,7 +392,6 @@ def device_known_hosts_path(device, connect_host):
     identity = f"device={device.id}|host={str(connect_host).strip().lower()}|port={port}"
     digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()
     root = Path(settings.DATA_DIR) / "hostkeys"
-    root.mkdir(parents=True, exist_ok=True)
     return root / f"device-{digest}.known_hosts"
 
 
@@ -538,6 +537,12 @@ def open_session(device, approved_ip=None, login_guard=None):
         params.update(fast_cli=False, global_delay_factor=2)
     hostkey_file = None
     hostkey_lock_file = None
+    policy = getattr(settings, "SSH_ENROLLMENT", "compat")
+    if not settings.SSH_HOSTKEY_CHECK:
+        # A legacy opt-out cannot discard earlier trust decisions.
+        target = device_known_hosts_path(device, connect_ip)
+        if policy != "compat" or host_trust.has_trust_state(target, device.id):
+            raise host_trust.TrustError("SSH verification is required. Enable DBMS_SSH_HOSTKEY_CHECK.")
     if settings.SSH_HOSTKEY_CHECK:
         # Isolate each device/endpoint. A truncated key for one device can no longer
         # break Paramiko while it loads another device's host keys.
@@ -548,21 +553,38 @@ def open_session(device, approved_ip=None, login_guard=None):
         params["secret"] = secret
 
     if hostkey_file is not None:
-        # Lock before file preparation and keep the lock through Paramiko's handshake;
-        # AutoAddPolicy may write the first-seen key while connect() is in progress.
-        with _cross_process_file_lock(hostkey_lock_file):
-            pinned = _strict_host_key(hostkey_file)
+        # Take both locks in the same order as enrollment, including DNS devices with multiple IPs.
+        manifest = host_trust.manifest_path(hostkey_file.parent, device.id)
+        with _cross_process_file_lock(Path(str(manifest) + ".lock")), \
+                _cross_process_file_lock(hostkey_lock_file):
+            try:
+                label = host_trust.host_label(connect_ip, params["port"])
+                pinned = host_trust.verify_policy(hostkey_file, device.id, label, policy, _strict_host_key)
+                if pinned:
+                    host_trust.mark_seen(hostkey_file, _atomic_write_text)
+            except host_trust.TrustError:
+                raise
+            except (OSError, RuntimeError, ValueError):
+                raise host_trust.TrustError("SSH pin unavailable or invalid. Preserve data/hostkeys/ and inspect "
+                                            "with ssh_host_key show before retrying.") from None
             params.update(ssh_strict=pinned, alt_host_keys=pinned, alt_key_file=str(hostkey_file))
-            conn = _login(params, login_guard, device.username)
+            try:
+                conn = _login(params, login_guard, device.username)
+            except Exception as exc:
+                if _is_host_key_mismatch(exc):
+                    raise host_trust.TrustError(CHANGED_HOST_KEY) from exc
+                raise
             if not pinned:
                 try:
                     _remember_host_key(conn, hostkey_file)
+                    host_trust.mark_seen(hostkey_file, _atomic_write_text)
+                    logger.info("SSH first-use pin stored for device %s. Independent approval pending.", device.id)
                 except Exception as exc:
                     try:
                         conn.disconnect()
                     finally:
-                        raise ValueError(f"Could not persist SSH host key in {hostkey_file.name}. "
-                                         "Verify the device fingerprint before retrying.") from exc
+                        raise host_trust.TrustError("Could not persist SSH host key. Inspect data/hostkeys/ and "
+                                                   "verify the device fingerprint before retrying.") from exc
     else:
         conn = _login(params, login_guard, device.username)
 
@@ -655,11 +677,22 @@ def fetch_config(device, approved_ip=None, login_guard=None):
     return FetchedConfig(config, hostname, prompt)
 
 
+CHANGED_HOST_KEY = ("SSH host key CHANGED or a different key type was offered. Login stopped. Preserve "
+                    "data/hostkeys/. Ask the server administrator to inspect ssh_host_key show and verify the "
+                    "fingerprint independently before a planned rotation.")
+
+
 def _is_host_key_mismatch(exc):
-    text = str(exc)
-    return ("BadHostKeyException" in type(exc).__name__
-            or "does not match" in text
-            or "not found in known_hosts" in text)
+    # Netmiko may wrap a Paramiko host-key refusal in a timeout or authentication error.
+    for _ in range(5):
+        if exc is None:
+            break
+        text = str(exc).lower()
+        if ("BadHostKeyException" in type(exc).__name__ or "not found in known_hosts" in text
+                or ("does not match" in text and ("host key" in text or "hostkey" in text))):
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
 
 
 def failure_kind(exc):
@@ -667,13 +700,13 @@ def failure_kind(exc):
     "auth"      login rejected: tried once more (an overloaded AAA / RADIUS server can reject), never in a loop
     "permanent" needs a person (host key changed, command rejected, no privilege, old SSH algorithms ...)
     "transient" anything else (timeouts, silence, dropped sessions, busy device): retried automatically"""
+    if isinstance(exc, host_trust.TrustError) or _is_host_key_mismatch(exc):
+        return "permanent"
     if isinstance(exc, NetmikoAuthenticationException):
         return "auth"
     if isinstance(exc, LoginBlocked):          # the username was rejected too often in this job: needs a person
         return "permanent"
     text = str(exc)
-    if _is_host_key_mismatch(exc):
-        return "permanent"
     if re.search(r"(?i)no acceptable (kex|host key|cipher|mac)|incompatible ssh peer", text):
         return "permanent"
     if isinstance(exc, ValueError):            # raised by VAULT itself: command rejected / blocked, no privilege
@@ -683,6 +716,10 @@ def failure_kind(exc):
 
 def explain_failure(exc, device):
     """Turn any exception from fetch_config into one short, helpful sentence."""
+    if isinstance(exc, host_trust.TrustError):
+        return str(exc)
+    if _is_host_key_mismatch(exc):
+        return CHANGED_HOST_KEY
     if isinstance(exc, NetmikoAuthenticationException):
         return ("Login failed: the device rejected the username or password. Nothing was saved. If the saved login "
                 "is right, the device's AAA / RADIUS server may have been busy: VAULT tries once more automatically.")
@@ -712,10 +749,7 @@ def explain_failure(exc, device):
         return ("The SSH session was closed by the device before the backup finished. The partial output was "
                 "discarded and nothing was saved; it is tried again automatically. If it keeps happening, check "
                 "the VTY limits and idle timeouts on the device.")
-    if _is_host_key_mismatch(exc):
-        return ("SSH host key CHANGED since first contact (possible man-in-the-middle, or the device was replaced/"
-                "re-keyed). Nothing was saved. If expected, delete this device's file in data/hostkeys/")
     logger.exception("Backup of %s failed", device.ip)
     if re.search(r"(?i)no acceptable (kex|host key|cipher|mac)|incompatible ssh peer", text):
-        return f"SSH algorithm mismatch: the device only offers old algorithms. {PARAMIKO_HINT}"
+        return f"SSH algorithm mismatch. {PARAMIKO_HINT}"
     return first_line[:300] or type(exc).__name__

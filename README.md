@@ -209,7 +209,7 @@ Re-take them with <a href="docs/screenshots/capture.py">docs/screenshots/capture
   repeated edits queue one backup using the latest settings. This works independently of syslog.
   For a replacement at the same address, select **Hardware replaced at the same IP** to clear stale SNMP readings
   and the previous backup status. Existing backup files and SSH host keys are retained. If the host key changes,
-  verify the replacement's fingerprint and update the trusted key before retrying.
+  follow the [independent verification and rotation procedure](docs/operations/SSH_TRUST.md) before retrying.
 - **Backup on configuration change** (System Settings switch, off by default): when a device's syslog shows a
   configuration change, VAULT backs that device up once the engineer has been quiet for 10 minutes, so the saved
   copy matches the device. One job at a time, at most 50 devices per job, and a failed device waits 30 minutes
@@ -229,8 +229,7 @@ Re-take them with <a href="docs/screenshots/capture.py">docs/screenshots/capture
 - Up to 200 parallel SSH sessions (`DBMS_MAX_WORKERS`, default 50)
 - **Retention:** one setting keeps every log (Activity Logs, saved configurations, Session Log, accepted
   logins) for Forever, 12, 24 or 48 months. The newest configuration of every device is always kept.
-  Rejected RADIUS logins expire after 24 hours. Activity Logs also have a fleet-wide row limit when
-  a time limit is selected. Forever disables both the age limit and the row limit.
+  Rejected RADIUS logins expire after 24 hours. Activity Logs follow the selected period regardless of volume.
 
 ### Configuration secrets
 - Signed-in Viewer, Operator and Administrator accounts can view original saved configuration files, including
@@ -461,7 +460,7 @@ Python packages and their version limits are in [requirements.txt](requirements.
 | Authorisation | Viewer / Operator / Administrator, checked on the server for every page and API call |
 | Device access | Backup sends read-only commands only (allow-list); SSH host keys are checked; SNMPv2c uses GET/GETNEXT/GETBULK only (never SET) and honours `DBMS_ALLOWED_NETWORKS` |
 | Stored secrets | Device passwords &amp; SNMPv2c communities encrypted with Fernet (key kept outside the database and Git; SNMP communities never returned to browsers); RADIUS passwords (8+ characters) SHA-512-crypt plus NT hash (MS-CHAPv2) |
-| Network | RADIUS and syslog ports open only for registered devices (NAS Clients); syslog over TCP cannot be forged |
+| Network | Verify firewall rules against NAS Clients. Syslog source filtering alone cannot authenticate devices. |
 | Traceability | Portal audit trail, Authentication Audit, Session Log |
 
 <details>
@@ -483,8 +482,8 @@ Python packages and their version limits are in [requirements.txt](requirements.
 - CSRF protection on every form; every sign-in and change is recorded with time, user and IP
 
 **Device credentials, SNMPv2c and backups**
-- Device SSH passwords and SNMPv2c community strings are encrypted with Fernet; the key (`data/secret.key`) never leaves the server and
-  is never in Git
+- Device SSH passwords and SNMPv2c community strings are encrypted with Fernet. Keep `data/secret.key` out of Git
+  and protect its recovery copies with independent encryption.
 - Saved passwords and RADIUS shared secrets are hidden until **Show** is pressed, and revealing one is logged; SNMPv2c community strings are write-only and are never exposed back in any API response or UI screen
 - Every SNMPv2c query pins the resolved target IP and enforces `DBMS_ALLOWED_NETWORKS` (`core/netguard.py`)
 - Every saved configuration has a SHA-256 checksum
@@ -512,10 +511,9 @@ Python packages and their version limits are in [requirements.txt](requirements.
 - The receiver runs as the unprivileged `vault` user; systemd gives it only the right to use port 514
 - TCP and UDP 514 are open in the firewall only for NAS Clients, and the receiver also drops every message
   from any other address
-- A UDP sender address can be forged; a TCP one cannot. Once a device has sent over TCP, UDP messages with its
-  address are refused. Device Setup gives Cisco the TCP command; `DBMS_SYSLOG_UDP=0` closes UDP completely when
-  every device uses TCP. For devices that can send UDP only, block forged internal addresses at the network
-  edge (anti-spoofing ACL / uRPF)
+- TCP makes off-path source forgery harder. Neither UDP nor plain TCP authenticates senders or encrypts messages.
+  Recent TCP activity suppresses UDP copies from the same address. Review each sender before choosing TCP-only
+  or [exact-address filtering](docs/operations/SSH_TRUST.md#syslog-and-audit). Keep management traffic isolated.
 - Each device may send at most 200 messages a second; the rest are dropped and counted
 - TCP: at most 4 open connections per device and 4,000 in all; a connection silent for an hour is closed (the
   device opens a new one)
@@ -541,8 +539,8 @@ Python packages and their version limits are in [requirements.txt](requirements.
 > - Where several people share one account and the device log carries no address, commands are attributed to the
 >   most recently active session
 > - One server is one point of failure: keep a local administrator account on every device
-> - Syslog is not encrypted (no TLS) and SSH host keys are trusted on the first backup: keep device management on a
->   management network, and take the first backup of a new device over a trusted path
+> - Use an isolated management network. Syslog is plaintext. SSH defaults to first-use trust for new unmanaged
+>   endpoints. [Approve host fingerprints](docs/operations/SSH_TRUST.md) before enabling verified-only SSH.
 > - People behind one shared address who have not signed in from that browser before wait 5 minutes while that
 >   address is blocked
 
@@ -697,6 +695,8 @@ Settings live in `/opt/vault/.env`; [.env.example](.env.example) documents every
 | `DBMS_SNMP_WORKERS` | `5` | Maximum parallel SNMPv2c polling workers (1 to 64) |
 | `DBMS_ALLOWED_NETWORKS` | `inventory` | SSH, ping and SNMPv2c follow the saved IPs and hostnames. Explicit CIDRs select manual mode. [Deployment and migration](docs/operations/DEPLOY.md#restrict-device-destinations-vaultw005) |
 | `SYSLOG_PORT` | `514` | Port (TCP and UDP) of the Session Log syslog receiver (run `deploy/maintenance/enable_syslog.sh` after a change) |
+| `DBMS_SSH_ENROLLMENT` | `compat` | `verified` requires independent approval of every SSH endpoint and enabled host-key checks |
+| `DBMS_SYSLOG_EXACT_ONLY` | `0` | `1` ignores NAS network ranges for syslog, retaining individual addresses |
 | `DBMS_SYSLOG_UDP` | `1` | `0` stops listening on UDP, once every device sends its syslog over TCP |
 | `DBMS_FORCE_HTTPS` | set by installer with HTTPS | Redirects to HTTPS; also turns on secure cookies and HSTS |
 | `DBMS_TELEGRAM_*`, `DBMS_ALERT_EMAILS`, `DBMS_EMAIL_*` | not set | Optional backup-failure alerts by Telegram or email |
@@ -756,15 +756,22 @@ the job exits before creating any dumps unless you explicitly pass `--allow-plai
 sudo bash /opt/vault/deploy/maintenance/backup_vault.sh            # add --with-configs to include saved configurations
 ```
 
-This dumps both databases and copies `secret.key`, `session.key` and the SSH host keys to
-`/var/backups/vault-dr/`. **Copy that directory to another machine or off-site storage**, and schedule it
-nightly with cron. Without `secret.key`, saved device passwords cannot be recovered.
+The default local job includes the app database, configured RADIUS database and available key files.
+Use [`--for-transfer`](docs/operations/SSH_TRUST.md#encrypted-recovery) for an encrypted set including configurations.
+Schedule an independent transfer of only the completed set. Older files in `/var/backups/vault-dr/` may be plaintext.
+Without `secret.key`, saved device passwords cannot be recovered.
 
 <p align="right"><sub><a href="#top">↑ Back to top</a></sub></p>
 
 ---
 
 ## Data and retention
+
+The dashboard reports successful collections and verified snapshots separately. An unchanged
+collection can refer to an older snapshot. A successful check confirms that the referenced file
+could be read, decrypted when applicable, checked for obvious truncation and matched to its checksum.
+Device restoration still requires a separate recovery exercise. See [verification and planned reductions](docs/architecture/BACKUP_RELIABILITY.md#snapshot-verification).
+
 
 | What | Where |
 |---|---|
@@ -783,10 +790,10 @@ nightly with cron. Without `secret.key`, saved device passwords cannot be recove
 - accepted logins in Authentication Audit
 - the audit trail (who changed what in VAULT, and the RADIUS admin log)
 
-With a 12, 24 or 48 month limit, Activity Logs can lose entries before they reach that age.
-The scheduler keeps the newest **20,000 rows or 45 times the device count**, whichever is larger,
-across the whole inventory. It also preserves the latest successful or unchanged entry for each IP.
-**Forever** disables both the age limit and the Activity Logs row limit.
+Activity Logs follow the selected age limit regardless of row count. The latest saved or unchanged
+entry for each IP is retained for collection history. **Forever** disables age-based cleanup.
+Version limits apply separately to snapshot files. A snapshot protected before an approved reduction
+survives automatic cleanup until explicitly deleted by an administrator.
 Rejected RADIUS logins still expire after **24 hours**.
 Expired sign-in sessions are removed once a day as well.
 
