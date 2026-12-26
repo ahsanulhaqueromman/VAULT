@@ -90,6 +90,31 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(self.page.locator("#radLoginList tbody tr")).to_have_count(35)
         self.assertEqual(queries[-1]["page"], ["1"])
         self.assertNotIn("anchor", queries[-1])
+        expect(self.page.locator("#radLoginList")).not_to_have_attribute("aria-busy", "true")
+        self.page.set_viewport_size({"width": 360, "height": 800})
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 361)
+        self.assert_no_page_errors()
+
+    def test_session_log_warns_when_history_is_partial(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        partial = [True]
+        self.page.route("**/api/radius/commands?*", lambda route: route.fulfill(json={
+            "receiver": {"seen": True, "running": True, "port": 514},
+            "sources": [{"ip": "192.0.2.10", "device": "Lab Router", "received": 20, "recognized": 18}],
+            "period": {"label": "today"},
+        }))
+        self.page.route("**/api/radius/commands/sessions?*", lambda route: route.fulfill(json={
+            "sessions": [], "totals": {"sessions": 0}, "truncated": partial[0],
+            "period": {"label": "today"},
+        }))
+        self.page.goto(f"{BASE_URL}/radius/commands")
+        expect(self.page.locator("#cmdStatus .cmd-coverage")).to_contain_text("Partial session history")
+        expect(self.page.locator("#cmdFreshness")).to_contain_text("Updated")
+        self.page.set_viewport_size({"width": 360, "height": 800})
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 361)
+        partial[0] = False
+        self.page.locator("#cmdRefresh").click()
+        expect(self.page.locator("#cmdStatus .cmd-coverage")).to_have_count(0)
         self.assert_no_page_errors()
 
     def test_admin_can_load_dashboard_settings_and_change_theme(self):

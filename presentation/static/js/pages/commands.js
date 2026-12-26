@@ -63,6 +63,7 @@ async function loadCommands(opt={}){
     const y=window.scrollY,root=document.documentElement;
     if(opt.keepScroll)document.body.style.minHeight=root.scrollHeight+"px";    /* no collapse while redrawing */
     renderCmdStatus();renderCmdKpis();renderCmdSources();renderCmdView();renderCmdSessions();
+    $("#cmdFreshness").textContent="Updated "+new Date().toLocaleTimeString("en-GB",{timeZone:"Asia/Dhaka",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:true})+" · Refreshes every 10 seconds while active";
     if(opt.keepScroll){
       if(Math.abs(window.scrollY-y)>1)window.scrollTo({top:y,behavior:"instant"});
       requestAnimationFrame(()=>{document.body.style.minHeight=""});
@@ -72,6 +73,7 @@ async function loadCommands(opt={}){
     $("#cmdSessList").innerHTML=errorState("Could not load the session log",e);
     ["#cmdKpis","#cmdSources","#cmdStatus"].forEach(s=>{const el=$(s);if(el)el.innerHTML=""});
     $("#cmdSCount").textContent="";
+    $("#cmdFreshness").textContent="Refresh failed. Use Refresh to retry.";
   }finally{
     if(seq===cmdSeq)cmdBusy=false;
   }
@@ -92,6 +94,13 @@ function cmdNote(title,text,steps,dismiss){
 }
 const CMD_DISMISSED={rejected:"It comes back only if a device that is not in NAS sends again.",
                      dropped:"It comes back if more messages are dropped."};
+/* The backend caps events/sessions per response. Never present a partial log as complete. */
+function cmdCoverageNote(data){
+  if(!data)return "";
+  const limited=Number(data.totals?.sessions||0)>(data.sessions||[]).length;
+  if(!data.truncated&&!limited)return "";
+  return `<div class="rad-note cmd-coverage"><b>Partial session history.</b> ${data.truncated?"The selected period exceeds the event limit. ":"The selected period exceeds the session limit. "}Choose a shorter time period or open a specific user or device. Older events may not be shown.</div>`;
+}
 function renderCmdStatus(){
   const r=cmdData.receiver||{},box=$("#cmdStatus");
   const notes=[],setup=`<a href="${esc(PAGE_URL["radius-setup"]||"/radius/setup")}">Device Setup</a>`;
@@ -116,7 +125,7 @@ function renderCmdStatus(){
   if(r.dropped)notes.push(cmdNote(`${fmtNum(r.dropped)} message${r.dropped===1?" was":"s were"} dropped`,"because a sender exceeded the rate limit or the database backlog filled the queue.",[
     "Check database availability and reduce excessive syslog traffic.",
     `Then dismiss this note.`],"dropped"));
-  box.innerHTML=notes.join("");
+  box.innerHTML=notes.join("")+cmdCoverageNote(cmdSess);
   box.querySelectorAll("[data-cmd-dismiss]").forEach(b=>b.onclick=async()=>{
     const note=b.dataset.cmdDismiss;b.disabled=true;
     try{await api(`/api/radius/commands/notes/${note}/dismiss`,J("POST",{}));cmdData.receiver[note]=0;renderCmdStatus();toast(CMD_DISMISSED[note],{title:"Note dismissed"})}
@@ -255,9 +264,9 @@ function cmdBody(kind,key){
   const d=cmdDetail[cmdId(kind,key)];
   if(!d)return `<div class="loading-block" role="status"><span class="spin"></span>Loading sessions…</div>`;
   if(d.error)return errorState("Could not load these sessions",d.error);
-  if(kind==="session")return cmdSessBody(key);
+  if(kind==="session")return cmdCoverageNote(d)+cmdSessBody(key);
   const list=(d.sessions||[]).filter(cmdKeep);
-  if(!list.length)return `<p class="rep-note" style="padding:12px 0">No sessions ${esc(cmdPer(d))}.</p>`;
+  if(!list.length)return cmdCoverageNote(d)+`<p class="rep-note" style="padding:12px 0">No sessions ${esc(cmdPer(d))}.</p>`;
   const chg=list.reduce((n,s)=>n+s.changes,0),only=cmdOnlyChg.has(cmdId(kind,key));
   /* who did what here (by device) / where they did it (by user): one chip per person or device */
   const other=kind==="device"?"user":"device",by=new Map();
@@ -270,7 +279,7 @@ function cmdBody(kind,key){
     `<button type="button" class="cmd-chip${w.changes?" has-chg":""}" data-go="${other}" data-key="${esc(w.key)}" title="Open ${esc(w.name)}">
       <span class="cmd-av-s${other==="device"?" dev":""}">${other==="device"?CMD_IC.device:esc(w.name.slice(0,1).toUpperCase())}</span>
       <span><b>${esc(w.name)}</b><small>${w.changes?`<span class="cmd-c">${cmdPlural(w.changes,"change")}</span> · `:"No changes · "}${w.sessions?cmdPlural(w.sessions,"session"):""}${w.failed?`${w.sessions?" · ":""}<span class="bad-t">${cmdPlural(w.failed,"failed login")}</span>`:""}</small></span></button>`).join("");
-  return `<div class="cmd-who"><span class="cmd-who-t">${kind==="device"?"Who logged in":"Devices used"}</span>${who}</div>
+  return cmdCoverageNote(d)+`<div class="cmd-who"><span class="cmd-who-t">${kind==="device"?"Who logged in":"Devices used"}</span>${who}</div>
     <div class="rep-head"><span>Sessions: active first, then newest login first</span>
       <span class="cmd-head-r"><span class="cmd-sum">${cmdPlural(list.length,"session")} · <b class="cmd-c">${cmdPlural(chg,"change")}</b></span>
       <button type="button" class="b cmd-only${only?" on":""}" data-only aria-pressed="${only}">Changes only</button></span></div>

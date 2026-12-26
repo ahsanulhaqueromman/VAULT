@@ -743,6 +743,8 @@ $o("#suBody").addEventListener("click",async e=>{
 let radLoggingOn=true,radSummary=null,radAuditSeq=0,radAuditAnchor=null,radAuditMeta={total:0,page:1,pages:1,size:10};
 async function loadRadAudit(){
   const seq=++radAuditSeq,q=($("#radLoginQ")?.value||"").trim(),res=$("#radLoginRes")?.value||"ALL";
+  $("#radLoginList").setAttribute("aria-busy","true");
+  $("#radLoginCount").textContent="Loading logins…";
   try{const d=await api("/api/radius/audit?"+new URLSearchParams({...periodQuery("#radAuditHours"),
     page:PAGES.radLogins,size:SIZES.radLogins,...(radAuditAnchor!==null?{anchor:radAuditAnchor}:{}),
     ...(q?{q}:{}),...(res!=="ALL"?{result:res}:{})}));
@@ -751,7 +753,8 @@ async function loadRadAudit(){
     radAuditMeta=d.pagination;radAuditAnchor=radAuditMeta.anchor;PAGES.radLogins=radAuditMeta.page;
     radSummary=d.summary?{...d.summary,label:(d.period&&d.period.label)||""}:null;
     renderRadSummary();renderRadLogins()}
-  catch(e){if(seq!==radAuditSeq)return;radFail("#radLoginList","the RADIUS audit log",e);{const el=$("#radAuditKpis");if(el)el.innerHTML=""}}
+  catch(e){if(seq!==radAuditSeq)return;radFail("#radLoginList","the RADIUS audit log",e);$("#radLoginCount").textContent="Could not load logins";{const el=$("#radAuditKpis");if(el)el.innerHTML=""}}
+  finally{if(seq===radAuditSeq)$("#radLoginList").removeAttribute("aria-busy")}
 }
 /* ---- summary of the chosen period ---- */
 function renderRadSummary(){
