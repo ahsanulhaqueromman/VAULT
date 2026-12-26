@@ -746,16 +746,23 @@ def parse_v3_response(
             raise SnmpCodecError("Malformed plaintext SNMPv3 ScopedPDU")
         scoped_body = data_raw
 
-    s_pos = 0
-    ce_tag, ce_raw, s_pos = _read_tlv(scoped_body, s_pos)
-    cn_tag, cn_raw, s_pos = _read_tlv(scoped_body, s_pos)
-    if ce_tag != TAG_OCTET_STRING or cn_tag != TAG_OCTET_STRING:
-        raise SnmpCodecError("Malformed SNMPv3 ScopedPDU context fields")
-    pdu_tag, pdu_body, _ = _read_tlv(scoped_body, s_pos)
-    if pdu_tag not in (TAG_GET_RESPONSE, TAG_REPORT):
-        raise SnmpCodecError(f"Unexpected SNMPv3 PDU tag: 0x{pdu_tag:02x}")
+    try:
+        s_pos = 0
+        ce_tag, ce_raw, s_pos = _read_tlv(scoped_body, s_pos)
+        cn_tag, cn_raw, s_pos = _read_tlv(scoped_body, s_pos)
+        if ce_tag != TAG_OCTET_STRING or cn_tag != TAG_OCTET_STRING:
+            raise SnmpCodecError("Malformed SNMPv3 ScopedPDU context fields")
+        pdu_tag, pdu_body, _ = _read_tlv(scoped_body, s_pos)
+        if pdu_tag not in (TAG_GET_RESPONSE, TAG_REPORT):
+            raise SnmpCodecError(f"Unexpected SNMPv3 PDU tag: 0x{pdu_tag:02x}")
 
-    request_id, error_status, error_index, varbinds = _parse_pdu_body(pdu_body)
+        request_id, error_status, error_index, varbinds = _parse_pdu_body(pdu_body)
+    except SnmpCodecError as exc:
+        # A wrong privacy key can produce a valid outer SEQUENCE by chance, yet fail
+        # while decoding its context, PDU or varbinds. Keep that rejection a privacy error.
+        if msg_flags & MSG_FLAG_PRIV:
+            raise SnmpPrivError("SNMPv3 decryption failed (wrong privacy password or protocol)") from exc
+        raise
     return SnmpV3Response(
         version=SNMP_V3,
         msg_id=msg_id,
