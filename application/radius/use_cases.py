@@ -16,10 +16,13 @@ class RadiusUseCases:
 
     # ---------- RADIUS users ----------
     def users_page(self, query=""):
-        return {"users": self.directory.list_users((query or "").strip()), "levels": rules.LEVELS,
+        users = self.directory.list_users((query or "").strip())
+        limits, violations = self.directory.limit_diagnostic()
+        deactivation, accepted = self.directory.deactivation_diagnostic()
+        return {"users": users, "levels": rules.LEVELS,
                 "devices": self.directory.selectable_devices(), "roles": self.directory.distinct_roles(),
-                "limit_violations": self.directory.limit_violations(),
-                "disabled_accepted": self.directory.disabled_but_accepted()}
+                "limit_violations": violations, "disabled_accepted": accepted,
+                "diagnostics": {"limit_violations": limits, "disabled_accepted": deactivation}}
 
     def _pickable(self):
         return {d["ip"] for d in self.directory.selectable_devices() if d["single"]}

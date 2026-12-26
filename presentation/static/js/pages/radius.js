@@ -16,7 +16,12 @@ const radShown=new Set();   /* ids of the devices whose shared secret is current
 const radSecrets=new Map(); /* shared secrets fetched on request (never part of the device list): id -> secret */
 let radDown="";             /* last "RADIUS database not reachable" message; pop-ups are not opened while it is set */
 async function radSecret(id){
-  if(!radSecrets.has(id))radSecrets.set(id,(await api(`/api/radius/nas/${id}/secret`,{method:"POST"})).secret);
+  if(!radSecrets.has(id)){
+    const seq=radDirectorySeq;
+    const result=await api(`/api/radius/nas/${id}/secret`,{method:"POST"});
+    if(seq!==radDirectorySeq||radDown)throw new Error("The device list changed. Please try again.");
+    radSecrets.set(id,result.secret);
+  }
   return radSecrets.get(id);
 }
 const RAD_LEVEL_NOTE={"super-admin":"Full control","read-write":"Limited changes","read-only":"View only"};
@@ -29,17 +34,57 @@ const lvOptions=()=>radLevels.map(l=>`<option value="${esc(l)}">${esc(lvLabel(l)
 const lvPill=l=>`<span class="pill lv lv-${esc(l)}">${esc(lvLabel(l))}</span>`;
 const radOptions=(items)=>items.map(o=>`<option value="${esc(o.key??o)}">${esc(o.label??o)}</option>`).join("");
 
+/* Users and NAS are separate pages. Only the newest response may enable a directory. */
+let radDirectorySeq=0,radReady=false;
+const radLastChecked={};
+function beginRadLoad(prefix,add){
+  radReady=false;
+  $(add).disabled=true;
+  $(prefix+"Count").textContent="";
+  $(prefix+"List").innerHTML=`<div class="loading-block" role="status"><span class="spin"></span>Loading…</div>`;
+  return ++radDirectorySeq;
+}
+function paintRadDiagnostics(status){
+  const messages=[];
+  for(const [key,label] of [["limit_violations","Device limits"],["disabled_accepted","Deactivation"]]){
+    const state=status?.[key];
+    if(state==="checked"){radLastChecked[key]=new Date().toLocaleString();continue}
+    if(state==="not_applicable")continue;
+    messages.push(state==="unsupported"?label+" cannot be checked without device addresses in the RADIUS login log."
+      :label+" could not be fully checked. Refresh to try again.");
+    if(radLastChecked[key])messages.push("Last successful check at "+radLastChecked[key]+".");
+  }
+  const box=$("#radDiagnostics");
+  box.textContent=messages.join(" ");
+  box.hidden=!messages.length;
+}
+
 /* ---- RADIUS users ---- */
 async function loadRadUsers(){
+  const seq=beginRadLoad("#radUser","#radAddUser");
+  $("#radUserKpis").replaceChildren();
+  $("#radDiagnostics").hidden=true;
+  $("#radLimitWarn")?.replaceChildren();
+  $("#radDisabledWarn")?.replaceChildren();
   try{
-    const d=await api("/api/radius/users");radDown="";radUsers=d.users;radLevels=d.levels;radDevices=d.devices||[];radRoles=d.roles||radRoles;radViolations=d.limit_violations||[];radDisabledOk=d.disabled_accepted||[];
+    const d=await api("/api/radius/users");
+    if(seq!==radDirectorySeq)return;
+    radDown="";radUsers=d.users;radLevels=d.levels;radDevices=d.devices||[];radRoles=d.roles||radRoles;radViolations=d.limit_violations||[];radDisabledOk=d.disabled_accepted||[];
     const f=$("#radLevel"),keep=f.value;
     f.innerHTML=`<option value="ALL">All access levels</option>`+lvOptions();
     f.value=radLevels.includes(keep)?keep:"ALL";
     $("#rufrm").elements.level.innerHTML=lvOptions();
     paintRadRoleList();
+    paintRadDiagnostics(d.diagnostics);
+    radReady=true;
     renderRadUsers();
-  }catch(e){radFail("#radUserList","RADIUS users",e)}
+    $("#radAddUser").disabled=false;
+  }catch(e){
+    if(seq!==radDirectorySeq)return;
+    radReady=false;
+    radUsers=[];radDevices=[];radViolations=[];radDisabledOk=[];
+    radFail("#radUserList","RADIUS users",e);
+  }
 }
 /* logins FreeRADIUS accepted on devices outside a user's allowed list (last 24 h) -> the limit is not enforced */
 let radViolations=[],radDisabledOk=[];
@@ -64,6 +109,7 @@ const RAD_BAN='<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true
 const radStatus=off=>off?`<span class="pill rad-st off" title="FreeRADIUS refuses every login of this user">${RAD_BAN}Deactivated</span>`
   :`<span class="pill rad-st on" title="Can log in to the devices it is allowed on">Active</span>`;
 function renderRadUsers(){
+  if(!radReady)return;
   paintRadViolations();paintRadDisabledOk();
   const q=$("#radQ").value.trim().toLowerCase(),lv=$("#radLevel").value;
   const list=radUsers.filter(u=>(lv==="ALL"||u.level===lv)&&(!q||u.username.toLowerCase().includes(q)));
@@ -192,19 +238,31 @@ rufrm.onsubmit=async e=>{
 
 /* ---- RADIUS devices (NAS) ---- */
 async function loadRadNas(){
+  const seq=beginRadLoad("#radNas","#radAddNas");
+  $("#radReloadWarn")?.replaceChildren();
   try{
-    const d=await api("/api/radius/nas");radDown="";radNas=d.devices;radVendors=d.vendors;radRoles=d.roles||radRoles;
+    const d=await api("/api/radius/nas");
+    if(seq!==radDirectorySeq)return;
+    radDown="";radNas=d.devices;radVendors=d.vendors;radRoles=d.roles||radRoles;
     /* new / removed switches only take effect after FreeRADIUS restarts: warn if the app is not allowed to restart it */
     let warn=$("#radReloadWarn");if(!warn){warn=document.createElement("div");warn.id="radReloadWarn";$("#radNasList").before(warn)}
     warn.innerHTML=d.reload_ok===false?`<div class="rad-note"><b>New NAS devices will not work until FreeRADIUS is restarted by hand.</b>
       Ask the server administrator to enable automatic updates. Until then, restart FreeRADIUS after adding or removing a NAS device.</div>`:"";
     $("#rnfrm").elements.vendor.innerHTML=radOptions(radVendors);
     paintRadRoleList();
+    radReady=true;
     renderRadNas();
+    $("#radAddNas").disabled=false;
     rnFromLink();
-  }catch(e){radFail("#radNasList","NAS devices",e)}
+  }catch(e){
+    if(seq!==radDirectorySeq)return;
+    radReady=false;
+    radNas=[];radShown.clear();radSecrets.clear();
+    radFail("#radNasList","NAS devices",e);
+  }
 }
 function renderRadNas(){
+  if(!radReady)return;
   const vendor=k=>(radVendors.find(v=>v.key===k)||{}).label||k||"-";
   const q=$("#radNasQ").value.trim().toLowerCase();
   const list=radNas.filter(d=>!q||`${d.name} ${d.nasname} ${vendor(d.vendor)} ${d.role||""}`.toLowerCase().includes(q));

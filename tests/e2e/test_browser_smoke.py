@@ -57,6 +57,114 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(self.page.locator("body").get_attribute("data-page"), "dashboard")
         self.page.locator("#dashStatus").wait_for(state="visible", timeout=20000)
 
+    def test_missing_offline_cursor_does_not_replay_notifications(self):
+        self.page.route("**/api/notifications*", lambda route: route.fulfill(json={"items": []}))
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        result = self.page.evaluate("""() => {
+            const received = [];
+            const original = window.toast;
+            window.toast = message => received.push(message);
+            try {
+                handleOfflineEvents({seq:0, events:[]});
+                const offline = {seq:1, events:[{seq:1, kind:"down", name:"sample"}]};
+                handleOfflineEvents(offline);
+                handleOfflineEvents({seq:null, events:[]});
+                handleOfflineEvents(offline);
+                return [sessionStorage.getItem("vault.offline.seq"), received.length];
+            } finally {window.toast = original}
+        }""")
+        self.assertEqual(result, ["1", 1])
+        self.assert_no_page_errors()
+
+    def test_audit_coverage_and_recovery(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        data = {"rows": [], "partial": True, "truncated": False, "limit": 1000}
+        self.page.route("**/api/audit?*", lambda route: route.fulfill(json=data))
+        self.page.goto(f"{BASE_URL}/logs")
+        expect(self.page.locator("#auditCoverage")).to_contain_text("RADIUS history is unavailable")
+        expect(self.page.locator("#auditList")).not_to_contain_text("No audit events")
+        data["partial"] = False
+        self.page.locator("#auditRefresh").click()
+        expect(self.page.locator("#auditCoverage")).to_be_hidden()
+        expect(self.page.locator("#auditList")).to_contain_text("No audit events")
+        self.assert_no_page_errors()
+
+    def test_radius_outage_filter_retry_and_failed_refresh(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        for path, prefix, search, add, data in (
+            ("users", "radUser", "radQ", "radAddUser", {
+                "users": [{"username": "sample", "level": "read-only", "active": True, "devices": []}],
+                "levels": ["read-only"], "devices": [], "roles": [],
+                "diagnostics": {"limit_violations": "unsupported", "disabled_accepted": "checked"},
+                "disabled_accepted": [{"username": "sample", "count": 1, "last": "today"}],
+            }),
+            ("nas", "radNas", "radNasQ", "radAddNas", {
+                "devices": [{"id": 1, "name": "sample", "nasname": "192.0.2.2", "vendor": "cisco"}],
+                "vendors": [{"key": "cisco", "label": "Cisco"}], "roles": [],
+            }),
+        ):
+            with self.subTest(directory=path):
+                self.check_radius_directory(path, prefix, search, add, data)
+        self.assert_no_page_errors()
+
+    def check_radius_directory(self, path, prefix, search, add, data):
+        def directory(route):
+            if available:
+                route.fulfill(json=data)
+            else:
+                route.fulfill(status=503, json={"error": "Service unavailable"})
+
+        available = False
+        self.page.route(f"**/api/radius/{path}", directory)
+        self.page.goto(f"{BASE_URL}/radius/{path}")
+        host = self.page.locator(f"#{prefix}List")
+        retry = host.locator("[data-retry]")
+        for width in (1440, 320):
+            self.page.set_viewport_size({"width": width, "height": 900})
+            retry.wait_for()
+            self.page.locator(f"#{search}").fill("sample")
+            expect(retry).to_be_visible()
+            expect(self.page.locator(f"#{add}")).to_be_disabled()
+            expect(host).not_to_contain_text("sample")
+            expect(self.page.locator(f"#{prefix}Count")).not_to_contain_text("1 of 1")
+            self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            available = True
+            retry.press("Enter")
+            expect(host).to_contain_text("sample")
+            expect(self.page.locator(f"#{add}")).to_be_enabled()
+            if path == "users":
+                expect(self.page.locator("#radDiagnostics")).to_contain_text("Device limits")
+                expect(self.page.locator("#radDisabledWarn")).to_contain_text("sample")
+            self.page.locator(f"#{search}").fill("absent")
+            expect(host).to_contain_text("No matching")
+            self.page.locator(f"#{search}").fill("")
+            # Hold one refresh until the next request has failed.
+            self.page.evaluate("""path => {
+                const original = window.fetch;
+                window.fetch = (...args) => {
+                    if (!String(args[0]).includes('/api/radius/' + path)) return original(...args);
+                    window.fetch = original;
+                    return new Promise(resolve => { window.finishOld = body =>
+                        resolve(new Response(JSON.stringify(body), {headers:{'Content-Type':'application/json'}})) });
+                };
+            }""", path)
+            self.page.locator(f"#{prefix}Refresh").click()
+            self.page.wait_for_function("() => !!window.finishOld", timeout=3000)
+            available = False
+            self.page.locator(f"#{prefix}Refresh").click()
+            retry.wait_for()
+            self.page.evaluate("body => { window.finishOld(body); delete window.finishOld }", data)
+            self.page.locator(f"#{search}").fill("sample")
+            expect(retry).to_be_visible()
+        available = True
+        data["users" if path == "users" else "devices"] = []
+        data.update(diagnostics={"limit_violations": "checked", "disabled_accepted": "not_applicable"},
+                    disabled_accepted=[])
+        retry.click()
+        expect(host).to_contain_text("No RADIUS users yet" if path == "users" else "No NAS devices yet")
+        if path == "users":
+            expect(self.page.locator("#radDiagnostics")).to_be_hidden()
+
     def test_authentication_audit_requests_server_pages(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         queries = []

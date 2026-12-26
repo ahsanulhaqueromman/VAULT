@@ -44,11 +44,11 @@ class Directory:
     def distinct_roles(self):
         return rules.role_choices(["core switch", "Lab"])
 
-    def limit_violations(self, hours=24):
-        return []
+    def limit_diagnostic(self, hours=24):
+        return "checked", []
 
-    def disabled_but_accepted(self, hours=24):
-        return [{"username": "bob", "count": 1, "last": "05 Dec 2026, 10:00 PM"}]
+    def deactivation_diagnostic(self, hours=24):
+        return "checked", [{"username": "bob", "count": 1, "last": "05 Dec 2026, 10:00 PM"}]
 
     def nas_rows(self):
         return [{"id": d.id, "nasname": d.nasname} for d in self.nas.values()]
@@ -276,6 +276,18 @@ class UserTests(unittest.TestCase):
         with self.assertRaises(NotFound):
             uc.set_active("admin", None, "ghost", {"active": False})
         self.assertEqual((uc.admin.calls, uc.admin.lines), ([], []))
+
+    def test_diagnostic_failure_keeps_other_warnings_and_directory(self):
+        uc = make()
+        uc.directory.limit_diagnostic = lambda: ("unsupported", [])
+        uc.directory.deactivation_diagnostic = lambda: ("checked", [{"username": "bob"}])
+        page = uc.users_page()
+        self.assertEqual(page["diagnostics"], {"limit_violations": "unsupported", "disabled_accepted": "checked"})
+        self.assertEqual(page["disabled_accepted"], [{"username": "bob"}])
+        self.assertTrue(page["users"])
+        uc.directory.limit_diagnostic = lambda: ("checked", [])
+        uc.directory.deactivation_diagnostic = lambda: ("unavailable", [])
+        self.assertEqual(uc.users_page()["diagnostics"]["disabled_accepted"], "unavailable")
 
     def test_users_page_warns_when_a_deactivated_user_still_got_in(self):
         self.assertEqual(make().users_page()["disabled_accepted"][0]["username"], "bob")

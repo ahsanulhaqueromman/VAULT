@@ -4,6 +4,7 @@ The ping itself is an integration with the operating system (the `ping` command)
 infrastructure.devices.queries.
 """
 import ipaddress
+import logging
 import platform
 import shutil
 import sys
@@ -12,6 +13,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
 
@@ -207,13 +209,32 @@ def _apply_ping_sample(key, result, previous, fails):
     return before if before and before.get("up") and fails[key] < 2 else result
 
 
+@dataclass
+class _PendingTransition:
+    event: dict
+    published: bool = False
+
+
+# Same process and lock as the monitor cache. Keep delivery state outside browser-visible events.
+_PENDING = []
+_PENDING_LIMIT = 4096
+_BELL_LIMIT = _PENDING_LIMIT  # a recovered backlog can exceed one normal sweep
+_STAGED_SAMPLE = None  # one observation whose cache writes may be incomplete
+_LAST_WARNING = {}
+_log = logging.getLogger("dbms")
+
+
+def _warn_pending(reason):
+    now = time.monotonic()
+    if now - _LAST_WARNING.get(reason, -60) >= 60:
+        _LAST_WARNING[reason] = now
+        _log.warning("Ping transitions: %s (%d pending)", reason, len(_PENDING))
+
+
 def _setting_on(key, default="1"):
-    try:
-        from infrastructure.scheduling.selectors import get_setting
-        val = get_setting(key)
-        return (val if val != "" else default) != "0"
-    except Exception:
-        return default != "0"
+    from infrastructure.scheduling.selectors import get_setting
+    val = get_setting(key)
+    return (val if val != "" else default) != "0"
 
 
 def _device_info_map(id_keys):
@@ -228,49 +249,111 @@ def _device_info_map(id_keys):
         return {}
 
 
-def _record_transitions_locked(cache, previous, current, keep):
-    import time
-    from domain.monitoring.rules import ping_transitions
-    if not current:
+def _publish_locked(cache, keep):
+    fresh = [item for item in _PENDING if not item.published]
+    if not fresh:
         return
+    seq = int(cache.get(EVENT_SEQ_KEY) or 0)
+    # A previous failure may have written rows without committing the sequence.
+    committed = seq
+    # A write can succeed before a timeout is reported. Reuse the reserved sequence on retry.
+    for item in fresh:
+        seq = item.event.setdefault("seq", seq + 1)
+    first = fresh[0].event["seq"]
+    stored = [event for event in cache.get(EVENTS_KEY) or [] if event["seq"] <= committed and event["seq"] < first]
+    stored.extend(item.event for item in fresh)
+    cache.set(EVENTS_KEY, stored[-_BELL_LIMIT:], max(600, keep * 2))
+    cache.set(EVENT_SEQ_KEY, seq, max(86400, keep * 20))
+    for item in fresh:
+        item.published = True
+
+
+def _send_transition(ev):
+    from core.alerts import send_alert
+    label = f"{ev['name']} ({ev['ip']})" if ev.get("name") and ev.get("ip") else (ev.get("ip") or ev.get("name") or ev["id"])
+    if ev["kind"] == "down":
+        return send_alert(f"VAULT Device Down: {label}", f"Device unreachable by ICMP ping: {label}",
+                          dedup_key=f"ping:down:{ev['id']}")
+    dur = f" after {ev['down_s']}s" if ev.get("down_s") is not None else ""
+    return send_alert(f"VAULT Device Recovered: {label}", f"Device is reachable again{dur}: {label}",
+                      dedup_key=f"ping:up:{ev['id']}", cooldown_s=60)
+
+
+def _flush_transitions_locked(cache, current, keep):
+    if not _PENDING:
+        return
+    try:
+        if not _setting_on("device_down_alert"):
+            _PENDING.clear()
+            return
+        quiet = devices.maintenance_ids()
+        _PENDING[:] = [item for item in _PENDING
+                       if item.event["id"] in current and int(item.event["id"]) not in quiet]
+    except Exception:
+        _warn_pending("settings or maintenance unavailable")
+        return
+    try:
+        _publish_locked(cache, keep)
+    except Exception:
+        _warn_pending("Bell cache unavailable")
+        return
+    # A rejected DOWN holds its own recovery behind it, without blocking other devices.
+    blocked = set()
+    retry = []
+    for item in _PENDING:
+        device_id = item.event["id"]
+        if device_id not in blocked:
+            try:
+                if _send_transition(item.event) is not False:
+                    continue
+            except Exception as exc:
+                _warn_pending(f"alert sender unavailable ({type(exc).__name__})")
+            blocked.add(device_id)
+        retry.append(item)
+    _PENDING[:] = retry
+    if retry:
+        _warn_pending("alert admission deferred")
+
+
+def _commit_staged_locked(cache):
+    """Idempotently finish a sample before using LATEST as the next observation's baseline.
+
+    Retain the original events even if a write landed but both its reply and readback failed.
+    No event is admitted twice: it is enqueued only after the complete sample is committed.
+    """
+    global _STAGED_SAMPLE
+    if _STAGED_SAMPLE is None:
+        return
+    current, down_since, events, keep = _STAGED_SAMPLE
+    cache.set(DOWN_SINCE_KEY, down_since, keep * 10)
+    cache.set(LATEST_KEY, current, keep)
+    _PENDING.extend(_PendingTransition(event) for event in events)
+    _STAGED_SAMPLE = None
+    if len(_PENDING) > _PENDING_LIMIT:
+        del _PENDING[:-_PENDING_LIMIT]
+        _warn_pending("capacity exceeded, oldest transitions discarded")
+
+
+def _record_transitions_locked(cache, previous, current, keep):
+    global _STAGED_SAMPLE
+    from domain.monitoring.rules import ping_transitions
     down_since = cache.get(DOWN_SINCE_KEY) or {}
     flipped = [k for k, cur in current.items()
-               if cur and (previous or {}).get(k) is not None and bool(cur.get("up")) != bool(previous[k].get("up"))]
+               if cur and previous.get(k) is not None and bool(cur.get("up")) != bool(previous[k].get("up"))]
     info_by_id = _device_info_map(flipped) if flipped else {}
     events, next_down_since = ping_transitions(previous, current, info_by_id, time.time(), down_since)
-    cache.set(DOWN_SINCE_KEY, next_down_since, keep * 10)
-    if not events or not _setting_on("device_down_alert", "1"):
-        return
-    quiet = devices.maintenance_ids()
-    events = [e for e in events if int(e["id"]) not in quiet]
-    seq = int(cache.get(EVENT_SEQ_KEY) or 0)
-    stored = list(cache.get(EVENTS_KEY) or [])
-    for ev in events:
-        seq += 1
-        ev["seq"] = seq
-        stored.append(ev)
-    cache.set(EVENT_SEQ_KEY, seq, max(86400, keep * 20))
-    cache.set(EVENTS_KEY, stored[-50:], max(600, keep * 2))
-    try:
-        from core.alerts import send_alert
-        for ev in events:
-            label = f"{ev['name']} ({ev['ip']})" if ev.get("name") and ev.get("ip") else (ev.get("ip") or ev.get("name") or ev["id"])
-            if ev["kind"] == "down":
-                send_alert(f"VAULT Device Down: {label}", f"Device unreachable by ICMP ping: {label}",
-                           dedup_key=f"ping:down:{ev['id']}")
-            elif ev["kind"] == "up":
-                dur = f" after {ev['down_s']}s" if ev.get("down_s") is not None else ""
-                send_alert(f"VAULT Device Recovered: {label}", f"Device is reachable again{dur}: {label}",
-                           dedup_key=f"ping:up:{ev['id']}", cooldown_s=60)
-    except Exception:
-        pass
+    _STAGED_SAMPLE = (current, next_down_since, events, keep)
+    _commit_staged_locked(cache)
+    _flush_transitions_locked(cache, current, keep)
 
 
 def offline_notification_state():
     """Current offline-device Bell notice + recent down/recovery transitions for /api/notifications."""
     from django.core.cache import cache
     from domain.monitoring.rules import offline_notice
-    seq = int(cache.get(EVENT_SEQ_KEY) or 0)
+    with _CACHE_LOCK:
+        seq = int(cache.get(EVENT_SEQ_KEY) or 0)
+        events = cache.get(EVENTS_KEY) or []
     if not _setting_on("device_down_alert", "1"):
         return {"notice": None, "events": [], "sound": False, "seq": seq}
     latest = cache.get(LATEST_KEY) or {}
@@ -282,7 +365,7 @@ def offline_notification_state():
                     for k in down_ids if k in info]
     return {
         "notice": offline_notice(down_devices),
-        "events": [e for e in cache.get(EVENTS_KEY) or [] if int(e["id"]) not in quiet],
+        "events": [e for e in events if e["seq"] <= seq and int(e["id"]) not in quiet],
         "sound": _setting_on("device_down_sound", "1"),
         "seq": seq,
     }
@@ -295,12 +378,13 @@ def _merge_live_ping_cache(live_results):
         return
     from django.conf import settings
     from django.core.cache import cache
-    interval = int(getattr(settings, "PING_SECONDS", 60) or 60)
+    interval = int(getattr(settings, "PING_SECONDS", 60))
     if interval <= 0:
         return
     keep = max(180, interval * 3)
     try:
         with _CACHE_LOCK:
+            _commit_staged_locked(cache)
             previous = cache.get(LATEST_KEY)
             if not previous:
                 return
@@ -317,10 +401,9 @@ def _merge_live_ping_cache(live_results):
                     fails[key] = max(2, prev_fails)
             if changed:
                 cache.set(FAILS_KEY, fails, keep * 10)
-                cache.set(LATEST_KEY, cached, keep)
                 _record_transitions_locked(cache, previous, cached, keep)
     except Exception:
-        pass
+        _warn_pending("live ping cache unavailable")
 
 
 def ping_devices(wanted_ids=()):
@@ -377,20 +460,26 @@ def ping_monitor_tick():
         return
     from django.conf import settings
     from django.core.cache import cache
+    interval = int(getattr(settings, "PING_SECONDS", 60))
+    if interval <= 0:
+        return
     inventory = devices.id_ip_pairs()
     if not inventory:
+        global _STAGED_SAMPLE
         with _CACHE_LOCK:
+            _STAGED_SAMPLE = None
+            _PENDING.clear()
             cache.delete(LATEST_KEY)
             cache.delete(FAILS_KEY)
             cache.delete(DOWN_SINCE_KEY)
         return
     sweep_start = time.monotonic()
     raw = ping_many([ip for _, ip in inventory])
-    interval = int(getattr(settings, "PING_SECONDS", 60) or 60)
     # Same rule as the Device Inventory page: a device that was online is reported offline only after
     # it failed TWO sweeps in a row, so one lost burst of ICMP replies (busy uplink, rate-limited ICMP)
     # does not make the two pages disagree.
     with _CACHE_LOCK:
+        _commit_staged_locked(cache)
         previous = cache.get(LATEST_KEY) or {}
         fails = cache.get(FAILS_KEY) or {}
         results = [_apply_ping_sample(str(device_id), r, previous, fails)
@@ -399,7 +488,6 @@ def ping_monitor_tick():
         cache.set(FAILS_KEY, {str(i): fails.get(str(i), 0) for i, _ in inventory}, keep * 10)
         # The browser reads this full result instead of pinging every device on each page load.
         current = {str(i): r for (i, _), r in zip(inventory, results)}
-        cache.set(LATEST_KEY, current, keep)
         _record_transitions_locked(cache, previous, current, keep)
     try:
         from django.db import close_old_connections, connections

@@ -16,18 +16,35 @@ async function fetchLogs(){
   }catch(e){if(seq===logSeq)$("#logList").innerHTML=errorState("Could not load the activity log",e);}
 }
 async function loadLogs(){await fetchLogs();await loadAudit()}
-let auditRows=[];
+let auditRows=null,auditPartial=false,auditSeq=0,lastFullAudit="";
 async function loadAudit(){
   const panel=$("#auditPanel");
   if(!panel||!document.body.classList.contains("r-admin"))return;
+  const seq=++auditSeq,coverage=$("#auditCoverage");
   try{
-    auditRows=await api("/api/audit?limit=1000");
+    const page=await api("/api/audit?limit=1000&coverage=1");
+    if(seq!==auditSeq)return;
+    auditRows=page.rows;
+    auditPartial=page.partial;
+    const messages=[];
+    if(auditPartial){
+      messages.push("Showing VAULT changes only. RADIUS history is unavailable.");
+      if(lastFullAudit)messages.push("Last successful refresh of both sources at "+lastFullAudit+".");
+    }else lastFullAudit=new Date().toLocaleString();
+    if(page.truncated)messages.push(`Only the newest ${page.limit} available changes are shown.`);
+    coverage.textContent=messages.join(" ");
+    coverage.hidden=!messages.length;
     renderAudit();
-  }catch(e){$("#auditList").innerHTML=errorState("Could not load the audit trail",e);}
+  }catch(e){
+    if(seq!==auditSeq)return;
+    auditRows=null;
+    coverage.hidden=true;
+    $("#auditList").innerHTML=errorState("Could not load the audit trail",e);
+  }
 }
 function renderAudit(){
-  const host=$("#auditList");if(!host)return;
-  if(!auditRows.length){host.innerHTML=`<div class="empty">No audit events recorded yet.</div>`;return}
+  const host=$("#auditList");if(!host||!auditRows)return;
+  if(!auditRows.length){host.innerHTML=`<div class="empty">${auditPartial?"No VAULT changes to show.":"No audit events recorded yet."}</div>`;return}
   const {rows,bar}=paginate("audit",auditRows);
   host.innerHTML=`<div class="tbl"><table><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Device / target</th><th>Details</th><th class="ctr">Source IP</th></tr></thead><tbody>`+
     rows.map(r=>`<tr><td class="when m">${esc(r.ts?fmtBdDateTime(r.ts,true):"-")}</td><td><strong>${esc(r.username||"System")}</strong></td><td>${r.area==="RADIUS"?'<span class="pill area-tag area-radius">RADIUS</span>':'<span class="pill area-tag area-panel">VAULT</span>'}${esc((r.action||"-").replace(/^radius\./,""))}</td><td>${esc(r.target||"-")}</td><td class="log-message">${esc(r.detail||"-")}</td><td class="m ctr">${esc(r.remote_addr||"-")}</td></tr>`).join("")+

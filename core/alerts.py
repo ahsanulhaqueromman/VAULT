@@ -40,22 +40,22 @@ def _send_alerts(title, body, token, chat_id, recipients):
 
 def send_alert(title, body, dedup_key=None, cooldown_s=300):
     """Send one alert in the background, with short timeouts and optional cooldown deduplication;
-    never blocks or fails a job or poller."""
+    return False only when admission failed and a later retry is safe."""
     token = os.environ.get("DBMS_TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("DBMS_TELEGRAM_CHAT_ID", "").strip()
     recipients = [x.strip() for x in os.environ.get("DBMS_ALERT_EMAILS", "").split(",") if x.strip()]
     if not (token and chat_id) and not recipients:
-        return
+        return True
     with _DEDUP_LOCK:
         if dedup_key:
             now = time.monotonic()
             last = _DEDUP_SENT.get(dedup_key)
             if last is not None and (now - last) < cooldown_s:
-                return
+                return True
         # A full queue must not consume the cooldown or evict another key.
         if not _ALERT_SEM.acquire(blocking=False):
-            log.warning("Alert delivery queue full; dropping alert %s", title[:80])
-            return
+            log.warning("Alert delivery queue full; alert not admitted")
+            return False
         if dedup_key:
             if len(_DEDUP_SENT) >= _DEDUP_MAX:
                 cutoff = now - max(cooldown_s, 300)
@@ -81,3 +81,5 @@ def send_alert(title, body, dedup_key=None, cooldown_s=300):
                     _DEDUP_SENT.pop(dedup_key, None)
         _ALERT_SEM.release()
         log.warning("Could not start alert delivery worker", exc_info=True)
+        return False
+    return True

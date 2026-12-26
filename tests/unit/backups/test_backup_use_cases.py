@@ -90,10 +90,10 @@ class Radius:
             raise Unavailable("down")
         return [entry(7, 3, "radius.user.create")]
 
-    def limit_violations(self, hours=24):
+    def limit_diagnostic(self, hours=24):
         if self.down:
             raise Unavailable("down")
-        return self.violations
+        return "checked", self.violations
 
 
 def make(radius=None):
@@ -161,6 +161,22 @@ class UseCaseTests(unittest.TestCase):
         uc.history("999")
         self.assertEqual(uc.queries.asked, [1000, 200])
 
+    def test_audit_coverage_distinguishes_partial_empty_and_truncated(self):
+        uc = make()
+        full = uc.audit_page("3")
+        self.assertFalse(full["partial"])
+        self.assertFalse(full["truncated"])
+        self.assertEqual(full["rows"], uc.audit_trail("3"))
+        short = uc.audit_page("2")
+        self.assertTrue(short["truncated"])
+        self.assertEqual([r["id"] for r in short["rows"]], ["p2", "r7"])
+        down = make(Radius(down=True))
+        down.audit.recent = lambda limit: []
+        result = down.audit_page("5000")
+        self.assertEqual(result, {"rows": [], "partial": True, "truncated": False, "limit": 1000})
+        down.radius.down = False
+        self.assertFalse(down.audit_page()["partial"])
+
     def test_audit_trail_merges_and_survives_radius_down(self):
         self.assertEqual([r["id"] for r in make().audit_trail()], ["p2", "r7", "p1"])
         self.assertEqual([r["area"] for r in make(Radius(down=True)).audit_trail("1")], ["Panel"])
@@ -169,6 +185,20 @@ class UseCaseTests(unittest.TestCase):
         items = make(Radius(violations=[{"username": "bob"}])).notifications(show_radius=True)["items"]
         self.assertEqual([i["key"] for i in items], ["failed", "radius-limit", "info"])
         self.assertEqual(len(make(Radius(violations=[{"username": "bob"}])).notifications(False)["items"]), 2)
+
+    def test_unavailable_notification_sources_are_not_all_clear(self):
+        from unittest.mock import Mock
+        uc = make(Radius(down=True))
+        uc.queries.notifications = lambda: []
+        uc.pings = Mock()
+        uc.pings.offline_alerts.side_effect = TimeoutError()
+        items = uc.notifications(True)["items"]
+        self.assertEqual({i["key"] for i in items}, {"radius-diagnostic-unavailable", "ping-state-unavailable"})
+        self.assertNotIn("radius-diagnostic-unavailable", [i["key"] for i in uc.notifications(False)["items"]])
+        uc.radius.down = False
+        uc.pings.offline_alerts.side_effect = None
+        uc.pings.offline_alerts.return_value = {"seq": 1, "events": []}
+        self.assertEqual(uc.notifications(True)["items"], [])
 
     def test_hardware_alarms_join_the_notifications(self):
         class Alarms:
@@ -191,7 +221,8 @@ class UseCaseTests(unittest.TestCase):
         self.assertEqual(uc.notifications(False)["ringing"], {"sound": True, "rows": [{"id": 1}]})
         uc.alarms = Alarms(broken=True)
         self.assertEqual([i["key"] for i in uc.notifications(False)["items"]], ["failed", "info"])
-        self.assertEqual(len(make(Radius(down=True)).notifications(True)["items"]), 2)
+        self.assertEqual([i["key"] for i in make(Radius(down=True)).notifications(True)["items"]],
+                         ["failed", "radius-diagnostic-unavailable", "info"])
 
     def test_logins_without_radius_are_for_administrators(self):
         class Alarms:
@@ -233,8 +264,8 @@ class UseCaseTests(unittest.TestCase):
 
         uc.pings = Pings(broken=True)
         res_err = uc.notifications(False)
-        self.assertEqual([i["key"] for i in res_err["items"]], ["failed", "info"])
-        self.assertEqual(res_err["offline"], {"sound": False, "seq": 0, "events": []})
+        self.assertEqual([i["key"] for i in res_err["items"]], ["failed", "ping-state-unavailable", "info"])
+        self.assertEqual(res_err["offline"], {"sound": False, "seq": None, "events": []})
 
     def test_download_masks_for_non_administrators(self):
         uc = make()

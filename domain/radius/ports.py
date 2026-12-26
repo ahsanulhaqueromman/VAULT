@@ -18,9 +18,9 @@ class RadiusDirectory(Protocol):
 
     def distinct_roles(self) -> list: ...                        # device-group suggestions
 
-    def limit_violations(self, hours: int = 24) -> list: ...     # accepted logins outside a user's devices
+    def limit_diagnostic(self, hours: int = 24) -> tuple[str, list]: ...     # accepted logins outside a user's devices
 
-    def disabled_but_accepted(self, hours: int = 24) -> list: ...  # deactivated users FreeRADIUS still accepted
+    def deactivation_diagnostic(self, hours: int = 24) -> tuple[str, list]: ...  # deactivated users FreeRADIUS still accepted
 
     def nas_rows(self) -> list: ...                              # NAS Clients without their secrets
 
