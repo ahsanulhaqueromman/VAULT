@@ -255,33 +255,68 @@ def delete_selected(request):
     return JsonResponse({"deleted": deleted})
 
 
+class _LeasedArchive:
+    """Hold an archive slot until the WSGI response closes its file, even on disconnect."""
+
+    def __init__(self, file, slot):
+        self._file = file
+        self._slot = slot
+        self._closed = False
+
+    def __getattr__(self, name):
+        return getattr(self._file, name)
+
+    def close(self):
+        if not self._closed:
+            self._closed = True
+            try:
+                self._file.close()
+            finally:
+                self._slot.release()
+
+
+def _archive_response(build, audit, filename):
+    # Do not occupy a Waitress worker waiting for a ZIP slot; preserve workers for other pages.
+    slot = _ZIP_SEM
+    if not slot.acquire(blocking=False):
+        raise ApiError(503, "Other backup archives are being downloaded. Please try again in a few seconds.")
+    archive = None
+    try:
+        buf, count = build()
+        archive = _LeasedArchive(buf, slot)
+        audit(count)
+        # FileResponse registers the file's close method. WSGI closes it on completion or abort.
+        return FileResponse(archive, as_attachment=True, filename=filename, content_type="application/zip")
+    except BaseException:
+        if archive is None:
+            slot.release()
+        else:
+            archive.close()
+        raise
+
+
 @api(POST="operator")
 def download_selected(request):
     """Zip of the chosen devices' backups: newest file of each, or every version when {"all": true}."""
     data = parse_json(request)
     every, names = bool(data.get("all")), rules.names(data.get("names"))
-    if not _ZIP_SEM.acquire(timeout=1.0):
-        raise ApiError(503, "Another backup archive is being prepared. Please try again in a few seconds.")
-    try:
-        buf, count = backups_uc.zip_selected(names, every, _masked(request))
-    finally:
-        _ZIP_SEM.release()
-    record_audit(request, "backup.download_zip", f"{len(names)} device(s)", f"files={count}; all_versions={every}")
     filename = "Selected_All_Backups.zip" if every else "Selected_Latest_Backups.zip"
-    return FileResponse(buf, as_attachment=True, filename=filename, content_type="application/zip")
+    return _archive_response(
+        lambda: backups_uc.zip_selected(names, every, _masked(request)),
+        lambda count: record_audit(request, "backup.download_zip", f"{len(names)} device(s)",
+                                   f"files={count}; all_versions={every}"),
+        filename,
+    )
 
 
 @api(GET="operator")
 def download_all(request):
     """Zip with the newest backup of every device."""
-    if not _ZIP_SEM.acquire(timeout=1.0):
-        raise ApiError(503, "Another backup archive is being prepared. Please try again in a few seconds.")
-    try:
-        buf, count = backups_uc.zip_all(_masked(request))
-    finally:
-        _ZIP_SEM.release()
-    record_audit(request, "backup.download_all", "all devices", f"files={count}")
-    return FileResponse(buf, as_attachment=True, filename="All_Latest_Backups.zip", content_type="application/zip")
+    return _archive_response(
+        lambda: backups_uc.zip_all(_masked(request)),
+        lambda count: record_audit(request, "backup.download_all", "all devices", f"files={count}"),
+        "All_Latest_Backups.zip",
+    )
 
 
 # ---------- reports ----------
