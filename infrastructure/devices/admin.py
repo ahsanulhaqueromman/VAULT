@@ -5,7 +5,7 @@ from infrastructure.devices.models import Device
 
 @admin.register(Device)
 class DeviceAdmin(admin.ModelAdmin):
-    list_display = ("ip", "name", "device_type", "last_status", "last_run")
+    list_display = ("ip", "name", "device_type", "backup_enabled", "last_status", "last_run")
     list_filter = ("device_type", "last_status", "schedule_override")
     search_fields = ("ip", "name")
     exclude = ("password", "secret")          # encrypted values are never shown in the admin

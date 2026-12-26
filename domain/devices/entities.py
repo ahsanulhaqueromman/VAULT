@@ -24,6 +24,7 @@ class Device:
     created_by_id: Optional[int] = None
     created_by_name: str = ""
     id: Optional[int] = None
+    backup_enabled: bool = True
 
     @property
     def has_password(self):
@@ -42,6 +43,8 @@ class Device:
         """Copy validated input (DeviceInput) onto the device, encrypting any typed password."""
         self.name, self.ip, self.device_type = data.name, data.ip, data.device_type
         self.username, self.command, self.port = data.username, data.command, data.port
+        if data.backup_enabled is not None:
+            self.backup_enabled = data.backup_enabled
         if data.password is not None:
             self.password = box.encrypt(data.password)
         if data.secret is not None:
@@ -65,10 +68,12 @@ class DeviceInput:
     port: int = 22
     password: Optional[str] = None
     secret: Optional[str] = None
+    backup_enabled: Optional[bool] = None
 
     def with_address(self, ip, name):
         return DeviceInput(name=name, ip=ip, device_type=self.device_type, username=self.username,
-                           command=self.command, port=self.port, password=self.password, secret=self.secret)
+                           command=self.command, port=self.port, password=self.password, secret=self.secret,
+                           backup_enabled=self.backup_enabled)
 
 
 @dataclass(frozen=True)

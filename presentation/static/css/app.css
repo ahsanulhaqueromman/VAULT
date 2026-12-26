@@ -623,7 +623,6 @@ pre .r,.l.r{color:#ff9aa2;background:rgba(239,68,68,.12)}
 .schedule-heading .d{max-width:740px;margin:0}
 .schedule-mark{display:grid;place-items:center;flex:0 0 46px;height:46px;border-radius:13px;background:var(--info-bg);color:var(--blue);font-size:24px;border:1px solid color-mix(in srgb,var(--blue) 20%,transparent);transition:transform .35s var(--ease)}
 .card:hover .schedule-mark{transform:rotate(-8deg) scale(1.04)}
-.schedule-card::before{content:"";position:absolute;inset:0 auto 0 0;width:4px;border-radius:var(--r) 0 0 var(--r);background:var(--grad)}
 .fg{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;margin-bottom:12px}
 .schedule-config-grid{grid-template-columns:repeat(auto-fit,minmax(260px,1fr));align-items:start;margin:16px 0}   /* wide enough for "Monthly — selected dates" */
 .schedule-config-grid>label{font-weight:600}

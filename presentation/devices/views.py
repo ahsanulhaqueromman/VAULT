@@ -97,7 +97,8 @@ def device_detail(request, pk):
     if request.method == "GET":
         device = container.devices().get(pk)
         return JsonResponse({"id": device.id, "name": device.name, "ip": device.ip,
-                             "device_type": device.device_type, "last_status": device.last_status})
+                             "device_type": device.device_type, "last_status": device.last_status,
+                             "backup_enabled": device.backup_enabled})
     if request.method == "DELETE":
         device = container.devices().delete(pk)
         record_audit(request, "device.delete", device.label, "Device removed; backup files were retained")
@@ -112,8 +113,27 @@ def device_detail(request, pk):
     job, state = devices_uc.start_save_backup([device], actor, edited=True)
     clear_notif_cache()
     action = "Hardware replacement" if data.get("hardware_replaced") is True else "Device updated"
-    record_audit(request, "device.update", device.label, f"{action}, backup {state}")
+    record_audit(request, "device.update", device.label, f"{action}, backup {state}; backups {'enabled' if device.backup_enabled else 'paused'}")
     return JsonResponse({"ok": True, "backup": state, "job": job})
+
+
+@api(POST="operator")
+def backup_enabled(request, pk):
+    """Pause or resume configuration collection, independent of SNMP settings."""
+    devices_uc, actor = container.devices(), actor_of(request)
+    data = parse_json(request)
+    if "enabled" not in data:
+        raise ApiError(400, "Choose whether configuration backups are enabled")
+    device, changed = devices_uc.set_backup_enabled(pk, data["enabled"])
+    state = "not_needed" if device.backup_enabled else "paused"
+    job = None
+    if changed:
+        action = "enabled" if device.backup_enabled else "paused"
+        record_audit(request, "device.backup_" + action, device.label, f"Configuration backups {action}")
+        if device.backup_enabled:
+            job, state = devices_uc.start_save_backup([device], actor, edited=True)
+        clear_notif_cache()
+    return JsonResponse({"ok": True, "backup_enabled": device.backup_enabled, "backup": state, "job": job})
 
 
 @api(POST="admin")

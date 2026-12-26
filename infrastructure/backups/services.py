@@ -237,6 +237,9 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
     label = device.name or device.ip
     suffix = f" ({reason})" if reason else ""
     try:
+        from infrastructure.devices.queries import backup_disabled_ids
+        if not getattr(device, "backup_enabled", True) or device.id in backup_disabled_ids([device.id]):
+            return _result(device, label, "CANCELLED", message="Configuration backups paused; no SSH attempted.")
         from core.netguard import resolve_allowed_host
         # Batch jobs pass a completed preflight result so every device is pinged before
         # the SSH phase begins. Single-device calls can still perform their own check.
@@ -276,6 +279,8 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
         ).order_by("-id").first()
         if replacement and replacement.snapshot_at:
             replacement = None
+        if device.id in backup_disabled_ids([device.id]):
+            return _result(device, label, "CANCELLED", message="Configuration backups paused; no SSH attempted.")
         fetched = ssh_client.fetch_config(device, approved_ip=approved_ip,
                                           login_guard=getattr(abort, "login_guard", None))
         if _stopped(abort):                  # the session answered after Stop backup: discard what it read
@@ -370,6 +375,9 @@ def start_manual_backup(ids, force_ssh, started_by, *, confirmed_address=None):
     targets = devices.devices_with_ids(ids)
     if not targets:
         raise ApiError(400, "No devices selected")
+    targets = [d for d in targets if getattr(d, "backup_enabled", True)]
+    if not targets:
+        raise ApiError(400, "Configuration backups are paused for the selected devices. Resume backups first.")
     if confirmed_address is not None:
         if force_ssh or len(ids) != 1 or len(targets) != 1 or targets[0].ip != confirmed_address:
             raise ApiError(400, "The selected device or its address changed. Refresh and confirm again.")

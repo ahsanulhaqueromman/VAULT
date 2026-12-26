@@ -154,11 +154,13 @@ class DashboardUseCases:
 
     def backup_age(self, storage_available=True):
         """Keep collection recency separate from verification. No cached green recovery counts."""
-        devices = [(d.id, d.name, d.ip) for d in self.devices.devices_by_id()]
+        inventory = self.devices.devices_by_id()
+        devices = [(d.id, d.name, d.ip) for d in inventory if getattr(d, "backup_enabled", True)]
         now = self.clock()
         # Cache only the expensive historical aggregation. Verification uses a fresh device binding.
         collected = self.cache.remember("dash-newest-good", 120, self.backups.newest_good)
         age = rules.backup_age(devices, collected, now)
+        age["paused"] = len(inventory) - len(devices)
         try:
             points = self.backups.recovery_points() if storage_available else {}
         except Exception:

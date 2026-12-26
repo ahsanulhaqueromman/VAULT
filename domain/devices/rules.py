@@ -74,8 +74,15 @@ def validate(data):
         raise ValidationError("Password must be text", field="password")
     if raw_secret is not None and not isinstance(raw_secret, str):
         raise ValidationError("Enable secret must be text", field="secret")
+    enabled = backup_enabled(data["backup_enabled"]) if "backup_enabled" in data else None
     return DeviceInput(name=name, ip=ip, device_type=device_type, username=username, command=command,
-                       port=port, password=raw_password or None, secret=raw_secret or None)
+                       port=port, password=raw_password or None, secret=raw_secret or None, backup_enabled=enabled)
+
+
+def backup_enabled(value):
+    if type(value) is not bool:
+        raise ValidationError("Choose whether configuration backups are enabled", field="backup_enabled")
+    return value
 
 
 def require_basics(data):
@@ -185,7 +192,7 @@ def inventory_page(
     hw_by_ip = hw_ip_severity or {}
     up = lambda d: bool((_ping_of(d, ping) or {}).get("up"))
     down = lambda d: _ping_of(d, ping) is not None and not _ping_of(d, ping).get("up")
-    failed = lambda d: d.last_status == "FAILED"
+    failed = lambda d: getattr(d, "backup_enabled", True) and d.last_status == "FAILED"
 
     def _hw_rank(d):
         sevs = (hw_by_id.get(d.id), hw_by_ip.get(d.ip))
@@ -223,7 +230,7 @@ def inventory_page(
                 p = _ping_of(d, ping)
                 return -2 if p is None else ((p.get("ms") or 0) if p.get("up") else -1)
             if sort == "status":
-                return d.last_status or ""
+                return (d.last_status or "") if getattr(d, "backup_enabled", True) else "PAUSED"
             return d.last_run.timestamp() if d.last_run else float("-inf")
         found.sort(key=key, reverse=direction == -1)
     pages = max(1, -(-len(found) // size))

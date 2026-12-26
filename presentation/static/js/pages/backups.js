@@ -322,6 +322,7 @@ async function loadDevicePage(id){
   $("#dpTitle").textContent="Loading…";$("#dpSub").textContent="";
   $("#dpKpis").innerHTML="";$("#dpGroup").innerHTML="";
   $("#dpDelAll").hidden=true;
+  $("#dpBackupToggle").hidden=true;$("#dpBackupPaused").hidden=true;
   const cntEl=$("#dpTabBackupsCnt");if(cntEl){cntEl.hidden=true;cntEl.textContent=""}
   if(typeof initDeviceTabs==="function")initDeviceTabs();
   try{
@@ -332,6 +333,19 @@ async function loadDevicePage(id){
     if(devPageId!==id)return;
     if(!d){toastNextPage("That device is no longer in the inventory; it may have been deleted.",{type:"warning",title:"Device not found"});showTab("devices");return}
     $("#dpTitle").textContent=d.name||d.ip;
+    const paused=d.backup_enabled===false, toggle=$("#dpBackupToggle");
+    toggle.hidden=false;toggle.disabled=false;toggle.textContent=paused?"Resume backups":"Pause backups";
+    $("#dpBackupPaused").hidden=!paused;
+    toggle.onclick=async()=>{
+      toggle.disabled=true;
+      try{
+        const saved=await api("/api/devices/"+id+"/backup-enabled",J("POST",{enabled:paused}));
+        if(saved.job&&saved.backup==="started")trackJob(saved.job);
+        const notice=paused?(saved.backup==="failed"?"Backups enabled; could not start the first collection.":"Configuration backups resumed."):"Configuration backups paused. SNMP is unchanged; an already-running SSH collection may finish.";
+        toast(notice,{type:saved.backup==="failed"?"warning":"success"});loadDevices();
+        if(devPageId===id)await loadDevicePage(id);
+      }catch(e){toast(e.message,{type:"error"})}finally{toggle.disabled=false}
+    };
     $("#dpSub").textContent=`${d.ip} · ${vInfo(d.device_type).label||d.device_type}`;
     { const lg=$("#dpLogo"); const grp=vInfo(d.device_type).group||d.device_type; lg.className="brand-logo v-"+slug(grp); lg.title=grp; lg.innerHTML=brandMark(d.device_type); }
     if(typeof loadDeviceSnmp==="function")loadDeviceSnmp(id);
@@ -345,7 +359,7 @@ async function loadDevicePage(id){
       `<div class="kpi ki-archive"><small>Saved versions</small><strong>${files.length}</strong></div>`+
       `<div class="kpi ki-clock"><small>Latest backup</small><strong class="sm2">${latest?esc(fmtBdDateTime(latest.time)):"Never"}</strong></div>`+
       `<div class="kpi ki-disk"><small>Total backup size</small><strong>${files.length?dpBytes(files.reduce((n,f)=>n+(f.size||0),0)):"-"}</strong></div>`+
-      `<div class="kpi ki-check"><small>Last backup status</small><strong class="sm2">${pill(d.last_status)}</strong></div>`;
+      `<div class="kpi ki-check"><small>Backup status</small><strong class="sm2">${paused?'<span class="pill">Paused</span>':pill(d.last_status)}</strong></div>`;
 
     /* --- this device only, laid out exactly like a device card in the Backups tab:
            header, latest version, dated folder tree, then "Show older versions" --- */

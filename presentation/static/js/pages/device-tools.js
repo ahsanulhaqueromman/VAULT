@@ -4,7 +4,7 @@ const deviceTools=(()=>{
   const formatTime=value=>esc(fmtBdDateTime(value));
   const error=e=>toast(e.message,{type:"error"});
   let deviceId,watchRequest=0,portRequest=0;
-  [dialog,finder].forEach(d=>d.querySelector("[data-close]").onclick=()=>d.close());
+  [dialog,finder].forEach(d=>d.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>d.close()));
 
   async function refresh(){
     if(!watch)return;
@@ -15,7 +15,7 @@ const deviceTools=(()=>{
       const cards=pins.map(d=>`<div class="watch-item">
         <a href="/devices/${d.id}"><b><span class="pin-mark">&#9733;</span> ${esc(d.name||d.ip)}</b>
           <small>${esc(d.ip)} &middot; ${d.last_run?formatTime(d.last_run):"No backup yet"}</small></a>
-        ${pill(d.last_status)}<button class="link" data-unpin="${d.id}" aria-label="Unpin ${esc(d.name||d.ip)}">Unpin</button></div>`).join("");
+        ${d.backup_enabled===false?'<span class="pill">Paused</span>':pill(d.last_status)}<button class="link" data-unpin="${d.id}" aria-label="Unpin ${esc(d.name||d.ip)}">Unpin</button></div>`).join("");
       const work=maintenance.map(d=>`<div class="watch-item">
         <a href="/devices/${d.id}"><b>${esc(d.name||d.ip)}</b><small>Maintenance until ${formatTime(d.maintenance_until)}</small></a>
         <button class="link op" data-end="${d.id}">End now</button></div>`).join("");
@@ -42,7 +42,14 @@ const deviceTools=(()=>{
   function maintenance(device){
     deviceId=device.id;
     const active=device.maintenance_until;
-    $("#maintDevice").textContent=(device.name||device.ip)+(active?" until "+fmtBdDateTime(active):"");
+    $("#maintDevice").textContent=device.name||device.ip;
+    const address=$("#maintAddress"), status=$("#maintStatus"), until=$("#maintUntil");
+    address.textContent=device.ip||"";
+    address.hidden=!(device.name&&device.ip);
+    status.textContent=active?"Maintenance active":"Not in maintenance";
+    status.classList.toggle("is-active",Boolean(active));
+    until.textContent=active?"Current window ends "+fmtBdDateTime(active):"";
+    until.hidden=!active;
     $("#endMaint").hidden=!active;
     $("#maintMinutes").value="60";
     $("#saveMaint").textContent=active?"Update duration":"Start maintenance";

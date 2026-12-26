@@ -180,7 +180,7 @@ def drop_queued_ids(ids):
 
 def start_job(devices, reason="", started_by="", *, confirmed_address=None):
     """Start one backup job; returns its id, or None when another job is still running."""
-    devices = list(devices)
+    devices = [d for d in devices if getattr(d, "backup_enabled", True)]
     if not devices:
         return None
     if confirmed_address is not None and (
@@ -189,6 +189,11 @@ def start_job(devices, reason="", started_by="", *, confirmed_address=None):
         from core.exceptions import ApiError
         raise ApiError(400, "Confirm the current address of exactly one selected device")
     with _start_guard():
+        from infrastructure.devices.queries import backup_disabled_ids
+        paused = backup_disabled_ids([d.id for d in devices])
+        devices = [d for d in devices if d.id not in paused]
+        if not devices:
+            return None
         if reason in ("device-added", "device-edited", "device-replaced"):
             # Repeated saves during one job need only one backup of the latest settings.
             if job_running():
@@ -201,7 +206,7 @@ def start_job(devices, reason="", started_by="", *, confirmed_address=None):
             # A save can race the scheduler between reading the queue and taking this lock.
             from infrastructure.devices import queries
             waiting = set(get_id_list(_QUEUE_KEY))
-            devices = queries.devices_with_pks([d.id for d in devices if d.id in waiting])
+            devices = [d for d in queries.devices_with_pks([d.id for d in devices if d.id in waiting]) if d.backup_enabled]
             if not devices:
                 return None
         job = BackupJob.objects.create(id=uuid.uuid4().hex[:8], total=len(devices),

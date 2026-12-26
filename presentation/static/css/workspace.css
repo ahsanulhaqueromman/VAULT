@@ -865,7 +865,52 @@ body[data-page="backups"]{
 .watch-item .link{min-height:36px}
 .pin-mark{color:light-dark(#a46400,#ffd266)}
 #portsDialog,#maintDialog{overflow-wrap:anywhere}
-#maintDialog .panel-head h3{margin:0}
+/* A maintenance window is an alert-policy edit, not a device outage. Keep its scope prominent. */
+#maintDialog{--maint-pad:22px;width:min(510px,calc(100% - 24px));border-color:var(--line)}
+.maint-head{display:flex;align-items:center;gap:12px;padding:var(--maint-pad);padding-bottom:16px;border-bottom:1px solid var(--line)}
+.maint-symbol{display:grid;place-items:center;flex:none;width:46px;height:46px;border-radius:13px;background:var(--warn-bg);color:var(--warn);border:1px solid color-mix(in srgb,var(--warn) 18%,transparent)}
+.maint-heading{flex:1;min-width:0}
+.maint-heading h2{margin:0;color:var(--ink);font-size:20px;line-height:1.25;font-weight:700;letter-spacing:-.03em}
+.maint-heading p{margin:4px 0 0;color:var(--mute);font-size:13px;line-height:1.45}
+.maint-head .x{align-self:flex-start;width:44px;height:44px;border-radius:50%;background:var(--soft)}
+#maintForm{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;padding:18px var(--maint-pad) var(--maint-pad)}
+.maint-device{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px 12px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--soft)}
+.maint-identity{display:grid;gap:4px;min-width:0;flex:1 1 140px}
+.maint-eyebrow{font-size:11.5px;color:var(--mute);font-weight:650;letter-spacing:.025em}
+#maintDevice{font-size:15px;line-height:1.35;color:var(--ink)}
+#maintAddress{font:12px var(--mono);color:var(--mute)}
+.maint-status{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;padding:5px 9px;border-radius:20px;background:var(--idle-bg);color:var(--idle-ink);font-size:12px;font-weight:650}
+.maint-status::before{content:"";width:7px;height:7px;flex:none;border-radius:50%;background:currentColor}
+.maint-status.is-active{background:var(--warn-bg);color:var(--warn)}
+#maintUntil{flex-basis:100%;margin:2px 0 0;padding-top:10px;border-top:1px solid var(--line);color:var(--mute);font-size:12.5px;line-height:1.45}
+.maint-impact{display:grid;gap:13px;padding-inline:2px}
+.maint-impact>div{display:flex;align-items:flex-start;gap:10px}
+.maint-impact-icon{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:9px}
+.maint-impact-icon.paused{background:var(--warn-bg);color:var(--warn)}
+.maint-impact-icon.continuing{background:var(--ok-bg);color:var(--ok)}
+.maint-impact p{display:grid;gap:3px;margin:0;min-width:0;line-height:1.45}
+.maint-impact p strong{color:var(--ink);font-size:13px;font-weight:650}
+.maint-impact p span{color:var(--mute);font-size:12.5px}
+.maint-duration{color:var(--ink);font-size:13px;line-height:1.45}
+.maint-duration select{min-height:46px}
+.maint-duration small{font-size:12px;font-weight:400;color:var(--mute)}
+#maintDialog .maint-actions{display:flex;flex-wrap:wrap;gap:8px;margin:0;padding:15px 0 0;border-top:1px solid var(--line);position:static}
+.maint-actions .b{min-height:44px}
+.maint-actions .maint-end{margin-right:auto;color:var(--warn)}
+.maint-actions .maint-end:hover{background:var(--warn-bg);border-color:var(--warn)}
+@media(max-width:760px){
+  #maintDialog{--maint-pad:18px;width:100%;max-height:92dvh;border-radius:18px 18px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+  .maint-heading h2{font-size:19px}
+  .maint-duration select{font-size:16px}
+}
+@media(max-width:380px){
+  #maintDialog{--maint-pad:14px}
+  .maint-head{gap:9px}
+  .maint-symbol{width:39px;height:39px}
+  #maintForm{gap:15px}
+  #maintDialog .maint-actions .b.p{flex:1 0 100%}
+  #maintDialog .maint-actions .b:not(.p){flex:1}
+}
 #portsDialog{--port-pad:24px;width:min(640px,calc(100% - 32px));max-height:min(78dvh,720px);border-color:var(--line);border-radius:18px}
 /* Hold the search field in place as results appear or change. */
 @media(min-width:761px) and (min-height:481px){
@@ -948,7 +993,6 @@ body[data-page="backups"]{
   .port-results{min-height:100px}
 }
 
-#maintForm .hint{margin:0}
 @media(max-width:760px){
   #deviceWatch{max-height:320px}
   #deviceWatch .replacement a{flex-basis:100%}

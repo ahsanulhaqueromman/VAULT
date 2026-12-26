@@ -45,6 +45,10 @@ def update_retry_queue(results, intended=(), cancelled=False):
         pending, info = rules.apply_job_results(get_id_list("pending_backup_device_ids"), retry_info(), results,
                                                 intended, cancelled, now, settings.RECONNECT_RETRY_SECONDS,
                                                 settings.RETRY_MAX_DAYS)
+        from infrastructure.devices.queries import backup_disabled_ids
+        paused = backup_disabled_ids(pending)
+        pending = set(pending) - paused
+        info = {k: v for k, v in info.items() if int(k) not in paused}
         put_settings({"pending_backup_device_ids": json.dumps(sorted(pending)), RETRY_INFO_KEY: json.dumps(info),
                       "pending_retry_after": str(now + settings.RECONNECT_RETRY_SECONDS) if pending else "0"})
         return pending
@@ -111,7 +115,7 @@ def scheduler_tick():
         from infrastructure.monitoring.services import ping_many
         with _retry_guard():
             pending_ids = get_json_list("pending_backup_device_ids")
-            candidates = devices.devices_with_pks(pending_ids)
+            candidates = [d for d in devices.devices_with_pks(pending_ids) if d.backup_enabled]
             info, now = retry_info(), time.time()
             existing_ids = {int(d.id) for d in candidates}
             gone = {int(i) for i in pending_ids if str(i).isdigit()} - existing_ids
@@ -155,7 +159,10 @@ def scheduler_tick():
     queued_ids = get_json_list("queued_backup_device_ids")
     if queued_ids:
         from infrastructure.backups.backup_jobs import drop_queued_ids
-        queued_devices = devices.devices_with_pks(queued_ids)
+        queued_devices = [d for d in devices.devices_with_pks(queued_ids) if d.backup_enabled]
+        # Drop paused/deleted IDs even when the queue contains other eligible devices.
+        waiting = {d.id for d in queued_devices}
+        drop_queued_ids([i for i in queued_ids if str(i).isdigit() and int(i) not in waiting])
         if queued_devices and start_job(queued_devices, reason="device-added-queue"):
             return
         if not queued_devices:
@@ -165,7 +172,7 @@ def scheduler_tick():
     # configure_auto_backup management command, back up the current inventory once.
     # This is a read-only SSH collection job; it does not push configuration to devices.
     if get_setting("initial_backup_pending") == "1":
-        all_devices = list(devices.devices_by_id())
+        all_devices = [d for d in devices.devices_by_id() if d.backup_enabled]
         if not all_devices:
             put_settings({"initial_backup_pending": "0"})
         elif start_job(all_devices, reason="initial-rollout"):
@@ -175,8 +182,8 @@ def scheduler_tick():
     # One global schedule applies to every configured device (re-read settings after ping_many).
     values = all_settings()
     due_global = is_due(values)
-    due_devices = list(devices.devices_by_id()) if due_global else []
-    if due_devices and start_job(due_devices, "scheduled"):
+    due_devices = [d for d in devices.devices_by_id() if d.backup_enabled] if due_global else []
+    if due_global and (not due_devices or start_job(due_devices, "scheduled")):
         put_settings({"sched_last": str(time.time())})
 
 
@@ -215,7 +222,7 @@ def change_backup_tick():
     good = {ip: ts.timestamp() for ip, ts in newest_good_backups(changes.keys()).items()}
     tried = rules.prune_tried({ip: _safe_float(t) for ip, t in get_json_dict(CHANGE_TRIED_KEY).items()}, now)
     due = rules.change_backups_due(changes, good, tried, now, since, saved)
-    by_ip = {d.ip: d for d in devices.devices_with_ips(due)}      # only devices in Device Inventory
+    by_ip = {d.ip: d for d in devices.devices_with_ips(due) if d.backup_enabled}      # only devices in Device Inventory
     targets = [by_ip[ip] for ip in due if ip in by_ip][:rules.CHANGE_MAX_DEVICES]
     if not targets or not start_job(targets, "config-change"):
         return

@@ -44,6 +44,11 @@ def get_device(pk):
     return to_entity(row)
 
 
+def backup_disabled_ids(ids):
+    """IDs explicitly paused for backup only; monitoring never calls this filter."""
+    return set(DeviceRow.objects.filter(id__in=list(ids), backup_enabled=False).values_list("pk", flat=True))
+
+
 def device_names(pk_list):
     """[{id, name, ip, last_status, last_run}] for these ids (alerts)."""
     return list(DeviceRow.objects.filter(pk__in=pk_list).values("id", "name", "ip", "last_status", "last_run"))
@@ -52,7 +57,7 @@ def device_names(pk_list):
 def failing_devices():
     """Devices whose latest backup attempt FAILED (current state), newest first - for the notifications centre."""
     from infrastructure.devices.operations import maintained
-    return list(DeviceRow.objects.filter(last_status="FAILED").exclude(pk__in=maintained())
+    return list(DeviceRow.objects.filter(last_status="FAILED", backup_enabled=True).exclude(pk__in=maintained())
                 .order_by(F("last_run").desc(nulls_last=True), "-id")
                 .values("id", "name", "ip", "last_status", "last_run"))
 
@@ -89,7 +94,8 @@ def device_count():
 
 def type_and_status():
     """[(device_type, last_status)] of every device - the Dashboard vendor and result charts."""
-    return list(DeviceRow.objects.values_list("device_type", "last_status"))
+    return [(kind, status if enabled else "PAUSED") for kind, status, enabled in
+            DeviceRow.objects.values_list("device_type", "last_status", "backup_enabled")]
 
 
 def names_by_ip():

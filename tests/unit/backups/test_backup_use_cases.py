@@ -395,6 +395,45 @@ class UseCaseTests(unittest.TestCase):
                 req_dl_all = SimpleNamespace(method="GET", path="/api/download-all", GET={}, user=user)
                 self.assertEqual(bk_views.download_all(req_dl_all).status_code, 403)
 
+                # Both ZIP endpoints share slots through transfer, not just generation.
+                from io import BytesIO
+                from threading import BoundedSemaphore
+                from core.exceptions import ApiError
+                with mock.patch.object(bk_views, "_ZIP_SEM", BoundedSemaphore(2)):
+                    req_dl_all.user = OperatorUser()
+                    req_zip.user = OperatorUser()
+                    first = BytesIO(b"first")
+                    second = BytesIO(b"second")
+                    fake_bk.zip_all.return_value = (first, 1)
+                    fake_bk.zip_selected.return_value = (second, 1)
+                    a = bk_views.download_all(req_dl_all)
+                    with mock.patch.object(bk_views, "parse_json", return_value={"names": ["sw1"], "all": False}):
+                        b = bk_views.download_selected(req_zip)
+                    self.assertEqual(a.body.read(), b"first")
+                    self.assertEqual(b.body.read(), b"second")
+                    self.assertEqual(bk_views.download_all(req_dl_all).status_code, 503)
+                    fake_bk.zip_all.assert_called_once_with(True)
+                    a.body.close()
+                    a.body.close()
+                    self.assertTrue(first.closed)
+                    fake_bk.zip_all.side_effect = ApiError(409, "unreadable")
+                    self.assertEqual(bk_views.download_all(req_dl_all).status_code, 409)
+                    fake_bk.zip_all.side_effect = None
+                    third = BytesIO(b"third")
+                    fake_bk.zip_all.return_value = (third, 1)
+                    with mock.patch.object(bk_views, "record_audit", side_effect=ApiError(409, "audit failed")):
+                        self.assertEqual(bk_views.download_all(req_dl_all).status_code, 409)
+                    self.assertTrue(third.closed)
+                    fourth = BytesIO(b"fourth")
+                    fake_bk.zip_all.return_value = (fourth, 1)
+                    c = bk_views.download_all(req_dl_all)
+                    self.assertEqual(c.status_code, 200)
+                    self.assertEqual(bk_views.download_all(req_dl_all).status_code, 503)
+                    c.body.close()
+                    b.body.close()
+                    self.assertTrue(second.closed)
+                    self.assertTrue(fourth.closed)
+
                 req_live = SimpleNamespace(method="GET", path="/api/snmp/devices/15/live", GET={"fresh": "1"}, user=user)
                 resp_live = snmp_views.device_live(req_live, 15)
                 self.assertEqual(resp_live.status_code, 200)

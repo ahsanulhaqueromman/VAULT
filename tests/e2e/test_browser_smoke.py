@@ -126,6 +126,12 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(settings_response.status, 200)
         self.assertEqual(self.page.locator("body").get_attribute("data-page"), "settings")
 
+        cards = self.page.locator("#settings .schedule-card")
+        self.assertGreater(cards.count(), 0)
+        for card in cards.all():
+            self.assertIn(card.evaluate("(el) => getComputedStyle(el, '::before').content"), ("none", "normal"))
+            self.assertEqual(card.evaluate("(el) => getComputedStyle(el).borderLeftWidth"), "1px")
+
         self.page.locator("#userMenu summary").click()
         self.page.locator("#themeBtn").click()
         self.assertEqual(self.page.locator("html").get_attribute("data-theme"), "light")
@@ -272,6 +278,42 @@ class BrowserSmokeTests(unittest.TestCase):
         tile.click()
         first_device.wait_for()
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assert_no_page_errors()
+
+    def test_device_backup_pause_control_preserves_saved_versions_and_snmp_view(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        device = {"id": 1, "name": "Core", "ip": "192.0.2.1", "device_type": "cisco_ios",
+                  "backup_enabled": True, "last_status": "SUCCESS"}
+        fixtures = {
+            "/api/devices/1": device,
+            "/api/backup-tree/1": {"device": "Core", "years": []},
+            "/api/backups/Core": [{"file": "2026/12/21/Core.txt", "time": "2026-12-21 12:30:00", "size": 1500}],
+            "/api/snmp/devices/1": {"enabled": True, "last_status": "OK"},
+            "/api/snmp/devices/1/live": {"interfaces": []},
+        }
+        for path in fixtures:
+            self.page.route(f"**{path}", lambda route: route.fulfill(json=fixtures[urlparse(route.request.url).path]))
+        def toggle(route):
+            device["backup_enabled"] = route.request.post_data_json["enabled"]
+            route.fulfill(json={"ok": True, "backup_enabled": device["backup_enabled"],
+                                "backup": "not_needed" if device["backup_enabled"] else "paused", "job": None})
+        self.page.route("**/api/devices/1/backup-enabled", toggle)
+        self.page.goto(f"{BASE_URL}/devices/1")
+        button = self.page.locator("#dpBackupToggle")
+        expect(button).to_have_text("Pause backups")
+        expect(self.page.locator("#dpGroup")).to_contain_text("1 saved version")
+        button.click()
+        expect(button).to_have_text("Resume backups")
+        expect(self.page.locator("#dpBackupPaused")).to_be_visible()
+        expect(self.page.locator("#dpGroup")).to_contain_text("1 saved version")
+        self.page.locator("#dpTabBtnSnmp").click()
+        expect(self.page.locator("#dpTabSnmp")).to_be_visible()
+        button.click()
+        expect(button).to_have_text("Pause backups")
+        self.page.locator("#dpTabBtnBackups").click()
+        expect(self.page.locator("#dpBackupPaused")).to_be_hidden()
+        self.page.set_viewport_size({"width": 360, "height": 800})
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 361)
         self.assert_no_page_errors()
 
     def test_device_backup_header_compares_previous_and_selected_versions(self):
@@ -462,6 +504,70 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertFalse(self.page.locator("#selBar").is_visible())
         self.page.locator('#devChips [data-f="all"]').click()
         self.assertNotIn("filter=", self.page.url)
+        self.assert_no_page_errors()
+
+    def test_maintenance_dialog_start_update_cancel_and_end(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        device = {"id": 1, "name": "Campus distribution switch", "ip": "192.0.2.1",
+                  "device_type": "cisco_ios", "maintenance_until": None}
+        data = {"rows": [device], "page": 1, "pages": 1, "size": 10, "total": 1, "ping": {},
+                "counts": {"all": 1, "online": 0, "offline": 0, "failed": 0}}
+        attempts = []
+        def maintenance(route):
+            payload = route.request.post_data_json
+            attempts.append(payload)
+            device["maintenance_until"] = "2026-12-26T12:00:00Z" if payload["minutes"] else None
+            route.fulfill(json={})
+
+        self.page.route("**/api/devices?*", lambda route: route.fulfill(json=data))
+        self.page.route("**/api/ping*", lambda route: route.fulfill(json={}))
+        self.page.route("**/api/devices/1/maintenance", maintenance)
+        self.page.goto(f"{BASE_URL}/devices")
+        dialog = self.page.locator("#maintDialog")
+
+        def open_dialog():
+            self.page.locator("#devList .menu-btn").first.click()
+            self.page.locator('#rowMenu [data-do="maintenance"]').click()
+            expect(dialog).to_be_visible()
+            expect(dialog.locator("#maintDevice")).to_have_text(device["name"])
+            expect(dialog.locator("#maintAddress")).to_have_text(device["ip"])
+            self.assertTrue(dialog.locator("#maintMinutes").evaluate("el => el === document.activeElement"))
+            self.assertTrue(dialog.evaluate("el => el.scrollWidth <= el.clientWidth"))
+            self.assertTrue(dialog.locator("#saveMaint").evaluate("el => el.offsetHeight >= 44"))
+
+        open_dialog()
+        expect(dialog.locator("#maintStatus")).to_have_text("Not in maintenance")
+        expect(dialog.locator("#maintUntil")).to_be_hidden()
+        expect(dialog.locator("#endMaint")).to_be_hidden()
+        expect(dialog.get_by_text("Operations continue")).to_be_visible()
+        expect(dialog.locator("#maintMinutes")).to_have_value("60")
+        dialog.get_by_role("button", name="Cancel").click()
+        expect(dialog).to_be_hidden()
+        self.assertEqual(attempts, [])
+        open_dialog()
+        self.page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+        self.assertEqual(attempts, [])
+        open_dialog()
+        dialog.locator("#maintMinutes").select_option("30")
+        dialog.get_by_role("button", name="Start maintenance").click()
+        expect(dialog).to_be_hidden()
+        self.assertEqual(attempts, [{"minutes": 30}])
+
+        self.page.set_viewport_size({"width": 320, "height": 720})
+        self.page.emulate_media(color_scheme="dark")
+        open_dialog()
+        expect(dialog.locator("#maintStatus")).to_have_text("Maintenance active")
+        expect(dialog.locator("#maintUntil")).to_contain_text("Current window ends")
+        expect(dialog.locator("#endMaint")).to_be_visible()
+        dialog.locator("#maintMinutes").select_option("120")
+        dialog.get_by_role("button", name="Update duration").click()
+        expect(dialog).to_be_hidden()
+        open_dialog()
+        dialog.locator("#endMaint").click()
+        expect(dialog).to_be_hidden()
+        self.assertEqual(attempts, [{"minutes": 30}, {"minutes": 120}, {"minutes": 0}])
+        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.assert_no_page_errors()
 
     def test_mobile_port_directory_and_maintenance(self):

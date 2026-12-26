@@ -34,7 +34,7 @@ function hwAlarmBadges(d){
 }
 function rowTone(d){
   const list=Array.isArray(d.hw_alarms)?d.hw_alarms:[];
-  if(d.last_status==="FAILED"||list.some(a=>a.severity==="critical"))return "bad";
+  if((d.backup_enabled!==false&&d.last_status==="FAILED")||list.some(a=>a.severity==="critical"))return "bad";
   if(list.some(a=>a.severity==="warning"))return "warn";
   return "";
 }
@@ -88,11 +88,11 @@ function drawDevices(){
   const list=devRows,total=devMeta.total,any=devMeta.counts.all,bar=pagerBar("devices",devMeta);
   morph($("#devList"),total?`<div class="mcheck"><label class="ck"><input type="checkbox" id="allM"> Select all on this page</label></div><div class="tbl cards"><table class="dt"><thead><tr><th class="c"><input type="checkbox" id="all" aria-label="Select all"></th>${th("name","Device")}${th("ping","Ping","ctr")}<th class="usr ctr">User</th><th class="added-by ctr">Added by</th>${th("status","Backup status","ctr")}${th("when","Last backup","ctr")}<th class="ac">Action</th></tr></thead><tbody>`+
   list.map(d=>`<tr data-key="${d.id}" class="${rowTone(d)}"><td class="c"><input type="checkbox" class="sel" value="${d.id}"${selected.has(d.id)?" checked":""} aria-label="Select ${esc(d.ip)}"></td>
-   <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div><div class="dv-head"><a class="dv-a" href="/devices/${Number(d.id)}">${d.name?`<span class="dn">${esc(d.name)}</span>`:'<span class="none">Awaiting first backup</span>'}</a>${d.favourite?'<span class="pin-mark" aria-label="Favourite">&#9733;</span>':""}${d.maintenance_until?'<span class="tag">Maintenance</span>':""}${hwAlarmBadges(d)}</div><span class="sub">${addrLine(d)}</span></div></div></td>
+   <td class="dv" data-device-backups="${d.id}" title="Click to open this device's backup folders"><div class="dcell"><span class="brand-logo v-${slug(vInfo(d.device_type).group||d.device_type)}" title="${esc(vInfo(d.device_type).group||d.device_type)}" aria-label="${esc(vInfo(d.device_type).group||d.device_type)} logo">${brandMark(d.device_type)}</span><div><div class="dv-head"><a class="dv-a" href="/devices/${Number(d.id)}">${d.name?`<span class="dn">${esc(d.name)}</span>`:d.backup_enabled===false?'<span class="none">No name set</span>':'<span class="none">Awaiting first backup</span>'}</a>${d.favourite?'<span class="pin-mark" aria-label="Favourite">&#9733;</span>':""}${d.maintenance_until?'<span class="tag">Maintenance</span>':""}${hwAlarmBadges(d)}</div><span class="sub">${addrLine(d)}</span></div></div></td>
    <td class="ping pg ctr" data-id="${d.id}" data-morph-skip></td>
    <td class="usr ctr" data-l="User">${esc(d.username||"-")}</td>
    <td class="added-by ctr" data-l="Added by" title="${esc(d.created_at||"")}">${esc(d.created_by||"Unknown")}</td>
-   <td class="st ctr">${pill(d.last_status)}</td><td class="when ctr" data-l="Last backup" title="${esc(d.last_run||"")}">${fmtWhen(d.last_run)}</td>
+   <td class="st ctr">${d.backup_enabled===false?'<span class="pill" title="Configuration backups paused">Paused</span>':pill(d.last_status)}</td><td class="when ctr" data-l="Last backup" title="${esc(d.last_run||"")}">${fmtWhen(d.last_run)}</td>
    <td class="acts"><button type="button" class="menu-btn" data-id="${d.id}" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for ${esc(d.ip)}"><span>Action</span> <i aria-hidden="true">&#9662;</i></button></td></tr>`).join("")+`</tbody></table></div>`+bar
   :`<div class="empty"><b>${any?"No matching devices":"No devices yet"}</b>${any?"Try a different search or filter.":$("#addBtn")?"Enter one IP or a comma-separated list of IPs.":"No devices have been added."}${!any&&$("#addBtn")?emptyAct("Add device","#addBtn"):""}</div>`);
   updSel();
@@ -130,7 +130,7 @@ selectMode?.addEventListener("click",()=>{
 function updSel(){
   const rows=[...document.querySelectorAll(".sel")],n=rows.filter(c=>c.checked).length;
   if(selected.size)setSelectionMode(true);
-  $o("#approveSmaller").hidden=selected.size!==1||!devRows.some(d=>selected.has(d.id));
+  $o("#approveSmaller").hidden=selected.size!==1||!devRows.some(d=>selected.has(d.id)&&d.backup_enabled!==false);
   $("#selCount").textContent=selected.size+" selected";$("#selBar").hidden=!selected.size;
   ["#all","#allM"].forEach(i=>{const a=$(i);if(a){a.checked=n>0&&n===rows.length;a.indeterminate=n>0&&n<rows.length}})   /* "all" = this page */
 }
@@ -382,6 +382,7 @@ async function openDeviceForm(mode,d,prefill=null){
     else profile.value=devSnmp?.profile_id==null?"":String(devSnmp.profile_id);
   }
   if(d){
+    e.backup_enabled.checked=d.backup_enabled!==false;
     for(const k of["ip","name","port","username","command"])if(e[k])e[k].value=d[k]??"";
     const first=[...e.vendor.options].find(o=>groupOf(o.value)===groupOf(d.device_type));
     if(first)e.vendor.value=first.value;
@@ -406,7 +407,7 @@ async function openDeviceForm(mode,d,prefill=null){
 
 /* Save: send the form to the server, then close the pop-up and refresh the table */
 async function submitDevice(f){
-  const b=Object.fromEntries(new FormData(f.frm));b.device_type=chosenType(f);delete b.vendor;
+  const b=Object.fromEntries(new FormData(f.frm));b.device_type=chosenType(f);b.backup_enabled=f.frm.elements.backup_enabled.checked;delete b.vendor;
   try{
     let msg="",opt={},sound="";
     if(f.mode==="edit"){
@@ -420,6 +421,7 @@ async function submitDevice(f){
         msg+=" Backup started.";
         if(saved.job)trackJob(saved.job);
       }else if(saved.backup==="queued")msg+=" Backup queued behind the running job.";
+      else if(saved.backup==="paused")msg+=" Configuration backups paused; SNMP is unchanged.";
       else{msg+=" Backup could not start. Check Backup Jobs.";opt.type="warning"}
       sound=opt.type==="warning"?"warn":"ok";
     }
@@ -428,9 +430,9 @@ async function submitDevice(f){
       const ips=splitIps(b.ip);delete b.name;
       const r=await api("/api/devices/import",J("POST",{...b,lines:ips.join("\n")}));
       const why=(r.skipped_detail||[]).slice(0,4).map(s=>`${s.ip} (${s.reason})`).join("; ");
-      const dispatched=["queued","started"].includes(r.initial_backup);
+      const paused=r.initial_backup==="paused",dispatched=paused||["queued","started"].includes(r.initial_backup);
       sound=r.added&&dispatched?"add":"warn";
-      msg=`${r.added} of ${ips.length} devices added`+(r.added?dispatched?`. First backups ${r.initial_backup}.`:". First backups could not start. Check Backup Jobs.":".")+(r.skipped?` Skipped ${r.skipped}: ${why}${r.skipped>4?" and more":""}.`:"");
+      msg=`${r.added} of ${ips.length} devices added`+(r.added?dispatched?(paused?". Configuration backups paused.":`. First backups ${r.initial_backup}.`):". First backups could not start. Check Backup Jobs.":".")+(r.skipped?` Skipped ${r.skipped}: ${why}${r.skipped>4?" and more":""}.`:"");
       opt={type:!r.added||!dispatched?"warning":r.skipped?"warning":"success",title:r.added?`${r.added} device${r.added===1?"":"s"} added`:"No devices added"};
       if(!r.added){sfx.play(sound);toast(msg,opt);return}
       f.dlg.close();sfx.play(sound);toast(msg,opt);loadDevices();
@@ -439,9 +441,9 @@ async function submitDevice(f){
     }
     else{
       const res=await api("/api/devices",J("POST",b));
-      const dispatched=["queued","started"].includes(res.initial_backup);
+      const paused=res.initial_backup==="paused",dispatched=paused||["queued","started"].includes(res.initial_backup);
       sound=dispatched?"add":"warn";
-      msg=dispatched?`The device was added. First backup ${res.initial_backup}.`:"The device was added. Its first backup could not start. Check Backup Jobs.";
+      msg=dispatched?(paused?"The device was added. Configuration backups paused.":`The device was added. First backup ${res.initial_backup}.`):"The device was added. Its first backup could not start. Check Backup Jobs.";
       opt={title:"Device added",type:dispatched?"success":"warning"};
       f.dlg.close();sfx.play(sound);toast(msg,opt);loadDevices();
       document.dispatchEvent(new CustomEvent("vault:device-added",{detail:{id:res.id,device:res.device||null}}));
