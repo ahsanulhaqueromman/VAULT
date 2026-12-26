@@ -32,16 +32,48 @@
   <div class="sr-only" id="portAnnouncement" role="status"></div>
   <div class="port-results" id="portResults" hidden></div>
 </dialog>
-<dialog id="maintDialog" aria-labelledby="maintTitle">
-  <div class="panel-head"><h3 id="maintTitle">Maintenance mode</h3><button type="button" class="b" data-close>Cancel</button></div>
+<dialog id="maintDialog" aria-labelledby="maintTitle" aria-describedby="maintScope">
+  <header class="maint-head">
+    <div class="maint-symbol" aria-hidden="true">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a5 5 0 0 0-6.4 6.4l-6 6a2 2 0 0 0 2.8 2.8l6-6a5 5 0 0 0 6.4-6.4l-3 3-2.8-2.8z"/></svg>
+    </div>
+    <div class="maint-heading">
+      <h2 id="maintTitle">Maintenance mode</h2>
+      <p id="maintScope">Temporarily mute alerts for this device.</p>
+    </div>
+    <button type="button" class="x" aria-label="Close" title="Close (Esc)" data-close>
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </header>
   <form id="maintForm">
-    <strong class="w" id="maintDevice"></strong>
-    <p class="hint">Pause ping, hardware, SNMP and backup failure alerts for this device. Polling, backups and audit logs continue.</p>
-    <label class="w">Duration<select id="maintMinutes">
+    <section class="maint-device" aria-label="Selected device">
+      <div class="maint-identity">
+        <span class="maint-eyebrow">Selected device</span>
+        <strong id="maintDevice"></strong>
+        <small id="maintAddress" hidden></small>
+      </div>
+      <span id="maintStatus" class="maint-status">Not in maintenance</span>
+      <p id="maintUntil" hidden></p>
+    </section>
+    <div class="maint-impact">
+      <div>
+        <span class="maint-impact-icon paused" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10 9v6m4-6v6"/></svg></span>
+        <p><strong>Alerts paused</strong><span>Ping, hardware, SNMP and backup failure alerts.</span></p>
+      </div>
+      <div>
+        <span class="maint-impact-icon continuing" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg></span>
+        <p><strong>Operations continue</strong><span>Polling, backups and audit logs remain active.</span></p>
+      </div>
+    </div>
+    <label for="maintMinutes" class="maint-duration">Duration<select id="maintMinutes" autofocus>
       <option value="15">15 minutes</option><option value="30">30 minutes</option>
       <option value="60" selected>1 hour</option><option value="120">2 hours</option>
       <option value="240">4 hours</option><option value="480">8 hours</option><option value="1440">24 hours</option>
-    </select></label>
-    <div class="act"><button class="b" type="button" id="endMaint">End now</button><button class="b p" type="submit" id="saveMaint">Start maintenance</button></div>
+    </select><small>Alerts resume automatically when the selected duration ends.</small></label>
+    <div class="act maint-actions">
+      <button class="b maint-end" type="button" id="endMaint" hidden>End now</button>
+      <button class="b" type="button" data-close>Cancel</button>
+      <button class="b p" type="submit" id="saveMaint">Start maintenance</button>
+    </div>
   </form>
 </dialog>

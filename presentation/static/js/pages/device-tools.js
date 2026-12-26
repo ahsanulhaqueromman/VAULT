@@ -4,7 +4,7 @@ const deviceTools=(()=>{
   const formatTime=value=>esc(fmtBdDateTime(value));
   const error=e=>toast(e.message,{type:"error"});
   let deviceId,watchRequest=0,portRequest=0;
-  [dialog,finder].forEach(d=>d.querySelector("[data-close]").onclick=()=>d.close());
+  [dialog,finder].forEach(d=>d.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>d.close()));
 
   async function refresh(){
     if(!watch)return;
@@ -42,7 +42,14 @@ const deviceTools=(()=>{
   function maintenance(device){
     deviceId=device.id;
     const active=device.maintenance_until;
-    $("#maintDevice").textContent=(device.name||device.ip)+(active?" until "+fmtBdDateTime(active):"");
+    $("#maintDevice").textContent=device.name||device.ip;
+    const address=$("#maintAddress"), status=$("#maintStatus"), until=$("#maintUntil");
+    address.textContent=device.ip||"";
+    address.hidden=!(device.name&&device.ip);
+    status.textContent=active?"Maintenance active":"Not in maintenance";
+    status.classList.toggle("is-active",Boolean(active));
+    until.textContent=active?"Current window ends "+fmtBdDateTime(active):"";
+    until.hidden=!active;
     $("#endMaint").hidden=!active;
     $("#maintMinutes").value="60";
     $("#saveMaint").textContent=active?"Update duration":"Start maintenance";

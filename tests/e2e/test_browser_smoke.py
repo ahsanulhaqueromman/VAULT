@@ -470,6 +470,70 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertNotIn("filter=", self.page.url)
         self.assert_no_page_errors()
 
+    def test_maintenance_dialog_start_update_cancel_and_end(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        device = {"id": 1, "name": "Campus distribution switch", "ip": "192.0.2.1",
+                  "device_type": "cisco_ios", "maintenance_until": None}
+        data = {"rows": [device], "page": 1, "pages": 1, "size": 10, "total": 1, "ping": {},
+                "counts": {"all": 1, "online": 0, "offline": 0, "failed": 0}}
+        attempts = []
+        def maintenance(route):
+            payload = route.request.post_data_json
+            attempts.append(payload)
+            device["maintenance_until"] = "2026-12-26T12:00:00Z" if payload["minutes"] else None
+            route.fulfill(json={})
+
+        self.page.route("**/api/devices?*", lambda route: route.fulfill(json=data))
+        self.page.route("**/api/ping*", lambda route: route.fulfill(json={}))
+        self.page.route("**/api/devices/1/maintenance", maintenance)
+        self.page.goto(f"{BASE_URL}/devices")
+        dialog = self.page.locator("#maintDialog")
+
+        def open_dialog():
+            self.page.locator("#devList .menu-btn").first.click()
+            self.page.locator('#rowMenu [data-do="maintenance"]').click()
+            expect(dialog).to_be_visible()
+            expect(dialog.locator("#maintDevice")).to_have_text(device["name"])
+            expect(dialog.locator("#maintAddress")).to_have_text(device["ip"])
+            self.assertTrue(dialog.locator("#maintMinutes").evaluate("el => el === document.activeElement"))
+            self.assertTrue(dialog.evaluate("el => el.scrollWidth <= el.clientWidth"))
+            self.assertTrue(dialog.locator("#saveMaint").evaluate("el => el.offsetHeight >= 44"))
+
+        open_dialog()
+        expect(dialog.locator("#maintStatus")).to_have_text("Not in maintenance")
+        expect(dialog.locator("#maintUntil")).to_be_hidden()
+        expect(dialog.locator("#endMaint")).to_be_hidden()
+        expect(dialog.get_by_text("Operations continue")).to_be_visible()
+        expect(dialog.locator("#maintMinutes")).to_have_value("60")
+        dialog.get_by_role("button", name="Cancel").click()
+        expect(dialog).to_be_hidden()
+        self.assertEqual(attempts, [])
+        open_dialog()
+        self.page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+        self.assertEqual(attempts, [])
+        open_dialog()
+        dialog.locator("#maintMinutes").select_option("30")
+        dialog.get_by_role("button", name="Start maintenance").click()
+        expect(dialog).to_be_hidden()
+        self.assertEqual(attempts, [{"minutes": 30}])
+
+        self.page.set_viewport_size({"width": 320, "height": 720})
+        self.page.emulate_media(color_scheme="dark")
+        open_dialog()
+        expect(dialog.locator("#maintStatus")).to_have_text("Maintenance active")
+        expect(dialog.locator("#maintUntil")).to_contain_text("Current window ends")
+        expect(dialog.locator("#endMaint")).to_be_visible()
+        dialog.locator("#maintMinutes").select_option("120")
+        dialog.get_by_role("button", name="Update duration").click()
+        expect(dialog).to_be_hidden()
+        open_dialog()
+        dialog.locator("#endMaint").click()
+        expect(dialog).to_be_hidden()
+        self.assertEqual(attempts, [{"minutes": 30}, {"minutes": 120}, {"minutes": 0}])
+        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assert_no_page_errors()
+
     def test_mobile_port_directory_and_maintenance(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         self.page.set_viewport_size({"width": 320, "height": 720})
