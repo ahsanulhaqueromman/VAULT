@@ -757,6 +757,35 @@ class BrowserSmokeTests(unittest.TestCase):
         }"""))
         self.assert_no_page_errors()
 
+    def test_mobile_publisher_credit_stays_visible_and_clear_of_pagination(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        devices = [{"id": i, "name": f"Lab switch {i}", "ip": f"192.0.2.{i}",
+                    "device_type": "cisco_ios", "status": "UNCHANGED"} for i in range(1, 11)]
+        data = {"rows": devices, "page": 1, "pages": 2, "size": 10, "total": 19,
+                "ping": {}, "counts": {"all": 19, "online": 17, "offline": 2, "failed": 2}}
+        self.page.route("**/api/devices?*", lambda route: route.fulfill(json=data))
+        self.page.route("**/api/ping*", lambda route: route.fulfill(json={}))
+        self.page.goto(f"{BASE_URL}/devices")
+        self.page.locator("#devList .menu-btn").first.wait_for()
+        credit = self.page.locator("main .vault-credit")
+        next_page = self.page.get_by_role("button", name="Next", exact=True).first
+        for theme in ("light", "dark"):
+            self.page.evaluate("(theme) => { localStorage.setItem('dbms_theme', theme); document.documentElement.dataset.theme = theme; }", theme)
+            for width in (320, 360, 390, 760):
+                self.page.set_viewport_size({"width": width, "height": 780})
+                self.page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
+                expect(credit).to_be_in_viewport()
+                bounds = credit.bounding_box()
+                self.assertAlmostEqual(bounds["y"] + bounds["height"], 780, delta=1)
+                self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), width)
+                self.page.evaluate("window.scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'})")
+                expect(credit).to_be_in_viewport()
+                expect(next_page).to_be_in_viewport()
+                self.assertLessEqual(next_page.bounding_box()["y"] + next_page.bounding_box()["height"], credit.bounding_box()["y"])
+        self.page.set_viewport_size({"width": 1440, "height": 900})
+        self.assertEqual(credit.evaluate("(el) => getComputedStyle(el).position"), "fixed")
+        self.assert_no_page_errors()
+
     def test_mobile_menu_opens_closes_and_dashboard_has_no_horizontal_overflow(self):
         self.page.set_viewport_size({"width": 390, "height": 844})
         self.sign_in(VIEWER_USERNAME, VIEWER_PASSWORD)
