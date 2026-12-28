@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block content %}
+<section id="radius-setup">
+    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Copy-ready RADIUS commands for each vendor." %}</div></div>
+    <div class="card su-card">
+      <div class="su-form">
+        <div class="su-field">
+          <label for="suDev">Device</label>
+          <select id="suDev" aria-label="Device from NAS"><option value="">Choose a device from NAS…</option></select>
+          
+        </div>
+        <div class="su-field">
+          <label for="suServer">RADIUS server address</label>
+          <input id="suServer" autocomplete="off" spellcheck="false" maxlength="64">
+          
+        </div>
+        <div class="su-field">
+          <label for="suSecret">Shared secret</label>
+          <span class="su-sec"><input id="suSecret" autocomplete="off" spellcheck="false" maxlength="60" placeholder="Shared secret"><button class="b" type="button" id="suSecretBtn" disabled>Insert</button></span>
+          
+        </div>
+      </div>
+      <p class="su-note" id="suNote"></p>
+    </div>
+    <div class="su-tabs" role="tablist" aria-label="Vendor" id="suTabs" hidden></div>
+    <div id="suBody"></div>
+  </section>
+{% endblock %}

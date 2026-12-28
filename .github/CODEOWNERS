@@ -1,0 +1,18 @@
+# Every pull request asks the maintainer for a review. Security-sensitive parts are listed on their own so a
+# second maintainer can be added to them later without touching the rest.
+*                                   @ahsanulhaqueromman
+
+# sign-in, sessions, keys, encryption, request guards
+/core/crypto.py                     @ahsanulhaqueromman
+/core/keys.py                       @ahsanulhaqueromman
+/core/middleware.py                 @ahsanulhaqueromman
+/core/netguard.py                   @ahsanulhaqueromman
+/core/sha512crypt.py                @ahsanulhaqueromman
+/domain/accounts/                   @ahsanulhaqueromman
+/domain/devices/command_policy.py   @ahsanulhaqueromman
+/domain/backups/secret_masking.py   @ahsanulhaqueromman
+/infrastructure/radius/             @ahsanulhaqueromman
+/config/settings/                   @ahsanulhaqueromman
+# runs as root on the server
+/deploy/                            @ahsanulhaqueromman
+/.github/                           @ahsanulhaqueromman

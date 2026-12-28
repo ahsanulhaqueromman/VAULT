@@ -1,0 +1,25 @@
+# Sections of the release notes GitHub writes from merged pull requests (Releases > Draft a new release >
+# Generate release notes). Sorted by each pull request's label.
+changelog:
+  exclude:
+    labels: [skip-changelog]
+    authors: [dependabot]
+  categories:
+    - title: Security
+      labels: [security]
+    - title: New features
+      labels: [enhancement, feature]
+    - title: Fixes
+      labels: [bug, fix]
+    - title: Configuration backup
+      labels: [backup]
+    - title: RADIUS / AAA
+      labels: [radius]
+    - title: Server and installation
+      labels: [deploy, operations]
+    - title: Documentation
+      labels: [documentation]
+    - title: Dependencies
+      labels: [dependencies]
+    - title: Other changes
+      labels: ["*"]

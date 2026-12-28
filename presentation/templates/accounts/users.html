@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{# User Management (/users, administrators): web users and sign-in history. Data: pages/users.js #}
+{% block content %}
+<section id="users">
+    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Portal accounts and their roles." %}</div><div class="tacts"><button class="b" id="usersRefresh" type="button">Refresh users</button><button class="b p" id="addUser" type="button">Add user</button></div></div>
+    <p id="userListFreshness" class="d" hidden></p>
+    <div id="userListWarning" class="rad-note" role="status" hidden></div>
+    <section class="card" id="activeUsersPanel" aria-labelledby="activeUsersHeading">
+      <div class="title"><div><h3 id="activeUsersHeading">Active sign-ins</h3><p class="d">Browsers seen in the last 5 minutes. Multiple browsers may share the same IP address.</p></div>
+        <button class="b" id="activeSessionsToggle" type="button" aria-expanded="false" aria-controls="activeSessionsList">View active sessions</button></div>
+      <div class="kpis" id="activeUserKpis"><div class="loading-block" role="status"><span class="spin"></span>Loading active sign-ins…</div></div>
+      <div id="activeSessionsList" hidden></div>
+    </section>
+    <div id="userList"><div class="loading-block" role="status"><span class="spin"></span>Loading users…</div></div>
+    <section class="card" id="signinPanel">
+      <div class="title"><div><h3>Sign-in history</h3><p class="d">Portal sign-ins, failed attempts, temporarily blocked attempts and sign-outs. Repeated blocked attempts are grouped; detailed IP or account filters may omit grouped summaries.</p></div>
+        <button class="b" id="signinRefresh" type="button">Refresh</button></div>
+      <div class="kpis" id="signinKpis"></div>
+      <div class="bar flt rad-login-bar">
+        <div class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="signinQ" autocomplete="off" spellcheck="false" placeholder="Search account, IP address or browser" aria-label="Search sign-in history"></div>
+        <select id="signinAccount" aria-label="Filter by account"><option value="">All accounts</option></select>
+        <select id="signinResult" aria-label="Filter by result"><option value="">All results</option><option>Signed in</option><option>Failed</option><option>Blocked</option><option>Signed out</option></select>
+        <span class="sp"></span><span class="d" id="signinCount" aria-live="polite"></span>
+      </div>
+      <div id="signinNote"></div><div id="signinList"><div class="loading-block" role="status"><span class="spin"></span>Loading sign-in history…</div></div>
+    </section>
+    <div class="legend"><span><b>Administrator</b> full access.</span><span><b>Operator</b> add, edit and back up; no delete.</span><span><b>Viewer</b> read-only.</span></div>
+  </section>
+{% endblock %}

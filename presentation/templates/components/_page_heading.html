@@ -1,0 +1,2 @@
+{# Shared page heading component: the page's one <h1> (screen readers jump to it). Typography and spacing: presentation/static/css/app.css .title h1. #}
+<h1 class="page-heading">{% include "components/icons/"|add:page.icon|add:".svg" %}{{ title }}</h1><p>{{ subtitle }}</p>

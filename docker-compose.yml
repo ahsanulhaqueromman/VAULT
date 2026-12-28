@@ -1,0 +1,78 @@
+# VAULT for local development only: PostgreSQL 16 with the application and FreeRADIUS databases, and VAULT itself.
+# Production servers use deploy/install.sh (systemd, nginx, FreeRADIUS), never this file.
+#
+#   cp .env.example .env          # then set DBMS_DB_PASSWORD, RADIUS_DB_PASSWORD and POSTGRES_PASSWORD in .env
+#   docker compose up --build
+#   open http://127.0.0.1:8000    # the first visit creates the first administrator
+#
+# Passwords come from .env and are never written here. The databases are created on the first start; after
+# changing a database name, user or password in .env, remove the old databases with:  docker compose down -v
+name: vault-dev
+
+services:
+  # Copies the FreeRADIUS PostgreSQL schema (radcheck, radreply, nas, radacct, radpostauth ...) out of the official
+  # FreeRADIUS image, so the RADIUS pages work without installing FreeRADIUS. It exits when done.
+  radius-schema:
+    image: freeradius/freeradius-server:3.2.7
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        f="$$(find / -path '*mods-config/sql/main/postgresql/schema.sql' 2>/dev/null | head -n 1)";
+        [ -n "$$f" ] || { echo 'FreeRADIUS schema.sql not found in the image' >&2; exit 1; };
+        cp "$$f" /schema/schema.sql
+    volumes:
+      - radius-schema:/schema
+
+  db:
+    image: postgres:16
+    depends_on:
+      radius-schema:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (superuser of this development database)}
+      DBMS_DB_NAME: ${DBMS_DB_NAME:-dbms}
+      DBMS_DB_USER: ${DBMS_DB_USER:-dbms}
+      DBMS_DB_PASSWORD: ${DBMS_DB_PASSWORD:?Set DBMS_DB_PASSWORD in .env}
+      RADIUS_DB_NAME: ${RADIUS_DB_NAME:-radius}
+      RADIUS_DB_USER: ${RADIUS_DB_USER:-radius}
+      RADIUS_DB_PASSWORD: ${RADIUS_DB_PASSWORD:?Set RADIUS_DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/docker/initdb:/docker-entrypoint-initdb.d:ro
+      - radius-schema:/radius-schema:ro
+    ports:
+      - "127.0.0.1:${VAULT_DEV_PG_PORT:-5433}:5432"     # psql from this computer only; 5433 leaves a local PostgreSQL alone
+    healthcheck:
+      # true only after the first-start scripts ran (the server listens on TCP only then)
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  vault:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    # The app reads the mounted .env itself (config/settings/base.py); these values win over it, because inside
+    # Docker the databases are at "db", not 127.0.0.1.
+    environment:
+      DBMS_DB_HOST: db
+      DBMS_DB_PORT: "5432"
+      RADIUS_DB_HOST: db
+      RADIUS_DB_PORT: "5432"
+      DBMS_DATA: /data
+      # The browser reaches the container through Docker's network, not as 127.0.0.1, so the first-administrator
+      # page would refuse it otherwise. The port below is published on this computer only.
+      DBMS_SETUP_FROM_ANYWHERE: "1"
+    volumes:
+      - .:/app
+      - vault-data:/data
+    ports:
+      - "127.0.0.1:${VAULT_DEV_PORT:-8000}:8000"
+
+volumes:
+  pgdata:
+  radius-schema:
+  vault-data:

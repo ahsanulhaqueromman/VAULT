@@ -1,0 +1,79 @@
+<dialog id="portsDialog" aria-labelledby="portsTitle" aria-describedby="portsScope">
+  <header class="port-head">
+    <div class="port-symbol" aria-hidden="true">
+      <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 9h12v5h-3v2H9v-2H6zM9 9v2m3-2v2m3-2v2"/>
+      </svg>
+    </div>
+    <div>
+      <h2 id="portsTitle">Search all ports</h2>
+      <p id="portsScope">Latest SNMP readings across your devices</p>
+    </div>
+    <button type="button" class="x" aria-label="Close" title="Close (Esc)" data-close>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </header>
+  <form id="portSearch" role="search" aria-labelledby="portsTitle">
+    <div class="search">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+      <input type="search" id="portTerm" aria-label="Port, description, device or IP" placeholder="Port, description, device or IP" aria-controls="portResults" required minlength="2" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" autofocus>
+    </div>
+    <button class="b p" type="submit">Search
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 5v8a2 2 0 0 1-2 2H4m5-5-5 5 5 5"/></svg>
+    </button>
+  </form>
+  <div id="portExamples" class="port-examples" role="group" aria-label="Example searches">
+    <span>Try</span>
+    <button type="button">Gi0/1</button>
+    <button type="button">40GE</button>
+    <button type="button">Uplink</button>
+    <button type="button">Vlan</button>
+  </div>
+  <div class="sr-only" id="portAnnouncement" role="status"></div>
+  <div class="port-results" id="portResults" hidden></div>
+</dialog>
+<dialog id="maintDialog" aria-labelledby="maintTitle" aria-describedby="maintScope">
+  <header class="maint-head">
+    <div class="maint-symbol" aria-hidden="true">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a5 5 0 0 0-6.4 6.4l-6 6a2 2 0 0 0 2.8 2.8l6-6a5 5 0 0 0 6.4-6.4l-3 3-2.8-2.8z"/></svg>
+    </div>
+    <div class="maint-heading">
+      <h2 id="maintTitle">Maintenance mode</h2>
+      <p id="maintScope">Temporarily mute alerts for this device.</p>
+    </div>
+    <button type="button" class="x" aria-label="Close" title="Close (Esc)" data-close>
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </header>
+  <form id="maintForm">
+    <section class="maint-device" aria-label="Selected device">
+      <div class="maint-identity">
+        <span class="maint-eyebrow">Selected device</span>
+        <strong id="maintDevice"></strong>
+        <small id="maintAddress" hidden></small>
+      </div>
+      <span id="maintStatus" class="maint-status">Not in maintenance</span>
+      <p id="maintUntil" hidden></p>
+    </section>
+    <div class="maint-impact">
+      <div>
+        <span class="maint-impact-icon paused" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M10 9v6m4-6v6"/></svg></span>
+        <p><strong>Alerts paused</strong><span>Ping, hardware, SNMP and backup failure alerts.</span></p>
+      </div>
+      <div>
+        <span class="maint-impact-icon continuing" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg></span>
+        <p><strong>Operations continue</strong><span>Polling, backups and audit logs remain active.</span></p>
+      </div>
+    </div>
+    <label for="maintMinutes" class="maint-duration">Duration<select id="maintMinutes" autofocus>
+      <option value="15">15 minutes</option><option value="30">30 minutes</option>
+      <option value="60" selected>1 hour</option><option value="120">2 hours</option>
+      <option value="240">4 hours</option><option value="480">8 hours</option><option value="1440">24 hours</option>
+    </select><small>Alerts resume automatically when the selected duration ends.</small></label>
+    <div class="act maint-actions">
+      <button class="b maint-end" type="button" id="endMaint" hidden>End now</button>
+      <button class="b" type="button" data-close>Cancel</button>
+      <button class="b p" type="submit" id="saveMaint">Start maintenance</button>
+    </div>
+  </form>
+</dialog>

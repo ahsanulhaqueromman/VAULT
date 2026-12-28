@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{# Mounted Assets (/racks/equipment): physical hardware assets mounted across all cabinets, with optional read-only import from Backup Inventory. Data: pages/racks.js #}
+{% block content %}
+<section id="racks-equipment">
+  <div class="title">
+    <div>{% include "components/_page_heading.html" with title=page.title subtitle="Physical hardware assets mounted across all cabinets, with optional read-only import from Backup Inventory." %}</div>
+    <div class="tacts">
+      <button class="b" id="rkEqCsv" type="button" title="Export filtered mounted hardware register to CSV"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Export Hardware CSV</span></button>
+      <button class="b p op" id="rkMountBtn" type="button" disabled>+ Mount equipment</button>
+    </div>
+  </div>
+
+  <div class="kpis rk-kpis" id="rkEqKpis">
+    <div class="kpi"><small>Mounted Units</small><strong>-</strong><span class="d">Physical hardware across racks</span></div>
+    <div class="kpi"><small>Network &amp; Compute</small><strong>-</strong><span class="d">Switches, routers, firewalls, OLTs, servers</span></div>
+    <div class="kpi"><small>Passive &amp; Power</small><strong>-</strong><span class="d">ODF, patch panels, cable mgr, PDU, UPS</span></div>
+    <div class="kpi"><small>Backup-Linked</small><strong>-</strong><span class="d">Optional links to Backup Inventory</span></div>
+  </div>
+
+  <div class="bar flt rk-toolbar rk-eq-filters" id="rkEqBar" hidden>
+    <div class="rk-seg" id="rkEqTab" role="group" aria-label="Hardware view">
+      <button type="button" class="on" data-tab="mounted" aria-pressed="true">Rack Hardware <span class="rk-tab-cnt" id="rkEqMountedCnt">0</span></button>
+      <button type="button" data-tab="unracked" aria-pressed="false">Import from Backup Inventory <span class="rk-tab-cnt" id="rkEqUnrackedCnt">0</span></button>
+    </div>
+    <div class="search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="rkEqQ" autocomplete="off" spellcheck="false" placeholder="Search switch, IP, model, serial, site, rack or U slot" aria-label="Search hardware register">
+    </div>
+    <div class="rk-eq-selects">
+      <select id="rkEqSite" aria-label="Filter by site"></select>
+      <select id="rkEqRack" aria-label="Filter by rack"></select>
+      <select id="rkEqLayer" aria-label="Filter by hardware layer">
+        <option value="all">All layers</option>
+      </select>
+      <select id="rkEqLink" aria-label="Filter by device source">
+        <option value="all">All sources</option>
+        <option value="standalone">Rack-Only devices</option>
+        <option value="linked">Backup-Linked</option>
+      </select>
+      <select id="rkEqFace" aria-label="Filter by mounting side">
+        <option value="all">All sides</option>
+        <option value="front">Front</option>
+        <option value="rear">Rear</option>
+        <option value="both">Full depth</option>
+      </select>
+    </div>
+  </div>
+
+  <div id="rkEqState"><div class="loading-block" role="status"><span class="spin"></span>Loading hardware register&hellip;</div></div>
+  <div id="rkEqBody" hidden></div>
+</section>
+
+{% include "racks/_dialogs.html" %}
+{% endblock %}

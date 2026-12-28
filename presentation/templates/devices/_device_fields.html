@@ -1,0 +1,27 @@
+{# One set of form fields, used by the three pop-ups in index.html (mode = add, edit or import) #}
+  {% if mode == "import" %}
+  <label class="w">IP list (one per line, or separated by commas or spaces)<textarea name="lines" required placeholder="192.168.1.1,192.168.1.2"></textarea></label>
+  {% elif mode == "add" %}
+  <label class="w">IP address<input name="ip" required autocomplete="off" spellcheck="false" data-label="IP address" placeholder="192.168.1.1 or several, comma-separated"><small class="ipnote" data-ipcount hidden></small></label>
+  <label>Name (optional)<input name="name" maxlength="100" placeholder="Read from the device hostname"></label>
+  {% else %}
+  <label>IP address<input name="ip" required autocomplete="off" spellcheck="false" maxlength="253" placeholder="192.168.1.1"{% if not can_set_device_address %} readonly{% endif %}>{% if not can_set_device_address %}<small>Only administrators can change the device address.</small>{% endif %}</label>
+  <label>Name (optional)<input name="name" maxlength="100" placeholder="Read from the device hostname"></label>
+  {% endif %}
+  <label>Device type (vendor)<select name="vendor">{% for key, name in vendor_menu %}<option value="{{ key }}">{{ name }}</option>{% endfor %}</select></label>
+  <label>SSH port<input name="port" type="number" min="1" max="65535" step="1" value="22" required inputmode="numeric"></label>
+  <label>Username<div class="combo"><input name="username" autocomplete="off"><ul class="combo-list" hidden></ul></div></label>
+  <input type="hidden" name="credential_id" value="">
+  <label>Password<div class="pwwrap"><input name="password" type="password" autocomplete="new-password" placeholder="Enter password or select a saved username"><button type="button" class="eye" aria-label="Show password" aria-pressed="false">Show</button></div></label>
+  <label>Enable / super password (optional)<input name="secret" type="password" autocomplete="new-password"></label>
+  <label>Custom command (optional)<input name="command" maxlength="500" spellcheck="false" placeholder="Leave empty to use the vendor default"></label>
+  <label>SNMP profile (optional)<select name="snmp_profile_id"><option value="">Use default SNMP profile</option></select></label>
+
+  <label class="ck w"><input type="checkbox" name="backup_enabled" checked><span>Enable configuration backups (SSH). Uncheck to pause backups while keeping SNMP monitoring and saved backup files.</span></label>
+
+  {% if mode == "edit" %}
+  <label class="ck w" data-group hidden><input type="checkbox"><span></span></label>
+  <label class="ck w"><input type="checkbox" name="hardware_replaced"><span>Hardware replaced at the same IP. Clear the previous SNMP readings and backup status. Wait for existing backups and polls to finish before saving a replacement.</span></label>
+  <small class="w">Saving starts or queues a backup only when enabled. Saved files and SSH host keys are kept.</small>
+  {% endif %}
+  <div class="act"><button class="b" type="button" data-close>Cancel</button><button class="b p" type="submit">Save</button></div>

@@ -1,0 +1,1 @@
+"""Django database integration tests."""

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block content %}
+<section id="radius-commands">
+    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Review who connected, which device they accessed and what they ran." %}</div>
+      <div class="tacts"><select id="cmdHours" aria-label="Period"><option value="24">Last 24 hours</option><option value="168">Last 7 days</option><option value="720">Last 30 days</option><option value="2160">Last 90 days</option><option value="8760">Last year</option><option value="all">All retained history</option><option value="custom">Custom dates…</option></select><button class="b" id="cmdCsv" type="button">Export CSV</button><button class="b p" id="cmdPdf" type="button">Export PDF</button><button class="b" id="cmdRefresh" type="button">Refresh</button></div></div>
+    <div id="cmdStatus"></div><div id="cmdCoverage" role="status"></div>
+    <div class="kpis" id="cmdKpis"><div class="loading-block" role="status"><span class="spin"></span>Loading summary…</div></div>
+    <div class="cmd-toolbar">
+    <div class="su-tabs" role="tablist" aria-label="View" id="cmdTabs">
+      <button type="button" class="chip on" role="tab" aria-selected="true" aria-controls="cmdSessCard" data-cmd-tab="session"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>Sessions</button>
+      <button type="button" class="chip" role="tab" aria-selected="false" aria-controls="cmdSessCard" data-cmd-tab="device"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 17h.01M10 17h.01M12 13V8m-4 0h8M9 4h6"/></svg>By Device</button>
+      <button type="button" class="chip" role="tab" aria-selected="false" aria-controls="cmdSessCard" data-cmd-tab="user"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>By User</button>
+    </div>
+      <span class="d cmd-freshness" id="cmdFreshness" role="status">Waiting for the session log…</span>
+    </div>
+    <div class="card" id="cmdSessCard" role="tabpanel" aria-labelledby="cmdSessTitle">
+      <div class="cmd-list-heading">
+        <h3 id="cmdSessTitle">Session log</h3>
+        <span id="cmdSCount" role="status" aria-atomic="true"></span>
+      </div>
+      <p class="d" id="cmdSessHelp">Open a session to see its commands. Times shown in BDT.</p>
+      <div class="cmd-controls">
+        <div id="cmdSFilter" role="radiogroup" aria-label="Filter sessions">
+          <label>
+            <input type="radio" name="sessionFilter" value="" checked>
+            <span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h1m-1 10h1"/></svg>All sessions</span>
+          </label>
+          <label>
+            <input type="radio" name="sessionFilter" value="changes">
+            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-7"/><path d="m17 4 3 3m-11 8 1-4 8-8a2.12 2.12 0 0 1 3 3l-8 8-4 1Z"/></svg>With changes</span>
+          </label>
+          <label>
+            <input type="radio" name="sessionFilter" value="active">
+            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Active now</span>
+          </label>
+          <label>
+            <input type="radio" name="sessionFilter" value="risky">
+            <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 7v5c0 5 6 8 9 10 3-2 9-5 9-10V7Z"/><path d="M12 8v4m0 4h.01"/></svg>With risky commands</span>
+          </label>
+        </div>
+        <button class="b" type="button" id="cmdBack" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Back to sessions</button>
+        <select id="cmdHistoryFilter" aria-label="Filter command history" hidden>
+          <option value="">All commands</option>
+          <option value="changes">Configuration commands</option>
+          <option value="view">View commands</option>
+          <option value="mode">CLI mode / navigation</option>
+          <option value="saves">Saves and replies</option>
+          <option value="ambiguous">Multiple possible sources</option>
+          <option value="risky">Risky commands</option>
+          <option value="failed">Failed commands</option>
+        </select>
+        <div class="search"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="cmdSQ" type="search" maxlength="100" autocomplete="off" spellcheck="false" placeholder="User, device, IP or command" aria-label="Search users, devices, IPs, commands or results"></div>
+      </div>
+      <div id="cmdActionScope" aria-live="polite"></div>
+      <div id="cmdSessList"><div class="loading-block" role="status"><span class="spin"></span>Loading sessions…</div></div></div>
+
+    <div class="card"><h3>Devices sending logs</h3><p class="d">No user actions from a device? Turn on command logging (Device Setup).</p>
+      <div id="cmdSources"></div></div>
+  </section>
+{% endblock %}

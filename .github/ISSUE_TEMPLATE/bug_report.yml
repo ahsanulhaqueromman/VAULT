@@ -1,0 +1,65 @@
+name: Bug report
+description: Something in VAULT does not work as it should
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. **Never paste a password, shared secret, key, configuration file or a real
+        public IP address here.** Replace them with `xxx`. For a security problem use SECURITY.md instead.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Configuration backup
+        - RADIUS / AAA
+        - Session Log / syslog
+        - Dashboard / monitoring / alerts
+        - Web panel (UI, sign-in, users, settings)
+        - Installation / server scripts
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw instead.
+      placeholder: |
+        1. Open Device Inventory and back up device "core-sw-1"
+        2. ...
+        Expected: ...
+        Saw: ...
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device (when device-related)
+      description: Vendor, model and software version.
+      placeholder: Huawei S5735 VRP V200R021, Cisco C9300 IOS-XE 17.9, MikroTik RB4011 RouterOS 7.14 ...
+  - type: input
+    id: version
+    attributes:
+      label: VAULT version
+      description: The commit you installed, from `git log -1 --oneline` in the folder you ran deploy/install.sh from (for example ~/BdREN-VAULT).
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Server
+      placeholder: Ubuntu 24.04, PostgreSQL 16, FreeRADIUS 3.2.5
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: From `sudo journalctl -u vault -n 100` (or vault-syslog / freeradius). Remove secrets first.
+      render: text
+  - type: dropdown
+    id: role
+    attributes:
+      label: Role of the panel user who saw it
+      options: [Administrator, Operator, Viewer, Not related to a role]

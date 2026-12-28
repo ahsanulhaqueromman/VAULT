@@ -1,0 +1,45 @@
+name: Feature request
+description: Suggest something new or a change to how VAULT works
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What is hard, slow or impossible today, and for whom (network engineer, NOC operator, auditor ...).
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: How it should work, from the user's side.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Configuration backup
+        - RADIUS / AAA
+        - Session Log / syslog
+        - Dashboard / monitoring / alerts
+        - Reports
+        - Web panel
+        - Installation / operations
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Fits VAULT's rules
+      options:
+        - label: It needs no command that changes a device (VAULT only reads device configuration)
+        - label: It keeps secrets hidden from non-administrators
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: How you work around it today

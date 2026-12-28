@@ -1,0 +1,17 @@
+# Never put secrets or per-server data into the image (see .gitignore)
+.env
+.env.*
+!.env.example
+*.key
+data/
+logs/
+staticfiles/
+.venv/
+venv/
+.git/
+.claude/
+**/__pycache__/
+*.py[cod]
+*.docx
+*.pptx
+*.pdf

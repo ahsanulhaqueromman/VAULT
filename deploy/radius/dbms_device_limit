@@ -1,0 +1,34 @@
+#  FreeRADIUS 3 policy for RADIUS Admin -> Users -> "Where this user can log in" (FAIL-CLOSED).
+#
+#  Every unrestricted user must have a '*' row in dbms_user_nas; restricted users have their allowed
+#  device IPs (or 'none' when restricted to a device type with zero matching devices). A user with NO
+#  rows in dbms_user_nas is DENIED by default.
+#
+#  Install / upgrade (Debian/Ubuntu paths; on RHEL use /etc/raddb instead of /etc/freeradius/3.0):
+#
+#    1. python manage.py radius_init                  (creates tables and index; explicitly review access before switching)
+#    2. sudo cp deploy/radius/dbms_device_limit /etc/freeradius/3.0/policy.d/
+#    3. In /etc/freeradius/3.0/sites-enabled/default, inside "authorize { ... }",
+#       add this line directly AFTER the "-sql" (or "sql") line:
+#
+#           dbms_device_limit
+#
+#    4. sudo freeradius -XC                           (must end with "Configuration appears to be OK")
+#    5. sudo systemctl restart freeradius
+#
+#  Later changes on the Users page need no restart: the table is read on every login.
+
+#  Fail-closed and immune to realm/case/whitespace mismatches:
+#  - Never use %{SQL-User-Name} here: it is transient inside rlm_sql and expands empty in inline %{sql:...}.
+#  - Check both %{User-Name} and %{%{Stripped-User-Name}:-%{User-Name}} with LOWER(BTRIM(...)) so realm
+#    stripping (e.g. user@realm), casing, or trailing whitespace cannot bypass per-device limits.
+#  - GROUP BY username + BOOL_AND ensures that if two case-variants ever exist in dbms_user_nas, every
+#    matching user record must permit the device.
+dbms_device_limit {
+	if ("%{sql:SELECT CASE WHEN '%{User-Name}' = '' THEN 'deny' WHEN BTRIM('%{%{Stripped-User-Name}:-%{User-Name}}') = '' THEN 'deny' WHEN (SELECT BOOL_AND(allowed) FROM (SELECT BOOL_OR(nasname IN ('*', '%{%{Packet-Src-IP-Address}:-%{Packet-Src-IPv6-Address}}')) AS allowed FROM dbms_user_nas WHERE LOWER(username) IN (LOWER(BTRIM('%{User-Name}')), LOWER(BTRIM('%{%{Stripped-User-Name}:-%{User-Name}}'))) GROUP BY username) t) IS TRUE THEN 'ok' ELSE 'deny' END}" != "ok") {
+		update reply {
+			&Reply-Message := "This account may not log in on this device"
+		}
+		reject
+	}
+}

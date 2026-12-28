@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{# One device's backups (/devices/<id>). Data: loadDevicePage() in pages/backups.js #}
+{% block content %}
+<section id="devpage">
+    <div class="title"><div><button class="link" id="dpBack" type="button">&larr; Back to Device Inventory</button>
+      <div class="dp-head"><span id="dpLogo" class="brand-logo" aria-hidden="true"></span><div><h1 id="dpTitle">Device</h1><p id="dpSub"></p></div></div></div>
+      <div class="tacts"><button class="b op" id="dpBackupToggle" type="button" hidden>Pause backups</button><button class="b d adm" id="dpDelAll" type="button" hidden>Delete all versions</button></div></div>
+    <nav class="dp-tabs" role="tablist" aria-label="Device sections">
+      <button type="button" class="dp-tab on" id="dpTabBtnBackups" role="tab" aria-selected="true" aria-controls="dpTabBackups" data-dp-tab="backups">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+        <span><span class="tab-extra">Configuration </span>Backups</span>
+        <small class="dp-tab-cnt" id="dpTabBackupsCnt" hidden></small>
+      </button>
+      <button type="button" class="dp-tab" id="dpTabBtnSnmp" role="tab" aria-selected="false" aria-controls="dpTabSnmp" data-dp-tab="snmp">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+        <span>Hardware &amp; Ports</span>
+        <span id="dpTabSnmpBadge"></span>
+      </button>
+    </nav>
+    <div id="dpTabBackups" role="tabpanel" aria-labelledby="dpTabBtnBackups">
+      <p id="dpBackupPaused" class="d" role="status" hidden>Configuration backups are paused for this device. Saved versions remain available, and SNMP monitoring is independent.</p>
+      <div id="dpSnmpStrip"></div>
+      <div class="kpis" id="dpKpis"></div>
+      <div id="dpGroup"></div>
+    </div>
+    <div id="dpTabSnmp" role="tabpanel" aria-labelledby="dpTabBtnSnmp" hidden>
+      <div id="dpSnmp"></div>
+    </div>
+  </section>
+  <dialog id="snmpDevDlg" aria-labelledby="snmpDevTitle">
+    <div class="dh"><h2 id="snmpDevTitle">Configure SNMP</h2><button class="x" type="button" data-close-dlg="snmpDevDlg" aria-label="Close">&times;</button></div>
+    <form method="dialog" id="snmpDevFrm" data-validate>
+      <label class="w ck"><input type="checkbox" name="enabled" checked> Enable SNMP polling for this device</label>
+      <label class="w">SNMP profile<select name="profile_id"><option value="">Use default SNMP profile</option></select></label>
+      <label>Credential override<select name="version_override"><option value="inherit">None — use selected profile</option><option value="v2c">SNMPv2c — custom community</option><option value="v3">SNMPv3 — custom USM user</option></select></label>
+      <label>UDP port override (optional)<input name="port_override" type="number" min="1" max="65535" placeholder="161"></label>
+      <label class="w" data-dev-v2c hidden>Device community override<input name="community_override" type="password" autocomplete="new-password" maxlength="128" placeholder="Read-only community string"></label>
+      <label data-dev-v3 hidden>Security level<select name="sec_level_override"><option value="authPriv">authPriv — Auth + Encryption</option><option value="authNoPriv">authNoPriv — Auth only</option><option value="noAuthNoPriv">noAuthNoPriv — Username only</option></select></label>
+      <label data-dev-v3 hidden>USM username<input name="username_override" maxlength="128" autocomplete="off" spellcheck="false" placeholder="e.g. vault-snmp"></label>
+      <label data-dev-v3-auth hidden>Auth protocol<select name="auth_protocol_override"><option value="SHA-256">SHA-256</option><option value="SHA-512">SHA-512</option><option value="SHA-384">SHA-384</option><option value="SHA-224">SHA-224</option><option value="SHA">SHA (SHA-1)</option><option value="MD5">MD5</option></select></label>
+      <label data-dev-v3-auth hidden>Auth password<input name="auth_password_override" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="Minimum 8 characters"></label>
+      <label data-dev-v3-priv hidden>Privacy protocol<select name="priv_protocol_override"><option value="AES">AES-128</option><option value="AES-256">AES-256</option><option value="AES-192">AES-192</option><option value="DES">DES</option></select></label>
+      <label data-dev-v3-priv hidden>Privacy password<input name="priv_password_override" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="Minimum 8 characters"></label>
+      <label class="w" data-dev-v3 hidden>Context name (optional)<input name="context_override" maxlength="128" autocomplete="off" spellcheck="false" placeholder="Optional SNMPv3 context"></label>
+      <label class="w ck"><input type="checkbox" name="clear_override"> Clear saved device override (inherit profile only)</label>
+      <div class="act"><button class="b" type="button" data-close-dlg="snmpDevDlg">Cancel</button><button class="b p" type="submit">Save</button></div>
+    </form>
+  </dialog>
+{% endblock %}
