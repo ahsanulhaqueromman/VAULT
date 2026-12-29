@@ -64,9 +64,17 @@ backup versions via normal IP/Subnet Search.
 
 Each displayed candidate can show the existing IF-MIB administrative/operational
 reading for its verified inventory owner management IP and matching interface.
-The report does not initiate SNMP. It reads only the displayed candidate rows
-in bounded batched database queries; known Cisco short/long interface spellings
-may be matched without changing any slot/subinterface suffix. Ambiguous names,
+Groups with at least two distinct ports marked Up appear first, followed by
+the other groups. Within each tier, larger groups come first. Up interfaces
+appear first in both the preview and the full group.
+
+The worker updates this ordering from saved readings in batches of 200 duplicate
+interfaces. It stores opaque keys for Up matches in the local catalogue. Sorting
+across pages can lag a poll while the worker catches up. A change to the stored
+order invalidates the old pagination token. The report rechecks displayed
+rows and their backup evidence on each request and prioritizes verified Up
+matches within that page. Neither step initiates SNMP. Known Cisco short/long
+interface spellings may match without changing any slot/subinterface suffix. Ambiguous names,
 unverified backup sources, disabled SNMP, absent/failed/newer replacement
 evidence and readings older than the configured SNMP interval plus five minutes
 are shown as Unknown, not guessed. The timestamp is the actual last successful

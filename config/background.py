@@ -83,7 +83,7 @@ def _run_index_worker(name, func, first_delay):
             delay=60
             try:
                 result=func()
-                if result.get("state")=="building":delay=5
+                if result.get("state")=="building" or result.get("port_pending"):delay=5
             except Exception:
                 if not sys.is_finalizing():
                     logger.exception("%s error",name)

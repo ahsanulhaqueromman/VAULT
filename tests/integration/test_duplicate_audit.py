@@ -379,6 +379,58 @@ class DuplicateAuditTests(TestCase):
         self.build()
         self.assertTrue(audit.page(masked=True)["coverage"]["complete"])
 
+    def test_two_distinct_up_ports_rank_before_larger_groups_across_pages(self):
+        from infrastructure.devices.models import Device, PortReading
+        # Ten larger groups would normally push the two-port pair to page two.
+        for i in range(10):
+            names=("Gi0/1","GigabitEthernet0/1","Vlan10") if i==0 else ("Vlan1","Vlan2","Vlan3")
+            self.write(f"Other{i}",f"192.0.2.{100+i}","".join(
+                f"interface {name}\n ip address 10.44.{i}.1 255.255.255.0\n!\n" for name in names))
+        for i,name in enumerate(("Alias","CoreA","CoreB")):
+            ip=f"192.0.2.{100+i*10}"
+            if i:
+                self.write(name,ip,"interface Gi0/1\n ip address 10.44.99.1 255.255.255.0\n")
+            device=Device.objects.create(name=name,ip=ip,device_type="cisco_ios",created_at=self.now-timedelta(days=3))
+            PortReading.objects.create(device=device,index=1,name="Gi0/1",admin="up",oper="up",polled_at=self.now)
+        with patch.object(audit,"PORT_BATCH",7):
+            self.assertTrue(self.build()["port_pending"])
+            for _ in range(4):last=self.build()
+            self.assertFalse(last["port_pending"])
+        self.client.force_login(self.operator)
+        result=self.response().json()
+        first=result["groups"][0]
+        self.assertEqual(first["address"],"10.44.99.1")
+        self.assertEqual([m["port_status"]["state"] for m in first["members"]],["up","up"])
+        generation=result["coverage"]["generation"]
+        self.assertEqual(self.build()["generation"],generation)
+        second=self.response(page=2,generation=generation).json()
+        self.assertEqual(len({g["id"] for g in result["groups"]+second["groups"]}),11)
+        # A saved status change alone must update rank and invalidate stale paging.
+        PortReading.objects.filter(device__name="CoreB").update(admin="down")
+        self.build()
+        self.assertEqual(self.response(page=2,generation=generation).json()["state"],"changed")
+        self.assertEqual(self.response(page=2).json()["groups"][0]["address"],first["address"])
+
+    def test_up_ports_outside_initial_preview_move_to_front_of_group_and_detail(self):
+        from infrastructure.devices.models import Device, PortReading
+        ip="192.0.2.40"
+        self.write("Core",ip,"".join(
+            f"interface Vlan{i}\n ip address 10.44.1.1 255.255.255.0\n!\n" for i in range(12)))
+        self.build()
+        group=audit.page(masked=True)["groups"][0]
+        names=[m["interface"] for m in audit.page(masked=True,group=group["id"],page=2)["members"]]
+        device=Device.objects.create(name="Core",ip=ip,device_type="cisco_ios",created_at=self.now-timedelta(days=3))
+        for i,name in enumerate(names):
+            PortReading.objects.create(device=device,index=i+1,name=name,admin="up",oper="up",polled_at=self.now)
+        with patch.object(storage,"read_text",side_effect=AssertionError("No backup rescan")):
+            self.build()
+        self.client.force_login(self.operator)
+        preview=self.response().json()["groups"][0]["members"]
+        detail=self.response(group=group["id"]).json()["members"]
+        for members in (preview,detail):
+            self.assertEqual([m["interface"] for m in members[:2]],names)
+            self.assertEqual([m["port_status"]["state"] for m in members[:2]],["up","up"])
+
     def test_report_port_state_uses_only_recent_batched_saved_evidence(self):
         from infrastructure.devices.models import Device, PortReading, Replacement
         from infrastructure.snmp.models import DeviceSnmp

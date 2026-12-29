@@ -47,13 +47,13 @@ def _state(row):
     return "unknown"
 
 
-def _annotate(members,now):
-    eligible=[m for m in members if m.get("source_verified")]
-    if not eligible:return
+def _annotate(eligible,now):
+    """Return matched Up reading IDs internally so two aliases count as one port."""
+    if not eligible:return {}
     ips={m["device_ip"] for m in eligible}
     inventory={d["ip"]:d for d in Device.objects.filter(ip__in=ips).values(
         "id","ip","device_type","ports_polled_at","created_at","snmp__enabled","snmp__last_status","snmp__last_poll_at")}
-    if not inventory:return
+    if not inventory:return {}
     # The backup owner was verified against saved evidence. Do not link to a
     # current inventory record if its management IP may have been reassigned
     # since that backup. One batched replacement lookup also serves port status.
@@ -76,22 +76,23 @@ def _annotate(members,now):
         if not names:continue
         casefold=vendor=="Cisco"
         requested[did,casefold].update(names);keys[id(member)]=(did,casefold,names)
-    if not requested:return
+    if not requested:return {}
     predicate=Q()
     for (did,casefold),names in requested.items():
         predicate |= Q(device_id=did,**{("normalized_name" if casefold else "name")+"__in":names})
     rows=list(PortReading.objects.annotate(normalized_name=Lower("name")).filter(predicate).values(
-        "device_id","name","admin","oper","polled_at")[:_MAX_MATCHED_ROWS+1])
+        "id","device_id","name","admin","oper","polled_at")[:_MAX_MATCHED_ROWS+1])
     if len(rows)>_MAX_MATCHED_ROWS:
         for member in eligible:
             if id(member) in keys:member["port_status"]=_unknown("Interface matching limit reached")
-        return
+        return {}
     index=defaultdict(list)
     for row in rows:
         index[row["device_id"]].append(row)
     try:interval=max(15,min(360,int(get_setting("snmp_poll_minutes") or 30)))
     except (TypeError,ValueError):interval=30
     grace=timedelta(minutes=interval+5)
+    up={}
     for member in eligible:
         key=keys.get(id(member))
         if not key:continue
@@ -117,8 +118,16 @@ def _annotate(members,now):
                 and device["snmp__last_poll_at"]>at):
             member["port_status"]=_unknown("Newer SNMP poll failed",at);continue
         state=_state(row)
+        if state=="up":up[id(member)]=row["id"]
         member["port_status"]={"state":state,"read_at":at.isoformat(),
                                "reason":"Last saved IF-MIB reading" if state!="unknown" else "IF-MIB state unavailable"}
+    return up
+
+
+def up_readings(members):
+    """Look up a batch of assignments authenticated by the catalogue worker."""
+    up=_annotate(members,timezone.now())
+    return [up.get(id(m)) for m in members]
 
 
 def annotate(payload):
@@ -129,7 +138,16 @@ def annotate(payload):
         member["device_id"]=None
         member["port_status"]=_unknown("No verified SNMP interface reading" if member.get("source_verified") else "Backup source unverified")
     if members:
-        try:_annotate(members,timezone.now())
+        try:
+            up=_annotate([m for m in members if m.get("source_verified")],timezone.now())
+            # Readings can change between worker ticks. Recheck visible evidence
+            # without changing which members or groups belong to this page.
+            if "members" in payload:
+                members.sort(key=lambda m:id(m) not in up)
+            else:
+                for group in payload["groups"]:
+                    group["members"].sort(key=lambda m:id(m) not in up)
+                payload["groups"].sort(key=lambda g:len({up[id(m)] for m in g["members"] if id(m) in up})<2)
         except DatabaseError:
             # A monitoring lookup failure must not hide the duplicate report.
             for member in members:

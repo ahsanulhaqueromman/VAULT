@@ -8,6 +8,7 @@ import fcntl
 import hashlib
 import hmac
 import json
+import logging
 import os
 from pathlib import Path
 import sqlite3
@@ -26,6 +27,7 @@ MAX_SOURCE_BYTES=16*1024*1024
 AUTO_FILES=200
 AUTO_SECONDS=5
 MAX_AGE=24*3600
+PORT_BATCH=200
 PAGE_SIZES=(10,25,50)
 PAGE_HASH_BYTES=8*1024*1024
 VERSION=2
@@ -567,6 +569,74 @@ def _apply_delta(ready,events,seconds):
     finally:db.close()
 
 
+def _port_priorities(db,meta):
+    """Refresh one bounded batch of duplicate interfaces under the worker lock."""
+    from infrastructure.backups import duplicate_port_status
+    if "port_cursor" not in meta:
+        # Optional derived index, also added to already published catalogues.
+        db.executescript("""
+            CREATE INDEX IF NOT EXISTS duplicate_groups ON candidate(group_key) WHERE members>1;
+            CREATE TABLE IF NOT EXISTS up_port (member_id INTEGER PRIMARY KEY, group_key BLOB, port BLOB);
+            CREATE INDEX IF NOT EXISTS up_group ON up_port(group_key,port);
+            CREATE TRIGGER IF NOT EXISTS clear_up_port AFTER DELETE ON member
+            BEGIN DELETE FROM up_port WHERE member_id=OLD.rowid; END;
+        """)
+    cursor=[bytes.fromhex(x) for x in meta.get("port_cursor") or ("","","")]
+    # Limit the group lookup too. Each duplicate group has at least one row,
+    # except that the cursor may have exhausted its own group.
+    records=db.execute("""
+        SELECT m.rowid AS member_id,m.group_key,m.owner,m.iface,m.payload,s.payload AS source
+        FROM member m JOIN source s ON s.owner=m.owner
+        WHERE m.group_key IN (
+            SELECT group_key FROM candidate INDEXED BY duplicate_groups
+            WHERE members>1 AND group_key>=? ORDER BY group_key LIMIT ?
+        ) AND (m.group_key,m.owner,m.iface)>(?,?,?)
+        ORDER BY m.group_key,m.owner,m.iface LIMIT ?
+    """,(cursor[0],PORT_BATCH+2,*cursor,PORT_BATCH+1)).fetchall()
+    batch=records[:PORT_BATCH]
+    if not batch and meta.get("port_cursor")==[]:return
+    key=envelope.duplicate_audit_key()
+    members=[]
+    for rec in batch:
+        item=_open(rec["payload"]);source=_open(rec["source"])
+        if (rec["group_key"]!=_blind(key,item["address"],item["vrf"]) or
+                rec["iface"]!=_blind(key,item["interface"]) or rec["owner"]!=_blind(key,source["owner"])):
+            raise ValueError("Invalid duplicate port evidence")
+        members.append({"device_ip":source["owner"],"time":source["time"],"interface":item["interface"]})
+    readings=duplicate_port_status.up_readings(members)
+    next_cursor=[batch[-1][k].hex() for k in ("group_key","owner","iface")] if len(records)>PORT_BATCH else []
+    before=db.total_changes
+    with db:
+        for rec,reading in zip(batch,readings):
+            if reading is None:
+                db.execute("DELETE FROM up_port WHERE member_id=?",(rec["member_id"],))
+            else:
+                port=_blind(key,"reading",rec["group_key"].hex(),reading)
+                db.execute("""INSERT INTO up_port VALUES (?,?,?) ON CONFLICT(member_id)
+                              DO UPDATE SET port=excluded.port WHERE port!=excluded.port""",
+                           (rec["member_id"],rec["group_key"],port))
+        if db.total_changes!=before:
+            meta["generation"]=os.urandom(12).hex()
+        elif meta.get("port_cursor")==next_cursor:
+            return
+        meta["port_cursor"]=next_cursor
+        _putmeta(db,meta)
+
+
+def _ranked(ready,result):
+    # Port data is optional. Its failure must never invalidate a published audit.
+    try:
+        db=_connect(ready,True)
+        try:
+            meta=_meta(db)
+            _port_priorities(db,meta)
+            return {**result,"generation":meta["generation"],"port_pending":bool(meta["port_cursor"])}
+        finally:db.close()
+    except Exception:
+        logging.getLogger(__name__).warning("Could not refresh duplicate port order",exc_info=True)
+        return result
+
+
 def maintain(*,limit=AUTO_FILES,seconds=AUTO_SECONDS,force=False,reset=False):
     ready,build,lock=_paths()
     ready.parent.mkdir(parents=True,exist_ok=True)
@@ -589,9 +659,9 @@ def maintain(*,limit=AUTO_FILES,seconds=AUTO_SECONDS,force=False,reset=False):
                     reconcile=(legacy or previous.get("gap")!=_gap() or age>=MAX_AGE
                                or ((marker_changed or previous.get("event_cursor")!=_watermark()) and not events))
                     if not build.exists() and not reset and not reconcile:
-                        if not events:return {**previous,"state":"ready"}
+                        if not events:return _ranked(ready,{**previous,"state":"ready"})
                         old.close();old=None
-                        try:return _apply_delta(ready,events,seconds)
+                        try:return _ranked(ready,_apply_delta(ready,events,seconds))
                         except (ValueError,KeyError,sqlite3.DatabaseError,OSError) as exc:
                             if _sqlite_busy(exc):return {"state":"busy"}
                             mark_gap()
@@ -659,7 +729,7 @@ def maintain(*,limit=AUTO_FILES,seconds=AUTO_SECONDS,force=False,reset=False):
                 _ack(through=meta["watermark"])
                 pending=(_events_needing_reconcile(meta["event_cursor"]) or meta["marker"]!=ip_suggestions._generation(storage)
                          or meta["gap"]!=_gap())
-                return {**meta,"state":"building" if pending else "ready","pending":pending}
+                return _ranked(ready,{**meta,"state":"building" if pending else "ready","pending":pending})
             return {**meta,"state":"building"}
         finally:
             if db:db.close()
@@ -677,8 +747,9 @@ def _coverage(meta):
             "as_of":meta["completed"] or meta["started"],"generation":meta["generation"]}
 
 
-def _member_page(db,key,group,masked,page,size,verifications):
-    members=db.execute("SELECT owner,iface,payload FROM member WHERE group_key=? ORDER BY owner,iface LIMIT ? OFFSET ?",
+def _member_page(db,key,group,masked,page,size,verifications,ranked):
+    priority="EXISTS(SELECT 1 FROM up_port WHERE member_id=member.rowid) DESC," if ranked else ""
+    members=db.execute(f"SELECT owner,iface,payload FROM member WHERE group_key=? ORDER BY {priority}owner,iface LIMIT ? OFFSET ?",
                        (group,size,(page-1)*size)).fetchall()
     rows=[]
     for rec in members:
@@ -731,6 +802,7 @@ def page(*,masked,page=1,size=10,group=None,generation=None):
             coverage=_coverage(meta)
             total=db.execute("SELECT COUNT(*) FROM candidate WHERE members>1").fetchone()[0]
             state="ready" if meta["completed"] else "building"
+            ranked="port_cursor" in meta and db.execute("SELECT 1 FROM up_port LIMIT 1").fetchone() is not None
             verifications={"sources":{},"bytes":0}
             if group is not None:
                 token=bytes.fromhex(group)
@@ -738,16 +810,25 @@ def page(*,masked,page=1,size=10,group=None,generation=None):
                 if rec is None:return {**empty,"state":"changed"}
                 address,vrf=_open(rec["payload"])
                 if token!=_blind(key,address,vrf):raise ValueError("Invalid audit group")
-                rows=_member_page(db,key,token,masked,page,size,verifications)
+                rows=_member_page(db,key,token,masked,page,size,verifications,ranked)
                 return {"state":state,"coverage":_page_coverage(coverage,verifications),"candidates":total,"group":group,
                         "address":address,"vrf":vrf,"members":rows,"member_count":rec["members"],"page":page,"size":size}
             groups=[]
-            for rec in db.execute("SELECT group_key,members,payload FROM candidate WHERE members>1 ORDER BY members DESC,group_key LIMIT ? OFFSET ?",
-                                  (size,(page-1)*size)):
+            priority="""group_key IN (SELECT group_key FROM up_port GROUP BY group_key
+                                      HAVING COUNT(DISTINCT port)>=2)""" if ranked else "0"
+            order="priority DESC,members DESC,group_key" if ranked else "members DESC,group_key"
+            # Order only opaque keys and counts. Fetch encrypted evidence for the page.
+            for rec in db.execute(f"""
+                    SELECT c.group_key,c.members,c.payload FROM (
+                        SELECT group_key,members,{priority} AS priority FROM candidate WHERE members>1
+                        ORDER BY {order} LIMIT ? OFFSET ?
+                    ) page_keys JOIN candidate c ON c.group_key=page_keys.group_key
+                    ORDER BY page_keys.priority DESC,c.members DESC,c.group_key
+                    """,(size,(page-1)*size)):
                 token=rec["group_key"];address,vrf=_open(rec["payload"])
                 if token!=_blind(key,address,vrf):raise ValueError("Invalid audit group")
                 groups.append({"id":token.hex(),"address":address,"vrf":vrf,"member_count":rec["members"],
-                               "members":_member_page(db,key,token,masked,1,4,verifications)})
+                               "members":_member_page(db,key,token,masked,1,4,verifications,ranked)})
             return {"state":state,"coverage":_page_coverage(coverage,verifications),"candidates":total,"groups":groups,"page":page,"size":size}
         finally:db.close()
     except (OSError,ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError,sqlite3.DatabaseError):return empty
