@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from domain.commandlog import sessions
 from infrastructure.accounts.models import User
-from infrastructure.commandlog.models import CommandEvent
+from infrastructure.commandlog.models import CommandEvent, SyslogSource
 from infrastructure.commandlog.store import DjangoSessionLogStore
 from presentation.commandlog.views import session_log
 
@@ -22,6 +22,16 @@ class SessionEventCoverageTests(TestCase):
         return CommandEvent(kind=kind, received_at=self.now - timedelta(minutes=minutes),
                             username=user, source_ip=source, device_ip=device,
                             command="show status" if kind == "command" else "")
+
+    def test_device_name_search_considers_every_source_before_limiting_events(self):
+        ips = [f"10.0.{i // 256}.{i % 256}" for i in range(5001)]
+        SyslogSource.objects.bulk_create([SyslogSource(ip=ip, hostname=f"branch-{i}")
+                                          for i, ip in enumerate(ips)], batch_size=500)
+        CommandEvent.objects.bulk_create([self.event("command", 5, device=ip) for ip in ips], batch_size=500)
+        names = self.store.hostnames()
+        self.assertEqual(len(names), len(ips))
+        history = self.store.history(self.since, None, "BRANCH-", "command", 10000, names.get)
+        self.assertEqual({event["device_ip"] for event in history["events"]}, set(ips))
 
     def test_refused_flood_does_not_evict_successful_session(self):
         records = [self.event("login", 90), self.event("command", 89), self.event("logout", 88)]

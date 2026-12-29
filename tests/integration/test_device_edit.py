@@ -161,6 +161,36 @@ class DeviceEditTests(TestCase):
             self.assertEqual(views.device_detail(req, self.device.pk + 1).status_code, 404)
             fetch_all.assert_not_called()
 
+    def test_inventory_only_fetches_details_for_the_visible_page(self):
+        others = Device.objects.bulk_create([
+            Device(ip=f"10.0.0.{i}", name="branch", username="noc", device_type="cisco_ios",
+                   created_by=self.user, password="stored", last_status="FAILED")
+            for i in range(20, 1, -1)
+        ])
+        uc = container.devices()
+        with patch.object(uc.pings, "latest", return_value={}), \
+                patch.object(uc.repo, "list_all", wraps=uc.repo.list_all) as details:
+            page = uc.inventory_page(page=2, size=10, q="NOC", sort="name")
+            expected = [d.id for d in reversed(others)][10:]
+            self.assertEqual([d.id for d in page["rows"]], expected)
+            self.assertTrue(all(d.has_password and d.created_by_name == "editor" for d in page["rows"]))
+            details.assert_called_once_with(ids=expected)
+            result = uc.inventory_page(flt="failed", ids_only=True)
+            self.assertEqual(result["ids"], [d.id for d in others])
+            self.assertEqual(details.call_count, 1)
+
+    def test_lightweight_device_queries_do_not_load_full_records(self):
+        with patch.object(container.devices().repo, "list_all", side_effect=AssertionError):
+            for query, expected in [
+                ({"count_only": 1}, {"total": 1}),
+                ({"compact": 1}, [{"id": self.device.id, "ip": self.device.ip, "name": "core",
+                                   "device_type": "cisco_ios", "last_status": "SUCCESS"}]),
+            ]:
+                req = self.factory.get("/api/devices", query)
+                req.user = self.user
+                with self.assertNumQueries(1):
+                    self.assertEqual(json.loads(views.devices(req).content), expected)
+
     def test_inventory_reports_partial_results_and_recovers(self):
         self.snmp.reboot_detected_at = timezone.now()
         self.snmp.save()

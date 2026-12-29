@@ -3,7 +3,7 @@
 {% block content %}
 <section id="logs">
     <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Backup attempts and administrative changes." %}</div>
-      <div class="tacts"><button class="b" id="logRefresh" type="button">Refresh logs</button><button class="b" id="logExport" type="button">Export CSV</button></div></div>
+      <div class="tacts"><button class="b" id="logRefresh" type="button">Refresh logs</button><button class="b" id="logExport" type="button" disabled>Export CSV</button></div></div>
     <div class="kpis" id="logKpis"></div>
     <div class="bar flt log-filters">
       <div class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input id="logSearch" autocomplete="off" spellcheck="false" placeholder="Search device, IP or message" aria-label="Search logs"></div>

@@ -96,6 +96,32 @@ def _notify_expirations(expired, days):
         logging.getLogger("dbms").exception("Could not notify operators of expired retries")
 
 
+def _record_probe_changes(candidates, results, reserved, now):
+    """Time an outage during a back-off without consuming or resetting SSH attempts."""
+    changes = {}
+    for device, result in zip(candidates, results):
+        key = str(device.id)
+        entry = reserved[key]
+        if entry.get("kind") == "offline":
+            continue
+        down = not result.get("up")
+        if down != ("offline_since" in entry):
+            changes[key] = down
+    if not changes:
+        return
+    with _retry_guard():
+        current = retry_info()
+        for key, down in changes.items():
+            # Another job may have removed or rescheduled this entry during the ping.
+            if current.get(key) != reserved[key]:
+                continue
+            if down:
+                current[key]["offline_since"] = now
+            else:
+                current[key].pop("offline_since", None)
+        put_settings({RETRY_INFO_KEY: json.dumps(current)})
+
+
 def scheduler_tick():
     """One check of the timer: start a backup of every device when the schedule says it is due."""
     # imported here because backups.jobs imports this module (avoids a circular import)
@@ -145,6 +171,7 @@ def scheduler_tick():
         # preflight immediately before SSH to avoid racing a device power-off.
         ping_results = ping_many([device.ip for device in candidates], recheck=False) if candidates else []
         close_old_connections()
+        _record_probe_changes(candidates, ping_results, info, now)
         retry_devices = [device for device, result in zip(candidates, ping_results) if result.get("up")]
         if retry_devices and start_job(retry_devices, "retry-after-reconnect"):
             return

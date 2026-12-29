@@ -55,10 +55,9 @@ async function renderDeviceTree(tree, box){
     // The Latest marker must follow the newest SAVED configuration file, not the
     // most recent check date. An unchanged run may create a day folder/run.json
     // without creating a new configuration snapshot.
-    const allFiles=normalizedYears.flatMap(y=>(y.months||[]).flatMap(m=>(m.days||[]).flatMap(d=>(d.files||[]))));
-    const stampOf=f=>{const m=String(f.name||f.file||"").match(/_(\d{8})_(\d{6})\.txt$/i);return m?m[1]+m[2]:""};
-    allFiles.sort((a,b)=>stampOf(b).localeCompare(stampOf(a)) || String(b.file||"").localeCompare(String(a.file||"")));
-    const latestFilePath=allFiles.length?String(allFiles[0].file||""):"";
+    // Use the same ordering as retention and downloads, including same-second snapshots.
+    const latestFilePath=tree.latest_file??normalizedYears.flatMap(y=>y.months)
+      .flatMap(m=>m.days).find(d=>d.files?.length)?.files[0].file??"";
     box.innerHTML=normalizedYears.map(y=>`<details class="tree-year"><summary>${FOLDER_IC}${esc(y.year)}</summary>`+
       (y.months||[]).map(m=>`<details class="tree-month"><summary>${FOLDER_IC}${esc(m.month)}</summary>`+
         (m.days||[]).map(d=>{

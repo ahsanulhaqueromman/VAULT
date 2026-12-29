@@ -38,8 +38,8 @@ function rowTone(d){
   if(list.some(a=>a.severity==="warning"))return "warn";
   return "";
 }
-/* `devs` = the FULL inventory, shared with global search, Backups, Settings and the backup bar: they load it
-   themselves when it is empty. The Device Inventory table does not use it: the server searches, filters, sorts and
+/* `devs` holds compact global search results, loaded when the finder opens.
+   The Device Inventory table does not use it: the server searches, filters, sorts and
    pages (GET /api/devices?page=...), so the browser holds only the rows on screen, even with 20,000 devices. */
 let devs=[];
 let devRows=[],devMeta={total:0,page:1,pages:1,size:10,counts:{all:0,failed:0,online:null,offline:null}},devLoaded=false;
@@ -493,10 +493,7 @@ function openMenu(btn){
   toggle.textContent=device?.backup_enabled===false?"Resume backups":"Pause backups";
   toggle.disabled=!device||pendingBackupToggle.has(id);
   menuId=id;menuAt=Date.now();menuBtn=btn;btn.setAttribute("aria-expanded","true");rowMenu.hidden=false;
-  const r=btn.getBoundingClientRect(),w=rowMenu.offsetWidth,hgt=rowMenu.offsetHeight;
-  const below=r.bottom+4+hgt<=innerHeight;          /* open upwards when there is no room underneath */
-  rowMenu.style.left=Math.max(8,Math.min(r.right-w,innerWidth-w-8))+"px";
-  rowMenu.style.top=(below?r.bottom+4:r.top-hgt-4)+"px";
+  positionActionMenu(rowMenu,btn);
   visibleMenuItems(rowMenu)[0]?.focus({preventScroll:true});
 }
 /* the whole checkbox cell toggles the box (bigger touch target on phones) */
@@ -526,7 +523,7 @@ rowMenu.addEventListener("keydown",e=>{
 document.addEventListener("click",e=>{if(!e.target.closest("#rowMenu"))closeMenu(false)});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&menuId!=null)closeMenu(true)});
 addEventListener("resize",()=>closeMenu(false));
-addEventListener("scroll",()=>{if(Date.now()-menuAt>250)closeMenu(false)},true);   /* a scroll right after opening (button scrolled into view) is ignored */
+addEventListener("scroll",e=>{if(e.target!==rowMenu&&Date.now()-menuAt>250)closeMenu(false)},true);
 
 /* ---- "More" menu in the page header: Export CSV and Delete all (and, on phones, Add device / Retry failed devices). ---- */
 const moreBtn=$o("#moreBtn"),moreMenu=$o("#moreMenu");

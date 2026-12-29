@@ -98,7 +98,7 @@ def change_report(months=None, start=None, end=None):
     if start is None:
         start = now - timedelta(days=PERIODS[months])
     end = min(end or now, now)
-    devices_by_key = folder_owners(devices.devices_by_id())
+    devices_by_key = folder_owners(devices.backup_inventory())
 
     rows, present = [], set()
     for folder, stamp in storage.device_folders():

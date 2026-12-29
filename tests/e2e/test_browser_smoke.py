@@ -1081,6 +1081,73 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.assert_no_page_errors()
 
+    def test_inventory_menu_stays_inside_a_short_landscape_viewport(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        devices = [{"id": i, "name": f"Core {i}", "ip": f"192.0.2.{i}", "port": 22,
+                    "device_type": "cisco_ios"} for i in range(1, 11)]
+        data = {"rows": devices, "page": 1, "pages": 1, "size": 10, "total": 10, "ping": {},
+                "counts": {"all": 10, "online": 0, "offline": 0, "failed": 0}}
+        self.page.route("**/api/devices?*", lambda route: route.fulfill(json=data))
+        self.page.route("**/api/ping*", lambda route: route.fulfill(json={}))
+        self.page.set_viewport_size({"width": 667, "height": 320})
+        self.page.goto(f"{BASE_URL}/devices")
+        button = self.page.locator("#devList .menu-btn").first
+        button.evaluate("el => el.scrollIntoView({block:'center', behavior:'instant'})")
+        button.click()
+        menu = self.page.locator("#rowMenu")
+        expect(menu.locator('[data-do="pin"]')).to_be_in_viewport(ratio=1)
+        expect(menu.locator('[data-do="del"]')).to_be_in_viewport(ratio=1)
+        self.page.keyboard.press("Escape")
+        expect(button).to_be_focused()
+        self.assert_no_page_errors()
+
+    def test_failed_log_filter_disables_stale_csv_until_success(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        data = {"fail": False}
+
+        def logs(route):
+            if data["fail"]:
+                route.fulfill(status=503, json={"error": "Unavailable"})
+                return
+            status = parse_qs(urlparse(route.request.url).query)["status"][0]
+            route.fulfill(json=[{"name": "Core", "ip": "192.0.2.1", "ts": "2026-01-01 00:00:00",
+                                 "status": "FAILED" if status == "FAILED" else "SUCCESS"}])
+
+        self.page.route("**/api/logs?*", logs)
+        self.page.route("**/api/logs/summary?*", lambda route: route.fulfill(json={"total": 1}))
+        self.page.goto(f"{BASE_URL}/logs")
+        export = self.page.locator("#logExport")
+        expect(export).to_be_enabled()
+        data["fail"] = True
+        self.page.select_option("#logStatus", "FAILED")
+        expect(self.page.locator("#logList")).to_contain_text("Could not load")
+        expect(export).to_be_disabled()
+        expect(self.page.locator("#logResultCount")).to_be_empty()
+        data["fail"] = False
+        self.page.click("#logRefresh")
+        with self.page.expect_download() as downloaded:
+            export.click()
+        csv = downloaded.value.path().read_text(encoding="utf-8-sig")
+        self.assertIn("FAILED", csv)
+        self.assertNotIn("SUCCESS", csv)
+        self.assert_no_page_errors()
+
+    def test_tree_uses_the_latest_snapshot_selected_by_storage(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        self.page.goto(f"{BASE_URL}/backups")
+        files = [{"name": name, "file": name, "size": 42, "time": "2026-12-28 00:00:00"}
+                 for name in ("Core_20261228_000000_2.txt", "Core_20261228_000000.txt")]
+        tree = {"device": "Core", "latest_file": files[0]["file"], "years": [
+            {"year": "2026", "months": [{"month_number": 12, "days": [
+                {"day": "28", "date": "2026-12-28", "files": files}]}]}]}
+        latest = self.page.evaluate("""async tree => {
+            const box=document.createElement('div');
+            await renderDeviceTree(tree,box);
+            return box.querySelector('[data-latest-file] [data-a="view"]').dataset.f;
+        }""", tree)
+        self.assertEqual(latest, files[0]["file"])
+        self.assert_no_page_errors()
+
     def test_inventory_action_menu_pauses_and_resumes_backups(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         device = {"id": 1, "name": "Core", "ip": "192.0.2.1", "port": 22,

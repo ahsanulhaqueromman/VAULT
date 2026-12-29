@@ -32,6 +32,17 @@ class PruneTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         storage._INDEX.clear()
 
+    def test_same_second_versions_have_one_numeric_order_in_tree_and_storage(self):
+        folder = self.root / "edge"
+        first = _snapshot(folder, "20260101_020000")
+        for suffix in (2, 10, 9):
+            first.with_name(f"{first.stem}_{suffix}.txt").write_text("hostname edge")
+        newest = first.with_name(f"{first.stem}_10.txt")
+        tree = storage.tree_for_device(folder)
+        self.assertEqual(tree["latest_file"], newest.relative_to(folder).as_posix())
+        self.assertEqual(tree["years"][0]["months"][0]["days"][0]["files"][0]["name"], newest.name)
+        self.assertEqual(storage.latest_file(folder), newest)
+
     def test_prune_reports_the_folders_that_lost_a_file_and_keeps_the_newest(self):
         sw1, sw2 = self.root / "sw1", self.root / "sw2"
         old = _snapshot(sw1, "20240101_020000")

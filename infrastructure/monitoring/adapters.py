@@ -32,7 +32,7 @@ class DjangoBackupStats:
         self.jobs.close_stale_jobs()
 
     def last_job(self):
-        jobs = self.q.job_history(1)["jobs"]
+        jobs = self.q.job_rows(1)
         if not jobs:
             return None
         j = jobs[0]
@@ -43,7 +43,7 @@ class DjangoBackupStats:
         return self.q.last_failure_messages(ips)
 
     def retry_count(self):
-        return len(self.q.retry_queue())
+        return self.q.retry_count()
 
     def recent_changes(self, limit):
         return self.q.recent_changes(limit)

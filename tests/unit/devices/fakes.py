@@ -31,8 +31,18 @@ class FakeRepo:
         d = self.rows.get(device_id)
         return copy.deepcopy(d) if d else None
 
-    def list_all(self):
-        return [copy.deepcopy(self.rows[k]) for k in sorted(self.rows)]
+    def list_all(self, ids=None):
+        return [copy.deepcopy(self.rows[k]) for k in sorted(self.rows) if ids is None or k in ids]
+
+    def inventory_index(self, *, search, sort):
+        return self.list_all()
+
+    def search_directory(self):
+        return [{k: getattr(d, k) for k in ("id", "name", "ip", "device_type", "last_status")}
+                for d in self.list_all()]
+
+    def device_count(self):
+        return len(self.rows)
 
     def ip_in_use(self, ip, exclude_id=None):
         return any(d.ip == ip and k != exclude_id for k, d in self.rows.items())

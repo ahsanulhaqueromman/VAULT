@@ -8,12 +8,20 @@ const LOG_LIMIT=2000;            /* newest matching rows sent to the browser; se
 const logParams=()=>new URLSearchParams({status:$("#logStatus")?.value||"ALL",period:$("#logPeriod")?.value||"ALL",q:($("#logSearch")?.value||"").trim()});
 async function fetchLogs(){
   const seq=++logSeq,p=logParams();
+  $("#logExport").disabled=true;
   try{
     const [rows,sum]=await Promise.all([api(`/api/logs?${p}&limit=${LOG_LIMIT}`),api(`/api/logs/summary?${p}`)]);
     if(seq!==logSeq)return;
     logData=rows;logSum=sum;
     renderLogs();
-  }catch(e){if(seq===logSeq)$("#logList").innerHTML=errorState("Could not load the activity log",e);}
+    $("#logExport").disabled=!rows.length;
+  }catch(e){
+    if(seq!==logSeq)return;
+    logData=[];logSum=null;
+    $("#logKpis").replaceChildren();
+    $("#logResultCount").textContent="";
+    $("#logList").innerHTML=errorState("Could not load the activity log",e);
+  }
 }
 async function loadLogs(){await fetchLogs();await loadAudit()}
 let auditRows=null,auditPartial=false,auditSeq=0,lastFullAudit="";
@@ -71,7 +79,14 @@ function renderLogs(){
   l.map(r=>`<tr class="lg-${esc(r.status||"NONE")}"><td class="m lg-ts">${esc(r.ts?fmtBdDateTime(r.ts,true):"-")}</td><td class="lg-dev"><strong>${esc(r.name||"Unnamed device")}</strong></td><td class="m lg-ip ctr">${esc(r.ip||"-")}</td><td class="lg-res ctr">${pill(r.status)}</td><td class="log-message">${esc(r.message?backupMessage(r.message):LOG_DEFAULT[r.status]||"No details were recorded for this event.")}</td></tr>`).join("")+`</tbody></table></div>`+bar:`<div class="empty"><b>${logParams().get("q")||logParams().get("status")!=="ALL"||logParams().get("period")!=="ALL"?"No matching events":"No activity recorded yet"}</b>${logParams().get("q")||logParams().get("status")!=="ALL"||logParams().get("period")!=="ALL"?"Try changing the search or filters.":"Backup and device activity will appear here when events are recorded."}</div>`;
 }
 let logDebounce=0;
-["logSearch","logStatus","logPeriod"].forEach(id=>document.getElementById(id)?.addEventListener(id==="logSearch"?"input":"change",()=>{PAGES.logs=1;clearTimeout(logDebounce);logDebounce=setTimeout(fetchLogs,id==="logSearch"?350:0)}));
+["logSearch","logStatus","logPeriod"].forEach(id=>document.getElementById(id)?.addEventListener(id==="logSearch"?"input":"change",()=>{
+  // Invalidate the old request immediately, including during the search debounce.
+  ++logSeq;
+  $("#logExport").disabled=true;
+  PAGES.logs=1;
+  clearTimeout(logDebounce);
+  logDebounce=setTimeout(fetchLogs,id==="logSearch"?350:0);
+}));
 document.getElementById("logRefresh")?.addEventListener("click",fetchLogs);
 document.getElementById("logExport")?.addEventListener("click",()=>{
   const rows=logFiltered(),cols=["ts","name","ip","status","message"];

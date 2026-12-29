@@ -21,6 +21,12 @@ def devices_by_id():
     return _entities(DeviceRow.objects.all())
 
 
+def backup_inventory():
+    """Read identity and backup eligibility without credentials or a join to creator accounts."""
+    return list(DeviceRow.objects.order_by("id").values_list(
+        "id", "name", "ip", "device_type", "backup_enabled", named=True))
+
+
 def devices_with_ids(ids):
     """[Device] with these ids; an empty list means every device."""
     return _entities(DeviceRow.objects.filter(id__in=list(ids)) if ids else DeviceRow.objects.all())
@@ -47,6 +53,10 @@ def get_device(pk):
 def backup_disabled_ids(ids):
     """IDs explicitly paused for backup only; monitoring never calls this filter."""
     return set(DeviceRow.objects.filter(id__in=list(ids), backup_enabled=False).values_list("pk", flat=True))
+
+
+def backup_enabled_count(ids):
+    return DeviceRow.objects.filter(pk__in=ids, backup_enabled=True).count()
 
 
 def device_names(pk_list):

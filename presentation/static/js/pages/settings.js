@@ -162,19 +162,20 @@ async function loadSettings(){
 }
 /* ---- capacity planner (Performance card): how long a full backup takes with N parallel SSH sessions ----
    Uses the real average time per device of recent jobs; 25 s is assumed until a job has run. */
-let capAvg=null,capMeasured=false;
+let capAvg=null,capMeasured=false,capDevices=null;
 async function loadCapacity(){
   try{
-    const [h,list]=await Promise.all([api("/api/jobs/history?limit=10"),devs.length?Promise.resolve(devs):api("/api/devices")]);
-    if(!devs.length)devs=list;
+    const [h,count]=await Promise.all([api("/api/jobs/history?limit=10"),api("/api/devices?count_only=1")]);
+    capDevices=count.total;
     const v=h.jobs.map(j=>j.avg_device_s).find(x=>x!=null);capMeasured=v!=null;capAvg=v!=null?v:25;
-  }catch(e){capAvg=25;capMeasured=false}
+  }catch(e){capDevices=null;capAvg=25;capMeasured=false}
   paintCapacity();
 }
 function paintCapacity(){
   const box=$("#capPlan");if(!box||capAvg==null)return;
+  if(capDevices==null){box.textContent="Capacity estimate unavailable. Refresh to retry.";return}
   const avg=Number(capAvg)||25;
-  const cap=+sfrm.elements.workers.max||50,n=devs.length,w=Math.max(1,Math.min(cap,+sfrm.elements.workers.value||1));
+  const cap=+sfrm.elements.workers.max||50,n=capDevices,w=Math.max(1,Math.min(cap,+sfrm.elements.workers.value||1));
   const est=s=>{s=Math.round(s);if(s<90)return s+" seconds";const m=Math.round(s/60);return m<90?m+" minutes":`${Math.floor(m/60)} h ${m%60} min`};
   const dur=w2=>Math.ceil(n/w2)*avg;
   const target=30*60,rec=Math.min(cap,Math.max(1,Math.ceil(n*avg/target)));

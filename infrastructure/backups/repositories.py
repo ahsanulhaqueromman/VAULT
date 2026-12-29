@@ -55,7 +55,7 @@ def read_text(path):
     return read_snapshot_bytes(path).decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
-_STAMP = re.compile(r"_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?:_\d+)?$")
+_STAMP = re.compile(r"_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})(?:_(\d+))?$")
 
 
 def _snapshot_datetime(path):
@@ -64,7 +64,7 @@ def _snapshot_datetime(path):
     match = _STAMP.search(path.stem)
     if match:
         try:
-            dt = datetime(*map(int, match.groups()))
+            dt = datetime(*map(int, match.groups()[:6]))
             return timezone.make_aware(dt, tz) if tz else dt
         except (ValueError, OverflowError, OSError):
             pass
@@ -72,17 +72,17 @@ def _snapshot_datetime(path):
 
 
 def _order_key(path, stem=None):
-    """Snapshot time as a sort key: the timestamp in the file name, else the file's modification time."""
+    """Order snapshots by time, then numeric collision suffix (_10 follows _9)."""
     match = _STAMP.search(stem if stem is not None else path.stem)
     if match:
         try:
-            dt = datetime(*map(int, match.groups()))
+            dt = datetime(*map(int, match.groups()[:6]))
             if settings.configured:
                 dt = timezone.make_aware(dt, timezone.get_current_timezone())
-            return (dt.timestamp(), str(path))
+            return (dt.timestamp(), int(match[7] or 1), str(path))
         except (ValueError, OverflowError, OSError):
             pass
-    return (path.stat().st_mtime, str(path))
+    return (path.stat().st_mtime, 1, str(path))
 
 
 def _walk_versions(folder, *, strict=False):
@@ -553,6 +553,7 @@ def tree_for_device(folder):
     Folders are laid out <year>/<Mon>/<DD>.
     """
     years = []
+    latest = None
     if not folder.exists():
         return {"device": folder.name, "years": []}
 
@@ -588,6 +589,8 @@ def tree_for_device(folder):
                     except OSError:
                         continue
                 day_entries.sort(key=lambda item: item[0], reverse=True)
+                if day_entries and (latest is None or day_entries[0][0] > latest[0]):
+                    latest = day_entries[0]
                 files = [info for _, info in day_entries]
                 if meta or files:
                     days.append({"day": f"{day_num:02d}", "date": f"{yp.name}-{mnum:02d}-{day_num:02d}",
@@ -596,7 +599,7 @@ def tree_for_device(folder):
                 months.append({"month": month_names[mnum-1], "month_number": mnum, "days": days})
         if months:
             years.append({"year": yp.name, "months": months})
-    return {"device": folder.name, "years": years}
+    return {"device": folder.name, "years": years, "latest_file": latest[1]["file"] if latest else ""}
 
 
 def delete_file(path):

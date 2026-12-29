@@ -37,13 +37,17 @@ def _alarm_rows(source, read, unavailable):
 
 @api(GET="viewer", POST="operator")
 def devices(request):
-    """GET: all devices in IP order (global search, Backups, Settings use the full list).
+    """GET: all devices in IP order. ?compact=1 returns search labels, ?count_only=1 just the total.
     GET ?page=N: one page of the Device Inventory table instead, with ?size=10|50|100, ?q=, ?filter=all|online|
     offline|failed, ?sort=priority|name|ip|ping|status|when and ?dir=1|-1 -> {rows, total, page, pages, size,
     counts}. Add ?ids_only=1 for just the ids of every matching device (Retry failed).
     POST: add one device and take its first backup."""
     if request.method == "GET":
         if "page" not in request.GET:
+            if request.GET.get("count_only") == "1":
+                return JsonResponse({"total": container.devices().device_count()})
+            if request.GET.get("compact") == "1":
+                return JsonResponse(container.devices().search_directory(), safe=False)
             return JsonResponse([serializers.device_json(d) for d in container.devices().list_by_ip()], safe=False)
         g = request.GET
         want_ids_only = g.get("ids_only") == "1"
@@ -68,10 +72,11 @@ def devices(request):
             size=_int(g.get("size"), 10),
             hw_severity=hw_by_id,
             hw_ip_severity=hw_by_ip,
+            ids_only=want_ids_only,
         )
-        found = data.pop("found")
         if want_ids_only:
-            return JsonResponse({"ids": [d.id for d in found]})
+            return JsonResponse(data)
+        data.pop("found")
         if unavailable:
             data["unavailable_alarm_sources"] = unavailable
         page_rows = data["rows"]

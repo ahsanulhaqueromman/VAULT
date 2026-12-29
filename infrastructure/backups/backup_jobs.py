@@ -109,7 +109,9 @@ def close_stale_jobs(force=False):
     commands are sent here.
     """
     now = timezone.now()
-    stale = [job for job in BackupJob.objects.filter(finished=False)
+    # Heartbeat checks run on every status poll. Only load the JSON workload during recovery.
+    active = BackupJob.objects.filter(finished=False).only("id", "created", "done", "total")
+    stale = [job for job in active
              if force or now - job.created > STALE_AFTER or now - _last_seen(job) > HEARTBEAT_STALE]
     for job in stale:
         try:
@@ -127,12 +129,6 @@ def job_running():
     return BackupJob.objects.filter(finished=False).exists()
 
 
-def active_job():
-    """The job that is running right now, or None."""
-    close_stale_jobs()
-    return BackupJob.objects.filter(finished=False).order_by("-created").first()
-
-
 def running_job():
     """{job, total, done, reason} of the backup running now; jobs that died are closed first."""
     from infrastructure.backups import selectors
@@ -140,17 +136,20 @@ def running_job():
     return selectors.running_job()
 
 
+@transaction.atomic
 def cancel_job():
     """Ask the running job to stop; returns its id, or None when nothing is running.
 
     Devices that have not started are skipped. SSH sessions that are already open finish on their own.
     A job whose process is gone (no heartbeat for three beats) is closed immediately.
     """
-    job = active_job()
+    # Lock the requested job before any stale recovery can treat this stop as a crash.
+    job = (BackupJob.objects.select_for_update().filter(finished=False)
+           .only("id", "created").order_by("-created").first())
     if job is None:
         return None
     if timezone.now() - _last_seen(job) > timedelta(seconds=HEARTBEAT_EVERY * 3):
-        close_stale_jobs(force=True)
+        _finish_job(job.pk, cancelled=True, stale=True, force=True)
     else:
         put_settings({_CANCEL_KEY: job.pk})
     return job.pk

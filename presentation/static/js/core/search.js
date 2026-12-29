@@ -36,7 +36,7 @@
   async function ensureDevices(){
     if(devs.length||loading)return;
     loading=true;failed=false;
-    try{devs=await api("/api/devices")}catch(e){failed=true}finally{loading=false;if(dlg.open)draw()}
+    try{devs=await api("/api/devices?compact=1")}catch(e){failed=true}finally{loading=false;if(dlg.open)draw()}
   }
   function draw(){
     const t=q.value.trim().toLowerCase();

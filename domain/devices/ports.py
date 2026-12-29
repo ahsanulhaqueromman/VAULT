@@ -7,7 +7,13 @@ from domain.devices.entities import Device, SavedLogin
 class DeviceRepository(Protocol):
     def get(self, device_id: int) -> Optional[Device]: ...
 
-    def list_all(self) -> list: ...                               # [Device], in the order they were added
+    def list_all(self, ids: Optional[Iterable[int]] = None) -> list: ...  # [Device], in insertion order
+
+    def inventory_index(self, *, search: bool, sort: str) -> list: ...  # fields used to select a page
+
+    def search_directory(self) -> list: ...
+
+    def device_count(self) -> int: ...
 
     def ip_in_use(self, ip: str, exclude_id: Optional[int] = None) -> bool: ...
 
@@ -43,6 +49,8 @@ class DeviceDirectory(Protocol):
     It hands out Device entities and plain values, never storage rows. infrastructure/devices/queries.py."""
 
     def devices_by_id(self) -> list: ...                          # [Device], in the order they were added
+
+    def backup_inventory(self) -> list: ...                       # id, name, IP, type and backup flag
 
     def devices_with_ids(self, ids: Iterable[int]) -> list: ...   # [Device]; empty ids = every device
 

@@ -15,7 +15,7 @@ GB = 1024 ** 3
 class Devices:
     rows = [SimpleNamespace(id=1, name="sw1", ip="10.0.0.1"), SimpleNamespace(id=2, name="sw2", ip="10.0.0.2")]
 
-    def devices_by_id(self):
+    def backup_inventory(self):
         return list(self.rows)
 
     def devices_with_pks(self, ids):

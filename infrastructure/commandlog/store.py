@@ -35,8 +35,10 @@ class DjangoSessionLogStore:
         if q:
             match = (Q(username__icontains=q) | Q(device_ip__icontains=q) | Q(source_ip__icontains=q) |
                      Q(command__icontains=q))
-            named = [ip for ip in period.order_by().values_list("device_ip", flat=True).distinct()[:5000]
-                     if q.lower() in name_of(ip).lower()]
+            # Limit matching events, never the device addresses eligible for a name match.
+            addresses = rows.order_by().values_list("device_ip", flat=True).distinct()
+            needle = q.lower()
+            named = [ip for ip in addresses.iterator(chunk_size=2000) if needle in name_of(ip).lower()]
             if named:
                 match |= Q(device_ip__in=named)
             rows = rows.filter(match)
@@ -157,7 +159,7 @@ class DjangoSessionLogStore:
         return set(SyslogSource.objects.values_list("ip", flat=True))
 
     def hostnames(self):
-        return dict(SyslogSource.objects.exclude(hostname="").values_list("ip", "hostname")[:5000])
+        return dict(SyslogSource.objects.exclude(hostname="").values_list("ip", "hostname").iterator())
 
     def receiver_state(self):
         row = ReceiverState.objects.filter(pk=1).values("heartbeat", "port", "rejected", "rejected_at",

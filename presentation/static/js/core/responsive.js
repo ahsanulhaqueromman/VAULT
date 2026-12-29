@@ -5,9 +5,11 @@
    with .stack, so the pages that build tables (logs.js, users.js, radius.js) need no changes.
    The Devices table (.dt) has its own card layout and is left alone. */
 (()=>{
+  const phone=matchMedia("(max-width:760px)");
   let queued=false;
   function label(){
     queued=false;
+    if(!phone.matches)return;
     document.querySelectorAll(".tbl table:not(.dt)").forEach(t=>{
       const heads=[...t.querySelectorAll("thead th")].map(th=>th.textContent.trim());
       t.querySelectorAll("tbody tr").forEach(tr=>{
@@ -17,6 +19,13 @@
     });
   }
   const main=document.querySelector("main");
-  if(main)new MutationObserver(()=>{if(!queued){queued=true;setTimeout(label,0)}}).observe(main,{childList:true,subtree:true});
-  label();
+  const observer=new MutationObserver(()=>{if(!queued){queued=true;requestAnimationFrame(label)}});
+  function syncLayout(){
+    observer.disconnect();
+    if(!phone.matches)return;
+    if(main)observer.observe(main,{childList:true,subtree:true});
+    label();
+  }
+  phone.addEventListener("change",syncLayout);
+  syncLayout();
 })();

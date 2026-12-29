@@ -387,10 +387,12 @@ def prune_expired_offline(pending, info, now, max_days):
     limit = max_days * 86400
     for dev in list(pending):
         entry = info.get(str(dev)) or {}
-        if entry.get("kind") == "offline":
-            since = entry.get("since")
+        # A transient/auth retry may lose connectivity before its next SSH attempt.
+        # Track that outage separately so reconnecting does not reset the attempt limit.
+        since = entry.get("since") if entry.get("kind") == "offline" else entry.get("offline_since")
+        if since is not None:
             try:
-                age = now - float(since) if since is not None else 0
+                age = now - float(since)
             except (TypeError, ValueError):
                 age = 0
             if age > limit:

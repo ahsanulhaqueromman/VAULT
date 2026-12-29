@@ -32,13 +32,32 @@ class DjangoDeviceRepository:
         row = self._rows().filter(pk=device_id).first()
         return to_entity(row) if row else None
 
-    def list_all(self):
-        """Every device, in one query. Plain values, not model objects: building 20,000 model instances was most of
-        the time of every Device Inventory request."""
+    def inventory_index(self, *, search, sort):
+        """Only fields used by filters and ranking. Load full records for the visible page separately."""
+        fields = ["id", "ip", "last_status", "backup_enabled"]
+        if search or sort == "name":
+            fields.append("name")
+        if search:
+            fields.extend(("device_type", "username"))
+        if sort == "when":
+            fields.append("last_run")
+        return list(DeviceRow.objects.order_by("id").values_list(*fields, named=True))
+
+    def search_directory(self):
+        return list(DeviceRow.objects.values("id", "name", "ip", "device_type", "last_status"))
+
+    def device_count(self):
+        return DeviceRow.objects.count()
+
+    def list_all(self, ids=None):
+        """Full device details for the selected IDs or the whole inventory for exports."""
+        rows = DeviceRow.objects.order_by("id")
+        if ids is not None:
+            rows = rows.filter(pk__in=ids)
         cols = ("pk", "created_at", "created_by_id", "created_by__username", *FIELDS)
         return [Device(id=v[0], created_at=v[1], created_by_id=v[2], created_by_name=(v[3] or "") if v[2] else "",
                        **dict(zip(FIELDS, v[4:])))
-                for v in DeviceRow.objects.order_by("id").values_list(*cols)]
+                for v in rows.values_list(*cols)]
 
     def ip_in_use(self, ip, exclude_id=None):
         rows = DeviceRow.objects.filter(ip=ip)

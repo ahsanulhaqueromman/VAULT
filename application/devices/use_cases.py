@@ -29,6 +29,12 @@ class DeviceUseCases:
         """Every device in IP order (the Device Inventory table)."""
         return sorted(self.repo.list_all(), key=rules.ip_sort_key)
 
+    def search_directory(self):
+        return self.repo.search_directory()
+
+    def device_count(self):
+        return self.repo.device_count()
+
     def inventory_page(
         self,
         q="",
@@ -40,12 +46,17 @@ class DeviceUseCases:
         *,
         hw_severity=None,
         hw_ip_severity=None,
+        ids_only=False,
     ):
         """One page of the Device Inventory table (search, filter chip, sort, page) plus the chip counts, so the
         browser never loads 20,000 devices to show 10. Online / Offline come from the ping monitor's latest sweep."""
         ping = (self.pings.latest() if self.pings else None) or {}
-        return rules.inventory_page(
-            self.list_by_ip(),
+        index = self.repo.inventory_index(search=bool(q), sort=sort)
+        # Priority already uses the unique device ID as its tie-breaker.
+        if sort in rules.INVENTORY_SORTS and sort != "priority":
+            index.sort(key=rules.ip_sort_key)
+        result = rules.inventory_page(
+            index,
             ping,
             q,
             flt,
@@ -56,6 +67,12 @@ class DeviceUseCases:
             hw_severity=hw_severity,
             hw_ip_severity=hw_ip_severity,
         )
+        if ids_only:
+            return {"ids": [d.id for d in result["found"]]}
+        visible = result["rows"]
+        details = {d.id: d for d in self.repo.list_all(ids=[d.id for d in visible])}
+        result["rows"] = [details[d.id] for d in visible if d.id in details]
+        return result
 
     def list_by_id(self):
         """Every device in the order it was added (exports)."""

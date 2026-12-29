@@ -38,7 +38,8 @@ PHASE_KEY = "backup_job_phase"     # "<job id>|<text>": e.g. its second pass, sh
 
 def unfinished_job():
     """The newest job that has not finished, or None (jobs.close_stale_jobs closes the dead ones)."""
-    return BackupJob.objects.filter(finished=False).order_by("-created").first()
+    return (BackupJob.objects.filter(finished=False).only("id", "total", "done", "reason")
+            .order_by("-created").first())
 
 
 def job_is_running():
@@ -54,7 +55,8 @@ def running_job():
 
 
 def job_progress(job_id):
-    job = BackupJob.objects.filter(pk=job_id).first()
+    # Defer the device results until the final poll.
+    job = BackupJob.objects.only("id", "total", "done", "finished").filter(pk=job_id).first()
     if not job:
         raise ApiError(404, "Not found")
     return {"total": job.total, "done": job.done, "finished": job.finished,
@@ -72,6 +74,10 @@ def job_phase(job_id):
 RETRY_KIND_TEXT = {"offline": "Offline: waiting for the device to answer ping",
                    "transient": "Temporary problem (timeout, silent device or dropped session)",
                    "auth": "Login was rejected (a busy AAA server can do this): one more try"}
+
+
+def retry_count():
+    return devices.backup_enabled_count(scheduling.get_id_list("pending_backup_device_ids"))
 
 
 def retry_queue():
@@ -101,6 +107,10 @@ def configured_workers():
 
 
 def job_history(limit=200):
+    return {"jobs": job_rows(limit), "workers": configured_workers(), "retry_queue": retry_queue()}
+
+
+def job_rows(limit):
     """Backup Jobs page: the latest runs with totals, duration and problem devices.
     Finished jobs are read from their stored summary; a running job is summarised from its live results."""
     out = []
@@ -118,7 +128,7 @@ def job_history(limit=200):
             "avg_device_s": summ.get("avg_device_s"), "problems": summ.get("problems", []),
             "failed_ids": summ.get("failed_ids", []),
         })
-    return {"jobs": out, "workers": configured_workers(), "retry_queue": retry_queue()}
+    return out
 
 
 # ---------- activity log ----------
@@ -180,8 +190,8 @@ def folder_owners(device_list):
 def backup_overview():
     """One summary per device folder, plus inventory devices without backups."""
     rows = storage.summaries()
-    device_list = devices.devices_by_id()
-    owners = folder_owners(device_list)
+    device_list = devices.backup_inventory()
+    owners = folder_owners(device_list) if rows else {}
     seen_ids = set()
     for row in rows:
         device_obj = owners.get(row["name"].lower())

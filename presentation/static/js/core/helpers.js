@@ -550,6 +550,13 @@ if($("#themeBtn")){$("#themeBtn").onclick=()=>{const next=THEMES[(THEMES.indexOf
    (#actMenu, outside the table so a scrolling table never cuts it off); choosing an item clicks the hidden
    original, so each page's own click handler does the work. ---- */
 const actMenu=(name,items)=>`<button type="button" class="menu-btn" data-actmenu aria-haspopup="menu" aria-expanded="false" aria-label="Action for ${esc(name)}">Action <i aria-hidden="true">&#9662;</i></button><span class="act-items" hidden>${items}</span>`;
+function positionActionMenu(menu,btn){
+  const r=btn.getBoundingClientRect(),w=menu.offsetWidth,h=menu.offsetHeight;
+  const top=r.bottom+4+h<=innerHeight-8?r.bottom+4:r.top-h-4;
+  menu.style.left=Math.max(8,Math.min(r.right-w,innerWidth-w-8))+"px";
+  menu.style.top=Math.max(8,Math.min(top,innerHeight-h-8))+"px";
+  menu.scrollTop=0;
+}
 let actBox=null,actFrom=null,actAt=0;
 function actClose(){if(!actBox||actBox.hidden)return;actBox.hidden=true;actFrom&&actFrom.setAttribute("aria-expanded","false");actFrom=null}
 function actOpen(btn){
@@ -564,13 +571,11 @@ function actOpen(btn){
   actBox._items=items;
   actBox.innerHTML=items.map((b,i)=>`<button type="button" role="menuitem" data-i="${i}"${b.classList.contains("d")?' class="d"':b.classList.contains("w")?' class="w"':""}>${esc(b.textContent.trim())}</button>`).join("");
   actFrom=btn;actAt=Date.now();btn.setAttribute("aria-expanded","true");actBox.hidden=false;
-  const r=btn.getBoundingClientRect(),w=actBox.offsetWidth,h=actBox.offsetHeight,below=r.bottom+4+h<=innerHeight;
-  actBox.style.left=Math.max(8,Math.min(r.right-w,innerWidth-w-8))+"px";
-  actBox.style.top=(below?r.bottom+4:r.top-h-4)+"px";
+  positionActionMenu(actBox,btn);
   actBox.querySelector("button")?.focus({preventScroll:true});
 }
 document.addEventListener("click",e=>{const b=e.target.closest("[data-actmenu]");if(b){e.stopPropagation();actOpen(b);return}
   if(!e.target.closest("#actMenu"))actClose()},true);
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&actBox&&!actBox.hidden){const b=actFrom;actClose();b&&b.focus()}});
 addEventListener("resize",actClose);
-addEventListener("scroll",()=>{if(Date.now()-actAt>250)actClose()},true);
+addEventListener("scroll",e=>{if(e.target!==actBox&&Date.now()-actAt>250)actClose()},true);
