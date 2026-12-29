@@ -1,0 +1,167 @@
+/* Session Log — Swiss Light: scoped to the page; shared navigation untouched. */
+body[data-page="radius-commands"] {
+  --bg:light-dark(#f8fafc,#080f1d);
+  --panel:light-dark(#fff,#101c2e);
+  --soft:light-dark(#f1f5f9,#17263c);
+  --ink:light-dark(#1e293b,#edf4ff);
+  --mute:light-dark(#475569,#a8b9d2);
+  --line:light-dark(#e2e8f0,#26374f);
+  --line-2:light-dark(#7c8ca4,#415675);
+  --primary:light-dark(#1e40af,#3065dc);
+  --blue:light-dark(#1e40af,#91bdff);
+  --info-bg:light-dark(#e8f0ff,#172e51);
+  --r:12px;
+  --shadow:0 2px 5px rgb(15 23 42 / 4%);
+}
+#radius-commands {min-width:0;scroll-margin-top:calc(var(--bar-h) + 12px)}
+#radius-commands .title{gap:12px;margin-bottom:18px}
+#radius-commands .title h1{letter-spacing:-.035em}
+#radius-commands .tacts{gap:8px}
+#radius-commands .tacts .b,#radius-commands .tacts select{border-radius:8px;min-height:40px}
+#radius-commands .tacts .b.p{background:var(--primary);box-shadow:none}
+#radius-commands #cmdKpis{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+#radius-commands #cmdKpis>.kpi{border-radius:10px;min-height:114px;box-shadow:var(--shadow);background:var(--panel)}
+#radius-commands #cmdKpis>.kpi:first-child{border-color:light-dark(#baccf5,#4a6ba5)}
+#radius-commands #cmdKpis>.kpi strong{color:var(--ink);font-size:clamp(22px,2vw,30px)}
+#radius-commands #cmdKpis>.ki-term{--ki:url("../img/session-log/terminal.svg")}
+#radius-commands #cmdKpis>.ki-diff{--ki:url("../img/session-log/config.svg")}
+#radius-commands #cmdKpis>.ki-cmd{--ki:url("../img/session-log/activity.svg")}
+#radius-commands #cmdKpis>.ki-users{--ki:url("../img/session-log/user.svg")}
+#radius-commands #cmdKpis>.kpi::before{box-shadow:none;border-radius:8px}
+#radius-commands #cmdKpis>.kpi::after{mask-size:17px 17px}
+#radius-commands #cmdSessCard{padding:18px;border-radius:12px;box-shadow:var(--shadow)}
+#radius-commands #cmdSessTitle{font-size:17px;letter-spacing:-.02em}
+#radius-commands #cmdSessTitle::before{display:none}
+#radius-commands #cmdSCount{font-size:11px;background:var(--soft);color:var(--mute)}
+#radius-commands #cmdSessHelp{font-size:12px;margin:3px 0 12px}
+#radius-commands .cmd-toolbar{border-bottom:1px solid var(--line);margin:0 0 12px;gap:10px;padding-bottom:0}
+#radius-commands #cmdTabs{gap:12px;background:none;border:0;padding:0;flex-wrap:wrap}
+#radius-commands #cmdTabs .chip{background:none;border:0;box-shadow:none;border-radius:0;padding:7px 3px;border-bottom:2px solid transparent;color:var(--mute);font-size:13px}
+#radius-commands #cmdTabs .chip.on{background:none;color:var(--blue);border-bottom-color:var(--blue)}
+#radius-commands .cmd-freshness{font-size:11px;margin:0 0 4px}
+#radius-commands .cmd-controls{gap:9px;margin:0 0 14px;justify-content:space-between}
+#radius-commands .cmd-controls .search{order:-1;min-width:0;max-width:360px}
+#radius-commands #cmdSQ{border-radius:8px;min-height:40px}
+#radius-commands #cmdSFilter{border:0;padding:0;background:none;gap:5px;border-radius:0}
+#radius-commands #cmdSFilter span{min-height:38px;border:1px solid var(--line);border-radius:7px;padding:5px 8px;background:var(--panel);font-size:12px}
+#radius-commands #cmdSFilter input:checked+span{background:var(--info-bg);color:var(--blue);border-color:light-dark(#baccf5,#4a6ba5);box-shadow:none}
+#radius-commands #cmdSFilter svg{width:14px;height:14px}
+#radius-commands .cmd-table-head,#radius-commands .cmd-pair>summary{
+  grid-template-columns:minmax(0,1.5fr) minmax(0,.87fr) minmax(90px,.85fr) minmax(0,1.05fr) minmax(0,1.22fr) 18px;
+  gap:10px;align-items:center
+}
+#radius-commands .cmd-table-head{display:grid;padding:10px 14px;border:1px solid var(--line);border-radius:7px 7px 0 0;background:var(--soft);color:var(--mute);font-size:11.5px;font-weight:650}
+#radius-commands .cmd-pair{border-radius:0;margin:0;border-top:0;box-shadow:none}
+#radius-commands .cmd-pair:last-of-type{border-radius:0 0 7px 7px;margin-bottom:12px}
+#radius-commands .cmd-pair>summary{padding:13px 14px;grid-template-areas:none;font-size:12px;border-radius:0}
+#radius-commands .cmd-pair[data-status="active"]>summary{box-shadow:inset 3px 0 #16a34a}
+#radius-commands .cmd-pair[data-status="no-logout"]>summary{box-shadow:inset 3px 0 #d97706}
+#radius-commands .cmd-pair .cmd-identity{grid-area:auto;gap:9px}
+#radius-commands .cmd-pair .cmd-avatar{width:34px;height:34px;background:var(--info-bg);color:var(--blue);border:0}
+#radius-commands .cmd-pair .cmd-identity b{font-size:13px;font-weight:680}
+#radius-commands .cmd-pair .cmd-device-label{font-size:12px;color:var(--blue);font-weight:600}
+#radius-commands .cmd-pair .cmd-ip,#radius-commands .cmd-origin-source{font:11.5px/1.45 var(--mono);color:var(--mute);overflow-wrap:anywhere}
+#radius-commands .cmd-pair .cmd-badges,#radius-commands .cmd-pair .cmd-work{justify-content:flex-start;grid-area:auto;max-width:none}
+#radius-commands .cmd-pair .cmd-stamp{text-align:left;grid-area:auto}
+#radius-commands .cmd-pair .cmd-stamp small{font-size:11.5px}
+#radius-commands .cmd-pair .cmd-chevron{grid-area:auto}
+#radius-commands .cmd-pair .cmd-preview{grid-column:1/-1;grid-area:auto;display:none}
+#radius-commands .cmd-activity-bar{width:100%;max-width:110px;height:4px;border-radius:4px;display:block}
+#radius-commands .ba-config{fill:#d97706}
+#radius-commands .ba-view{fill:#2563eb}
+#radius-commands .ba-mode{fill:#94a3b8}
+#radius-commands .cmd-context{grid-template-columns:minmax(0,1.65fr) repeat(4,minmax(0,1fr)) auto;gap:12px;align-items:center;background:var(--panel);border-radius:9px;padding:12px}
+#radius-commands .cmd-context>div:not(:first-child){gap:3px}
+#radius-commands .cmd-context-identity{border-right:1px solid var(--line);padding-right:10px}
+#radius-commands .cmd-context-person{display:flex;gap:8px;align-items:center;min-width:0}
+#radius-commands .cmd-context-person>span:last-child{min-width:0;display:grid;gap:0;justify-items:start}
+#radius-commands .cmd-context-device{font-size:12px}
+#radius-commands .cmd-context-address{font:11px/1.45 var(--mono)}
+#radius-commands .cmd-context small{font-size:11px;color:var(--mute)}
+#radius-commands .cmd-detail-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin:10px 0}
+#radius-commands .cmd-detail-metric{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:11px;display:grid;gap:5px;min-width:0}
+#radius-commands .cmd-detail-metric span{font-size:11.5px;color:var(--mute);padding-right:26px;overflow-wrap:anywhere}
+#radius-commands .cmd-detail-metric b{font-size:22px;color:var(--ink);font-variant-numeric:tabular-nums}
+#radius-commands .cmd-detail-metric::after{content:"";position:absolute;right:10px;top:11px;width:17px;height:17px;background:var(--blue);mask:var(--dm) center/contain no-repeat}
+#radius-commands .dm-config{--dm:url("../img/session-log/config.svg")}
+#radius-commands .dm-view{--dm:url("../img/session-log/terminal.svg")}
+#radius-commands .dm-mode{--dm:url("../img/session-log/activity.svg")}
+#radius-commands .dm-failed{--dm:url("../img/session-log/shield.svg")}
+#radius-commands .cmd-log-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:18px}
+#radius-commands .cmd-log-heading h4{font-size:14px;margin:0;font-weight:670}
+#radius-commands .cmd-log-heading span{font-size:11px;color:var(--mute)}
+#radius-commands .cmd-log{padding:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;scrollbar-color:var(--line-2) var(--soft)}
+#radius-commands .cmd-log .l{gap:8px 12px;padding:9px 10px;border-bottom:1px solid var(--line);align-items:center;font-size:11.5px}
+#radius-commands .cmd-log .l:last-child{border-bottom:0}
+#radius-commands .cmd-log .l:hover,#radius-commands .cmd-log .l:focus-within{background:var(--soft)}
+#radius-commands .cmd-log .l.selected{background:var(--info-bg);box-shadow:inset 3px 0 var(--blue)}
+#radius-commands .cmd-log .l.risk:not(.selected){background:var(--bad-bg);box-shadow:inset 3px 0 var(--bad)}
+#radius-commands .cmd-log .l time,#radius-commands .cmd-log .cmd-source,#radius-commands .cmd-log .cmd-step{color:var(--mute)}
+#radius-commands .cmd-log .cmd-type{font:600 11px/1.5 system-ui,sans-serif;padding:3px 6px;background:var(--info-bg);color:var(--info);border:0;border-radius:5px;text-transform:capitalize}
+#radius-commands .cmd-log .cmd-type.add{background:var(--warn-bg);color:var(--warn)}
+#radius-commands .cmd-log .cmd-type.del,#radius-commands .cmd-log .cmd-type.risk{background:var(--bad-bg);color:var(--bad-ink)}
+#radius-commands .cmd-log .cmd-type.save{background:var(--ok-bg);color:var(--ok)}
+#radius-commands .cmd-log .cmd-type.mode-exit,#radius-commands .cmd-log .cmd-type.mode-nav{background:var(--soft);color:var(--mute)}
+#radius-commands .cmd-log .cmd-outcome{color:var(--mute)} 
+#radius-commands .cmd-log .cmd-outcome.failed{color:var(--bad-ink)}
+#radius-commands .cmd-log .cmd-outcome.success{color:var(--ok)}
+#radius-commands .cmd-log .cmd-terminal{background:#0f172a;color:#d1fae5;padding:9px 10px;border-radius:6px;align-items:flex-start}
+#radius-commands .cmd-terminal::before{color:#a5b4cf}
+#radius-commands .cmd-copy-glyph{display:block;width:15px;height:15px;background:currentColor;mask:url("../img/session-log/copy-command.svg") center/contain no-repeat}
+#radius-commands .cmd-log .cmd-terminal .cmd-copy{margin:0;width:28px;height:28px}
+#radius-commands .cmd-log .cmd-terminal code{line-height:1.6;padding-block:4px;font-size:12px}
+@container(max-width:850px){
+  #radius-commands .cmd-context{grid-template-columns:repeat(4,minmax(0,1fr))}
+  #radius-commands .cmd-context-identity{grid-column:1/4;border:0;padding:0}
+  #radius-commands .cmd-context-state{grid-row:1;grid-column:4}
+}
+@container(max-width:750px){
+  #radius-commands .cmd-table-head{display:none}
+  #radius-commands .cmd-pair{margin-bottom:9px;border:1px solid var(--line);border-radius:9px}
+  #radius-commands .cmd-pair:last-of-type{border-radius:9px}
+  #radius-commands .cmd-pair>summary{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 18px;grid-template-areas:"identity badges arrow" "source source source" "work stamp stamp";padding:12px;gap:10px}
+  #radius-commands .cmd-pair .cmd-identity{grid-area:identity}
+  #radius-commands .cmd-pair .cmd-origin-source{grid-area:source}
+  #radius-commands .cmd-pair .cmd-origin-source::before{content:"Source · ";font:12px system-ui,sans-serif}
+  #radius-commands .cmd-pair .cmd-badges{grid-area:badges;justify-content:flex-end}
+  #radius-commands .cmd-pair .cmd-work{grid-area:work}
+  #radius-commands .cmd-pair .cmd-stamp{grid-area:stamp;text-align:right}
+  #radius-commands .cmd-pair .cmd-chevron{grid-area:arrow}
+  #radius-commands .cmd-log .l{gap:6px 8px}
+  #radius-commands .cmd-log .cmd-terminal .cmd-copy{width:34px;height:34px}
+  #radius-commands .cmd-log .cmd-terminal code{line-height:1.6}
+}
+@container(max-width:520px){
+  #radius-commands .cmd-context{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  #radius-commands .cmd-context-identity{grid-column:1}
+  #radius-commands .cmd-context-state{grid-column:2;justify-self:end}
+  #radius-commands .cmd-detail-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #radius-commands .cmd-log-heading span{max-width:110px;text-align:right}
+  #radius-commands .cmd-pair>.cmd-content{padding:0 9px 10px}
+}
+@media(max-width:760px){
+  #radius-commands #cmdKpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+  #radius-commands #cmdKpis>.kpi{min-height:94px;padding:11px}
+  #radius-commands #cmdSessCard{padding:12px}
+  #radius-commands #cmdTabs{gap:9px}
+  #radius-commands #cmdTabs .chip{gap:5px;min-height:40px}
+  #radius-commands .cmd-controls .search{max-width:none}
+}
+/* Open a top-level session as a focused inspector; grouped and scoped histories
+   retain their original nested navigation and filters. */
+#radius-commands .cmd-inspector-heading{display:none}
+#radius-commands .cmd-inspector-back{color:var(--blue);background:none;border:0;box-shadow:none;padding:3px 0;min-height:34px;font-size:12px}
+#radius-commands:has(#cmdSessList > .cmd-visit[open]):not(:has(#cmdBack:not([hidden]))) .title>div:first-child>.page-heading,
+#radius-commands:has(#cmdSessList > .cmd-visit[open]):not(:has(#cmdBack:not([hidden]))) .title>div:first-child>p,
+#radius-commands:has(#cmdSessList > .cmd-visit[open]):not(:has(#cmdBack:not([hidden]))) #cmdKpis,
+#radius-commands:has(#cmdSessList > .cmd-visit[open]):not(:has(#cmdBack:not([hidden]))) .cmd-list-heading,
+#radius-commands:has(#cmdSessList > .cmd-visit[open]):not(:has(#cmdBack:not([hidden]))) #cmdSessHelp,
+#radius-commands:has(#cmdSessList > .cmd-visit[open]):not(:has(#cmdBack:not([hidden]))) .cmd-controls,
+#radius-commands:has(#cmdSessList > .cmd-visit[open]):not(:has(#cmdBack:not([hidden]))) #cmdSessList>.cmd-table-head,
+#radius-commands:has(#cmdSessList > .cmd-visit[open]):not(:has(#cmdBack:not([hidden]))) #cmdSessList>.cmd-visit:not([open]),
+#radius-commands:has(#cmdSessList > .cmd-visit[open]):not(:has(#cmdBack:not([hidden]))) #cmdSessList>:not(.cmd-visit),
+#radius-commands:has(#cmdSessList > .cmd-visit[open]):not(:has(#cmdBack:not([hidden]))) #cmdSessList>.cmd-visit[open]>summary{display:none}
+#radius-commands:has(#cmdSessList > .cmd-visit[open]):not(:has(#cmdBack:not([hidden]))) .cmd-inspector-heading{display:block}
+#radius-commands:has(#cmdSessList > .cmd-visit[open]):not(:has(#cmdBack:not([hidden]))) #cmdSessList>.cmd-visit[open]{border:0;margin:0}
+#radius-commands:has(#cmdSessList > .cmd-visit[open]):not(:has(#cmdBack:not([hidden]))) #cmdSessList>.cmd-visit[open]>.cmd-content{padding:0;border:0}
+#radius-commands .cmd-pair .pill,#radius-commands .cmd-context .pill{min-width:0;padding:4px 8px;font-size:11px}
