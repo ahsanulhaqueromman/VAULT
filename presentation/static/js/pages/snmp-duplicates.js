@@ -8,20 +8,10 @@
   const statuses={up:"Up",down:"Down","admin-down":"Admin Down",unknown:"Unknown"};
   const stamp=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
   let tier="all", seq=0, timer, group=null, listPage=1;
-  function portDetails(m){
-    const evidence={forwarding:"LACP collecting and distributing",synchronized:"LACP synchronized",unconfirmed:"LACP unconfirmed",unknown:"LACP unknown"};
-    const confirmed=m.members.some(p=>p.lacp==="forwarding"||p.lacp==="synchronized");
-    const label=(confirmed?"LACP":"LAG")+(m.aggregate!==m.interface?" "+m.aggregate:"");
-    const suffix=m.aggregate?` <span>${esc(label)} · ${m.member_count?m.member_count+" attached":"Members unavailable"}</span>`:"";
-    return `<details><summary><span class="m">${esc(m.interface)}</span>${suffix}</summary>
-      <small>IP-MIB · ${esc(m.source)} · ifIndex ${m.if_index}</small>
-      ${m.members.map(p=>`<small><b class="m">${esc(p.name)}</b> · ${statuses[p.state]} · ${evidence[p.lacp]} · ${esc(p.source)}</small>`).join("")}
-      ${m.member_count>m.members.length?`<small>Showing the first ${m.members.length} members.</small>`:""}</details>`;
-  }
   function member(m){
     return `<li class="sd-row">
       <div><a class="sd-link" href="/devices/${m.device_id}">${esc(m.device)}</a><small>${esc(m.device_ip)}</small></div>
-      <div>${portDetails(m)}</div>
+      <div class="m">${esc(m.interface)}</div>
       <div>${esc(m.description||"—")}</div>
       <div class="sd-state"><b class="sd-badge ${m.state==="admin-down"?"admin":esc(m.state)}">${statuses[m.state]}</b>
         <small>${stamp.format(new Date(m.polled_at))} BDT</small></div>
@@ -42,7 +32,7 @@
     const c=r.coverage;
     $("#sdSummary").textContent=`${r.total} candidate ${r.total===1?"group":"groups"} · ${r.priority} with 2+ Up ports`;
     $("#sdCoverage").textContent=`${c.devices} of ${c.total} devices with usable IPs · ${c.addresses} addresses · Last ${r.minutes} min`+
-      (c.legacy?` · ${c.legacy} IPv4 only`:"");
+      (c.legacy?` · ${c.legacy} legacy IPv4`:"");
     const counts={all:r.total,up:r.priority,other:r.total-r.priority};
     filters.forEach(b=>{const key=b.dataset.sdTier;b.textContent=labels[key]+"  "+counts[key];b.setAttribute("aria-pressed",String(tier===key))});
     const empty=r.changed?"Readings changed. Refresh the report.":!c.devices?

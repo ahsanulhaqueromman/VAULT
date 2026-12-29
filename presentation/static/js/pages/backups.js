@@ -200,9 +200,56 @@ if(ipSearchForm){
   const num=n=>Number(n||0).toLocaleString();
   const sourceButton=(r,label)=>`<button type="button" class="link ip-source" aria-label="${esc("Open "+r.device+" backup "+r.file+", line "+r.line)}" data-ip-view data-d="${esc(r.device)}" data-f="${esc(r.file)}" data-line="${esc(r.line)}" data-key="${esc(r.digest)}">${esc(label)}</button>`;
   const allVersions=$("#ipAllVersions");
-  allVersions.addEventListener("change",()=>{
-    $("#ipVersionHelp").textContent=allVersions.checked?"All saved versions are included. Duplicate checks are off for history.":"By default, each device shows its most recent matching backup.";
-  });
+  let snmp=true;
+  const modes=ipSearchForm.querySelectorAll("[data-ip-source]");
+  function chooseSource(source){
+    snmp=source==="snmp";
+    if(snmp)allVersions.checked=false;
+    modes.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.ipSource===source)));
+    list.setAttribute("aria-label",snmp?"SNMP IP suggestions":"Indexed backup IP suggestions");
+    $("#ipVersionHelp").textContent=snmp?"Latest SNMP readings. Use ::/0 for all IPv6 addresses.":allVersions.checked?
+      "All saved versions are included. Duplicate checks are off for history.":"Most recent matching backup per device.";
+    resetSearch(false);
+  }
+  modes.forEach(b=>b.addEventListener("click",()=>{if(b.getAttribute("aria-pressed")!=="true")chooseSource(b.dataset.ipSource)}));
+  allVersions.addEventListener("change",()=>chooseSource("backups"));
+  function renderSnmp(r){
+    const c=r.coverage;
+    const status={up:["Up","up"],down:["Down","down"],"admin-down":["Admin Down","admin"]};
+    const stamp=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+    const rows=r.rows.map(m=>{
+      const [label,tone]=status[m.state]||["Unknown","unknown"];
+      const address=m.address+(m.prefix_length==null?"":"/"+m.prefix_length);
+      return `<tr>
+        <td><a class="sd-link" href="/devices/${m.device_id}" title="${esc(m.device_ip)}">${esc(m.device)}</a></td>
+        <td class="m" data-label="Interface">${esc(m.interface)}</td>
+        <td class="m" data-label="IP">${esc(address)}${m.context?`<small>Context ${esc(m.context)}</small>`:""}</td>
+        <td>${esc(m.description||"—")}</td>
+        <td><span class="sd-badge ${tone}" title="Last checked ${stamp.format(new Date(m.polled_at))} BDT">${label}</span></td>
+      </tr>`;
+    }).join("");
+    const empty=c.devices?"No assigned IPs matched the available SNMP readings.":"No recent SNMP addresses. Run Poll SNMP on a device or enable periodic SNMP polling.";
+    const pager=r.pages>1||r.count>10?`<div class="ip-search-pager" tabindex="-1">
+      <span>Page ${num(r.page)} of ${num(r.pages)} · ${num(r.count)} addresses</span><span class="sp"></span>
+      <label>Rows <select data-ip-size aria-label="SNMP rows per page">${[10,50,100].map(n=>`<option${r.size===n?" selected":""}>${n}</option>`).join("")}</select></label>
+      <button class="b" type="button" data-ip-page="${r.page-1}" data-ip-nav="prev" ${r.page===1?"disabled":""}>Previous</button>
+      <button class="b" type="button" data-ip-page="${r.page+1}" data-ip-nav="next" ${r.page>=r.pages?"disabled":""}>Next</button></div>`:"";
+    out.innerHTML=`<section class="snmp-results" aria-label="SNMP search results">
+      <header><div><h2>Search results</h2><span>${num(r.interfaces)} matching interface${r.interfaces===1?"":"s"} · ${num(r.devices)} router${r.devices===1?"":"s"}</span></div>
+      <span>Last saved SNMP status · Up first</span></header>
+      ${rows?`<div class="snmp-result-table"><table aria-label="Matching SNMP interfaces"><thead><tr>
+      <th>Router Name</th><th>Interface</th><th>IP</th><th>Description</th><th>Up / Down</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}`:`<p class="sd-empty">${empty}</p>`}
+      <p class="ip-search-note">${num(c.devices)} of ${num(c.total)} devices with usable IPs · Last ${r.minutes} min · Prefix shown when reported.</p>
+    </section>`;
+  }
+  function resetSearch(clearInput){
+    closeSuggestions();seq++;busy=false;go.disabled=false;go.textContent="Search";state=null;
+    out.innerHTML="";out.removeAttribute("aria-busy");input.removeAttribute("aria-invalid");
+    if(clearInput)input.value="";
+    clear.hidden=!input.value;
+    if(dupPanel.hidden){dupPanel.hidden=false;loadDuplicates({refresh:true})}
+    input.focus();
+  }
   const kindLabel=k=>k==="assigned"?"Assigned IP":k==="acl"?"ACL":k==="route"?"Route":"Reference";
   function searchOverview(r){
     const networks=r.networks||[], kinds=r.kinds||{};
@@ -379,21 +426,21 @@ if(ipSearchForm){
     }
     const id=++seq;
     busy=true;go.disabled=true;clear.hidden=false;if(action==="start")go.textContent="Searching…";
-    const payload=action==="start"?{action,q:$("#ipSearchQ").value.trim(),relation,scope:allVersions.checked?"history":"latest_first",page:1,size}:
+    const payload=snmp?{q:action==="start"?input.value.trim():state.query,page,size}:action==="start"?{action,q:$("#ipSearchQ").value.trim(),relation,scope:allVersions.checked?"history":"latest_first",page:1,size}:
       {action,token:state.token,page,size};
-    if(action==="start"){state=null;out.innerHTML='<div class="loading-block" role="status"><span class="spin"></span>Searching saved configurations…</div>'}
+    if(action==="start"){state=null;out.innerHTML='<div class="loading-block" role="status"><span class="spin"></span>Searching '+(snmp?'SNMP readings':'saved configurations')+'…</div>'}
     else {
       out.setAttribute("aria-busy","true");out.querySelectorAll("button,select").forEach(el=>el.disabled=true);
       const progress=$("#ipSearchProgress");if(progress){progress.hidden=false;progress.textContent=action==="continue"?"Scanning next saved backups…":"Loading result page…"}
     }
     try {
-      const next=await api("/api/config-ip-search",J("POST",payload));
+      const next=await api(snmp?"/api/snmp/ip-search":"/api/config-ip-search",J("POST",payload));
       if(id!==seq)return;
-      state=next;renderIP(next);
+      state=next;snmp?renderSnmp(next):renderIP(next);
       if(focusSelector){const target=out.querySelector(focusSelector);(target&&!target.disabled?target:out.querySelector(".ip-search-pager"))?.focus({preventScroll:true})}
     }catch(err){
       if(id!==seq)return;
-      if(state){renderIP(state);out.insertAdjacentHTML("afterbegin",`<div class="cfg-sum" role="alert">${esc(err.message)}</div>`)}
+      if(state){snmp?renderSnmp(state):renderIP(state);out.insertAdjacentHTML("afterbegin",`<div class="cfg-sum" role="alert">${esc(err.message)}</div>`)}
       else if(action==="start"&&err.status===400)invalidIPInput(err.message||ipValidationMessage);
       else out.innerHTML=errorState("Could not search IP / subnet",err);
     }finally{
@@ -426,12 +473,15 @@ if(ipSearchForm){
     const id=suggestSeq;
     suggestTimer=setTimeout(async()=>{
       try{
-        const r=await api("/api/config-ip-suggestions",J("POST",{q}));
+        const r=await api(snmp?"/api/snmp/ip-search":"/api/config-ip-suggestions",J("POST",snmp?{q,suggest:true}:{q}));
         if(id!==suggestSeq||input.value.trim()!==q||document.activeElement!==input||ipSearchForm.hidden)return;
         suggestItems=Array.isArray(r.ips)?r.ips.slice(0,15):[];
         list.innerHTML=suggestItems.map((ip,i)=>`<li role="option" aria-selected="false" id="ipSuggest-${i}" data-suggest="${i}">${esc(ip)}</li>`).join("");
         const retry=!suggestItems.length&&(r.building||["busy","unavailable","stale"].includes(r.coverage));
-        if(retry&&attempt<6){
+        if(snmp){
+          if(!suggestItems.length)return;
+          suggestionStatus.textContent="Recent SNMP addresses";
+        }else if(retry&&attempt<6){
           suggestionStatus.textContent="Preparing backup suggestions… You can search now.";
           suggestTimer=setTimeout(()=>suggestIPs(attempt+1),Math.min(5000,1500*(attempt+1)));
         }else{
@@ -456,7 +506,7 @@ if(ipSearchForm){
   input.addEventListener("blur",closeSuggestions);
   ipSearchForm.addEventListener("submit",e=>{e.preventDefault();closeSuggestions();requestIP("start")});
   $("#ipSearchQ").addEventListener("input",()=>$("#ipSearchQ").removeAttribute("aria-invalid"));
-  clear.onclick=()=>{closeSuggestions();seq++;busy=false;go.disabled=false;go.textContent="Search";state=null;out.innerHTML="";out.removeAttribute("aria-busy");clear.hidden=true;$("#ipSearchQ").value="";dupPanel.hidden=false;loadDuplicates({refresh:true});$("#ipSearchQ").focus()};
+  clear.onclick=()=>resetSearch(true);
   out.addEventListener("click",e=>{
     const view=e.target.closest("[data-ip-view]");
     if(view){viewFile(view.dataset.d,view.dataset.f,Number(view.dataset.line),view.dataset.key);return}

@@ -168,6 +168,9 @@ class DjangoSnmpRepository:
         if operations.update_ports(device_id, ip, ports, at, live=True) and counts:
             DeviceSnmpRow.objects.filter(device_id=device_id).update(port_count=counts[0], ports_up=counts[1], ports_other=counts[2])
 
+    def search_ips(self, **options):
+        return ip_report.search_ips(**options)
+
     def duplicate_ips(self, **options):
         return ip_report.duplicate_ips(**options)
 

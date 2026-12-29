@@ -86,3 +86,54 @@ class SnmpReportTests(TestCase):
         self.assertEqual(self.client.get(self.url, {"tier":"bad"}, secure=True).status_code, 400)
         self.client.force_login(User.objects.create(username="viewer", role="viewer"))
         self.assertEqual(self.client.get(self.url, secure=True).status_code, 403)
+
+    def search(self, q, **options):
+        with patch("infrastructure.snmp.client.UdpSnmpClient.poll_inventory", side_effect=AssertionError):
+            response = self.client.post("/api/snmp/ip-search", {"q":q, **options},
+                                        content_type="application/json", secure=True)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIn("no-store", response["Cache-Control"])
+        return response.json()
+
+    def test_search_single_address_cidr_and_partial_queries(self):
+        first = self.save(1, "198.51.100.25", "down")
+        second = self.save(2, "198.51.100.25")
+        SnmpAddress.objects.filter(device=second).update(prefix_length=30)
+        self.save(3, "198.51.100.26")
+        self.save(4, "198.51.100.29")
+        self.save(5, "2001:db8::a")
+        data = self.search("198.51.100.25")
+        self.assertEqual((data["interfaces"], data["devices"], data["count"]), (2, 2, 2))
+        self.assertEqual([r["device_id"] for r in data["rows"]], [second.pk, first.pk])
+        self.assertEqual([r["prefix_length"] for r in data["rows"]], [30, None])
+        self.assertEqual(self.search("198.51.100.25/30")["count"], 3)
+        self.assertEqual(self.search("198.51.100.")["count"], 4)
+        self.assertEqual(self.search(".100.26")["count"], 1)
+        self.assertEqual(self.search("2001:0db8::000a")["count"], 1)
+        self.assertEqual(self.search("2001:db8::/64")["count"], 1)
+        self.assertEqual(self.search("::/0")["count"], 1)
+        self.assertEqual(self.search("2001:db8:")["count"], 1)
+        self.assertEqual(self.search("2001:0db8", suggest=True)["ips"], ["2001:db8::a"])
+        self.assertEqual(self.search("2001:db8:1::/64")["count"], 0)
+        self.assertEqual(self.search("198.51.", suggest=True)["ips"],
+                         ["198.51.100.25", "198.51.100.26", "198.51.100.29"])
+        DeviceSnmp.objects.filter(device=first).update(enabled=False)
+        self.assertEqual(self.search("198.51.100.25")["count"], 1)
+
+    def test_link_local_ipv6_only_appears_in_search(self):
+        self.save(1, "fe80::1")
+        self.save(2, "fe80::1")
+        self.assertEqual(self.search("fe80::/10")["devices"], 2)
+        self.assertEqual(self.report()["total"], 0)
+
+    def test_search_pagination_validation_and_visibility(self):
+        for n in range(1, 13):
+            self.save(n, state="up" if n>10 else "down")
+        self.assertEqual([r["state"] for r in self.search("10.1.1.1")["rows"][:2]], ["up", "up"])
+        self.assertEqual(len(self.search("10.1.1.1", page=2)["rows"]), 2)
+        def post(data):
+            return self.client.post("/api/snmp/ip-search", data, content_type="application/json", secure=True)
+        for data in ({"q":"999.2.3.4"}, {"q":"10.0.0.1/34"}, {"q":"::1","size":101}, {"q":"::1","page":0}):
+            self.assertEqual(post(data).status_code, 400)
+        self.client.force_login(User.objects.create(username="viewer", role="viewer"))
+        self.assertEqual(post({"q":"10.1.1.1"}).status_code, 403)

@@ -1283,21 +1283,36 @@ class UdpSnmpClient:
         target = replace(target, retries=0)
         args = (bounded, addr, pinned_ip, target)
         try:
-            modern = (ips.IP_INDEX, ips.IP_TYPE, ips.IP_STATUS, ips.IP_ROW)
-            tables = self._walk_columns(*args, modern, repetitions=6)
+            modern = (ips.IP_INDEX, ips.IP_TYPE, ips.IP_STATUS, ips.IP_ROW, ips.IP_PREFIX)
+            tables = self._walk_columns(*args, modern, repetitions=5)
             source = "ipAddressTable"
             # A partial modern table must never be bypassed via the legacy one.
             if not any(tables.values()):
-                tables = self._walk_columns(*args, (ips.V4_INDEX, ips.V4_ADDR))
+                tables = self._walk_columns(*args, (ips.V4_INDEX, ips.V4_ADDR, ips.V4_MASK))
                 source = "ipAddrTable"
             addresses = ips.assignments(ports, tables)
-            if not addresses:
-                return None
             # Confirm that ifIndexes were not joined across a device restart.
             end = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
             if type(end) is not int or end < uptime:
                 return None
         except (OperationFailed, OSError, ValueError, TypeError):
+            return None
+        legacy_v6 = {}
+        if not any(key.startswith("2.16.") for key in tables.get(ips.IP_INDEX, {})):
+            try:
+                v6 = self._walk_columns(*args, (ips.V6_LOWER, ips.V6_PREFIX, ips.V6_ANYCAST, ips.V6_STATUS),
+                                        repetitions=6)
+                extra = ips.legacy_ipv6(ports, v6)
+                if extra:
+                    after_v6 = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
+                    if type(after_v6) is not int or after_v6 < end:
+                        return None
+                    end = after_v6
+                    legacy_v6 = {key: value for key, value in extra.items() if key not in addresses}
+                    addresses.update(legacy_v6)
+            except (OperationFailed, OSError, ValueError, TypeError):
+                pass  # Optional legacy IPv6 must not erase validated IP-MIB data.
+        if not addresses:
             return None
         stack, lag = {}, {}
         if any(port.if_type == 161 for port in ports):
@@ -1312,7 +1327,8 @@ class UdpSnmpClient:
                 # An incomplete hierarchy must not erase verified IP assignments
                 # or leave partially validated membership attached to them.
                 stack, lag = {}, {}
-        return ips.inventory(ports, addresses, pinned_ip, target.context_name, source, stack, lag)
+        return ips.inventory(ports, addresses, pinned_ip, target.context_name, source, stack, lag,
+                             legacy_v6)
 
     def poll_inventory(self, target, include_static: bool = True) -> SnmpSnapshot:
         pinned_ip = self._resolve_pinned(target.ip)

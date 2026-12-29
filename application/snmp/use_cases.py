@@ -5,6 +5,7 @@ import hashlib
 import secrets
 import time
 
+from domain.backups.ip_search import parse_query
 from domain.devices.rules import PAGE_SIZES
 from domain.shared.errors import Conflict, NotFound, OperationFailed, ValidationError
 from domain.snmp import mib, rules
@@ -828,6 +829,34 @@ class SnmpUseCases:
     def fleet_overview(self, limit=5):
         return {**self.repo.fleet_summary(limit), "unpolled": self.unpolled_devices()}
 
+    def _ip_window(self):
+        try:
+            interval = int(self.settings_store.get("snmp_poll_minutes") or 30) if self.settings_store else 30
+        except (ValueError, TypeError):
+            interval = 30
+        minutes = max(15, min(360, interval)) + 5
+        now = self.clock()
+        return now, minutes
+
+    def search_ips(self, *, query, page=1, size=10, suggest=False):
+        if not isinstance(query, str) or type(suggest) is not bool:
+            raise ValidationError("Enter a valid IP address, subnet or partial IP")
+        if type(page) is not int or not 1 <= page <= 1_000_000 or type(size) is not int or size not in (10, 50, 100):
+            raise ValidationError("Invalid SNMP search page")
+        query = query.strip()
+        # Partial IPv6 searches end on a hextet boundary. Preserve valid
+        # compressed hosts (including addresses ending in a double colon).
+        if ":" in query and "::" not in query and "/" not in query and "." not in query:
+            prefix = query.rstrip(":")
+            bits = 16 * (prefix.count(":") + 1)
+            if prefix and not prefix.startswith(":") and bits < 128:
+                query = f"{prefix}::/{bits}"
+        parsed = parse_query(query, "direct")
+        now, minutes = self._ip_window()
+        report = self.repo.search_ips(since=now-timedelta(minutes=minutes), now=now, query=parsed,
+                                      page=page, size=size, suggest=suggest)
+        return {**report, "minutes": minutes}
+
     def duplicate_ips(self, *, query="", tier="all", page=1, group=None):
         try:
             page = int(page)
@@ -837,12 +866,7 @@ class SnmpUseCases:
         if (not 1 <= page <= 1_000_000 or (group is not None and not 1 <= group < 2**63)
                 or tier not in ("all", "up", "other") or len(query) > 128 or "\x00" in query):
             raise ValidationError("Invalid SNMP report filter")
-        try:
-            interval = int(self.settings_store.get("snmp_poll_minutes") or 30) if self.settings_store else 30
-        except (ValueError, TypeError):
-            interval = 30
-        minutes = max(15, min(360, interval)) + 5
-        now = self.clock()
+        now, minutes = self._ip_window()
         report = self.repo.duplicate_ips(since=now-timedelta(minutes=minutes), now=now, query=query.strip(),
                                          tier=tier, page=page, group=group)
         return {**report, "minutes": minutes}

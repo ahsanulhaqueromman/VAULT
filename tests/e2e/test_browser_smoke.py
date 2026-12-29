@@ -1974,7 +1974,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertFalse(self.page.locator("#repPdf").is_visible())
         self.assert_no_page_errors()
 
-    def test_snmp_duplicate_groups_keep_backup_report_and_show_lacp_evidence(self):
+    def test_snmp_duplicate_groups_keep_backup_report_and_show_plain_port_names(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         def response(route):
             params = parse_qs(urlparse(route.request.url).query)
@@ -1995,9 +1995,9 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(panel).to_contain_text("Both ports Up")
         expect(panel).to_contain_text("Campus <uplink>")
         expect(self.page.locator("#ipDuplicatePanel")).to_be_visible()
-        panel.locator("summary").first.click()
-        expect(panel.get_by_text("GE0/1")).to_be_visible()
-        expect(panel).to_contain_text("LACP collecting and distributing")
+        expect(panel.get_by_text("Eth-Trunk12", exact=True)).to_be_visible()
+        expect(panel.locator("details")).to_have_count(0)
+        expect(panel).not_to_contain_text("ifIndex")
         self.page.set_viewport_size({"width": 320, "height": 850})
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 320)
         panel.locator('[data-sd-tier="other"]').click()
@@ -2108,6 +2108,29 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(self.page.locator("#dpTitle")).to_contain_text("Current core")
         self.assert_no_page_errors()
 
+    def test_snmp_search_defaults_to_saved_readings_and_shows_plain_ports(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        def search(route):
+            request = route.request.post_data_json
+            row = {"address":"2001:db8::25", "prefix_length":64, "device":"Edge", "device_id":1,
+                   "device_ip":"192.0.2.1", "interface":"Gi0/1", "description":"Campus uplink",
+                   "context":"", "state":"up", "polled_at":"2026-12-29T06:43:00Z"}
+            route.fulfill(json={"query":request["q"], "coverage":{"devices":1, "total":2}, "minutes":35,
+                                "count":1,"interfaces":1,"devices":1,"rows":[row],"page":1,"pages":1,"size":10})
+        self.page.route("**/api/snmp/ip-search", search)
+        self.page.goto(f"{BASE_URL}/backups#ip-search")
+        self.page.locator("#ipSearchQ").fill("2001:db8::/64")
+        self.page.locator("#ipSearchGo").click()
+        results = self.page.locator(".snmp-results")
+        expect(results.locator("tbody td")).to_have_text(["Edge","Gi0/1","2001:db8::25/64","Campus uplink","Up"])
+        expect(self.page.locator("#snmpDuplicates")).to_be_hidden()
+        for width in (390, 320):
+            self.page.set_viewport_size({"width":width, "height":840})
+            self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), width)
+        self.page.locator("#ipSearchClear").click()
+        expect(self.page.locator("#snmpDuplicates")).to_be_visible()
+        self.assert_no_page_errors()
+
     def test_ip_subnet_search_page_continue_and_exact_line_viewer(self):
         from application.backups.ip_search import IpSearchSessions
         from tests.unit.backups.test_ip_search import CISCO,HUAWEI,JUNOS,MIKROTIK,FORTI
@@ -2142,6 +2165,7 @@ class BrowserSmokeTests(unittest.TestCase):
         for name,text in cases.items():
             self.page.route(f"**/api/backups/{name}/2026/Dec/27/{name}.txt?*",backup_route(text))
         self.page.goto(f"{BASE_URL}/backups#ip-search")
+        self.page.locator('[data-ip-source="backups"]').click()
         self.page.locator("#ipSearchQ").fill("not an IP")
         self.page.locator("#ipSearchGo").click()
         expect(self.page.locator("#ipSearchOut [role=alert]")).to_have_text("Enter a valid IP address, subnet or partial IP")
@@ -2253,6 +2277,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.page.route("**/api/config-ip-search", lambda r: r.fulfill(
             json=service.request(owner=1, masked=False, **r.request.post_data_json)))
         self.page.goto(f"{BASE_URL}/backups#ip-search")
+        self.page.locator('[data-ip-source="backups"]').click()
         field = self.page.locator("#ipSearchQ")
         field.fill("10.10.10.0/24")
         self.page.locator("#ipSearchGo").click()
@@ -2287,6 +2312,7 @@ class BrowserSmokeTests(unittest.TestCase):
         replies = [{"coverage":"unavailable","ips":[]},{"coverage":"indexed","ips":["10.2.3.4","10.5.6.7"]}]
         self.page.route("**/api/config-ip-suggestions", lambda route: route.fulfill(json=replies.pop(0)))
         self.page.goto(f"{BASE_URL}/backups#ip-search")
+        self.page.locator('[data-ip-source="backups"]').click()
         field=self.page.locator("#ipSearchQ")
         field.fill("10")
         expect(self.page.locator("#ipSuggestStatus")).to_contain_text("Preparing")

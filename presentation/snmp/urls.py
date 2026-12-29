@@ -3,6 +3,7 @@ from django.urls import path
 from presentation.snmp import views
 
 urlpatterns = [
+    path("api/snmp/ip-search", views.ip_search, name="api-snmp-ip-search"),
     path("api/snmp/duplicate-ips", views.duplicate_ips, name="api-snmp-duplicate-ips"),
     path("api/snmp/unpolled", views.unpolled_devices, name="api-snmp-unpolled"),
     path("api/snmp/profiles", views.profiles, name="api-snmp-profiles"),

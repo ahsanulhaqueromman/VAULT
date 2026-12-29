@@ -84,12 +84,22 @@ class LiveTelemetryTests(unittest.TestCase):
         ipv6 = "2.16.32.1.13.184." + "0."*11 + "1"
         indexes = {"1.4.10.0.0.1":20, "1.4.10.0.0.2":21, "1.4.10.0.0.3":30, ipv6:11}
         self.tables[ips.IP_INDEX] = indexes
+        self.tables[ips.IP_PREFIX] = {
+            "1.4.10.0.0.1":ips.PREFIX_ORIGIN+"20.1.4.10.0.0.0.30",
+            "1.4.10.0.0.2":ips.PREFIX_ORIGIN+"20.1.4.10.0.0.0.30",  # wrong ifIndex
+            "1.4.10.0.0.3":ips.PREFIX_ORIGIN+"30.1.4.10.0.1.0.24",  # wrong network
+            ipv6:ips.PREFIX_ORIGIN+"11.2.16.32.1.13.184."+"0."*12+"64",
+        }
         for oid in (ips.IP_STATUS, ips.IP_ROW, ips.IP_TYPE):
             self.tables[oid] = dict.fromkeys(indexes, 1)
         inventory = self.client.poll_inventory(self.target).ip_inventory
         self.assertEqual(inventory.source, "ipAddressTable")
         found = {r["address"]:r for r in inventory.rows}
         self.assertEqual(len(found), 4)
+        self.assertEqual(found["10.0.0.1"]["prefix_length"], 30)
+        self.assertIsNone(found["10.0.0.2"]["prefix_length"])
+        self.assertIsNone(found["10.0.0.3"]["prefix_length"])
+        self.assertEqual(found["2001:db8::1"]["prefix_length"], 64)
         self.assertEqual(found["2001:db8::1"]["interface"], "Eth11")
         self.assertEqual(found["10.0.0.3"]["interface"], "Vlan30")
         self.assertEqual(found["10.0.0.3"]["members"], [])
@@ -118,12 +128,42 @@ class LiveTelemetryTests(unittest.TestCase):
         self.assertIsNone(snap.ip_inventory)
         self.assertTrue(snap.interfaces)
 
+    def test_legacy_ipv6_requires_verified_ifindex_and_coexists_with_ipv4(self):
+        self.client._get = Mock(return_value={mib.OID_SYS_UPTIME: 5000})
+        key = "42.32.1.13.184." + "0."*11 + "9"
+        self.tables[ips.V4_INDEX] = {"10.0.0.4":11}
+        self.tables[ips.V4_ADDR] = {"10.0.0.4":"10.0.0.4"}
+        self.tables[ips.V6_LOWER] = {"42":ips.IF_INDEX+"11"}
+        self.tables[ips.V6_PREFIX] = {key:64}
+        self.tables[ips.V6_ANYCAST] = {key:2}
+        self.tables[ips.V6_STATUS] = {key:1}
+        rows = self.client.poll_inventory(self.target).ip_inventory.rows
+        self.assertEqual([(r["address"], r["source"]) for r in rows],
+                         [("10.0.0.4","ipAddrTable"), ("2001:db8::9","ipv6AddrTable")])
+        self.assertEqual((rows[1]["prefix_length"], rows[1]["interface"]), (64, "Eth11"))
+        self.tables[ips.V6_LOWER] = {"42":"0.0"}
+        self.assertEqual(len(self.client.poll_inventory(self.target).ip_inventory.rows), 1)
+        self.tables[ips.V6_LOWER] = OperationFailed("unsupported")
+        self.assertEqual(len(self.client.poll_inventory(self.target).ip_inventory.rows), 1)
+
+    def test_link_local_ipv6_keeps_separate_port_scopes(self):
+        ports = mib.parse_interfaces({"type":{"11":6, "12":6}, "name":{"11":"Eth11","12":"Eth12"}})
+        key = "4.20.254.128." + "0."*13 + "1.0.0.0."
+        indexes = {key+"11":11, key+"12":12}
+        tables = {ips.IP_INDEX:indexes, ips.IP_TYPE:dict.fromkeys(indexes,1), ips.IP_STATUS:dict.fromkeys(indexes,1)}
+        self.assertEqual(ips.assignments(ports, tables), {("fe80::1",11):None, ("fe80::1",12):None})
+
     def test_legacy_address_check_and_restart(self):
         self.client._get = Mock(return_value={mib.OID_SYS_UPTIME: 5000})
         self.tables[ips.V4_INDEX] = {"10.0.0.4":11, "10.0.0.5":11}
         self.tables[ips.V4_ADDR] = {"10.0.0.4":"10.0.0.4", "10.0.0.5":"10.0.0.6"}
         snap = self.client.poll_inventory(self.target)
         self.assertEqual(snap.ip_inventory.source, "ipAddrTable")
+        self.assertIsNone(snap.ip_inventory.rows[0]["prefix_length"])
+        self.tables[ips.V4_MASK] = {"10.0.0.4":"255.255.255.252"}
+        self.assertEqual(self.client.poll_inventory(self.target).ip_inventory.rows[0]["prefix_length"], 30)
+        self.tables[ips.V4_MASK] = {"10.0.0.4":"255.0.255.0"}
+        self.assertIsNone(self.client.poll_inventory(self.target).ip_inventory.rows[0]["prefix_length"])
         self.assertEqual([r["address"] for r in snap.ip_inventory.rows], ["10.0.0.4"])
         self.client._get = Mock(return_value={mib.OID_SYS_UPTIME: 10})
         self.assertIsNone(self.client._poll_addresses(self.socket, None, self.target.ip, self.target,
@@ -133,7 +173,7 @@ class LiveTelemetryTests(unittest.TestCase):
         ports = mib.parse_interfaces({"type":{"1":6,"2":161,"3":161},
                                       "name":{"1":"Eth1","2":"Po1","3":"Po2"}})
         def sample(stack, lag):
-            return ips.inventory(ports, {"10.1.1.1":2}, self.target.ip, "", "ipAddressTable",
+            return ips.inventory(ports, {("10.1.1.1",2):None}, self.target.ip, "", "ipAddressTable",
                                  stack, lag).rows[0]["members"]
         self.assertEqual(sample({"2.1":1}, {})[0]["lacp"], "unknown")
         self.assertEqual(sample({"2.1":1, "3.1":1}, {mib.OID_LAG_ATTACHED_AGG_ID:{"1":2}}), [])

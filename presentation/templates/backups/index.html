@@ -5,7 +5,8 @@
     <div class="title">
       <div>
         <h1 class="page-heading">{% include "components/icons/backups.svg" %}Configuration Backups</h1>
-        <p>{% if page_urls.users %}View, compare, download or delete{% elif request.user.role == "viewer" %}View (without downloading){% else %}View, compare or download{% endif %} every saved version of each device's configuration.</p>
+        <p class="ip-view-intro">Search saved configurations and assigned IP addresses.</p>
+        <p class="backup-intro">{% if page_urls.users %}View, compare, download or delete{% elif request.user.role == "viewer" %}View (without downloading){% else %}View, compare or download{% endif %} every saved version of each device's configuration.</p>
       </div>
       <div class="tacts op">
         <a class="b" href="/api/download-all" title="Download the latest configuration of every device">Download latest of all (zip)</a>
@@ -24,14 +25,20 @@
       <div id="cfgOut" aria-live="polite"></div>
     </form>
     <form class="card cfg-search ip-search" id="ipSearchForm" role="search" autocomplete="off" hidden>
-      <div class="cfg-head"><b>IP &amp; Subnet Search</b><span class="t">Find IP assignments, matching networks, routes and ACLs in saved configurations.</span></div>
-      <div class="ip-search-controls">
-        <div class="ip-suggest-wrap"><label><span>IP address, prefix or CIDR</span><input id="ipSearchQ" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="ipSuggestions" type="search" maxlength="80" spellcheck="false" placeholder="10.10.10, 10.10.10.25 or 10.10.0.0/16" aria-describedby="ipSearchHelp" required></label><div class="ip-suggest-panel" id="ipSuggestPanel" hidden><div id="ipSuggestStatus" class="ip-suggest-status" role="status"></div><ul id="ipSuggestions" role="listbox" aria-label="Indexed backup IP suggestions"></ul></div></div>
-        <div class="ip-search-actions"><button class="b p" type="submit" id="ipSearchGo">Search</button><button class="b" id="ipSearchClear" type="button" hidden>Clear</button></div>
+      <div class="ip-entry">
+      <div class="ip-entry-head"><b>IP &amp; Subnet Search</b>
+        <div class="ip-source-switch" role="group" aria-label="Search source">
+          <button type="button" data-ip-source="snmp" aria-pressed="true">SNMP</button>
+          <button type="button" data-ip-source="backups" aria-pressed="false">Backups</button>
+        </div>
       </div>
-      <p id="ipSearchHelp" class="ip-search-note">Search any IPv4, IPv6 or CIDR. Use 10.10. for a prefix or .10.10 for a suffix.</p>
-      <label class="ck ip-all-versions"><input type="checkbox" id="ipAllVersions">Search every backup version</label>
-      <p class="ip-search-note" id="ipVersionHelp">By default, each device shows its most recent matching backup.</p>
+      <div class="ip-search-controls">
+        <div class="ip-suggest-wrap"><label><input aria-label="IP address, prefix or CIDR" id="ipSearchQ" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="ipSuggestions" type="search" maxlength="80" spellcheck="false" placeholder="10.10.10, 10.10.10.25 or 10.10.0.0/16" aria-describedby="ipSearchHelp" required></label><div class="ip-suggest-panel" id="ipSuggestPanel" hidden><div id="ipSuggestStatus" class="ip-suggest-status" role="status"></div><ul id="ipSuggestions" role="listbox" aria-label="SNMP IP suggestions"></ul></div></div>
+        <div class="ip-search-actions"><button class="b p" type="submit" id="ipSearchGo">Search</button><button class="b" id="ipSearchClear" type="button" hidden>Clear</button></div>
+        <label class="ck ip-all-versions"><input type="checkbox" id="ipAllVersions">Search every backup version</label>
+      </div>
+      <p id="ipSearchHelp" class="ip-search-note">IPv4, IPv6 or CIDR · <span id="ipVersionHelp">Latest SNMP readings. Use ::/0 for all IPv6 addresses.</span></p>
+      </div>
       <section id="snmpDuplicates" aria-labelledby="snmpDupTitle">
         <div class="sd-heading">
           <h3 id="snmpDupTitle">Auto Duplicate IP candidates <span>SNMP</span></h3>

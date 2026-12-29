@@ -92,6 +92,7 @@ class SnmpAddress(models.Model):
     agent = models.CharField(max_length=45)
     context = models.CharField(max_length=128, blank=True)
     address = models.CharField(max_length=45, db_index=True)
+    prefix_length = models.PositiveSmallIntegerField(null=True)
     source = models.CharField(max_length=16)
     if_index = models.PositiveIntegerField()
     interface = models.CharField(max_length=120)
@@ -103,4 +104,4 @@ class SnmpAddress(models.Model):
     polled_at = models.DateTimeField()
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["device", "context", "address"], name="unique_snmp_device_ip")]
+        constraints = [models.UniqueConstraint(fields=["device", "context", "address", "if_index"], name="unique_snmp_port_ip")]

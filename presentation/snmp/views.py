@@ -26,6 +26,14 @@ def _busy():
     return response
 
 
+@api(POST="operator")
+def ip_search(request):
+    data = parse_json(request)
+    report = container.snmp().search_ips(query=data.get("q"), page=data.get("page", 1),
+                                         size=data.get("size", 10), suggest=data.get("suggest", False))
+    return JsonResponse(report, headers={"Cache-Control": "private, no-store"})
+
+
 @api(GET="operator")
 def duplicate_ips(request):
     report = container.snmp().duplicate_ips(query=request.GET.get("q", ""), tier=request.GET.get("tier", "all"),

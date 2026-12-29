@@ -1107,10 +1107,6 @@ body[data-page="backups"]{
 .sd-state b{min-width:94px;justify-content:center;border-radius:6px}
 .sd-row small{display:block;margin-top:2px;line-height:1.5}
 .sd-row>div:nth-child(3){color:var(--mute)}
-.sd-row details{margin:0;min-width:0}
-.sd-row summary{cursor:pointer;font-size:13px;color:var(--ink);width:fit-content;max-width:100%;font-weight:500}
-.sd-row summary::marker{color:var(--mute)}
-.sd-row summary span+span{display:block;color:var(--blue);font:600 12px/1.5 var(--font)}
 .sd-link{font-weight:650;text-decoration:none;color:var(--blue);overflow-wrap:anywhere}
 .sd-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;font-size:12px;font-weight:700;line-height:1.3;white-space:nowrap;background:var(--idle-bg);color:var(--idle)}
 .sd-badge::before{content:"";width:6px;height:6px;background:currentColor;border-radius:50%}
@@ -1140,7 +1136,60 @@ body[data-page="backups"]{
   .sd-row{padding:10px;column-gap:5px}
   .sd-state small{max-width:100px;margin-left:auto}
   .sd-state b{min-width:0}
-  .sd-row summary{padding-block:2px}
   .sd-row>div:first-child small{display:none}
   .sd-heading button{min-height:44px}
+}
+
+/* IP and subnet search. Keep the query and SNMP results in separate panels. */
+#backups .ip-view-intro{display:none}
+#backups:has(#ipSearchForm:not([hidden]))>.title :is(.backup-intro,.tacts){display:none}
+#backups:has(#ipSearchForm:not([hidden])) .ip-view-intro{display:block}
+.ip-entry-head,.snmp-results header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.ip-source-switch{display:flex;padding:3px;background:var(--soft);border:1px solid var(--line);border-radius:9px}
+.ip-source-switch button{padding:6px 12px;border:0;border-radius:6px;color:var(--mute);font:600 12px var(--font);background:none;cursor:pointer}
+.ip-source-switch [aria-pressed=true]{color:var(--blue);background:var(--panel);box-shadow:0 1px 3px #10254a1a}
+.ip-search-controls{grid-template-columns:minmax(0,1fr) auto auto;align-items:center}
+.ip-search-controls .ip-all-versions{display:flex;align-items:center;gap:7px;font-weight:400}
+.ip-search-controls input[type=checkbox]{width:16px;height:16px;min-height:0}
+#ipSearchHelp{margin:7px 0 0}
+#ipSearchForm:has(.snmp-results){background:none;border:0;box-shadow:none;padding:0}
+#ipSearchForm:has(.snmp-results) .ip-entry,.snmp-results{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.snmp-results{margin-top:14px}
+.snmp-results header{font-size:12px;color:var(--mute)}
+.snmp-results h2{font-size:19px;color:var(--ink);margin:0 0 4px;line-height:1.25}
+.snmp-result-table{border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.snmp-result-table table{table-layout:fixed}
+.snmp-result-table :is(td,th){padding:11px 14px;white-space:normal;overflow-wrap:anywhere}
+.snmp-result-table th{position:static;text-transform:none;font-size:12px;letter-spacing:normal;background:var(--soft);border-color:var(--line)}
+.snmp-result-table th:first-child{width:23%}
+.snmp-result-table th:nth-child(2){width:17%}
+.snmp-result-table th:nth-child(3){width:22%}
+.snmp-result-table th:last-child{width:132px}
+.snmp-result-table td:nth-child(4),.snmp-result-table small{color:var(--mute)}
+.snmp-result-table small{display:block}
+.snmp-result-table tr:last-child td{border-bottom:0}
+.snmp-result-table .sd-badge{min-width:94px;border-radius:6px;justify-content:center}
+.snmp-results .ip-search-note{margin:10px 0 0}
+@media(max-width:760px){
+  .ip-entry-head{font-size:14px}
+  .ip-source-switch button{padding:8px}
+  .ip-search-controls{grid-template-columns:minmax(0,1fr) auto;gap:6px}
+  .ip-search-controls .ip-all-versions{grid-column:1/-1}
+  .ip-search-actions{gap:5px}
+  .ip-search-actions .b{padding-inline:10px}
+  #ipSearchForm:has(.snmp-results) .ip-entry,.snmp-results{padding:13px}
+  .snmp-results header{align-items:flex-start;flex-direction:column;gap:3px}
+  .snmp-result-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .snmp-result-table :is(table,tbody){display:block;width:100%;min-width:0}
+  .snmp-result-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.7fr);padding:12px;gap:8px;align-items:start}
+  .snmp-result-table tbody tr+tr{border-top:1px solid var(--line)}
+  .snmp-result-table tbody td{padding:0;border:0;min-width:0}
+  .snmp-result-table td:first-child{grid-area:1/1/2/-1;padding-right:100px;align-self:center}
+  .snmp-result-table td:last-child{grid-area:1/1/2/-1;justify-self:end}
+  .snmp-result-table td[data-label]::before{content:attr(data-label);display:block;color:var(--mute);font:500 12px var(--font);margin-bottom:3px}
+  .snmp-result-table td:nth-child(4){grid-column:1/-1;font-size:13px}
+}
+@media(max-width:360px){
+  .ip-search-controls{grid-template-columns:minmax(0,1fr)}
+  .snmp-result-table tbody tr{grid-template-columns:minmax(0,1fr)}
 }
