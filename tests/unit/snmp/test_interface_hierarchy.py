@@ -57,6 +57,7 @@ class InterfaceHierarchyTests(unittest.TestCase):
                 mib.OID_IF_TYPE:{"10":161,"11":6},
                 mib.OID_IF_OPER_STATUS:{"10":1,"11":1}}
             c._safe_walk=Mock(side_effect=lambda *a:tables.get(a[-1],{}))
+            c._safe_walk_columns=Mock(side_effect=lambda *a: {oid:tables.get(oid,{}) for oid in a[-2]})
             c._poll_optical_power=Mock(return_value={})
             c._walk=Mock(side_effect=result if isinstance(result,Exception) else None,
                          return_value=result)
@@ -85,6 +86,7 @@ class InterfaceHierarchyTests(unittest.TestCase):
         c._get=Mock(return_value={})
         tables={mib.OID_IF_NAME:{"11":b"Eth1"},mib.OID_IF_TYPE:{"11":6},mib.OID_IF_OPER_STATUS:{"11":1}}
         c._safe_walk=Mock(side_effect=lambda *a:tables.get(a[-1],{}))
+        c._safe_walk_columns=Mock(side_effect=lambda *a: {oid:tables.get(oid,{}) for oid in a[-2]})
         c._poll_optical_power=Mock(return_value={})
         c._walk=Mock()
         rows,_=c.poll_live(SimpleNamespace(ip="192.0.2.1",port=161,timeout_s=1))
@@ -145,6 +147,7 @@ class InterfaceHierarchyTests(unittest.TestCase):
                 client._get=Mock(return_value={mib.OID_SYS_OBJECT_ID:vendor})
                 tables={mib.OID_IF_NAME:{"10":b"Eth-Trunk100","11":b"100GE0/1/49"},mib.OID_IF_TYPE:{"10":161,"11":6},mib.OID_IF_OPER_STATUS:{"10":1,"11":1}}
                 client._safe_walk=Mock(side_effect=lambda *a:tables.get(a[-1],{}))
+                client._safe_walk_columns=Mock(side_effect=lambda *a: {oid:tables.get(oid,{}) for oid in a[-2]})
                 client._poll_optical_power=Mock(return_value={})
                 def walk(wrapped, addr, ip, target, oid, **kw):
                     wrapped.sendto(b"fixture",addr)
@@ -172,6 +175,7 @@ class InterfaceHierarchyTests(unittest.TestCase):
         c._get=Mock(return_value={mib.OID_SYS_OBJECT_ID:"1.3.6.1.4.1.2011.2.23"})
         tables={mib.OID_IF_NAME:{"10":b"Eth-Trunk100","11":b"100GE0/1/49"},mib.OID_IF_TYPE:{"10":161,"11":6},mib.OID_IF_OPER_STATUS:{"10":1,"11":1}}
         c._safe_walk=Mock(side_effect=lambda *a:tables.get(a[-1],{}))
+        c._safe_walk_columns=Mock(side_effect=lambda *a: {oid:tables.get(oid,{}) for oid in a[-2]})
         c._poll_optical_power=Mock(return_value={})
         def walk(wrapped, addr, ip, target, oid, **kw):
             if oid==mib.OID_IF_STACK_STATUS:

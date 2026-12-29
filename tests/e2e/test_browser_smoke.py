@@ -1394,7 +1394,7 @@ class BrowserSmokeTests(unittest.TestCase):
         result.first.wait_for()
         return result
 
-    def test_snmp_counters_and_neighbors_share_snapshot(self):
+    def test_snmp_counters_remain_and_neighbor_panel_is_removed(self):
         self.open_live_ports([dict(name="Eth1", is_physical=True, oper_status="up",
                                    in_errors=0, out_errors=None, in_discards=7, out_discards=1,
                                    pvid=10, tagged_vlans=[20, 25], untagged_vlans=[10])],
@@ -1404,13 +1404,9 @@ class BrowserSmokeTests(unittest.TestCase):
         counters = self.page.locator("#snmpCounters")
         counters.locator("summary").click()
         expect(counters.locator("tbody td")).to_have_text(["Eth1", "0 / —", "7 / 1", "10", "20, 25", "10"])
-        neighbors = self.page.locator("#snmpNeighbors")
-        neighbors.locator("summary").click()
-        expect(neighbors.locator("tbody tr").first).to_contain_text("<switch-0>")
-        neighbors.get_by_role("button", name="Next").click()
-        expect(neighbors.locator("tbody tr")).to_have_count(1)
-        expect(neighbors.locator("tbody tr")).to_contain_text("<switch-25>")
-        self.assertEqual(self._live_requests[-1]["snapshot"], "synthetic-fixture")
+        expect(self.page.locator("#snmpNeighbors")).to_have_count(0)
+        expect(self.page.locator("body")).not_to_contain_text("LLDP / CDP neighbors")
+        self.assertTrue(all("neighbor_page" not in q for q in self._live_requests))
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 360)
         self.assert_no_page_errors()
 
@@ -1424,10 +1420,16 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(panel.locator(".role-standby")).to_contain_text("UNKNOWN")
         expect(panel.locator(".is-down")).to_have_count(0)
         expect(panel).to_contain_text("Partial status")
+        expect(panel.locator(".snmp-slots-count")).to_have_text("1 OK / 1 verified")
+        expect(panel.locator(".snmp-unverified")).to_have_text("1 unverified")
         tile = self.page.locator(".snmp-health-tile.is-psu")
         expect(tile).to_contain_text("SLEEP")
         expect(tile).not_to_contain_text("All ON")
+        expect(tile.locator(".snmp-unverified")).to_have_text("1 unverified")
         expect(self.page.locator(".snmp-metric-ports .is-down")).to_have_text("0")
+        for width in (1440, 768, 375, 320):
+            self.page.set_viewport_size({"width": width, "height": 900})
+            self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), width)
         self.assert_no_page_errors()
 
     def test_ios_xr_power_inventory_and_missing_access(self):

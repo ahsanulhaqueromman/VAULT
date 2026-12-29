@@ -320,6 +320,13 @@
     });
   }
 
+  // Backend totals count only confirmed binary readings. Unknown or
+  // transitional states must never be presented as healthy or down.
+  function unverifiedText(items, healthyKey) {
+    const count = items.filter(it => it[healthyKey] === null).length;
+    return count ? `${fmtNum(count)} unverified` : "";
+  }
+
   function slotsSummaryText(items) {
     if (!items.length) return "";
     const rps = items.filter(x => x.kind === "rp");
@@ -381,10 +388,14 @@
     const items = parseSlotItems(s.slot_detail);
     const summary = slotsSummaryText(items);
     const hasRpOrFab = items.some(x => x.kind === "rp" || x.kind === "fabric");
-    const isBad = slotDown > 0 || !!s.slot_alert_open;
-    const badge = isBad
-      ? tightPill("bad", `${fmtNum(slotDown)} Slot Down`)
-      : items.some(it => it.ok === null) ? tightPill("warn", "Partial status") : tightPill("ok", "All OK");
+    const unverified = unverifiedText(items, "ok");
+    const critical = items.some(it => it.state === "POWER CRITICAL");
+    const isBad = slotDown > 0 || !!s.slot_alert_open || critical;
+    const badge = critical ? tightPill("bad", "Power critical")
+      : slotDown > 0 ? tightPill("bad", `${fmtNum(slotDown)} Slot Down`)
+      : s.slot_alert_open ? tightPill("bad", "Slot fault unresolved")
+      : unverified ? tightPill("warn", "Partial status")
+      : slotTotal > 0 ? tightPill("ok", "All OK") : tightPill("idle", "Status unavailable");
     const cardsHTML = items.length
       ? `<div class="snmp-slots-grid">${items.map(it => {
           const tagText = it.role || (it.kind === "lc" && hasRpOrFab ? "Line Card" : (it.kind === "fabric" ? "Fabric" : ""));
@@ -407,7 +418,8 @@
       <div class="snmp-slots-head">
         <div class="snmp-slots-title">
           <span class="snmp-ht-lbl"><span class="snmp-ht-ic">${IC.slots}</span><span>Chassis Slots &amp; Modules</span></span>
-          ${slotTotal ? `<strong class="snmp-slots-count">${fmtNum(slotOn)}<span>/ ${fmtNum(slotTotal)} OK</span></strong>` : ""}
+          ${slotTotal || unverified ? `<strong class="snmp-slots-count" title="Only confirmed binary readings contribute to the verified count">${fmtNum(slotOn)}<span> OK / ${fmtNum(slotTotal)} verified</span></strong>` : ""}
+          ${unverified ? `<span class="snmp-slots-sub snmp-unverified" title="Reported modules without a confirmed OK or Down reading">${unverified}</span>` : ""}
           ${summary ? `<span class="snmp-slots-sub">${esc(summary)}</span>` : ""}
         </div>
         ${badge}
@@ -475,7 +487,7 @@
       if (s.stack_status === "UNAVAILABLE") return tightPill("warn", "Stack unavailable");
       if (s.stack_source === "css-presence") return tightPill("info", "Stack reported");
       const slots = (s.stack_members || []).length ? [] : parseSlotItems(s.slot_detail);
-      if (slots.some(it => it.state === "POWER CRITICAL")) return tightPill("bad", "Power critical");
+      if (slots.some(it => it.state === "POWER CRITICAL") || parsePsuItems(s.psu_detail).some(it => it.state === "POWER CRITICAL")) return tightPill("bad", "Power critical");
       if (slots.some(it => it.ok === null) || parsePsuItems(s.psu_detail).some(it => it.on === null)) {
         return tightPill("warn", "Partial status");
       }
@@ -535,13 +547,15 @@
               : hardwareStatus(s);
 
     const chips = [];
-    if (s.psu_total > 0) {
-      chips.push(`<span><b>PSU:</b> <em class="${s.psu_alert_open ? "is-bad" : ""}">${fmtNum(s.psu_on)}/${fmtNum(s.psu_total)} ON</em></span>`);
+    const psuUnverified = unverifiedText(parsePsuItems(s.psu_detail), "on");
+    const slotUnverified = unverifiedText(parseSlotItems(s.slot_detail), "ok");
+    if (s.psu_total > 0 || psuUnverified) {
+      chips.push(`<span><b>PSU:</b> <em class="${s.psu_alert_open ? "is-bad" : ""}">${fmtNum(s.psu_on)}/${fmtNum(s.psu_total)} verified ON</em>${psuUnverified ? " · " + psuUnverified : ""}</span>`);
     }
     if ((s.stack_members || []).length) {
       chips.push(`<span><b>Stack:</b> <em class="${s.slot_alert_open && !visibilityWarning ? "is-bad" : ""}">${s.stack_status === "UNAVAILABLE" ? "Last known: " : ""}${fmtNum(s.slot_on)}/${fmtNum(s.slot_total)} ${s.stack_source === "css-presence" ? "PRESENT" : "UP"}</em></span>`);
-    } else if (s.slot_total > 0) {
-      chips.push(`<span><b>Slots:</b> <em class="${s.slot_alert_open ? "is-bad" : ""}">${fmtNum(s.slot_on)}/${fmtNum(s.slot_total)} OK</em></span>`);
+    } else if (s.slot_total > 0 || slotUnverified) {
+      chips.push(`<span><b>Slots:</b> <em class="${s.slot_alert_open ? "is-bad" : ""}">${fmtNum(s.slot_on)}/${fmtNum(s.slot_total)} verified OK</em>${slotUnverified ? " · " + slotUnverified : ""}</span>`);
     }
     if (s.cpu_percent != null) {
       chips.push(`<span><b>CPU:</b> <em class="${s.cpu_alert_open ? "is-bad" : ""}">${s.cpu_percent}%</em></span>`);
@@ -550,8 +564,8 @@
       chips.push(`<span><b>Temp:</b> <em class="${s.temp_alert_open ? "is-bad" : ""}">${s.temperature_c}&deg;C</em></span>`);
     }
     if (s.port_count > 0) {
-      const pDown = s.ports_down != null ? s.ports_down : Math.max(0, s.port_count - s.ports_up);
-      chips.push(`<span><b>Ports:</b> <em>${fmtNum(s.ports_up)} Up</em> &middot; ${fmtNum(pDown)} Down</span>`);
+      const pDown = s.ports_down != null ? s.ports_down : Math.max(0, s.port_count - s.ports_up - Number(s.ports_other || 0));
+      chips.push(`<span><b>Ports:</b> <em>${fmtNum(s.ports_up)} Up</em> &middot; ${fmtNum(pDown)} Down${s.ports_other ? " · " + fmtNum(s.ports_other) + " Other" : ""}</span>`);
     }
     if (s.uptime_text) {
       chips.push(`<span><b>Uptime:</b> <em class="m">${esc(s.uptime_text)}</em></span>`);
@@ -575,6 +589,8 @@
     const psuItems = parsePsuItems(s.psu_detail);
     const inventoryOnly = !psuTotal && psuItems.length > 0 && psuItems.every(p => p.state === "PRESENT");
     const partial = psuItems.some(p => p.on === null);
+    const psuUnverified = inventoryOnly ? "" : unverifiedText(psuItems, "on");
+    const powerCritical = psuItems.some(p => p.state === "POWER CRITICAL");
     const summary = inventoryOnly && /^(\d+) power supplies: PRESENT$/.exec(s.psu_detail);
     const detected = summary ? Number(summary[1]) : psuItems.length;
     const isXR = /IOS[ -]?XR/i.test(s.sys_descr || "") || /^(?:ASR-?9\d{3}|NCS-?5\d{2,3}|NC55)/i.test(s.model_name || "");
@@ -583,18 +599,20 @@
     const missingPSU = isXR && s.last_status === "OK"
       ? `No PSU readings. Check IOS XR SystemOwner access for the ${xrAccess}.`
       : "SNMP has not identified any power supplies.";
-    const psuTone = psuTotal === 0 ? "idle" : (psuDown > 0 ? "bad" : "ok");
-    const psuBadge = psuTotal === 0
-      ? tightPill("idle", inventoryOnly ? "Inventory only" : partial ? "Status unavailable" : "No PSU data")
-      : (psuDown > 0 ? tightPill("bad", `${fmtNum(psuDown)} PSU Down`) : partial ? tightPill("warn", "Partial status") : tightPill("ok", "All ON"));
+    const psuTone = powerCritical || psuDown > 0 || s.psu_alert_open ? "bad" : inventoryOnly || !psuTotal && !partial ? "idle" : partial ? "warn" : "ok";
+    const psuBadge = powerCritical ? tightPill("bad", "Power critical")
+      : psuDown > 0 ? tightPill("bad", `${fmtNum(psuDown)} PSU Down`)
+      : s.psu_alert_open ? tightPill("bad", "PSU fault unresolved")
+      : psuTotal === 0 ? tightPill(inventoryOnly || !partial ? "idle" : "warn", inventoryOnly ? "Inventory only" : partial ? "Status unavailable" : "No PSU data")
+      : partial ? tightPill("warn", "Partial status") : tightPill("ok", "All ON");
     const psuListHTML = summary ? '<div class="snmp-ht-foot">Power state unavailable.</div>' : psuItems.length
       ? `<ul class="snmp-psu-list">${psuItems.map(p =>
-          `<li><span class="snmp-psu-name" title="${esc(p.label)}">${esc(p.label)}</span>${p.on === null ? tightPill("idle", p.state === "PRESENT" ? "Present" : p.state) : tightPill(p.on ? "ok" : "bad", p.on ? "ON" : "DOWN")}</li>`
+          `<li><span class="snmp-psu-name" title="${esc(p.label)}">${esc(p.label)}</span>${p.on === null ? tightPill(p.state === "POWER CRITICAL" ? "bad" : p.state === "PRESENT" ? "idle" : "warn", p.state === "PRESENT" ? "Present" : p.state) : tightPill(p.on ? "ok" : "bad", p.on ? "ON" : "DOWN")}</li>`
         ).join("")}</ul>${inventoryOnly ? '<div class="snmp-ht-foot">Power state unavailable.</div>' : ""}`
       : `<div class="snmp-ht-foot"${isXR && s.last_status === "OK" && psuTotal === 0 ? ` title="${esc(xrHintTitle)}"` : ""}>${esc(psuTotal > 0 ? `${fmtNum(psuTotal)} power supplies detected` : missingPSU)}</div>`;
 
     const psuMain = psuTotal > 0
-      ? `<div class="snmp-metric"><b>${fmtNum(psuOn)}</b><span>/ ${fmtNum(psuTotal)} ON</span></div>`
+      ? `<div class="snmp-metric"><b>${fmtNum(psuOn)}</b><span>/ ${fmtNum(psuTotal)} verified ON</span></div>`
       : inventoryOnly ? `<div class="snmp-metric"><b>${fmtNum(detected)}</b><span>Detected</span></div>`
       : `<div class="snmp-metric muted"><b>—</b><span>Not reported</span></div>`;
 
@@ -655,7 +673,8 @@
 
     const portTotal = Number(s.port_count || 0);
     const portsUp = Number(s.ports_up || 0);
-    const portsDown = Number(s.ports_down != null ? s.ports_down : Math.max(0, portTotal - portsUp));
+    const portsOther = Math.max(0, Number(s.ports_other || 0));
+    const portsDown = Number(s.ports_down != null ? s.ports_down : Math.max(0, portTotal - portsUp - portsOther));
     const portTone = portTotal === 0 ? "idle" : (portsUp > 0 ? "ok" : "warn");
     const portBadge = portTotal > 0 ? tightPill("info", `${fmtNum(portTotal)} Total`) : tightPill("idle", "Not polled");
     const portMain = portTotal > 0
@@ -664,13 +683,14 @@
     const upPct = portTotal > 0 ? Math.round((portsUp / portTotal) * 100) : 0;
     const portBarHTML = `<div class="snmp-meter-wrap">
         <div class="snmp-meter" aria-hidden="true"><i class="fill-brand" style="width:${upPct}%"></i></div>
-        <div class="snmp-ht-foot"><span>${portTotal > 0 ? `${upPct}% active physical links${s.ports_other ? " · " + fmtNum(s.ports_other) + " Other (incl. admin down)" : ""}` : "Click Poll SNMP to count ports"}</span></div>
+        <div class="snmp-ht-foot"><span>${portTotal > 0 ? `${upPct}% active physical links${portsOther ? " · " + fmtNum(portsOther) + " Other (incl. admin down)" : ""}` : "Click Poll SNMP to count ports"}</span></div>
       </div>`;
 
     return `<div class="snmp-health-grid">
       <article class="snmp-health-tile is-psu tone-${psuTone}">
         <div class="snmp-ht-head"><span class="snmp-ht-lbl"><span class="snmp-ht-ic">${IC.bolt}</span><span>Power Supplies</span></span>${psuBadge}</div>
         ${psuMain}
+        ${psuUnverified ? `<div class="snmp-ht-foot snmp-unverified" title="Reported power supplies without a confirmed ON or DOWN reading">${psuUnverified}</div>` : ""}
         ${psuListHTML}
       </article>
       <article class="snmp-health-tile is-cpu tone-${cpuTone}">
@@ -787,13 +807,12 @@
 
   const stateFilters = {up: "Up", down: "Down", other: "Other"};
 
-  function livePortURL(devId, snapshot, fresh=false, preferCached=false, neighborPage=1) {
+  function livePortURL(devId, snapshot, fresh=false, preferCached=false) {
     const query = new URLSearchParams({paged:"1", page:String(snapshot ? PAGES.snmpPorts : 1),
       size:String(SIZES.snmpPorts || 10), filter:ifFilter, q:ifQuery.slice(0,160), sort:ifSort.k,
       dir:ifSort.dir === -1 ? "desc" : "asc"});
     if (snapshot) {
       query.set("snapshot", snapshot);
-      query.set("neighbor_page", String(neighborPage));
     }
     else if (fresh) query.set("fresh","1");
     else if (preferCached) query.set("prefer_cached","1");
@@ -862,23 +881,6 @@
       </tbody></table></div></details>`;
   }
 
-  function neighborsHTML(state) {
-    const rows = state.neighbors || [];
-    const page = state.neighbor_page, pages = state.neighbor_pages;
-    const nav = pages > 1 ? `<div class="snmp-neighbor-nav">
-      <button type="button" class="b" data-neighbor-page="${page-1}" ${page === 1 ? "disabled" : ""}>Previous</button>
-      <span aria-live="polite">Page ${page} of ${pages}</span>
-      <button type="button" class="b" data-neighbor-page="${page+1}" ${page === pages ? "disabled" : ""}>Next</button></div>` : "";
-    return `<details class="snmp-readings" id="snmpNeighbors">
-      <summary>LLDP / CDP neighbors · ${rows.length ? fmtNum(state.neighbor_total) : "None reported"}</summary>
-      ${rows.length ? `<div class="tbl stack"><table><thead><tr><th>Local port</th><th>Protocol</th><th>Device</th>
-        <th>Remote port</th><th>Management IP</th><th>Description</th></tr></thead>
-        <tbody>${rows.map(r => `<tr>${[r.local_port, r.protocol, r.remote_device, r.remote_port, r.remote_ip, r.remote_descr]
-          .map(value => `<td>${esc(value || "—")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>${nav}`
-        : '<p class="d">No neighbor records were returned. Discovery may be disabled or unavailable in the SNMP view.</p>'}
-    </details>`;
-  }
-
   function acceptLivePage(next) {
     if (!next || !next.snapshot || !next.counts || !Array.isArray(next.interfaces)) throw new Error("Live snapshot unavailable; click Refresh live");
     liveState = next;
@@ -886,7 +888,7 @@
     ifFilter = next.filter;
   }
 
-  async function updatePortsTable(neighborPage = liveState?.neighbor_page || 1) {
+  async function updatePortsTable() {
     const wrap = $("#snmpIfTableWrap"), msg = $("#snmpPageMsg");
     if (!wrap || !liveState?.snapshot || liveLoading) return;
     clearTimeout(liveSearchTimer);
@@ -894,7 +896,7 @@
     wrap.setAttribute("aria-busy","true");
     if (msg) { msg.hidden=false; msg.textContent="Loading cached snapshot page…"; }
     try {
-      const next = await api(livePortURL(devId, snapshot, false, false, neighborPage));
+      const next = await api(livePortURL(devId, snapshot, false, false));
       if (seq !== livePageSeq || inventorySeq !== liveSeq || devId !== curDeviceId || liveState?.snapshot !== snapshot) return;
       if (next.snapshot !== snapshot) throw new Error("Live snapshot changed; click Refresh live");
       acceptLivePage(next);
@@ -904,10 +906,9 @@
         btn.setAttribute("aria-pressed",String(btn.dataset.ifFlt === ifFilter));
       });
       wrap.innerHTML = portsTableHTML(liveState);
-      const countersOpen = $("#snmpCounters")?.open, neighborsOpen = $("#snmpNeighbors")?.open;
-      $("#snmpLiveExtras").innerHTML = portReadingsHTML(liveState) + neighborsHTML(liveState);
+      const countersOpen = $("#snmpCounters")?.open;
+      $("#snmpLiveExtras").innerHTML = portReadingsHTML(liveState);
       if (countersOpen && $("#snmpCounters")) $("#snmpCounters").open = true;
-      if (neighborsOpen) $("#snmpNeighbors").open = true;
       if (msg) { msg.hidden=true; msg.textContent=""; }
     } catch(err) {
       if (seq !== livePageSeq || inventorySeq !== liveSeq || devId !== curDeviceId) return;
@@ -957,7 +958,7 @@
         </div>
         <p id="snmpPageMsg" class="snmp-state-source" role="status"${notice?"":" hidden"}>${esc(notice)}</p>
         <div id="snmpIfTableWrap"${liveLoading?' aria-busy="true" inert':""}>${portsTableHTML(liveState)}</div>
-        <div id="snmpLiveExtras"${liveLoading ? " inert" : ""}>${portReadingsHTML(liveState)}${neighborsHTML(liveState)}</div>`;
+        <div id="snmpLiveExtras"${liveLoading ? " inert" : ""}>${portReadingsHTML(liveState)}</div>`;
     }
 
     return `<div class="card snmp-ports-card" tabindex="-1">
@@ -1209,12 +1210,7 @@
         ports?.scrollIntoView({block:"start"});
         return;
       }
-      const neighborButton = e.target.closest("[data-neighbor-page]");
-      if (neighborButton) {
-        await updatePortsTable(Number(neighborButton.dataset.neighborPage));
-        $("#snmpNeighbors summary")?.focus({preventScroll:true});
-        return;
-      }
+
       const heading = e.target.closest("#snmpIfTableWrap [data-sort]");
       if (heading) {
         ifSort = nextSort(ifSort, heading.dataset.sort);

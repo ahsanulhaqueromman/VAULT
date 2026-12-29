@@ -75,6 +75,8 @@ class UdpSnmpClient:
 
     def __init__(self, *, policy=None):
         self.policy = policy
+        self._batch_lock = threading.Lock()
+        self._batch_fallback_until = {}
 
     def _resolve_pinned(self, host: str) -> str:
         pinned = resolve_allowed_host(host, policy=self.policy)
@@ -438,6 +440,73 @@ class UdpSnmpClient:
             if stop or not progressed:
                 break
         return out
+
+    def _walk_columns(self, sock, addr, pinned_ip, target, roots, repetitions=12):
+        """Read independent scalar table columns with one bounded GETBULK cursor per root.
+
+        SNMP GETBULK returns repetition-major varbinds. Validate each cursor
+        independently; a malformed/truncated walk is never accepted as a complete
+        column. Ended columns are omitted from the next request.
+        """
+        cursors = {root: root for root in roots}
+        tables = {root: {} for root in roots}
+        # A failed batch should fall back promptly, not exhaust the normal retry
+        # allowance for every cursor. Individual fallback walks keep that allowance.
+        batch_target = replace(target, retries=0)
+        while cursors:
+            active = list(cursors)
+            width = len(active)
+            resp = self._pdu_request(
+                sock, addr, pinned_ip, batch_target, codec.TAG_GETBULK_REQUEST,
+                [cursors[root] for root in active], field1=0, field2=repetitions,
+            )
+            if resp.error_status or len(resp.varbinds) < width or len(resp.varbinds) > width * repetitions:
+                raise OperationFailed("SNMP multi-column walk returned an incomplete or invalid response")
+            for i, (oid, val) in enumerate(resp.varbinds):
+                root = active[i % width]
+                if root not in cursors:
+                    # Agents continue returning lexicographic successors after
+                    # a column ended. Ignore these, never mix columns together.
+                    continue
+                current = cursors[root]
+                if val is codec.END_OF_MIB or val is codec.NO_SUCH:
+                    if val is codec.NO_SUCH and tables[root]:
+                        raise OperationFailed("SNMP multi-column walk ended with noSuch after data")
+                    del cursors[root]
+                    continue
+                if _oid_tuple(oid) <= _oid_tuple(current):
+                    raise OperationFailed("SNMP multi-column walk did not progress")
+                prefix = root + "."
+                if not oid.startswith(prefix):
+                    del cursors[root]
+                    continue
+                suffix = oid[len(prefix):]
+                tables[root][suffix] = val
+                cursors[root] = oid
+                if len(tables[root]) >= MAX_WALK_ROWS:
+                    raise OperationFailed("SNMP multi-column walk reached its safety limit")
+        return tables
+
+    def _safe_walk_columns(self, sock, addr, pinned_ip, target, roots, repetitions=12):
+        """Batch when supported; fall back to the original strict per-column reader."""
+        # A non-conforming or temporarily unresponsive device must not incur
+        # another multi-column timeout for every group on the same refresh.
+        # This short compatibility cooldown affects only the transport, not
+        # data coverage: original per-column reads remain the fallback.
+        key = (pinned_ip, target.port, getattr(target, "version", "v2c"), isinstance(sock, _OptionalTableSocket))
+        now = time.monotonic()
+        with self._batch_lock:
+            fallback = self._batch_fallback_until.get(key, 0) > now
+        if len(roots) > 1 and not fallback:
+            try:
+                return self._walk_columns(sock, addr, pinned_ip, target, roots, repetitions)
+            except OperationFailed:
+                with self._batch_lock:
+                    self._batch_fallback_until = {k:v for k,v in self._batch_fallback_until.items() if v > now}
+                    if len(self._batch_fallback_until) >= 512:
+                        self._batch_fallback_until.pop(min(self._batch_fallback_until, key=self._batch_fallback_until.get))
+                    self._batch_fallback_until[key] = now + 300
+        return {root: self._safe_walk(sock, addr, pinned_ip, target, root) for root in roots}
 
     def _safe_walk(self, sock, addr, pinned_ip: str, target, root_oid: str) -> dict:
         try:
@@ -1397,85 +1466,57 @@ class UdpSnmpClient:
         optical = {}
         ent_meta = None
 
+        def batch(*oids, repetitions=10):
+            values = self._safe_walk_columns(sock, addr, pinned_ip, target, oids, repetitions)
+            return tuple(values[oid] for oid in oids)
+
         def _walk_entity_map():
             nonlocal ent_meta
             if ent_meta is None:
-                ent_meta = (
-                    self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_DESCR),
-                    self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_NAME),
-                    self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_PHYSICAL_CONTAINED_IN),
-                    self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_ALIAS_MAPPING),
-                )
+                ent_meta = batch(mib.OID_ENT_PHYSICAL_DESCR, mib.OID_ENT_PHYSICAL_NAME,
+                                 mib.OID_ENT_PHYSICAL_CONTAINED_IN, mib.OID_ENT_ALIAS_MAPPING, repetitions=6)
             return ent_meta
 
         if vendor == "cisco":
             c_types = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_TYPE)
             if c_types and any(mib._int_val(v, 0) in (14, 6) for v in c_types.values()):
-                c_scales = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_SCALE)
-                c_precs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_PREC)
-                c_vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_VAL)
-                c_stats = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_CISCO_SENSOR_STATUS)
+                c_scales, c_precs, c_vals, c_stats = batch(mib.OID_CISCO_SENSOR_SCALE, mib.OID_CISCO_SENSOR_PREC,
+                                                          mib.OID_CISCO_SENSOR_VAL, mib.OID_CISCO_SENSOR_STATUS)
                 descrs, names, contained, aliases = _walk_entity_map()
                 optical = mib.parse_entity_sensor_optical(
                     c_types, c_scales, c_precs, c_vals, c_stats, descrs, names, contained, aliases, interfaces
                 )
         elif vendor == "huawei":
-            hw_rx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_OPTICAL_RX)
-            hw_tx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HW_OPTICAL_TX)
+            hw_rx, hw_tx = batch(mib.OID_HW_OPTICAL_RX, mib.OID_HW_OPTICAL_TX)
             if hw_rx or hw_tx:
                 descrs, names, contained, aliases = _walk_entity_map()
                 optical = mib.parse_huawei_optical(
                     hw_rx, hw_tx, descrs, names, contained, aliases, interfaces
                 )
         elif vendor == "juniper":
-            j_rx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_JNX_DOM_RX)
-            j_tx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_JNX_DOM_TX)
+            j_rx, j_tx = batch(mib.OID_JNX_DOM_RX, mib.OID_JNX_DOM_TX)
             if j_rx or j_tx:
                 optical = mib.parse_juniper_optical(j_rx, j_tx, interfaces)
         elif vendor == "mikrotik":
-            mt_tx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_MT_OPTICAL_TX)
-            mt_rx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_MT_OPTICAL_RX)
+            mt_tx, mt_rx = batch(mib.OID_MT_OPTICAL_TX, mib.OID_MT_OPTICAL_RX)
             if mt_tx or mt_rx:
                 mt_names = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_MT_OPTICAL_NAME)
                 optical = mib.parse_mikrotik_optical(mt_names, mt_tx, mt_rx, interfaces)
         elif vendor == "hpe":
-            h_tx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HH3C_OPTICAL_TX)
-            h_rx = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_HH3C_OPTICAL_RX)
+            h_tx, h_rx = batch(mib.OID_HH3C_OPTICAL_TX, mib.OID_HH3C_OPTICAL_RX)
             if h_tx or h_rx:
                 optical = mib.parse_hpe_optical(h_tx, h_rx, interfaces)
 
         if not optical:
             e_types = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_TYPE)
             if e_types and any(mib._int_val(v, 0) in (14, 6) for v in e_types.values()):
-                e_scales = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_SCALE)
-                e_precs = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_PREC)
-                e_vals = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_VAL)
-                e_stats = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_ENT_SENSOR_STATUS)
+                e_scales, e_precs, e_vals, e_stats = batch(mib.OID_ENT_SENSOR_SCALE, mib.OID_ENT_SENSOR_PREC,
+                                                          mib.OID_ENT_SENSOR_VAL, mib.OID_ENT_SENSOR_STATUS)
                 descrs, names, contained, aliases = _walk_entity_map()
                 optical = mib.parse_entity_sensor_optical(
                     e_types, e_scales, e_precs, e_vals, e_stats, descrs, names, contained, aliases, interfaces
                 )
         return optical
-
-    @staticmethod
-    def _neighbors(walk, names):
-        rows = []
-        remote_names = walk(mib.OID_LLDP_REM_SYS_NAME)
-        remote_ports = walk(mib.OID_LLDP_REM_PORT_ID)
-        if remote_names or remote_ports:
-            # LLDP local port numbers need not be IF-MIB ifIndexes.
-            rows.extend(mib.parse_lldp_neighbors(
-                walk(mib.OID_LLDP_LOC_PORT_ID), walk(mib.OID_LLDP_LOC_PORT_DESC),
-                remote_names, remote_ports, walk(mib.OID_LLDP_REM_PORT_DESC),
-                walk(mib.OID_LLDP_REM_SYS_DESC), walk(mib.OID_LLDP_REM_MAN_ADDR_IF),
-            ))
-        devices = walk(mib.OID_CDP_CACHE_DEVICE_ID)
-        if devices:
-            rows.extend(mib.parse_cdp_neighbors(
-                devices, walk(mib.OID_CDP_CACHE_DEVICE_PORT), walk(mib.OID_CDP_CACHE_PLATFORM),
-                walk(mib.OID_CDP_CACHE_ADDR), walk(mib.OID_CDP_CACHE_VERSION), names,
-            ))
-        return rows
 
     def poll_live(self, target) -> tuple:
         pinned_ip = self._resolve_pinned(target.ip)
@@ -1485,16 +1526,19 @@ class UdpSnmpClient:
             sys_vb = self._get(sock, addr, pinned_ip, target, (mib.OID_SYS_UPTIME, mib.OID_SYS_OBJECT_ID))
             vendor = mib.vendor_from_sysoid(mib.decode_text(sys_vb.get(mib.OID_SYS_OBJECT_ID), 128))
 
-            if_descr = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_DESCR)
-            if_name = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_NAME)
-            if_alias = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_ALIAS)
-            if_type = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_TYPE)
-            if_mtu = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_MTU)
-            if_speed = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_SPEED)
-            if_high_speed = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_HIGH_SPEED)
-            if_mac = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_PHYS_ADDR)
-            if_admin = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_ADMIN_STATUS)
-            if_oper = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_OPER_STATUS)
+            # Standard columns are independent. Moderate packet sizes keep
+            # requests efficient while strict fallback supports older agents,
+            # SNMPv3, and vendors with limited GETBULK implementations.
+            fields = (("descr", mib.OID_IF_DESCR), ("name", mib.OID_IF_NAME), ("alias", mib.OID_IF_ALIAS),
+                      ("type", mib.OID_IF_TYPE), ("admin", mib.OID_IF_ADMIN_STATUS), ("oper", mib.OID_IF_OPER_STATUS),
+                      ("mtu", mib.OID_IF_MTU), ("speed", mib.OID_IF_SPEED),
+                      ("high_speed", mib.OID_IF_HIGH_SPEED), ("mac", mib.OID_IF_PHYS_ADDR))
+            columns = {}
+            for group, repetitions in ((fields[:3], 8), (fields[3:6], 12), (fields[6:], 10)):
+                values = self._safe_walk_columns(sock, addr, pinned_ip, target,
+                                                  [oid for _, oid in group], repetitions)
+                columns.update({key: values[oid] for key, oid in group})
+            if_descr, if_name, if_type, if_oper = (columns[key] for key in ("descr", "name", "type", "oper"))
             if not _complete_interfaces(if_type, if_oper, if_name, if_descr):
                 raise OperationFailed("Incomplete IF-MIB interface inventory. Previous readings retained.")
 
@@ -1509,30 +1553,20 @@ class UdpSnmpClient:
                     return {}
                 return self._safe_walk(extra, addr, pinned_ip, optional_target, oid)
 
-            interfaces = mib.parse_interfaces(
-                {
-                    "descr": if_descr,
-                    "name": if_name,
-                    "alias": if_alias,
-                    "type": if_type,
-                    "mtu": if_mtu,
-                    "speed": if_speed,
-                    "high_speed": if_high_speed,
-                    "mac": if_mac,
-                    "admin": if_admin,
-                    "oper": if_oper,
-                    "in_errors": optional(mib.OID_IF_IN_ERRORS),
-                    "out_errors": optional(mib.OID_IF_OUT_ERRORS),
-                    "in_discards": optional(mib.OID_IF_IN_DISCARDS),
-                    "out_discards": optional(mib.OID_IF_OUT_DISCARDS),
-                }
-            )
-            neighbors = self._neighbors(optional, {**if_descr, **if_name})
+            counter_fields = (("in_errors", mib.OID_IF_IN_ERRORS), ("out_errors", mib.OID_IF_OUT_ERRORS),
+                              ("in_discards", mib.OID_IF_IN_DISCARDS), ("out_discards", mib.OID_IF_OUT_DISCARDS))
+            counter_values = self._safe_walk_columns(extra, addr, pinned_ip, optional_target,
+                                                     [oid for _, oid in counter_fields], 10)
+            columns.update({key: counter_values[oid] for key, oid in counter_fields})
+            interfaces = mib.parse_interfaces(columns)
+            # Live Port Status is interface telemetry, not neighbor discovery.
+            # Preserve the empty second return value for existing API clients.
             bridge = optional(mib.OID_BRIDGE_PORT_IFINDEX)
             if bridge:
+                vlan_roots = (mib.OID_Q_VLAN_EGRESS, mib.OID_Q_VLAN_UNTAGGED, mib.OID_Q_PVID)
+                vlan = self._safe_walk_columns(extra, addr, pinned_ip, optional_target, vlan_roots, 8)
                 interfaces = mib.attach_vlan_membership(
-                    interfaces, bridge, optional(mib.OID_Q_VLAN_EGRESS),
-                    optional(mib.OID_Q_VLAN_UNTAGGED), optional(mib.OID_Q_PVID),
+                    interfaces, bridge, *(vlan[root] for root in vlan_roots),
                 )
             # One bounded, strict read only in on-demand live inventory. Do not
             # add this table to scheduled health polling. A partial or timed-out
@@ -1571,6 +1605,6 @@ class UdpSnmpClient:
                 optical = self._poll_optical_power(sock, addr, pinned_ip, target, vendor, interfaces)
                 if optical:
                     interfaces = mib.attach_optical_power(interfaces, optical)
-            return interfaces, neighbors
+            return interfaces, []
         finally:
             sock.close()

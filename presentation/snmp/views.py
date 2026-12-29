@@ -132,7 +132,7 @@ def device_poll(request, device_id):
 
 @api(GET="viewer")
 def device_live(request, device_id):
-    """On-demand IF-MIB interfaces + LLDP/CDP neighbors. `?fresh=1` bypasses 30s cache (10s per-device cooldown)."""
+    """On-demand IF-MIB interfaces and optical/counter/VLAN telemetry. `?fresh=1` bypasses 30s cache (10s per-device cooldown)."""
     fresh = request.GET.get("fresh") == "1"
     uc = container.snmp()
     if "snapshot" in request.GET and request.GET.get("paged") != "1":
