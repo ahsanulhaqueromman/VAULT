@@ -32,7 +32,13 @@ jobs:
       DBMS_DB_PASSWORD: vault-test
       DBMS_DB_HOST: 127.0.0.1
       DBMS_DB_PORT: 5432
-      RADIUS_DB_PASSWORD: unused
+      # Integration tests use both Django DB aliases. Both point only to the
+      # disposable service above, with distinct database names.
+      RADIUS_DB_NAME: vault_radius_test
+      RADIUS_DB_USER: vault
+      RADIUS_DB_PASSWORD: vault-test
+      RADIUS_DB_HOST: 127.0.0.1
+      RADIUS_DB_PORT: 5432
       DJANGO_SECRET_KEY: browser-tests-only
       DJANGO_ALLOWED_HOSTS: 127.0.0.1,localhost
       VAULT_E2E_ADMIN_USERNAME: e2e-admin
@@ -55,6 +61,26 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements-e2e.txt
           python -m playwright install --with-deps chromium
+      - name: Prepare isolated RADIUS database
+        # Leave FreeRADIUS's unmanaged tables absent in the base database so the
+        # browser tests can still exercise RADIUS-unavailable behavior. Django's
+        # integration runner creates and destroys its own test databases.
+        run: |
+          python - <<'PYCODE'
+          import os
+          import psycopg
+          from psycopg import sql
+
+          with psycopg.connect(
+              dbname=os.environ["DBMS_DB_NAME"],
+              user=os.environ["DBMS_DB_USER"],
+              password=os.environ["DBMS_DB_PASSWORD"],
+              host=os.environ["DBMS_DB_HOST"],
+              port=os.environ["DBMS_DB_PORT"],
+              autocommit=True,
+          ) as conn:
+              conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(os.environ["RADIUS_DB_NAME"])))
+          PYCODE
       - name: Run unit and architecture tests
         run: |
           python -m unittest discover -s tests/unit -t .
