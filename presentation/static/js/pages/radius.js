@@ -672,36 +672,32 @@ const SU_HW={
 `set system syslog host ${v.server} daemon error
 commit`],
 };
-const SU_SNMP_TITLE="Read-only SNMPv2c (Inventory, Uptime & LLDP)";
+const SU_SNMP_TITLE="Read-only SNMPv2c (Inventory, Uptime & Ports)";
 const SU_SNMP={
-  cisco:v=>[SU_SNMP_TITLE,"Allows VAULT to read system inventory, uptime, physical ports and LLDP/CDP neighbors over UDP 161, restricted by ACL to VAULT only. Replace <SNMP-COMMUNITY> with your SNMPv2c profile community.",
+  cisco:v=>[SU_SNMP_TITLE,"Allows VAULT to read system inventory, uptime, physical ports and optical power over UDP 161, restricted by ACL to VAULT only. Replace <SNMP-COMMUNITY> with your SNMPv2c profile community.",
 `ip access-list standard VAULT-SNMP-ACL
  permit ${v.server}
-snmp-server community <SNMP-COMMUNITY> RO VAULT-SNMP-ACL
-lldp run`],
-  huawei:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c restricted to VAULT's IP, plus LLDP enabled for neighbor discovery.",
+snmp-server community <SNMP-COMMUNITY> RO VAULT-SNMP-ACL`],
+  huawei:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c restricted to VAULT's IP.",
+`acl number 2050
+ rule 5 permit source ${v.server} 0
+ quit
+snmp-agent
+snmp-agent sys-info version v2c
+snmp-agent community read cipher <SNMP-COMMUNITY> acl 2050`],
+  huawei_ne:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c on VRP 8 restricted to VAULT's IP.",
 `acl number 2050
  rule 5 permit source ${v.server} 0
  quit
 snmp-agent
 snmp-agent sys-info version v2c
 snmp-agent community read cipher <SNMP-COMMUNITY> acl 2050
-lldp enable`],
-  huawei_ne:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c on VRP 8 restricted to VAULT's IP, plus LLDP.",
-`acl number 2050
- rule 5 permit source ${v.server} 0
- quit
-snmp-agent
-snmp-agent sys-info version v2c
-snmp-agent community read cipher <SNMP-COMMUNITY> acl 2050
-lldp enable
 commit`],
-  juniper:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c restricted to VAULT's address, plus LLDP.",
+  juniper:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c restricted to VAULT's address.",
 `set snmp community <SNMP-COMMUNITY> authorization read-only
 set snmp community <SNMP-COMMUNITY> clients ${v.server}/32
-set protocols lldp interface all
 commit`],
-  mikrotik:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c community restricted to VAULT's IP (with MNDP/LLDP discovery).",
+  mikrotik:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c community restricted to VAULT's IP.",
 `/snmp community add name=<SNMP-COMMUNITY> addresses=${v.server}/32 read-access=yes write-access=no
 /snmp set enabled=yes`],
   fortigate:v=>[SU_SNMP_TITLE,"Read-only SNMPv2c community restricted to VAULT's address.",

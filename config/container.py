@@ -136,7 +136,7 @@ def racks():
 
 @lru_cache(maxsize=1)
 def snmp():
-    """SNMPv2c profiles, inventory/uptime polling, live interfaces & LLDP/CDP neighbors."""
+    """SNMPv2c profiles, inventory/uptime polling, live interface status & optical power."""
     from django.utils import timezone
     from application.snmp.use_cases import SnmpUseCases
     from infrastructure.monitoring.adapters import DjangoCache

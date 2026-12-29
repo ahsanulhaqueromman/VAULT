@@ -75,12 +75,26 @@ class LiveTelemetryTests(unittest.TestCase):
                 self.enterprise = pen
                 rows, neighbors = self.client.poll_live(self.target)
                 row = interface_json(rows[0])
-                self.assertEqual((row["in_errors"], row["out_errors"]), (0, 4294967295))
-                self.assertEqual((row["in_discards"], row["out_discards"]), (14, 99))
-                self.assertEqual((row["pvid"], row["tagged_vlans"], row["untagged_vlans"]), (10, (20,), (10,)))
+                self.assertEqual((row["in_errors"], row["out_errors"]), (None, None))
+                self.assertEqual((row["in_discards"], row["out_discards"]), (None, None))
+                self.assertEqual((row["pvid"], row["tagged_vlans"], row["untagged_vlans"]), (None, None, None))
+                self.assertEqual(row["name"], "Eth11")
+                self.assertEqual(row["oper_status"], "up")
                 self.assertEqual(neighbors, [])
-                self.assertNotIn(mib.OID_LLDP_REM_SYS_NAME, self.requested)
-                self.assertNotIn(mib.OID_CDP_CACHE_DEVICE_ID, self.requested)
+                self.assert_unused_roots_not_polled()
+
+    def assert_unused_roots_not_polled(self):
+        omitted = (mib.OID_IF_IN_ERRORS, mib.OID_IF_OUT_ERRORS,
+                   mib.OID_IF_IN_DISCARDS, mib.OID_IF_OUT_DISCARDS,
+                   mib.OID_BRIDGE_PORT_IFINDEX, mib.OID_Q_PVID,
+                   mib.OID_Q_VLAN_EGRESS, mib.OID_Q_VLAN_UNTAGGED,
+                   mib.OID_LLDP_LOC_PORT_ID, mib.OID_LLDP_REM_SYS_NAME,
+                   mib.OID_LLDP_REM_PORT_ID, mib.OID_LLDP_REM_MAN_ADDR_IF,
+                   mib.OID_CDP_CACHE_DEVICE_ID, mib.OID_CDP_CACHE_DEVICE_PORT,
+                   mib.OID_CDP_CACHE_ADDR)
+        for root in omitted:
+            self.assertFalse(any(oid == root or oid.startswith(root + ".")
+                                 for oid in self.requested), root)
 
     def test_multi_column_core_walk_reduces_wire_requests_without_losing_rows(self):
         roots = [mib.OID_IF_TYPE, mib.OID_IF_ADMIN_STATUS, mib.OID_IF_OPER_STATUS]
@@ -129,8 +143,7 @@ class LiveTelemetryTests(unittest.TestCase):
         self.assertEqual(len(batched), 138)
         self.assertEqual(physical_counts(batched), (64, 11, 45))
         self.assertEqual(neighbors, [])
-        self.assertNotIn(mib.OID_LLDP_REM_SYS_NAME, self.requested)
-        self.assertNotIn(mib.OID_CDP_CACHE_DEVICE_ID, self.requested)
+        self.assert_unused_roots_not_polled()
         self.assertTrue(any(len(oids) > 1 for oids in calls))
         calls.clear()
         self.client._safe_walk_columns = lambda sock, addr, ip, target, roots, repetitions=12: {
@@ -177,19 +190,20 @@ class LiveTelemetryTests(unittest.TestCase):
         self.socket.sendto.assert_not_called()
         self.socket.recvfrom.assert_not_called()
 
-    def test_optional_failures_do_not_fake_zero_or_untagged_membership(self):
-        self.tables[mib.OID_IF_IN_ERRORS] = OperationFailed("timeout")
-        self.tables[mib.OID_IF_OUT_ERRORS] = {"11": -1}
-        self.tables[mib.OID_IF_OUT_DISCARDS] = {"11": 2**32}
-        self.tables[mib.OID_Q_VLAN_UNTAGGED].pop("0.20")
-        self.tables[mib.OID_LLDP_REM_SYS_NAME] = {}
+    def test_unused_tables_do_not_delay_or_fail_live_inventory(self):
+        for root in (mib.OID_IF_IN_ERRORS, mib.OID_IF_OUT_ERRORS,
+                     mib.OID_IF_IN_DISCARDS, mib.OID_IF_OUT_DISCARDS,
+                     mib.OID_BRIDGE_PORT_IFINDEX, mib.OID_Q_PVID,
+                     mib.OID_Q_VLAN_EGRESS, mib.OID_Q_VLAN_UNTAGGED,
+                     mib.OID_LLDP_REM_SYS_NAME, mib.OID_CDP_CACHE_DEVICE_ID):
+            self.tables[root] = OperationFailed("unsupported table timeout")
         rows, neighbors = self.client.poll_live(self.target)
         row = rows[0]
         self.assertEqual((row.in_errors, row.out_errors, row.out_discards), (None, None, None))
-        self.assertEqual((row.pvid, row.tagged_vlans, row.untagged_vlans), (10, None, None))
+        self.assertEqual((row.pvid, row.tagged_vlans, row.untagged_vlans), (None, None, None))
         self.assertEqual(neighbors, [])
-        self.assertNotIn(mib.OID_LLDP_REM_PORT_ID, self.requested)
-        self.assertNotIn(mib.OID_CDP_CACHE_DEVICE_PORT, self.requested)
+        self.assertEqual(row.oper_status, "up")
+        self.assert_unused_roots_not_polled()
 
     def test_partial_inventory_never_replaces_directory_or_live_snapshot(self):
         self.tables[mib.OID_IF_TYPE]["12"] = 6

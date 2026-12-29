@@ -1542,32 +1542,10 @@ class UdpSnmpClient:
             if not _complete_interfaces(if_type, if_oper, if_name, if_descr):
                 raise OperationFailed("Incomplete IF-MIB interface inventory. Previous readings retained.")
 
-            # Bound additional work on large switches and devices that silently
-            # drop requests for unsupported MIBs. Never retry each optional OID.
-            deadline = time.monotonic() + 10
-            extra = _OptionalTableSocket(sock, min(1536, 48 + len(if_type) // 3), deadline=deadline)
-            optional_target = replace(target, retries=0) if getattr(target, "retries", 0) else target
-
-            def optional(oid):
-                if extra.remaining <= 0 or time.monotonic() >= deadline:
-                    return {}
-                return self._safe_walk(extra, addr, pinned_ip, optional_target, oid)
-
-            counter_fields = (("in_errors", mib.OID_IF_IN_ERRORS), ("out_errors", mib.OID_IF_OUT_ERRORS),
-                              ("in_discards", mib.OID_IF_IN_DISCARDS), ("out_discards", mib.OID_IF_OUT_DISCARDS))
-            counter_values = self._safe_walk_columns(extra, addr, pinned_ip, optional_target,
-                                                     [oid for _, oid in counter_fields], 10)
-            columns.update({key: counter_values[oid] for key, oid in counter_fields})
+            # Live Port Status needs only interface state, speed, hierarchy
+            # and optics. Do not poll error/discard counters, bridge/VLAN
+            # membership or LLDP/CDP discovery for this view.
             interfaces = mib.parse_interfaces(columns)
-            # Live Port Status is interface telemetry, not neighbor discovery.
-            # Preserve the empty second return value for existing API clients.
-            bridge = optional(mib.OID_BRIDGE_PORT_IFINDEX)
-            if bridge:
-                vlan_roots = (mib.OID_Q_VLAN_EGRESS, mib.OID_Q_VLAN_UNTAGGED, mib.OID_Q_PVID)
-                vlan = self._safe_walk_columns(extra, addr, pinned_ip, optional_target, vlan_roots, 8)
-                interfaces = mib.attach_vlan_membership(
-                    interfaces, bridge, *(vlan[root] for root in vlan_roots),
-                )
             # One bounded, strict read only in on-demand live inventory. Do not
             # add this table to scheduled health polling. A partial or timed-out
             # response yields flat rows; no second attempt beyond existing SNMP

@@ -555,7 +555,7 @@ class SnmpUseCases:
             cfg.last_error = str(error or "SNMP poll failed")[:255]
         return self.repo.save_device_snmp(cfg, expected_ip=expected_ip, snapshot=snapshot, is_poll=True)
 
-    # ---------- on-demand live interfaces & LLDP/CDP neighbors ----------
+    # ---------- on-demand live interface status & optical power ----------
     def _invalidate_live(self, device_id):
         with self._live_lock:
             self._live_cache.pop(device_id, None)

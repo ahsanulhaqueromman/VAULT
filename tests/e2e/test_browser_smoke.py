@@ -283,6 +283,19 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(tabs.first).to_be_focused()
         self.assert_no_page_errors()
 
+    def test_device_setup_snmp_does_not_require_neighbor_discovery(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        self.page.route("**/api/radius/nas", lambda route: route.fulfill(
+            json={"devices": [], "vendors": [], "roles": []}))
+        self.page.goto(f"{BASE_URL}/radius/setup")
+        for vendor in ("cisco", "huawei", "huawei_ne", "juniper", "mikrotik"):
+            self.page.locator(f'#suTabs [data-su-tab="{vendor}"]').click()
+            step = self.page.locator(".su-step").filter(has_text="Read-only SNMPv2c (Inventory, Uptime & Ports)")
+            expect(step).to_have_count(1)
+            self.assertNotIn("lldp", step.inner_text().lower())
+            self.assertIn("snmp", step.locator("pre").inner_text().lower())
+        self.assert_no_page_errors()
+
     def test_mikrotik_setup_checks_existing_routes_before_fresh_adds(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         self.page.route("**/api/radius/nas", lambda route: route.fulfill(
@@ -1394,17 +1407,17 @@ class BrowserSmokeTests(unittest.TestCase):
         result.first.wait_for()
         return result
 
-    def test_snmp_counters_remain_and_neighbor_panel_is_removed(self):
+    def test_snmp_counters_vlan_and_neighbor_panels_are_removed(self):
         self.open_live_ports([dict(name="Eth1", is_physical=True, oper_status="up",
                                    in_errors=0, out_errors=None, in_discards=7, out_discards=1,
                                    pvid=10, tagged_vlans=[20, 25], untagged_vlans=[10])],
                              neighbors=[dict(local_port="Eth1", protocol="LLDP", remote_device=f"<switch-{i}>",
                                              remote_port="Port2") for i in range(26)])
         self.page.set_viewport_size({"width": 360, "height": 850})
-        counters = self.page.locator("#snmpCounters")
-        counters.locator("summary").click()
-        expect(counters.locator("tbody td")).to_have_text(["Eth1", "0 / —", "7 / 1", "10", "20, 25", "10"])
-        expect(self.page.locator("#snmpNeighbors")).to_have_count(0)
+        expect(self.page.locator("#snmpIfTableWrap tbody tr")).to_have_count(1)
+        expect(self.page.locator("#snmpIfTableWrap")).to_contain_text("Eth1")
+        expect(self.page.locator("#snmpCounters, #snmpNeighbors, #snmpLiveExtras")).to_have_count(0)
+        expect(self.page.locator("body")).not_to_contain_text("Port counters & VLANs")
         expect(self.page.locator("body")).not_to_contain_text("LLDP / CDP neighbors")
         self.assertTrue(all("neighbor_page" not in q for q in self._live_requests))
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 360)

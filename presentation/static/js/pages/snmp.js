@@ -864,23 +864,6 @@
       }).join("")}</tbody></table></div>${bar}`;
   }
 
-  function portReadingsHTML(state) {
-    const rows = state.interfaces.filter(r => !r.context);
-    if (!rows.length) return "";
-    const number = n => n == null ? "—" : fmtNum(n);
-    const list = values => values == null ? "—" : values.length ? esc(values.join(", ")) : "None";
-    return `<details class="snmp-readings" id="snmpCounters">
-      <summary>Port counters &amp; VLANs · This page (${rows.length})</summary>
-      <p class="d">Cumulative IF-MIB counters. A dash means the device did not report a value.</p>
-      <div class="tbl stack"><table><thead><tr><th>Interface</th><th>Errors RX / TX</th><th>Discards RX / TX</th>
-        <th>PVID</th><th>Tagged VLANs</th><th>Untagged VLANs</th></tr></thead>
-      <tbody>${rows.map(r => `<tr><td>${esc(r.name)}</td>
-        <td>${number(r.in_errors)} / ${number(r.out_errors)}</td>
-        <td>${number(r.in_discards)} / ${number(r.out_discards)}</td>
-        <td>${esc(String(r.pvid ?? "—"))}</td><td>${list(r.tagged_vlans)}</td><td>${list(r.untagged_vlans)}</td></tr>`).join("")}
-      </tbody></table></div></details>`;
-  }
-
   function acceptLivePage(next) {
     if (!next || !next.snapshot || !next.counts || !Array.isArray(next.interfaces)) throw new Error("Live snapshot unavailable; click Refresh live");
     liveState = next;
@@ -906,9 +889,6 @@
         btn.setAttribute("aria-pressed",String(btn.dataset.ifFlt === ifFilter));
       });
       wrap.innerHTML = portsTableHTML(liveState);
-      const countersOpen = $("#snmpCounters")?.open;
-      $("#snmpLiveExtras").innerHTML = portReadingsHTML(liveState);
-      if (countersOpen && $("#snmpCounters")) $("#snmpCounters").open = true;
       if (msg) { msg.hidden=true; msg.textContent=""; }
     } catch(err) {
       if (seq !== livePageSeq || inventorySeq !== liveSeq || devId !== curDeviceId) return;
@@ -957,8 +937,7 @@
           <span class="snmp-live-ts">${liveState.polled_at ? `Polled ${esc(fmtBdDateTime(liveState.polled_at))}${liveState.cached ? " (cached)" : ""}` : ""}</span>
         </div>
         <p id="snmpPageMsg" class="snmp-state-source" role="status"${notice?"":" hidden"}>${esc(notice)}</p>
-        <div id="snmpIfTableWrap"${liveLoading?' aria-busy="true" inert':""}>${portsTableHTML(liveState)}</div>
-        <div id="snmpLiveExtras"${liveLoading ? " inert" : ""}>${portReadingsHTML(liveState)}</div>`;
+        <div id="snmpIfTableWrap"${liveLoading?' aria-busy="true" inert':""}>${portsTableHTML(liveState)}</div>`;
     }
 
     return `<div class="card snmp-ports-card" tabindex="-1">
