@@ -210,10 +210,10 @@ class InterfaceRow:
     speed_mbps: int
     mtu: int
     mac: str
-    in_errors: int
-    out_errors: int
-    in_discards: int
-    out_discards: int
+    in_errors: Optional[int]
+    out_errors: Optional[int]
+    in_discards: Optional[int]
+    out_discards: Optional[int]
     is_physical: bool
     tx_power_dbm: Optional[float] = None
     rx_power_dbm: Optional[float] = None
@@ -224,6 +224,9 @@ class InterfaceRow:
     link_status_source: str = ""
     protocol_status: Optional[str] = None  # independent vendor-reported line protocol
     protocol_status_source: str = ""
+    pvid: Optional[int] = None
+    tagged_vlans: Optional[tuple] = None
+    untagged_vlans: Optional[tuple] = None
     name_source: str = ""  # actual IF-MIB name/description, or explicit ifIndex-only label
 
 

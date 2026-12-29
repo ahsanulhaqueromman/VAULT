@@ -141,13 +141,15 @@ def device_live(request, device_id):
         res = uc.live_device_page(
             device_id, owner_id=request.user.pk, snapshot=request.GET.get("snapshot"), fresh=fresh,
             prefer_cached=request.GET.get("prefer_cached") == "1",
+            neighbor_page=request.GET.get("neighbor_page", 1),
             page=request.GET.get("page",1), size=request.GET.get("size",10), filter_key=request.GET.get("filter","all"),
             query=request.GET.get("q",""), sort=request.GET.get("sort",""), direction=request.GET.get("dir","asc"),
         )
         if fresh and not res["cached"]:
             record_audit(request,"snmp.device.live",f"device #{device_id}",
                          f"interfaces={res['counts']['all']}; paged snapshot")
-        response = {k:v for k,v in res.items() if k not in ("rows","polled_at")}
+        response = {k:v for k,v in res.items() if k not in ("rows","polled_at","neighbors")}
+        response["neighbors"] = [serializers.neighbor_json(row) for row in res["neighbors"]]
         response["polled_at"] = fmt_dt(res["polled_at"])
         response["interfaces"] = [{**serializers.interface_json(x["row"]),"depth":x["depth"],"context":x["context"]}
                                   for x in res["rows"]]

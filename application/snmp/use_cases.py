@@ -16,6 +16,7 @@ LIVE_CACHE_MAX_ENTRIES = 512
 LIVE_PAGE_TTL_S = 600
 LIVE_PAGE_MAX_ENTRIES = 32
 LIVE_PAGE_MAX_ROWS = 100_000
+NEIGHBOR_PAGE_SIZE = 25
 _LIVE_GLOBAL_SEM = threading.Semaphore(6)
 
 
@@ -529,22 +530,19 @@ class SnmpUseCases:
                 cfg.slot_total = snapshot.slot_total
                 cfg.slot_on = snapshot.slot_on
                 cfg.slot_detail = snapshot.slot_detail
-            if snapshot.cpu_percent is not None:
-                cfg.cpu_percent = snapshot.cpu_percent
+            # Missing telemetry is neither a current reading nor proof of recovery.
+            cfg.cpu_percent = snapshot.cpu_percent
+            cfg.temperature_c = snapshot.temperature_c
+            cfg.temperature_detail = snapshot.temperature_detail if snapshot.temperature_c is not None else ""
             if snapshot.temperature_c is not None:
-                cfg.temperature_c = snapshot.temperature_c
-                cfg.temperature_detail = snapshot.temperature_detail
                 cfg.temp_alert_open = rules.evaluate_temp_alert(
                     cfg.temperature_c, sensor_alert=snapshot.temp_alert
                 )
-            elif cfg.temperature_c is not None:
-                # Preserve existing alert state on a transient walk miss instead of re-evaluating against default 70C.
-                pass
-            else:
-                cfg.temp_alert_open = False
-            cfg.psu_alert_open, cfg.cpu_alert_open = rules.evaluate_health(
+            cfg.psu_alert_open, cpu_alert = rules.evaluate_health(
                 cfg.psu_total, cfg.psu_on, cfg.cpu_percent, self.cpu_threshold()
             )
+            if cfg.cpu_percent is not None:
+                cfg.cpu_alert_open = cpu_alert
             cfg.slot_alert_open = rules.evaluate_slot_alert(cfg.slot_total, cfg.slot_on)
             cfg.last_poll_at = now
             cfg.last_status = "OK"
@@ -588,8 +586,14 @@ class SnmpUseCases:
                                     values(default,prof_fields))).encode()).hexdigest()
 
     def live_device_page(self, device_id, *, owner_id, snapshot=None, fresh=False, prefer_cached=False, page=1, size=10,
-                         filter_key="all", query="", sort="", direction="asc"):
+                         filter_key="all", query="", sort="", direction="asc", neighbor_page=1):
         page,size,filter_key,query,sort,direction = validate_query(page,size,filter_key,query,sort,direction)
+        try:
+            neighbor_page = int(neighbor_page)
+        except (ValueError, TypeError):
+            raise ValidationError("Invalid neighbor page")
+        if neighbor_page < 1 or (snapshot is None and neighbor_page != 1):
+            raise ValidationError("Invalid neighbor page")
         device = self.devices.get_device(device_id)
         scope = self._page_scope(device)
         # Auto-opening the browser may reuse a still-valid full snapshot that
@@ -631,9 +635,10 @@ class SnmpUseCases:
             result = self.live_device(device_id, fresh=fresh)
             if self._page_scope(self.devices.get_device(device_id)) != scope:
                 raise Conflict("SNMP configuration changed; click Refresh live")
-            data = {"interfaces":tuple(result["interfaces"]), "polled_at":result["polled_at"],
+            data = {"interfaces":tuple(result["interfaces"]), "neighbors":tuple(result["neighbors"]),
+                    "polled_at":result["polled_at"],
                     "port_count":result["port_count"],"ports_up":result["ports_up"]}
-            count = len(data["interfaces"])
+            count = len(data["interfaces"]) + len(data["neighbors"])
             if count > LIVE_PAGE_MAX_ROWS:
                 raise Conflict("SNMP snapshot exceeds the server snapshot budget")
             cached = bool(result.get("cached"))
@@ -644,12 +649,19 @@ class SnmpUseCases:
                     raise Conflict("SNMP configuration changed; click Refresh live")
                 self._live_pages = {key:value for key,value in self._live_pages.items() if now-value["ts"] < LIVE_PAGE_TTL_S}
                 while self._live_pages and (len(self._live_pages) >= LIVE_PAGE_MAX_ENTRIES or
-                       sum(len(v["data"]["interfaces"]) for v in self._live_pages.values())+count > LIVE_PAGE_MAX_ROWS):
+                       sum(v["count"] for v in self._live_pages.values())+count > LIVE_PAGE_MAX_ROWS):
                     self._live_pages.pop(min(self._live_pages,key=lambda key:self._live_pages[key]["ts"]))
-                self._live_pages[snapshot] = {"owner_id":owner_id,"device_id":device_id,"scope":scope,"ts":now,"data":data}
+                self._live_pages[snapshot] = {"owner_id":owner_id,"device_id":device_id,"scope":scope,"ts":now,
+                                              "count":count,"data":data}
         queried = query_interfaces(data["interfaces"],page=page,size=size,filter_key=filter_key,
                                    query=query,sort=sort,direction=direction)
+        total = len(data["neighbors"])
+        pages = max(1, (total + NEIGHBOR_PAGE_SIZE - 1) // NEIGHBOR_PAGE_SIZE)
+        neighbor_page = min(neighbor_page, pages)
+        start = (neighbor_page - 1) * NEIGHBOR_PAGE_SIZE
         return {**queried,"snapshot":snapshot,"polled_at":data["polled_at"],"cached":cached,
+                "neighbors":data["neighbors"][start:start + NEIGHBOR_PAGE_SIZE],
+                "neighbor_total":total, "neighbor_pages":pages, "neighbor_page":neighbor_page,
                 "port_count":data["port_count"],"ports_up":data["ports_up"]}
 
     def _lock_for_live(self, device_id):

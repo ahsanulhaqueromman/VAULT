@@ -434,6 +434,20 @@ class DeviceToolsTests(TestCase):
         self.assertEqual((saved[2].pk, saved[2].name), (original[2], "new"))
         self.assertEqual(saved[4].name, "D")
 
+    def test_snmp_missing_sensor_is_not_recovery_or_current_measurement(self):
+        self.snmp.record_poll_result(self.pk, SnmpSnapshot(
+            cpu_percent=100, temperature_c=90, temperature_detail="Board: 90°C"))
+        self.snmp.record_poll_result(self.pk, SnmpSnapshot(uptime_cs=30000))
+        row = DeviceSnmp.objects.get(device=self.device)
+        self.assertEqual((row.cpu_percent, row.temperature_c, row.temperature_detail), (None, None, ""))
+        self.assertTrue(row.cpu_alert_open and row.temp_alert_open)
+        summary = self.snmp.fleet_overview()
+        self.assertEqual((summary["max_cpu_percent"], summary["max_temp_c"]), (None, None))
+        self.assertIn("reading unavailable", self.snmp.health_notice()["detail"])
+        recovered = self.snmp.record_poll_result(self.pk, SnmpSnapshot(cpu_percent=0, temperature_c=32))
+        self.assertEqual(recovered.cpu_percent, 0)
+        self.assertFalse(recovered.cpu_alert_open or recovered.temp_alert_open)
+
     def test_snmp_paged_snapshot_api_keeps_legacy_and_never_repolls(self):
         from domain.snmp.mib import attach_interface_hierarchy
         DeviceSnmp.objects.create(device=self.device,enabled=True)
@@ -444,7 +458,9 @@ class DeviceToolsTests(TestCase):
                                 "oper":{str(i):1 for i in range(1,23)},"admin":{str(i):1 for i in range(1,23)}})
         ports=attach_interface_hierarchy(ports,{f"1.{i}":1 for i in range(2,23)})
         url=f"/api/snmp/devices/{self.pk}/live"
-        with patch.object(self.snmp.client,"poll_live",return_value=(ports,[])) as poll:
+        from domain.snmp.entities import NeighborRow
+        neighbors = [NeighborRow("LLDP", "GE0/0/2", f"switch-{i}", "Eth1", "", "") for i in range(26)]
+        with patch.object(self.snmp.client,"poll_live",return_value=(ports,neighbors)) as poll:
             self.assertEqual(self.client.get(url,{"paged":1},secure=True).status_code,401)
             self.client.force_login(self.viewer)
             first=self.client.get(url,{"paged":1,"size":10},secure=True)
@@ -454,6 +470,11 @@ class DeviceToolsTests(TestCase):
             self.assertEqual((payload["total"],payload["page"],payload["pages"]),(22,1,3))
             self.assertEqual(len(payload["interfaces"]),10)
             token=payload["snapshot"]
+            self.assertIsNone(payload["interfaces"][0]["in_errors"])
+            self.assertEqual((payload["neighbor_total"], len(payload["neighbors"])), (26, 25))
+            more = self.client.get(url, {"paged":1, "snapshot":token, "neighbor_page":2}, secure=True).json()
+            self.assertEqual([n["remote_device"] for n in more["neighbors"]], ["switch-25"])
+            self.assertEqual(self.client.get(url, {"paged":1, "neighbor_page":"x"}, secure=True).status_code, 400)
             second=self.client.get(url,{"paged":1,"snapshot":token,"page":2,"size":10},secure=True).json()
             self.assertEqual(len(second["interfaces"]),11)
             self.assertTrue(second["interfaces"][0]["context"])
@@ -467,6 +488,7 @@ class DeviceToolsTests(TestCase):
             self.assertEqual([r["name"] for r in search["interfaces"]],["Eth-Trunk100","GE0/0/22"])
             legacy=self.client.get(url,secure=True).json()
             self.assertEqual(len(legacy["interfaces"]),22)
+            self.assertEqual(len(legacy["neighbors"]), 26)
             self.assertNotIn("snapshot",legacy)
             self.assertEqual(poll.call_count,1)
             self.client.force_login(self.operator)

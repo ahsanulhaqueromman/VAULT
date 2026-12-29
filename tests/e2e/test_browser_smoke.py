@@ -1342,7 +1342,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertTrue(self.page.locator("#dpCompareForm").is_hidden())
         self.assert_no_page_errors()
 
-    def open_live_ports(self, ports, snmp=None):
+    def open_live_ports(self, ports, snmp=None, neighbors=()):
         from dataclasses import fields
         from domain.snmp.entities import InterfaceRow
         from domain.snmp.live_pages import query_interfaces
@@ -1380,6 +1380,10 @@ class BrowserSmokeTests(unittest.TestCase):
             response={k:v for k,v in result.items() if k!="rows"}
             response.update(snapshot="synthetic-fixture",cached="snapshot" in q,polled_at=None,
                             port_count=len(physical),ports_up=sum(p.oper_status=="up" for p in physical))
+            neighbor_page = int(q.get("neighbor_page", 1))
+            response.update(neighbor_page=neighbor_page, neighbor_total=len(neighbors),
+                            neighbor_pages=max(1, (len(neighbors)+24)//25),
+                            neighbors=neighbors[(neighbor_page-1)*25:neighbor_page*25])
             response["interfaces"]=[{**interface_json(r["row"]),"depth":r["depth"],"context":r["context"]} for r in result["rows"]]
             route.fulfill(json=response)
         for path in fixtures:
@@ -1389,6 +1393,26 @@ class BrowserSmokeTests(unittest.TestCase):
         result=self.page.locator("#snmpIfTableWrap tbody tr")
         result.first.wait_for()
         return result
+
+    def test_snmp_counters_and_neighbors_share_snapshot(self):
+        self.open_live_ports([dict(name="Eth1", is_physical=True, oper_status="up",
+                                   in_errors=0, out_errors=None, in_discards=7, out_discards=1,
+                                   pvid=10, tagged_vlans=[20, 25], untagged_vlans=[10])],
+                             neighbors=[dict(local_port="Eth1", protocol="LLDP", remote_device=f"<switch-{i}>",
+                                             remote_port="Port2") for i in range(26)])
+        self.page.set_viewport_size({"width": 360, "height": 850})
+        counters = self.page.locator("#snmpCounters")
+        counters.locator("summary").click()
+        expect(counters.locator("tbody td")).to_have_text(["Eth1", "0 / —", "7 / 1", "10", "20, 25", "10"])
+        neighbors = self.page.locator("#snmpNeighbors")
+        neighbors.locator("summary").click()
+        expect(neighbors.locator("tbody tr").first).to_contain_text("<switch-0>")
+        neighbors.get_by_role("button", name="Next").click()
+        expect(neighbors.locator("tbody tr")).to_have_count(1)
+        expect(neighbors.locator("tbody tr")).to_contain_text("<switch-25>")
+        self.assertEqual(self._live_requests[-1]["snapshot"], "synthetic-fixture")
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 360)
+        self.assert_no_page_errors()
 
     def test_snmp_partial_module_and_psu_status(self):
         self.open_live_ports([{"name": "Gi1", "is_physical": True, "oper_status": "unknown"}], {

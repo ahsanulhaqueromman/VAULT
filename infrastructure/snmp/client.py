@@ -34,18 +34,37 @@ def _oid_tuple(oid: str) -> tuple:
     return tuple(int(p) for p in oid.split("."))
 
 
+def _complete_interfaces(types, opers, names, descriptions):
+    indexes = types.keys()
+    return (bool(indexes) and indexes == opers.keys() and indexes == (names.keys() | descriptions.keys())
+            and all(i.isdecimal() and 0 < int(i) <= 2147483647 for i in indexes))
+
+
 class _OptionalTableSocket:
     """Limit actual outbound datagrams, including retries and SNMPv3 discovery."""
-    def __init__(self, sock, limit):
+    def __init__(self, sock, limit, *, deadline=None):
         self._sock = sock
         self.remaining = limit
+        self.deadline = deadline
         self.allow_v3_resync = True
 
     def sendto(self, *args, **kwargs):
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            raise OperationFailed("SNMP optional table deadline reached")
         if self.remaining <= 0:
             raise OperationFailed("SNMP optional table datagram budget exhausted")
         self.remaining -= 1
         return self._sock.sendto(*args, **kwargs)
+
+    def recvfrom(self, *args, **kwargs):
+        if self.deadline is None:
+            return self._sock.recvfrom(*args, **kwargs)
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise socket.timeout("SNMP optional table deadline reached")
+        # _exchange restores the original timeout after each request.
+        self._sock.settimeout(min(self._sock.gettimeout(), remaining))
+        return self._sock.recvfrom(*args, **kwargs)
 
     def __getattr__(self, name):
         return getattr(self._sock, name)
@@ -422,7 +441,8 @@ class UdpSnmpClient:
 
     def _safe_walk(self, sock, addr, pinned_ip: str, target, root_oid: str) -> dict:
         try:
-            return self._walk(sock, addr, pinned_ip, target, root_oid)
+            # Never pass a partial column to a parser as a completed table.
+            return self._walk(sock, addr, pinned_ip, target, root_oid, strict=True)
         except OperationFailed:
             return {}
 
@@ -1241,6 +1261,10 @@ class UdpSnmpClient:
                                           "alias": aliases, "admin": admins, "oper": if_opers})
 
             port_count, ports_up, ports_other = physical_counts(ports)
+            # A partial walk must not delete port directory rows. We can still
+            # show an unknown state for a port whose type was returned.
+            if not _complete_interfaces(if_types, if_opers, if_names, if_descrs):
+                ports = []
             psu_hw_cache = [None]
 
             def _get_psu_hw_info():
@@ -1433,6 +1457,26 @@ class UdpSnmpClient:
                 )
         return optical
 
+    @staticmethod
+    def _neighbors(walk, names):
+        rows = []
+        remote_names = walk(mib.OID_LLDP_REM_SYS_NAME)
+        remote_ports = walk(mib.OID_LLDP_REM_PORT_ID)
+        if remote_names or remote_ports:
+            # LLDP local port numbers need not be IF-MIB ifIndexes.
+            rows.extend(mib.parse_lldp_neighbors(
+                walk(mib.OID_LLDP_LOC_PORT_ID), walk(mib.OID_LLDP_LOC_PORT_DESC),
+                remote_names, remote_ports, walk(mib.OID_LLDP_REM_PORT_DESC),
+                walk(mib.OID_LLDP_REM_SYS_DESC), walk(mib.OID_LLDP_REM_MAN_ADDR_IF),
+            ))
+        devices = walk(mib.OID_CDP_CACHE_DEVICE_ID)
+        if devices:
+            rows.extend(mib.parse_cdp_neighbors(
+                devices, walk(mib.OID_CDP_CACHE_DEVICE_PORT), walk(mib.OID_CDP_CACHE_PLATFORM),
+                walk(mib.OID_CDP_CACHE_ADDR), walk(mib.OID_CDP_CACHE_VERSION), names,
+            ))
+        return rows
+
     def poll_live(self, target) -> tuple:
         pinned_ip = self._resolve_pinned(target.ip)
         sock, addr = self._open_socket(pinned_ip, target.port, target.timeout_s)
@@ -1451,6 +1495,19 @@ class UdpSnmpClient:
             if_mac = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_PHYS_ADDR)
             if_admin = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_ADMIN_STATUS)
             if_oper = self._safe_walk(sock, addr, pinned_ip, target, mib.OID_IF_OPER_STATUS)
+            if not _complete_interfaces(if_type, if_oper, if_name, if_descr):
+                raise OperationFailed("Incomplete IF-MIB interface inventory. Previous readings retained.")
+
+            # Bound additional work on large switches and devices that silently
+            # drop requests for unsupported MIBs. Never retry each optional OID.
+            deadline = time.monotonic() + 10
+            extra = _OptionalTableSocket(sock, min(1536, 48 + len(if_type) // 3), deadline=deadline)
+            optional_target = replace(target, retries=0) if getattr(target, "retries", 0) else target
+
+            def optional(oid):
+                if extra.remaining <= 0 or time.monotonic() >= deadline:
+                    return {}
+                return self._safe_walk(extra, addr, pinned_ip, optional_target, oid)
 
             interfaces = mib.parse_interfaces(
                 {
@@ -1464,8 +1521,19 @@ class UdpSnmpClient:
                     "mac": if_mac,
                     "admin": if_admin,
                     "oper": if_oper,
+                    "in_errors": optional(mib.OID_IF_IN_ERRORS),
+                    "out_errors": optional(mib.OID_IF_OUT_ERRORS),
+                    "in_discards": optional(mib.OID_IF_IN_DISCARDS),
+                    "out_discards": optional(mib.OID_IF_OUT_DISCARDS),
                 }
             )
+            neighbors = self._neighbors(optional, {**if_descr, **if_name})
+            bridge = optional(mib.OID_BRIDGE_PORT_IFINDEX)
+            if bridge:
+                interfaces = mib.attach_vlan_membership(
+                    interfaces, bridge, optional(mib.OID_Q_VLAN_EGRESS),
+                    optional(mib.OID_Q_VLAN_UNTAGGED), optional(mib.OID_Q_PVID),
+                )
             # One bounded, strict read only in on-demand live inventory. Do not
             # add this table to scheduled health polling. A partial or timed-out
             # response yields flat rows; no second attempt beyond existing SNMP
@@ -1503,6 +1571,6 @@ class UdpSnmpClient:
                 optical = self._poll_optical_power(sock, addr, pinned_ip, target, vendor, interfaces)
                 if optical:
                     interfaces = mib.attach_optical_power(interfaces, optical)
-            return interfaces, []
+            return interfaces, neighbors
         finally:
             sock.close()

@@ -143,7 +143,7 @@ class InterfaceHierarchyTests(unittest.TestCase):
                 client._resolve_pinned=Mock(return_value="192.0.2.1")
                 client._open_socket=Mock(return_value=(sock,("192.0.2.1",161)))
                 client._get=Mock(return_value={mib.OID_SYS_OBJECT_ID:vendor})
-                tables={mib.OID_IF_NAME:{"10":b"Eth-Trunk100","11":b"100GE0/1/49"},mib.OID_IF_TYPE:{"10":161,"11":6}}
+                tables={mib.OID_IF_NAME:{"10":b"Eth-Trunk100","11":b"100GE0/1/49"},mib.OID_IF_TYPE:{"10":161,"11":6},mib.OID_IF_OPER_STATUS:{"10":1,"11":1}}
                 client._safe_walk=Mock(side_effect=lambda *a:tables.get(a[-1],{}))
                 client._poll_optical_power=Mock(return_value={})
                 def walk(wrapped, addr, ip, target, oid, **kw):
@@ -170,7 +170,7 @@ class InterfaceHierarchyTests(unittest.TestCase):
         c._resolve_pinned=Mock(return_value="192.0.2.1")
         c._open_socket=Mock(return_value=(sock,("192.0.2.1",161)))
         c._get=Mock(return_value={mib.OID_SYS_OBJECT_ID:"1.3.6.1.4.1.2011.2.23"})
-        tables={mib.OID_IF_NAME:{"10":b"Eth-Trunk100","11":b"100GE0/1/49"},mib.OID_IF_TYPE:{"10":161,"11":6}}
+        tables={mib.OID_IF_NAME:{"10":b"Eth-Trunk100","11":b"100GE0/1/49"},mib.OID_IF_TYPE:{"10":161,"11":6},mib.OID_IF_OPER_STATUS:{"10":1,"11":1}}
         c._safe_walk=Mock(side_effect=lambda *a:tables.get(a[-1],{}))
         c._poll_optical_power=Mock(return_value={})
         def walk(wrapped, addr, ip, target, oid, **kw):

@@ -50,6 +50,10 @@ OID_IF_OUT_ERRORS = "1.3.6.1.2.1.2.2.1.20"
 OID_IF_NAME = "1.3.6.1.2.1.31.1.1.1.1"
 OID_IF_HIGH_SPEED = "1.3.6.1.2.1.31.1.1.1.15"
 OID_IF_ALIAS = "1.3.6.1.2.1.31.1.1.1.18"
+OID_BRIDGE_PORT_IFINDEX = "1.3.6.1.2.1.17.1.4.1.2"
+OID_Q_VLAN_EGRESS = "1.3.6.1.2.1.17.7.1.4.2.1.4"
+OID_Q_VLAN_UNTAGGED = "1.3.6.1.2.1.17.7.1.4.2.1.5"
+OID_Q_PVID = "1.3.6.1.2.1.17.7.1.4.5.1.1"
 OID_IF_STACK_STATUS = "1.3.6.1.2.1.31.1.2.1.3"
 # IEEE 802.1AX LAG MIB: physical port ifIndex -> currently attached aggregator ifIndex.
 OID_LAG_ATTACHED_AGG_ID = "1.2.840.10006.300.43.1.2.1.1.13"
@@ -422,6 +426,11 @@ def summarize_ports(if_types: dict, oper_statuses: dict, if_names: dict = None, 
     return total, up
 
 
+def _counter32(value):
+    """A missing, malformed or unsupported IF-MIB counter is distinct from zero."""
+    return value if type(value) is int and 0 <= value <= 0xffffffff else None
+
+
 def parse_interfaces(columns: dict) -> list:
     """Assemble sorted list[InterfaceRow] from walked IF-MIB column dicts keyed by ifIndex."""
     descrs = columns.get("descr", {})
@@ -442,7 +451,7 @@ def parse_interfaces(columns: dict) -> list:
     indices = set(descrs) | set(names) | set(opers) | set(types)
     rows = []
     for raw_idx in sorted(indices, key=lambda k: int(k) if str(k).isdigit() else 999999):
-        if not str(raw_idx).isdigit():
+        if not str(raw_idx).isdigit() or not 1 <= int(raw_idx) <= 2147483647:
             continue
         idx = int(raw_idx)
         descr = decode_text(descrs.get(raw_idx), 120)
@@ -474,14 +483,64 @@ def parse_interfaces(columns: dict) -> list:
                 speed_mbps=speed_mbps,
                 mtu=mtu,
                 mac=mac,
-                in_errors=_int_val(in_errs.get(raw_idx), 0),
-                out_errors=_int_val(out_errs.get(raw_idx), 0),
-                in_discards=_int_val(in_discs.get(raw_idx), 0),
-                out_discards=_int_val(out_discs.get(raw_idx), 0),
+                in_errors=_counter32(in_errs.get(raw_idx)),
+                out_errors=_counter32(out_errs.get(raw_idx)),
+                in_discards=_counter32(in_discs.get(raw_idx)),
+                out_discards=_counter32(out_discs.get(raw_idx)),
                 is_physical=is_physical_interface(if_type, name, descr),
             )
         )
     return rows
+
+
+def _nonnegative(value):
+    n = _int_val(value, -1) if is_valid_val(value) else -1
+    return n if n >= 0 else None
+
+
+def attach_vlan_membership(interfaces, bridge_map, egress, untagged, pvids):
+    """RFC 4363 current egress/untagged bitmap; absent or incomplete table is unknown."""
+    ports = {}
+    for k, v in (bridge_map or {}).items():
+        bp, ix = _nonnegative(k), _nonnegative(v)
+        if bp and ix and bp <= 65535 and ix <= 2147483647:
+            ports.setdefault(ix, []).append(bp)
+    complete = bool(egress) and set(egress) == set(untagged or {})
+    # Avoid expanding dense switch-wide bitmaps into unbounded per-port lists.
+    if len(egress or {}) * len(interfaces) > 2_000_000:
+        complete = False
+    memberships = []
+    seen = set()
+    if complete:
+        for k, eb in egress.items():
+            parts = str(k).split(".")
+            vid = _nonnegative(parts[-1]) if len(parts) == 2 else None
+            ub = untagged[k]
+            if (not vid or vid > 4094 or vid in seen or not parts[0].isdigit()
+                    or not isinstance(eb, bytes) or not isinstance(ub, bytes)
+                    or len(eb) != len(ub) or any(u & ~e for e, u in zip(eb, ub))):
+                complete = False
+                break
+            seen.add(vid)
+            memberships.append((vid, eb, ub))
+    def has(bitmap, bp):
+        off = bp - 1
+        return bool(bitmap[off // 8] & (0x80 >> (off % 8)))
+    out = []
+    for r in interfaces:
+        bps = ports.get(r.index, [])
+        if len(bps) != 1:
+            out.append(r)
+            continue
+        bp = bps[0]
+        pv = _nonnegative((pvids or {}).get(str(bp)))
+        pv = pv if pv and pv <= 4094 else None
+        tagged = untag = None
+        if complete and all(bp <= len(e) * 8 for _, e, _ in memberships):
+            tagged = tuple(sorted(v for v, e, u in memberships if has(e, bp) and not has(u, bp)))
+            untag = tuple(sorted(v for v, e, u in memberships if has(u, bp)))
+        out.append(replace(r, pvid=pv, tagged_vlans=tagged, untagged_vlans=untag))
+    return out
 
 
 def _interface_names(row):
@@ -640,7 +699,7 @@ def parse_lldp_neighbors(
     for suffix in rem_man_addrs:
         parts = suffix.split(".")
         # <timeMark>.<locPort>.<remIdx>.<addrSubtype=1>.<addrLen=4>.a.b.c.d
-        if len(parts) >= 9 and parts[3] == "1" and parts[4] == "4":
+        if len(parts) == 9 and parts[3] == "1" and parts[4] == "4":
             key = ".".join(parts[:3])
             ip_parts = parts[5:9]
             if all(p.isdigit() and 0 <= int(p) <= 255 for p in ip_parts):
@@ -649,6 +708,8 @@ def parse_lldp_neighbors(
     all_keys = sorted(set(rem_sys_names) | set(rem_port_ids) | set(rem_port_descs))
     rows = []
     for key in all_keys:
+        if not re.fullmatch(r"\d+\.\d+\.\d+", key):
+            continue
         loc_num, _ = _lldp_port_key(key)
         local_port = (
             decode_text(loc_port_ids.get(loc_num), 80)
@@ -682,7 +743,7 @@ def _decode_cdp_ip(val) -> str:
         if len(b) == 4:
             return ".".join(str(x) for x in b)
     if isinstance(val, str) and re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", val.strip()):
-        return val.strip()
+        return val.strip() if all(int(n) <= 255 for n in val.strip().split(".")) else ""
     return ""
 
 
@@ -699,6 +760,8 @@ def parse_cdp_neighbors(
     all_keys = sorted(set(device_ids) | set(device_ports))
     rows = []
     for key in all_keys:
+        if not re.fullmatch(r"\d+\.\d+", key):
+            continue
         if_idx = key.split(".", 1)[0]
         local_port = decode_text(if_names.get(if_idx), 80) or f"if{if_idx}"
         remote_device = decode_text(device_ids.get(key), 120)

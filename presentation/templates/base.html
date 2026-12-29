@@ -19,7 +19,7 @@
 {% include "components/_web_app.html" %}
 <link rel="preload" href="{% static 'fonts/inter-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{% static 'css/app.css' %}?v=1372">
-<link rel="stylesheet" href="{% static 'css/workspace.css' %}?v=29">
+<link rel="stylesheet" href="{% static 'css/workspace.css' %}?v=30">
 <script src="{% static 'js/core/transition.js' %}?v=125"></script>
 </head>
 <body class="r-{{ request.user.role }}" data-user-id="{{ request.user.id }}" data-alarm-sound="{% static 'sounds/hardware-alarm.mp3' %}" data-page="{% if denied %}denied{% else %}{{ page.key }}{% endif %}" data-idle-timeout-ms="{{ session_idle_ms|default:900000 }}"{% if session_remember %} data-session-remember="1"{% endif %}{% if device_id %} data-device-id="{{ device_id }}"{% endif %}{% if denied %} data-denied="1"{% endif %}>
@@ -106,7 +106,7 @@
 <script src="{% static 'js/core/alarm.js' %}?v=129" defer></script>
 <script src="{% static 'js/core/notifications.js' %}?v=134" defer></script>
 <script src="{% static 'js/pages/device-tools.js' %}?v=3" defer></script>
-<script src="{% static 'js/pages/dashboard.js' %}?v=180" defer></script>
+<script src="{% static 'js/pages/dashboard.js' %}?v=181" defer></script>
 <script src="{% static 'js/pages/devices.js' %}?v=165" defer></script>
 <script src="{% static 'js/pages/racks.js' %}?v=126" defer></script>
 <script src="{% static 'js/core/backup-jobs.js' %}?v=133" defer></script>
@@ -115,7 +115,7 @@
 <script src="{% static 'js/pages/users.js' %}?v=136" defer></script>
 <script src="{% static 'js/pages/settings.js' %}?v=151" defer></script>
 <script src="{% static 'js/pages/radius.js' %}?v=171" defer></script>
-<script src="{% static 'js/pages/snmp.js' %}?v=132" defer></script>
+<script src="{% static 'js/pages/snmp.js' %}?v=133" defer></script>
 <script src="{% static 'js/pages/commands.js' %}?v=177" defer></script>
 <script src="{% static 'js/pages/reports.js' %}?v=132" defer></script>
 <script src="{% static 'js/pages/jobs.js' %}?v=130" defer></script>

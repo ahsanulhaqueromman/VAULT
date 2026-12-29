@@ -496,9 +496,9 @@
       } else if (s.slot_alert_open && s.stack_source !== "css-presence") {
         tabBadge.innerHTML = tightPill("bad", `${s.slot_down} Slot Down`);
       } else if (s.cpu_alert_open) {
-        tabBadge.innerHTML = tightPill("bad", `CPU ${s.cpu_percent}%`);
+        tabBadge.innerHTML = tightPill("bad", s.cpu_percent == null ? "CPU alert" : `CPU ${s.cpu_percent}%`);
       } else if (s.temp_alert_open) {
-        tabBadge.innerHTML = tightPill("bad", `Temp ${s.temperature_c}°C`);
+        tabBadge.innerHTML = tightPill("bad", s.temperature_c == null ? "Temp alert" : `Temp ${s.temperature_c}°C`);
       } else if (s.slot_alert_open && s.stack_source === "css-presence") {
         tabBadge.innerHTML = tightPill("warn", `${s.slot_down} Member Missing`);
       } else if (s.reboot_open) {
@@ -787,11 +787,14 @@
 
   const stateFilters = {up: "Up", down: "Down", other: "Other"};
 
-  function livePortURL(devId, snapshot, fresh=false, preferCached=false) {
+  function livePortURL(devId, snapshot, fresh=false, preferCached=false, neighborPage=1) {
     const query = new URLSearchParams({paged:"1", page:String(snapshot ? PAGES.snmpPorts : 1),
       size:String(SIZES.snmpPorts || 10), filter:ifFilter, q:ifQuery.slice(0,160), sort:ifSort.k,
       dir:ifSort.dir === -1 ? "desc" : "asc"});
-    if (snapshot) query.set("snapshot", snapshot);
+    if (snapshot) {
+      query.set("snapshot", snapshot);
+      query.set("neighbor_page", String(neighborPage));
+    }
     else if (fresh) query.set("fresh","1");
     else if (preferCached) query.set("prefer_cached","1");
     return `/api/snmp/devices/${devId}/live?${query}`;
@@ -842,6 +845,40 @@
       }).join("")}</tbody></table></div>${bar}`;
   }
 
+  function portReadingsHTML(state) {
+    const rows = state.interfaces.filter(r => !r.context);
+    if (!rows.length) return "";
+    const number = n => n == null ? "—" : fmtNum(n);
+    const list = values => values == null ? "—" : values.length ? esc(values.join(", ")) : "None";
+    return `<details class="snmp-readings" id="snmpCounters">
+      <summary>Port counters &amp; VLANs · This page (${rows.length})</summary>
+      <p class="d">Cumulative IF-MIB counters. A dash means the device did not report a value.</p>
+      <div class="tbl stack"><table><thead><tr><th>Interface</th><th>Errors RX / TX</th><th>Discards RX / TX</th>
+        <th>PVID</th><th>Tagged VLANs</th><th>Untagged VLANs</th></tr></thead>
+      <tbody>${rows.map(r => `<tr><td>${esc(r.name)}</td>
+        <td>${number(r.in_errors)} / ${number(r.out_errors)}</td>
+        <td>${number(r.in_discards)} / ${number(r.out_discards)}</td>
+        <td>${esc(String(r.pvid ?? "—"))}</td><td>${list(r.tagged_vlans)}</td><td>${list(r.untagged_vlans)}</td></tr>`).join("")}
+      </tbody></table></div></details>`;
+  }
+
+  function neighborsHTML(state) {
+    const rows = state.neighbors || [];
+    const page = state.neighbor_page, pages = state.neighbor_pages;
+    const nav = pages > 1 ? `<div class="snmp-neighbor-nav">
+      <button type="button" class="b" data-neighbor-page="${page-1}" ${page === 1 ? "disabled" : ""}>Previous</button>
+      <span aria-live="polite">Page ${page} of ${pages}</span>
+      <button type="button" class="b" data-neighbor-page="${page+1}" ${page === pages ? "disabled" : ""}>Next</button></div>` : "";
+    return `<details class="snmp-readings" id="snmpNeighbors">
+      <summary>LLDP / CDP neighbors · ${rows.length ? fmtNum(state.neighbor_total) : "None reported"}</summary>
+      ${rows.length ? `<div class="tbl stack"><table><thead><tr><th>Local port</th><th>Protocol</th><th>Device</th>
+        <th>Remote port</th><th>Management IP</th><th>Description</th></tr></thead>
+        <tbody>${rows.map(r => `<tr>${[r.local_port, r.protocol, r.remote_device, r.remote_port, r.remote_ip, r.remote_descr]
+          .map(value => `<td>${esc(value || "—")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>${nav}`
+        : '<p class="d">No neighbor records were returned. Discovery may be disabled or unavailable in the SNMP view.</p>'}
+    </details>`;
+  }
+
   function acceptLivePage(next) {
     if (!next || !next.snapshot || !next.counts || !Array.isArray(next.interfaces)) throw new Error("Live snapshot unavailable; click Refresh live");
     liveState = next;
@@ -849,7 +886,7 @@
     ifFilter = next.filter;
   }
 
-  async function updatePortsTable() {
+  async function updatePortsTable(neighborPage = liveState?.neighbor_page || 1) {
     const wrap = $("#snmpIfTableWrap"), msg = $("#snmpPageMsg");
     if (!wrap || !liveState?.snapshot || liveLoading) return;
     clearTimeout(liveSearchTimer);
@@ -857,7 +894,7 @@
     wrap.setAttribute("aria-busy","true");
     if (msg) { msg.hidden=false; msg.textContent="Loading cached snapshot page…"; }
     try {
-      const next = await api(livePortURL(devId,snapshot));
+      const next = await api(livePortURL(devId, snapshot, false, false, neighborPage));
       if (seq !== livePageSeq || inventorySeq !== liveSeq || devId !== curDeviceId || liveState?.snapshot !== snapshot) return;
       if (next.snapshot !== snapshot) throw new Error("Live snapshot changed; click Refresh live");
       acceptLivePage(next);
@@ -867,6 +904,10 @@
         btn.setAttribute("aria-pressed",String(btn.dataset.ifFlt === ifFilter));
       });
       wrap.innerHTML = portsTableHTML(liveState);
+      const countersOpen = $("#snmpCounters")?.open, neighborsOpen = $("#snmpNeighbors")?.open;
+      $("#snmpLiveExtras").innerHTML = portReadingsHTML(liveState) + neighborsHTML(liveState);
+      if (countersOpen && $("#snmpCounters")) $("#snmpCounters").open = true;
+      if (neighborsOpen) $("#snmpNeighbors").open = true;
       if (msg) { msg.hidden=true; msg.textContent=""; }
     } catch(err) {
       if (seq !== livePageSeq || inventorySeq !== liveSeq || devId !== curDeviceId) return;
@@ -915,7 +956,8 @@
           <span class="snmp-live-ts">${liveState.polled_at ? `Polled ${esc(fmtBdDateTime(liveState.polled_at))}${liveState.cached ? " (cached)" : ""}` : ""}</span>
         </div>
         <p id="snmpPageMsg" class="snmp-state-source" role="status"${notice?"":" hidden"}>${esc(notice)}</p>
-        <div id="snmpIfTableWrap"${liveLoading?' aria-busy="true" inert':""}>${portsTableHTML(liveState)}</div>`;
+        <div id="snmpIfTableWrap"${liveLoading?' aria-busy="true" inert':""}>${portsTableHTML(liveState)}</div>
+        <div id="snmpLiveExtras"${liveLoading ? " inert" : ""}>${portReadingsHTML(liveState)}${neighborsHTML(liveState)}</div>`;
     }
 
     return `<div class="card snmp-ports-card" tabindex="-1">
@@ -961,6 +1003,8 @@
             s.slot_alert_open ? ((s.stack_members || []).length
               ? `${visibilityWarning ? "Member missing from reported CSS inventory" : "Stack member missing"} (${s.slot_on}/${s.slot_total} ${visibilityWarning ? "PRESENT" : "UP"}): ${s.stack_members.filter(it => it.missing).map(it => it.id).join(", ")}${visibilityWarning ? " · physical health not reported" : ""}${s.stack_status === "UNAVAILABLE" ? " · last-known state" : ""}`
               : `Chassis slot/module fault (${s.slot_on}/${s.slot_total} OK)`) : "",
+            s.cpu_alert_open && s.cpu_percent == null ? "CPU alert remains open (reading unavailable)" : "",
+            s.temp_alert_open && s.temperature_c == null ? "Temperature alert remains open (reading unavailable)" : "",
             s.cpu_alert_open && s.cpu_percent != null ? `High CPU (${s.cpu_percent}% ≥ ${s.cpu_threshold || 80}%)` : "",
             s.temp_alert_open && s.temperature_c != null
               ? (s.temperature_c >= (s.temp_threshold || 70)
@@ -974,7 +1018,7 @@
     const errorBar = s.last_status === "FAILED" && s.last_error
       ? `<div class="snmp-alert-bar sev-bad" role="alert">
           <span class="snmp-ab-ic">${IC.alert}</span>
-          <div class="snmp-ab-tx"><b>Last Poll Failed</b><span>${esc(displayError(s.last_error,"The device did not return a valid response."))}</span></div>
+          <div class="snmp-ab-tx"><b>Last Poll Failed · Showing last-known readings</b><span>${esc(displayError(s.last_error,"The device did not return a valid response."))}</span></div>
         </div>`
       : "";
 
@@ -1165,6 +1209,12 @@
         ports?.scrollIntoView({block:"start"});
         return;
       }
+      const neighborButton = e.target.closest("[data-neighbor-page]");
+      if (neighborButton) {
+        await updatePortsTable(Number(neighborButton.dataset.neighborPage));
+        $("#snmpNeighbors summary")?.focus({preventScroll:true});
+        return;
+      }
       const heading = e.target.closest("#snmpIfTableWrap [data-sort]");
       if (heading) {
         ifSort = nextSort(ifSort, heading.dataset.sort);
@@ -1243,7 +1293,7 @@
         ifQuery = e.target.value;
         PAGES.snmpPorts = 1;
         livePageSeq++; clearTimeout(liveSearchTimer);
-        liveSearchTimer = setTimeout(updatePortsTable,180);
+        liveSearchTimer = setTimeout(() => updatePortsTable(),180);
       }
     });
   }

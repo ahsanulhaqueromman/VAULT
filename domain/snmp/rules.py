@@ -509,6 +509,10 @@ def health_notice(open_count: int, sample_rows: list):
                 tags.append("; ".join(missing[:2])[:160])
             if presence_warning(r):
                 tags.append("missing from reported inventory; physical health not reported")
+        if r.get("cpu_alert_open") and r.get("cpu_percent") is None:
+            tags.append("CPU alert open, reading unavailable")
+        if r.get("temp_alert_open") and r.get("temperature_c") is None:
+            tags.append("Temperature alert open, reading unavailable")
         if r.get("cpu_alert_open") and r.get("cpu_percent") is not None:
             tags.append(f"CPU {r['cpu_percent']}%")
         if r.get("temp_alert_open") and r.get("temperature_c") is not None:

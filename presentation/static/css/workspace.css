@@ -1076,3 +1076,11 @@ body[data-page="backups"]{
   #ipSearchForm .ip-search-table tbody tr:last-child{border-bottom:0}
 }
 @media(max-width:480px){#ipSearchForm .ip-search-table tr{padding:10px;gap:8px}}
+
+/* Additional readings from the same live SNMP snapshot. */
+.snmp-readings{border-top:1px solid var(--line);margin-top:12px;min-width:0}
+.snmp-readings summary{cursor:pointer;color:var(--blue);font-weight:600;padding:12px 0;overflow-wrap:anywhere}
+.snmp-readings .tbl{overflow-x:auto}
+.snmp-readings .tbl td{white-space:normal;overflow-wrap:anywhere;max-width:24rem}
+.snmp-readings p{margin:0 0 12px}
+.snmp-neighbor-nav{display:flex;align-items:center;justify-content:end;flex-wrap:wrap;gap:10px;padding-top:10px}
