@@ -1,16 +1,10 @@
 {% extends "base.html" %}
 {% block content %}
 <section id="radius-commands">
-    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Review who connected, which device they accessed and what they ran." %}<div class="cmd-inspector-heading"><button class="b cmd-inspector-back" id="cmdReturnToSessions" type="button">← Back to Session Log</button><h1>Session details</h1><p>Review session activity and recorded commands.</p></div></div>
-      <div class="tacts"><select id="cmdHours" aria-label="Period"><option value="24">Last 24 hours</option><option value="168">Last 7 days</option><option value="720">Last 30 days</option><option value="2160">Last 90 days</option><option value="8760">Last year</option><option value="all">All retained history</option><option value="custom">Custom dates…</option></select><button class="b" id="cmdCsv" type="button" title="Export current report">Export CSV</button><button class="b p" id="cmdPdf" type="button" title="Export current report">Export PDF</button><button class="b" id="cmdRefresh" type="button">Refresh</button></div></div>
+    <div class="title"><div>{% include "components/_page_heading.html" with title=page.title subtitle="Review who connected, which device they accessed and what they ran." %}</div>
+      <div class="tacts"><select id="cmdHours" aria-label="Period"><option value="24">Last 24 hours</option><option value="168">Last 7 days</option><option value="720">Last 30 days</option><option value="2160">Last 90 days</option><option value="8760">Last year</option><option value="all">All retained history</option><option value="custom">Custom dates…</option></select><button class="b" id="cmdCsv" type="button">Export CSV</button><button class="b p" id="cmdPdf" type="button">Export PDF</button><button class="b" id="cmdRefresh" type="button">Refresh</button></div></div>
     <div id="cmdStatus"></div><div id="cmdCoverage" role="status"></div>
     <div class="kpis" id="cmdKpis"><div class="loading-block" role="status"><span class="spin"></span>Loading summary…</div></div>
-    <div class="card" id="cmdSessCard" role="tabpanel" aria-labelledby="cmdSessTitle">
-      <div class="cmd-list-heading">
-        <h3 id="cmdSessTitle">Session log</h3>
-        <span id="cmdSCount" role="status" aria-atomic="true"></span>
-      </div>
-      <p class="d" id="cmdSessHelp">Open a session to see its commands. Times shown in BDT.</p>
     <div class="cmd-toolbar">
     <div class="su-tabs" role="tablist" aria-label="View" id="cmdTabs">
       <button type="button" class="chip on" role="tab" aria-selected="true" aria-controls="cmdSessCard" data-cmd-tab="session"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>Sessions</button>
@@ -19,6 +13,12 @@
     </div>
       <span class="d cmd-freshness" id="cmdFreshness" role="status">Waiting for the session log…</span>
     </div>
+    <div class="card" id="cmdSessCard" role="tabpanel" aria-labelledby="cmdSessTitle">
+      <div class="cmd-list-heading">
+        <h3 id="cmdSessTitle">Session log</h3>
+        <span id="cmdSCount" role="status" aria-atomic="true"></span>
+      </div>
+      <p class="d" id="cmdSessHelp">Open a session to see its commands. Times shown in BDT.</p>
       <div class="cmd-controls">
         <div id="cmdSFilter" role="radiogroup" aria-label="Filter sessions">
           <label>

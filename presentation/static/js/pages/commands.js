@@ -2,7 +2,7 @@
    sessions and command pages query the same report until Refresh or a period change. */
 let cmdT=0,cmdData=null,cmdSess=null,cmdTab="session",cmdSeq=0,cmdReportId=null,cmdScope="",cmdJumped="";
 const CMD_VIEW={
-  session:{title:"Session history",help:"Open a session to see its commands. Times shown in BDT.",noun:"session"},
+  session:{title:"Session log",help:"Open a session to see its commands. Times shown in BDT.",noun:"session"},
   command_sessions:{title:"Sessions with matching commands",help:"Open a session for its full log. Matching commands are highlighted. Exports contain only the matches.",noun:"session"},
   device:{title:"Sessions by device",help:"Open a device to see who signed in.",noun:"device"},
   user:{title:"Sessions by user",help:"Open a user to see their devices and sessions.",noun:"user"}};
@@ -37,9 +37,6 @@ async function loadCommands({refresh=false}={}){
   const jump=location.hash!==cmdJumped?cmdFromHash():null;
   if(jump){cmdExitHistory();cmdTab=jump.kind;cmdJumped=location.hash}
   if(scope!==cmdScope||refresh){cmdReportId=null;cmdScope=scope}
-  // Reset a focused inspector before switching report views, so the old row
-  // cannot hide controls or steal focus while the next report loads.
-  list.querySelectorAll(":scope > .cmd-visit[open]").forEach(card=>{card.open=false});
   renderCmdView();
   list.setAttribute("aria-busy","true");
   $("#cmdSCount").textContent="Loading…";
@@ -63,7 +60,7 @@ async function loadCommands({refresh=false}={}){
       if(data.state==="failed")throw new Error("The session report could not be prepared. Refresh to retry.");
       if(polls===0){
         $("#cmdFreshness").textContent="Preparing session history…";
-        list.innerHTML=cmdLoading("Matching device activity with logins…");
+        list.innerHTML=cmdLoading("Matching device activity with RADIUS logins…");
       }
       if(polls>=100)throw new Error("The report is still pending. Check the background worker and retry.");
       await new Promise(resolve=>setTimeout(resolve,Math.min(500+polls*500,5000)));
@@ -143,7 +140,7 @@ function renderCmdStatus(){
     `${r.heartbeat?`(last seen ${esc(fmtWhen(r.heartbeat).replace(/<[^>]+>/g," ").replace(/\s+/g," ").trim())}). `:""}Logs that arrive now are lost.`,[
     "Ask the server administrator to check the receiver logs and restart the service.",
     "Confirm that new device events appear in the Session Log."]));
-  else if(!(cmdData.sources||[]).length)notes.push(cmdNote("Waiting for the first device.",`The log receiver is ready, but no device has sent a log yet.`,[
+  else if(!(cmdData.sources||[]).length)notes.push(cmdNote("Waiting for the first device.",`The receiver is listening on TCP and UDP ${esc(r.port||514)}, but no device has sent a log yet.`,[
     `Add the device to NAS: only devices in NAS are accepted.`,
     `Turn on command logging on it: ${setup}, step "Command logging".`]));
   if(r.rejected){
@@ -217,7 +214,7 @@ function cmdOutcome(e){
 }
 function cmdTerminal(e,preview=false){
   const label=e.result?"":"No outcome supplied for this command.";
-  const copy=preview||!e.command?"":`<button type="button" class="cmd-copy" aria-label="Copy command" title="Copy command"><span class="cmd-copy-glyph" aria-hidden="true"></span></button>`;
+  const copy=preview||!e.command?"":`<button type="button" class="cmd-copy" aria-label="Copy command" title="Copy command">${COPY_IC}</button>`;
   return `<span class="cmd-terminal"${label?` title="${label}"`:""}><code>${cmdHighlight(e.command||"",cmdSearch())}${e.shortened?"…":""}</code>${copy}</span>`;
 }
 async function cmdCopy(button){
@@ -234,7 +231,7 @@ async function cmdCopy(button){
   }
   button.innerHTML=COPY_DONE_IC;
   button.setAttribute("aria-label","Copied");
-  setTimeout(()=>{button.innerHTML='<span class="cmd-copy-glyph" aria-hidden="true"></span>';button.setAttribute("aria-label","Copy command")},1500);
+  setTimeout(()=>{button.innerHTML=COPY_IC;button.setAttribute("aria-label","Copy command")},1500);
 }
 function cmdPreview(s){
   const e=s.latest;
@@ -253,16 +250,13 @@ function cmdSessionCard(s){
       <span><b>${esc(s.username||"Unknown account")}</b>${source?`<small>${esc(source)}</small>`:""}</span></span>`;
   const target=`<span class="cmd-identity cmd-target">${CMD_IC.device}<span><b>${esc(device)}</b>
       ${s.device&&s.device!==s.device_ip?`<small>${esc(s.device_ip)}</small>`:""}</span></span>`;
-  const overview=cmdTab==="session";
-  const who=overview?`<span class="cmd-identity cmd-overview-id">${cmdAvatar("user",s.username||"Unknown")}<span><b>${esc(s.username||"Unknown account")}</b><small class="cmd-device-label">${esc(device)}</small>${s.device&&s.device!==s.device_ip?`<small class="cmd-ip">${esc(s.device_ip)}</small>`:""}</span></span><span class="cmd-origin-source">${esc(s.status==="unmatched"?"Multiple possible sources":s.source_ip||"Unavailable")}</span>`:cmdTab==="user"?target:origin;
-  const config=Math.max(0,Number(s.changes)||0),mode=cmdModeCount(s),view=Math.max(0,(Number(s.commands)||0)-mode),total=config+view+mode;
-  const bars=total?`<svg class="cmd-activity-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="ba-config" width="${config/total*100}" height="4"/><rect class="ba-view" x="${config/total*100}" width="${view/total*100}" height="4"/><rect class="ba-mode" x="${(config+view)/total*100}" width="${mode/total*100}" height="4"/></svg>`:"";
-  return `<details class="cmd-card cmd-visit${cmdTab==="session"?" cmd-pair":""}" data-kind="session" data-key="${esc(s.key)}" data-row="${s.report_row_id}" data-status="${esc(s.status)}">
+  const who=cmdTab==="session"?origin+target:cmdTab==="user"?target:origin;
+  return `<details class="cmd-card cmd-visit${cmdTab==="session"?" cmd-pair":""}" data-kind="session" data-key="${esc(s.key)}" data-row="${s.report_row_id}">
     <summary>
       ${who}
       <span class="cmd-badges">${cmdPill(s.status)}${cmdSaved(s)}${cmdRisk(s)}</span>
       <span class="cmd-work">${s.changes?`<b class="cmd-c">${cmdPlural(s.changes,"config command")}</b>`:""}
-        ${s.commands?cmdModeSummary(s):!s.changes?cmdPlural(s.event_count||0,"event"):""}${overview?bars:""}</span>
+        ${s.commands?cmdModeSummary(s):!s.changes?cmdPlural(s.event_count||0,"event"):""}</span>
       <span class="cmd-stamp"${hasLogin?"":' title="Login time is unavailable"'}><b>${esc(stamp)}</b>
         <small>${cmdDate(at)}${s.duration==null||!hasLogin?"":" · "+cmdDur(s.duration)}</small></span>
       ${cmdChevron}${cmdPreview(s)}
@@ -288,7 +282,7 @@ function renderCmdSessions(jump){
   if(!rows.length){
     list.innerHTML='<div class="empty"><b>No sessions found</b>Try another search, filter or time period.</div>';return;
   }
-  list.innerHTML=(grouped?"":'<div class="cmd-table-head" aria-hidden="true"><span>User / device</span><span>Source IP</span><span>Status</span><span>Activity</span><span>Session time · BDT</span><span></span></div>')+rows.map(grouped?cmdGroupCard:cmdSessionCard).join("")+cmdPager(d,true);
+  list.innerHTML=rows.map(grouped?cmdGroupCard:cmdSessionCard).join("")+cmdPager(d,true);
   if(jump){
     const key=cmdTab==="user"?jump.key.toLowerCase():jump.key;
     const el=[...list.querySelectorAll("details")].find(d=>d.dataset.key===key);
@@ -356,21 +350,14 @@ function cmdDetails(d,only){
   const start=hasLogin?`<small>Login · BDT</small><b>${cmdTimestamp(s.start)}</b>`:
     `<small>${s.start?"First action · BDT":"Login"}</small>${s.start?`<b>${cmdTimestamp(s.start)}</b>`:""}<span>No login event</span>`;
   const last=s.end||s.last;
-  const coverage=cmdSess?.coverage;
-  const historyStatus=coverage?.complete===true?"Complete":coverage?.complete===false?"Partial":"Not verified";
-  const metric=(title,val,icon)=>`<div class="cmd-detail-metric ${icon}"><span>${title}</span><b>${fmtNum(val||0)}</b></div>`;
   return `<div class="cmd-detail-head"><span class="cmd-summary-count"><b>${label}</b> · <span class="cmd-range"></span></span>${historyButton}${button}</div>
     ${s.status==="unmatched"?'<div class="cmd-unsaved">Several source IPs were active for this account. The device sent no command IP, so these commands cannot be tied to a specific login.</div>':""}
     <div class="cmd-context">
-      <div class="cmd-context-identity"><span class="cmd-context-person">${cmdAvatar("user",s.username||"Unknown")}<span><button class="cmd-user" type="button" data-go="user" data-key="${esc(s.username)}">${esc(s.username||"Unknown account")}&nbsp;↗</button><button class="cmd-user cmd-context-device" type="button" data-go="device" data-key="${esc(s.device_ip)}">${esc(s.device||s.device_ip)}&nbsp;↗</button></span></span><span class="cmd-context-address">Device ${esc(s.device_ip)} · ${s.source_ip?"Source "+esc(s.source_ip):"Source IP unavailable"}</span></div>
+      <div><small>User · Source IP</small><button class="cmd-user" type="button" data-go="user" data-key="${esc(s.username)}">${esc(s.username||"Unknown account")}&nbsp;↗</button><span>${esc(s.source_ip||"Source IP unavailable")}</span></div>
+      <div><small>Device · IP</small><button class="cmd-user" type="button" data-go="device" data-key="${esc(s.device_ip)}">${esc(s.device||s.device_ip)}&nbsp;↗</button><span>${esc(s.device_ip)}</span></div>
       <div>${start}</div>
       <div><small>${s.end?"Logout":"Last activity"} · BDT</small><b>${cmdTimestamp(last)}</b></div>
-      <div><small>Duration</small><b>${hasLogin?cmdDur(s.duration):"Unavailable"}</b></div>
-      <div title="Coverage of available report sources, not confirmation that every device emitted every event"><small>History status</small><b>${historyStatus}</b></div>
-      <div class="cmd-context-state">${cmdPill(s.status)}${cmdRisk(s)}</div>
     </div>
-    <div class="cmd-detail-metrics">${metric("Config commands",s.changes,"dm-config")}${metric("View commands",Math.max(0,Number(s.commands||0)-cmdModeCount(s)),"dm-view")}${metric("Mode commands",cmdModeCount(s),"dm-mode")}${metric("Failed commands",s.failures,"dm-failed")}</div>
-    <div class="cmd-log-heading"><h4>Command history</h4><span>Times shown in BDT</span></div>
     ${s.saved===false?'<div class="cmd-unsaved">No save was recorded after the last configuration command.</div>':""}
     <div class="cmd-log" role="region" aria-label="Session command log" tabindex="0" data-size="${s.event_size}" data-first="${s.event_page}" data-last="${s.event_page}">${cmdLog(s,only)}</div>
     <div class="cmd-log-footer" aria-live="polite"></div>`;
@@ -435,22 +422,10 @@ async function cmdLoadCard(card,page=1,only=card.dataset.only==="1",extend=false
 }
 $o("#cmdSessList").addEventListener("toggle",e=>{
   const card=e.target;
-  if(!card.matches("details.cmd-card")||!card.open)return;
-  if(card.parentElement.id==="cmdSessList"&&card.dataset.kind==="session"&&!cmdHistory()){
-    card.parentElement.querySelectorAll(":scope > .cmd-visit[open]").forEach(other=>{if(other!==card)other.open=false});
-    if(document.activeElement===card.querySelector("summary"))$("#cmdReturnToSessions").focus({preventScroll:true});
-    cmdScrollTo($("#radius-commands"));
-  }
-  if(card.dataset.version)return;
+  if(!card.matches("details.cmd-card")||!card.open||card.dataset.version)return;
   const parent=card.parentElement.closest(".cmd-group");
   cmdLoadCard(card,1,parent?.dataset.only==="1");
 },true);
-$o("#cmdReturnToSessions").addEventListener("click",()=>{
-  const card=$("#cmdSessList > .cmd-visit[open]");
-  if(!card)return;
-  card.open=false;
-  requestAnimationFrame(()=>{card.querySelector("summary").focus({preventScroll:true});cmdScrollTo(card)});
-});
 $o("#cmdSessList").addEventListener("click",e=>{
   const b=e.target.closest("button");if(!b)return;
   const card=b.closest(".cmd-card");
