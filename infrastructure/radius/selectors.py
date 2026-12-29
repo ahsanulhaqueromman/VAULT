@@ -464,13 +464,14 @@ def session_report_usernames(since, until, nas_ips, *, open_since=None):
     except DatabaseError:
         unavailable.append("RADIUS stop identity discovery")
     if open_since is not None:
-        # Older ongoing sessions can have no login or stop in the report look-back.
+        # Ongoing sessions can have no recorded login or stop in the look-back,
+        # including new accounting-only connections.
         try:
             with connections[DB].cursor() as cur:
                 cur.execute("SELECT LOWER(username), COUNT(*) FROM radacct WHERE acctstoptime IS NULL "
-                            "AND acctstarttime < %s AND acctupdatetime >= %s "
+                            "AND acctstarttime < %s AND COALESCE(acctupdatetime, acctstarttime) >= %s "
                             "AND nasipaddress = ANY(%s::inet[]) GROUP BY 1",
-                            [_db_clock(since), _db_clock(open_since), ips])
+                            [_db_clock(until), _db_clock(open_since), ips])
                 for name, count in cur:
                     users[name or ""] = users.get(name or "", 0) + count
         except DatabaseError:
@@ -559,6 +560,27 @@ def accounting_stops(since, nas_ips, username="", limit=20000, until=None, usern
             out.append((u, ip, _from_db_clock(start, shift), stop, fr or ""))
     return out
 
+
+
+def accounting_stop_devices(since, until, nas_ips):
+    """Known NAS addresses which have sent real session Stops in the read window.
+
+    This fleet-wide evidence is independent of the account batch. A stop-only
+    accounting session must not be marked inactive just because another user's
+    Stop appears in a different report batch.
+    """
+    from django.db import connections
+    ips = sorted({ip for ip in nas_ips if ip and is_single_ip(ip)})
+    if not ips:
+        return []
+    _login_columns()
+    with connections[DB].cursor() as cur:
+        cur.execute("SELECT DISTINCT host(nasipaddress) FROM radacct "
+                    "WHERE acctstoptime >= %s AND acctstoptime < %s "
+                    "AND (acctsessiontime > 0 OR acctstoptime > acctstarttime) "
+                    "AND nasipaddress = ANY(%s::inet[])",
+                    [_db_clock(since), _db_clock(until), ips])
+        return [ip for (ip,) in cur.fetchall()]
 
 
 def accounting_open(since, nas_ips, username="", limit=5000, usernames=()):

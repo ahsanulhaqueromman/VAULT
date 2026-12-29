@@ -536,7 +536,13 @@ Python packages and their version limits are in [requirements.txt](requirements.
 - TCP makes off-path source forgery harder. Neither UDP nor plain TCP authenticates senders or encrypts messages.
   Recent TCP activity suppresses UDP copies from the same address. Review each sender before choosing TCP-only
   or [exact-address filtering](docs/operations/SSH_TRUST.md#syslog-and-audit). Keep management traffic isolated.
-- Each device may send at most 200 messages a second; the rest are dropped and counted
+- Each allowed message is counted. The parser normally handles up to 2,000 messages per device per second
+  (set `DBMS_SYSLOG_RATE_PER_SECOND` to tune it, or 0 to remove the per-device limit); a global 50,000/s limit
+  protects the process from storms with a bounded reserve for audit actions and hardware alarms.
+  Skipped classifications and overflow are counted as drops; keep receiver health under observation.
+  Ordinary device messages are counted with the last redacted unrecognized sample, not retained as a raw archive.
+  Parsed user actions are stored without time-only deduplication. UDP cannot guarantee delivery and the bounded
+  in-memory backlog cannot guarantee preservation through prolonged database or process failure.
 - TCP: at most 4 open connections per device and 4,000 in all; a connection silent for an hour is closed (the
   device opens a new one)
 - Cisco: the event manager applet from Device Setup catches view commands only (show, ping, configure, ...),

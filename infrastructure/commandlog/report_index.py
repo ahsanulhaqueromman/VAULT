@@ -462,7 +462,7 @@ def build(report, session_log, *, since, until, now, q="", device="", include_op
 
 def scope_key(period):
     # A search or filter is a query against a snapshot, never a new reconstruction.
-    return "sessions-v4:" + str(period["hours"] or (period["from"] + "/" + period["to"]))
+    return "sessions-v5:" + str(period["hours"] or (period["from"] + "/" + period["to"]))
 
 
 def request_report(owner_id, scope, period, refresh=False):

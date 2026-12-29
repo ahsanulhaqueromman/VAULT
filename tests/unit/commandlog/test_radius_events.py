@@ -2,7 +2,7 @@
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from domain.commandlog.radius_events import login_of, place_stops, still_open, user_address
+from domain.commandlog.radius_events import login_of, nearest_login, place_stops, still_open, user_address
 
 T0 = datetime(2026, 11, 29, 10, 0, tzinfo=timezone.utc)
 PUBLIC, PRIVATE = "203.0.113.10", "192.168.162.178"
@@ -75,3 +75,25 @@ class StillOpenTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IndexedMatchingTests(unittest.TestCase):
+    def test_nearest_timestamp_is_inclusive_and_never_after_cutoff(self):
+        times = [at(0), at(3), at(3), at(10), at(30)]
+        self.assertEqual(nearest_login(at(3), times), 1)
+        self.assertEqual(nearest_login(at(4), times), 1)
+        self.assertEqual(nearest_login(at(11), times), 3)
+        self.assertEqual(nearest_login(at(11), times, before=at(5)), 1)
+        self.assertIsNone(nearest_login(at(151), times))
+        self.assertEqual(nearest_login(at(150), times), 4)
+
+    def test_accounting_sources_are_retained_and_nat_matches_only_compatible_sources(self):
+        logins = [("ahsan", "192.0.2.1", at(0), "192.0.2.5"),
+                  ("AHSAN", PUBLIC, at(3), "192.0.2.4"), ("ahsan", PUBLIC, at(900), "")]
+        stops = [("ahsan", PRIVATE, at(1), at(30), "192.0.2.4"),
+                 ("ahsan", PUBLIC, at(1), at(30), "192.0.2.5"),
+                 ("ahsan", PRIVATE, at(0), at(30), None)]
+        self.assertEqual(place_stops(stops, logins, {PUBLIC, "192.0.2.1"}, with_source=True),
+                         [("ahsan", PUBLIC, at(30), at(1), "192.0.2.4"),
+                          ("ahsan", PUBLIC, at(30), at(1), "192.0.2.5"),
+                          ("ahsan", "192.0.2.1", at(30), at(0), "192.0.2.5")])

@@ -5,9 +5,11 @@ server never needs the privileged port. Rules:
 
   * only addresses on NAS Clients (single addresses or networks) are accepted;
     every other message is counted as "rejected" and thrown away unread
-  * at most RATE_PER_SECOND messages per device per second (a device in a log storm cannot fill the database)
+  * every allowed message is counted; normal parsing has configurable per-device and global storm bounds
+    with a small reserve for user actions and hardware alarms; skipped classification is counted as dropped
   * messages are parsed in memory (syslog_parsers.py) and written in batches every FLUSH_SECONDS
-  * only user actions are stored; other messages (link up/down, routing ...) are only counted per device
+  * all recognized user actions are stored without receipt-time deduplication; other messages (link up/down,
+    routing ...) are only counted per device, with the last redacted unrecognized sample
   * hardware alarms (power supply, fan, temperature, CPU: domain/commandlog/hardware_alarms.py) open and close
     a HardwareAlarm, while System Settings > Hardware alarms is on
   * neither UDP nor plain TCP authenticates the device. A recent TCP sender suppresses UDP copies;
@@ -34,10 +36,12 @@ MAX_DATAGRAM = 8192
 FLUSH_SECONDS = 2
 FLUSH_EVENTS = 500
 REFRESH_SECONDS = 60
-RATE_PER_SECOND = 200
-ALARM_RATE_PER_SECOND = 20               # hardware alarms still pass a storm up to this per-IP rate
+RATE_PER_SECOND = 2000                   # per-device parsing limit; 0 disables only this bound
+GLOBAL_RATE_PER_SECOND = 50000          # one receiver process; bounds CPU even with no per-device cap
+PRIORITY_RATE_PER_SECOND = 100          # user-action events still pass a storm, up to this per-IP reserve
+ALARM_RATE_PER_SECOND = 20              # hardware alarm reserve is independent of the user-action reserve
+PRIORITY_CHECKS_PER_SECOND = 1000       # global reserve parsing is itself bounded
 MAX_PENDING = 20000                      # kept in memory while the database is down, then the oldest go
-SAME_MOMENT = 5                          # seconds: a second login / logout message for the same user is a repeat
 TCP_PER_DEVICE = 4                       # open TCP connections one device address may hold
 TCP_TOTAL = 4000                         # open TCP connections in all (vault-syslog.service: LimitNOFILE)
 TCP_IDLE_SECONDS = 3600                  # a silent connection is closed; the device opens a new one
@@ -49,15 +53,19 @@ def _plain(ip):
 
 
 class Receiver:
-    def __init__(self, host="0.0.0.0", port=514, out=None, udp=True, *, exact_only=False):
+    def __init__(self, host="0.0.0.0", port=514, out=None, udp=True, *, exact_only=False, rate_limit=RATE_PER_SECOND):
+        if not isinstance(rate_limit, int) or not 0 <= rate_limit <= GLOBAL_RATE_PER_SECOND:
+            raise ValueError(f"syslog rate limit must be between 0 and {GLOBAL_RATE_PER_SECOND}")
+        self.rate_limit = rate_limit
         self.exact_only = exact_only
         self.host, self.port, self.out, self.udp = host, port, out or (lambda msg: None), udp
         self.exact, self.networks, self.net_cache = {}, [], {}
         self.events, self.stats = [], {}
         self.alarms, self.alarms_on = [], True     # hardware alarms waiting to be written; the Settings switch
         self.rejected, self.rejected_ip, self.dropped = 0, "", 0
-        self.rate_second, self.rate, self.alarm_rate, self.alarm_checked = 0, {}, {}, {}
-        self.recent = {}                     # (device, user, login|logout) -> (monotonic time, event)
+        self.rate_second, self.rate, self.alarm_rate = 0, {}, {}
+        self.total_rate, self.priority_checks = 0, 0
+        self.priority_rate, self.priority_checked = {}, {}
         self.sock = None                     # UDP
         self.listener = None                 # TCP
         self.tcp_devices = {}                # ip -> monotonic last-seen: UDP with its address is refused while fresh
@@ -150,82 +158,67 @@ class Receiver:
                 self.dropped += 1              # a forged UDP copy of a device that sends over TCP
                 return
             self.tcp_devices.pop(ip, None)
-        second = int(time.monotonic())
-        if second != self.rate_second:
-            self.rate_second, self.rate, self.alarm_rate, self.alarm_checked = second, {}, {}, {}
-        self.rate[ip] = self.rate.get(ip, 0) + 1
-        if self.rate[ip] > RATE_PER_SECOND:
-            if (
-                self.alarms_on
-                and self.alarm_rate.get(ip, 0) < ALARM_RATE_PER_SECOND
-                and self.alarm_checked.get(ip, 0) < ALARM_RATE_PER_SECOND * 4
-            ):
-                self.alarm_checked[ip] = self.alarm_checked.get(ip, 0) + 1
-                try:
-                    alarm = hardware_alarms.parse(data[:MAX_DATAGRAM])
-                except Exception:
-                    alarm = None
-                if alarm:
-                    self.alarm_rate[ip] = self.alarm_rate.get(ip, 0) + 1
-                    alarm["device_ip"], alarm["at"] = ip, timezone.now()
-                    self.alarms.append(alarm)
-                    return
-            self.dropped += 1
-            return
         if ip not in self.stats and len(self.stats) >= 10000:
             self.dropped += 1
             return
         stat = self.stats.setdefault(ip, {"received": 0, "recognized": 0, "sample": ""})
         stat["received"] += 1
-        if not stat.get("hostname"):
-            stat["hostname"] = syslog_parsers.hostname(data[:MAX_DATAGRAM])
-        event = syslog_parsers.parse(data[:MAX_DATAGRAM], vendor)
-        if event:
-            stat["recognized"] += 1
-            if self.is_repeat(ip, event):
+        second = int(time.monotonic())
+        if second != self.rate_second:
+            self.rate_second, self.rate, self.alarm_rate = second, {}, {}
+            self.total_rate, self.priority_checks = 0, 0
+            self.priority_rate, self.priority_checked = {}, {}
+        self.rate[ip] = self.rate.get(ip, 0) + 1
+        self.total_rate += 1
+        overloaded = ((self.rate_limit and self.rate[ip] > self.rate_limit)
+                      or self.total_rate > GLOBAL_RATE_PER_SECOND)
+
+        if overloaded:
+            # A flood of normal messages should not consume the entire audit or alarm
+            # capacity. Inspect a bounded reserve while accounting for every received
+            # message and surfacing any skipped classification through the drop counter.
+            if (self.priority_checks >= PRIORITY_CHECKS_PER_SECOND
+                    or self.priority_checked.get(ip, 0) >= PRIORITY_RATE_PER_SECOND * 4):
+                self.dropped += 1
                 return
+            self.priority_checks += 1
+            self.priority_checked[ip] = self.priority_checked.get(ip, 0) + 1
+
+        payload = data[:MAX_DATAGRAM]
+        if not stat.get("hostname"):
+            stat["hostname"] = syslog_parsers.hostname(payload)
+        event = syslog_parsers.parse(payload, vendor)
+        if event:
+            if overloaded:
+                if self.priority_rate.get(ip, 0) >= PRIORITY_RATE_PER_SECOND:
+                    self.dropped += 1
+                    return
+                self.priority_rate[ip] = self.priority_rate.get(ip, 0) + 1
+            stat["recognized"] += 1
+            # Receiver time alone cannot distinguish retransmissions from two real
+            # logins/logouts (including rapid reconnects and shared accounts).
+            # Retain every parsed record; report assembly reconciles duplicate reports.
             event["device_ip"], event["at"] = ip, timezone.now()
             self.events.append(event)
             return
         try:
-            alarm = hardware_alarms.parse(data[:MAX_DATAGRAM]) if self.alarms_on else None
+            alarm = hardware_alarms.parse(payload) if self.alarms_on else None
         except Exception:                      # a strange message must never stop the receiver
             alarm = None
         if alarm:
+            if overloaded:
+                if self.alarm_rate.get(ip, 0) >= ALARM_RATE_PER_SECOND:
+                    self.dropped += 1
+                    return
+                self.alarm_rate[ip] = self.alarm_rate.get(ip, 0) + 1
             stat["recognized"] += 1
             alarm["device_ip"], alarm["at"] = ip, timezone.now()
             self.alarms.append(alarm)
         else:
-            text = data.decode("utf-8", "replace") if isinstance(data, bytes) else data
+            # This ordinary log was counted and retained as the latest sample even
+            # within the storm reserve. Only messages not classified are drops.
+            text = payload.decode("utf-8", "replace") if isinstance(payload, bytes) else payload
             stat["sample"] = redact_command(text, 500)
-
-    def is_repeat(self, ip, event):
-        """Huawei (and others) report one login or logout in two messages (SHELL and SSH): keep one, with the
-        user's address and the protocol taken from whichever message has them."""
-        if event["kind"] not in ("login", "logout"):
-            return False
-        key, now = (ip, event["username"], event["kind"]), time.monotonic()
-        seen = self.recent.get(key)
-        if len(self.recent) > 10000:
-            self.recent = {k: v for k, v in self.recent.items() if now - v[0] <= SAME_MOMENT}
-        if seen and now - seen[0] <= SAME_MOMENT:
-            first = seen[1]
-            if first["source_ip"] and event["source_ip"] and first["source_ip"] != event["source_ip"]:
-                self.recent[key] = (now, event)
-                return False
-            if first.get("_flushed"):
-                # Already persisted: keep message 2 only if it supplies source_ip or command that was missing
-                adds_info = (bool(event["source_ip"]) and not first["source_ip"]) or (
-                    bool(event["command"]) and not first["command"])
-                if not adds_info:
-                    return True
-                self.recent[key] = (now, event)
-                return False
-            first["source_ip"] = first["source_ip"] or event["source_ip"]
-            first["command"] = first["command"] or event["command"]
-            return True
-        self.recent[key] = (now, event)
-        return False
 
     # ---- TCP ---------------------------------------------------------------------------------------------------
     def accept(self):
@@ -313,12 +306,10 @@ class Receiver:
 
     # ---- writing -----------------------------------------------------------------------------------------------
     def flush(self, beat=False):
-        if not (self.events or self.stats or self.alarms or beat):
+        if not (self.events or self.stats or self.alarms or self.rejected or self.dropped or beat):
             return True
         try:
             services.record(self.events, self.stats)
-            for event in self.events:
-                event["_flushed"] = True
             self.events, self.stats = [], {}
             if self.alarms:
                 services.record_alarms(self.alarms)
@@ -330,7 +321,10 @@ class Receiver:
         except DatabaseError:
             logger.warning("Syslog receiver: database not reachable; %s events and %s hardware alarms wait in memory",
                            len(self.events), len(self.alarms), exc_info=True)
-            self.dropped += max(0, len(self.events) - MAX_PENDING) + max(0, len(self.alarms) - MAX_PENDING)
+            lost = max(0, len(self.events) - MAX_PENDING) + max(0, len(self.alarms) - MAX_PENDING)
+            self.dropped += lost
+            if lost:
+                logger.error("Syslog receiver: backlog capacity exceeded; %s records lost", lost)
             if len(self.events) > MAX_PENDING:
                 self.events = self.events[-MAX_PENDING:]
             if len(self.alarms) > MAX_PENDING:
@@ -356,7 +350,8 @@ class Receiver:
                 self.poll.register(sock, io_select.EVENT_READ)
         ways = " and ".join(name for name, sock in (("UDP", self.sock), ("TCP", self.listener)) if sock is not None)
         self.out(f"VAULT syslog receiver on {ways} {self.host}:{self.port} - {n} allowed source(s), "
-                 f"exact-only={self.exact_only}. Plain transport: no encryption or authenticated identity.")
+                 f"exact-only={self.exact_only}, per-device rate={self.rate_limit or 'unlimited'}; "
+                 f"global rate={GLOBAL_RATE_PER_SECOND}/s. Plain transport: no encryption or authenticated identity.")
         last_flush = last_refresh = last_beat = time.monotonic()
         while not should_stop():
             try:

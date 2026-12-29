@@ -61,7 +61,7 @@ def command_mode(command, vendor=""):
         return "config-entry"
     if re.fullmatch(r"(?:quit|q|return|exit|end|logout)", text, re.I):
         return "mode-exit"
-    if vendor in ("cisco", "bdcom", "arista") and re.fullmatch(r"exit-address-family|exit-vrf|exit-all", text, re.I):
+    if vendor in ("cisco", "bdcom", "vsol", "arista") and re.fullmatch(r"exit-address-family|exit-vrf|exit-all", text, re.I):
         return "mode-exit"
     if vendor == "juniper":
         if re.fullmatch(r"exit(?: configuration-mode| discard)|quit configuration-mode", text, re.I):
@@ -80,7 +80,7 @@ def command_mode(command, vendor=""):
     if re.fullmatch(r"cd(?: [^;\r\n]+)?", text, re.I):
         return "navigate"
     if _PRIVILEGE_MODE.fullmatch(text) or (
-        vendor in ("cisco", "bdcom", "arista") and re.fullmatch(r"disable(?: [0-9]+)?", text, re.I)
+        vendor in ("cisco", "bdcom", "vsol", "arista") and re.fullmatch(r"disable(?: [0-9]+)?", text, re.I)
     ):
         return "privilege"
     return ""
@@ -138,7 +138,7 @@ def saves_config(vendor, command, result=""):
         return True
     if (result or "").strip().lower().startswith("fail"):
         return False
-    pattern = _SAVE.get(vendor)
+    pattern = _SAVE.get("cisco" if vendor in ("bdcom", "vsol") else vendor)
     return bool(pattern and pattern.match((command or "").strip()))
 
 
@@ -178,10 +178,10 @@ def classify_change(state, ts, vendor, command, result=""):
             state["saved"] = ts if text[:1].lower() == "y" else state.get("before")    # N cancels the save
             state["now"] = False
         return "reply"
-    echo = _SAVE_ECHO.get(vendor)
+    echo = _SAVE_ECHO.get("cisco" if vendor in ("bdcom", "vsol") else vendor)
     if right_after and echo and echo.match(text) and _within_seconds(ts, state.get("saved"), 30):
         state["saved"] = ts
-        if vendor in ("cisco", "arista"):
+        if vendor in ("cisco", "bdcom", "vsol", "arista"):
             state["now"] = False
         return "echo"
     state["now"] = False
@@ -681,12 +681,126 @@ def comware(text):
     return None
 
 
+# ---- BDCOM Cisco-compatible firmware -------------------------------------------------------------------------
+# The repository already supports these Cisco-style messages explicitly. Do not call them
+# Cisco events when the configured NAS is BDCOM; keep the same command/save semantics.
+def bdcom(text):
+    event = cisco(text)
+    return {**event, "vendor": "bdcom"} if event else None
+
+
+def _valid_actor(user):
+    return bool(user and user not in ("-", "?", "*", "**"))
+
+
+# ---- V-SOL OLT / Switch --------------------------------------------------------------------------------------
+# Observed V-SOL console log wording: "User Login User <name> logged in from <ip> on vty".
+# The corresponding logout/failure variants below are accepted only when the explicit
+# category, outcome, actor, address and management transport agree. Exact remote-syslog
+# output varies by firmware; ONU subscriber authentication is NOT management authentication.
+_VSOL_TAG = re.compile(r"\bUser\s+(?:Login(?:\s+Fail(?:ed|ure)?)?|Logout)\s*:?\s+User\b", re.I)
+_VSOL_USER = re.compile(
+    r"\bUser\s+(Login(?:\s+Fail(?:ed|ure)?)?|Logout)\s*:?\s+User\s+(\S+)\s+"
+    r"(logged in|logged out|failed to log in)\s+from\s+([0-9A-Fa-f:.]+)\s+"
+    r"on\s+(vty\d*|tty\d*|console|ssh|telnet|web)\.?$", re.I)
+
+
+def _vsol_native(text):
+    m = _VSOL_USER.search(text)
+    if not m:
+        return None
+    tag, user, action, address, protocol = m.groups()
+    kind = {"logged in": "login", "logged out": "logout", "failed to log in": "login-failed"}[action.lower()]
+    tag = tag.lower()
+    if ((kind == "logout") != (tag == "logout") or
+            ("fail" in tag and kind != "login-failed") or not _valid_actor(user)):
+        return None
+    result = _event("vsol", kind, user, protocol.lower(), address)
+    return result if result and result["source_ip"] else None
+
+
+def vsol(text):
+    # Only with a configured hint: Cisco-compatible tags on V-SOL firmware, if sent.
+    # A logged CLI command may itself contain words resembling a native login record.
+    event = cisco(text)
+    return {**event, "vendor": "vsol"} if event else _vsol_native(text)
+
+
+# ---- TP-Link Omada -------------------------------------------------------------------------------------------
+# Omada SDN Controller User Guide, section 8.5.2 (Events), documents the controller
+# administrator log message with an IP address; cloud-access wording is in the
+# Monitor the Network configuration guide. Do not parse client association/portal
+# authentication as a management session. No actor or outcome is inferred from generic logs.
+_OMADA_AUTH = re.compile(
+    r"\b(?:Cloud\s+)?(?:Main-)?Administrator\s+(\S+)\s+"
+    r"(logged in to|logged out of|logged out from|failed to log in to)\s+the controller"
+    r"(?:\s+from\s+(Cloud Access|[0-9A-Fa-f:.]+?))?\.?$", re.I)
+
+
+def omada(text):
+    m = _OMADA_AUTH.search(text)
+    if not m:
+        return None
+    user, action, address = m.groups()
+    if not _valid_actor(user):
+        return None
+    kind = ("login-failed" if action.lower().startswith("failed") else
+            "logout" if action.lower().startswith("logged out") else "login")
+    # Login/failure needs an explicit origin; a controller logout may omit it.
+    if not address and kind != "logout":
+        return None
+    cloud = bool(address and address.lower() == "cloud access")
+    event = _event("omada", kind, user, "cloud" if cloud else "", "" if cloud else address or "")
+    if not event or (address and not cloud and not event["source_ip"]):
+        return None
+    return event
+
+
+# ---- Dell SmartFabric OS10 ------------------------------------------------------------------------------------
+# ALM_AUTH_EVENT is documented in the OS10 System Log Message Reference. Its PAM payload
+# is observed in Dell Community diagnostic logs. Match the explicit SSH session/failed
+# authentication payload: the tag alone does not establish whether a login was successful.
+# A bare SSH disconnect, generic system PAM event, or ALM accounting record without a
+# user/session outcome cannot be safely promoted to a management session.
+_DELL_AUTH = re.compile(
+    r"%(?:log[-\w]*:)?ALM_AUTH_EVENT:\s*Authentication event was raised\s+MESSAGE=(.*)$", re.I)
+_DELL_SESSION = re.compile(
+    r"^pam_unix\(sshd:session\):\s*session\s+(opened|closed)\s+for user\s+([^\s()]+)"
+    r"(?:\s+.*|\(uid=\d+\).*)?$", re.I)
+_DELL_AUTH_FAIL = re.compile(r"^pam_unix\(sshd:auth\):\s*authentication failure\s*;", re.I)
+_DELL_USER = re.compile(r"(?:^|\s)user=([^\s;]+)")
+_DELL_RHOST = re.compile(r"(?:^|\s)rhost=([^\s;]+)")
+
+
+def dell(text):
+    m = _DELL_AUTH.search(text)
+    if not m:
+        return None
+    body = m.group(1).strip()
+    host = _DELL_RHOST.search(body)
+    address = host.group(1) if host else ""
+    session = _DELL_SESSION.fullmatch(body)
+    if session and _valid_actor(session.group(2)):
+        return _event("dell", "login" if session.group(1).lower() == "opened" else "logout",
+                      session.group(2), "ssh", address)
+    if _DELL_AUTH_FAIL.match(body):
+        user = _DELL_USER.search(body)
+        if user and _valid_actor(user.group(1)):
+            return _event("dell", "login-failed", user.group(1), "ssh", address)
+    return None
+
+
 PARSERS = {"huawei": huawei, "cisco": cisco, "juniper": juniper, "fortinet": fortinet, "mikrotik": mikrotik,
-           "arista": arista, "comware": comware}
+           "arista": arista, "comware": comware, "bdcom": bdcom, "vsol": vsol, "omada": omada, "dell": dell}
+# BDCOM/V-SOL Cisco-compatible messages must not be autodetected as BDCOM or V-SOL.
+# Distinct native tags are safe to try before broad older patterns (e.g. MikroTik).
+_AUTO_PARSERS = (huawei, cisco, juniper, fortinet, mikrotik, arista, comware)
+_PARSE_ORDERS = {p: (p, *(other for other in _AUTO_PARSERS if other is not p)) for p in PARSERS.values()}
 # NAS Clients vendor -> the parser tried first for messages from that device
-HINTS = {"huawei": "huawei", "huawei-3": "huawei", "cisco": "cisco", "bdcom": "cisco", "juniper": "juniper",
-         "fortinet": "fortinet", "mikrotik": "mikrotik",
-         "arista": "arista", "comware": "comware"}
+HINTS = {"huawei": "huawei", "huawei-3": "huawei", "cisco": "cisco", "bdcom": "bdcom", "juniper": "juniper",
+         "fortinet": "fortinet", "mikrotik": "mikrotik", "arista": "arista", "comware": "comware",
+         "vsol": "vsol", "v-sol": "vsol", "omada": "omada", "tplink": "omada", "tp-link": "omada",
+         "dell": "dell", "dell_os10": "dell"}
 _PRI = re.compile(r"^\s*<\d{1,3}>\s*(?:1\s)?")
 
 
@@ -698,13 +812,33 @@ def parse(message, vendor=""):
     text = _PRI.sub("", message).strip()
     if not text:
         return None
-    first = PARSERS.get(HINTS.get((vendor or "").lower(), ""))
-    candidates = ([first] + [p for p in PARSERS.values() if p is not first]) if first is not None else list(PARSERS.values())
+    first = PARSERS.get(HINTS.get((vendor or "").strip().lower(), ""))
+    candidates = _PARSE_ORDERS.get(first, _AUTO_PARSERS)
+    # Cheap marker checks keep the native auth parsers off the ordinary syslog
+    # hot path. On a candidate message, give explicit legacy tagged records
+    # priority: a CLI command can contain quoted text that looks like a login.
+    # The MikroTik parser is looser, so try it only after the native markers.
+    marker = text.lower()
+    vsol_tag = ("user" in marker and ("login" in marker or "logout" in marker)
+                and _VSOL_TAG.search(text))
+    dell_tag = "alm_auth_event:" in marker
+    omada_tag = "administrator" in marker and "controller" in marker
+    if vsol_tag or dell_tag or omada_tag:
+        # A malformed V-SOL native record must remain unparsed, not become a
+        # misleading MikroTik login/logout through its generic "user ..." regex.
+        legacy = tuple(p for p in candidates if p not in (mikrotik, vsol, dell, omada))
+        native = ((_vsol_native,) if vsol_tag else ()) + ((dell,) if dell_tag else ()) + (
+            (omada,) if omada_tag else ())
+        candidates = (*legacy, *native) if vsol_tag else (*legacy, *native, mikrotik)
     for parser in candidates:
         try:
             event = parser(text)
         except Exception:          # a strange message must never stop the receiver
             event = None
         if event:
+            # Relabel Cisco-compatible records of known NAS vendors without
+            # identifying arbitrary Cisco-format senders as those vendors.
+            if event["vendor"] == "cisco" and first in (bdcom, vsol):
+                event = {**event, "vendor": "bdcom" if first is bdcom else "vsol"}
             return event
     return None

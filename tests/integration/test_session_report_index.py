@@ -342,6 +342,7 @@ class SessionReportIndexTests(TestCase):
         with (
             patch.object(session_log.radius, "nas_addresses", return_value=[]),
             patch.object(session_log.radius, "report_usernames", return_value=(set(), [])),
+            patch.object(session_log.radius, "accounting_stop_devices", return_value=[]),
             patch.object(session_log.radius, "accepted_logins", return_value=[]),
             patch.object(session_log.radius, "accounting_stops", return_value=[]),
             patch.object(session_log.radius, "namer", return_value=lambda ip: "Lab router"),
@@ -389,6 +390,7 @@ class SessionReportIndexTests(TestCase):
         with (
             patch.object(session_log.radius, "nas_addresses", return_value=[]),
             patch.object(session_log.radius, "report_usernames", return_value=(set(), [])),
+            patch.object(session_log.radius, "accounting_stop_devices", return_value=[]),
             patch.object(session_log.radius, "accepted_logins", return_value=[]),
             patch.object(session_log.radius, "accounting_stops", return_value=[]),
             patch.object(session_log.radius, "accounting_open", return_value=[]),
@@ -459,6 +461,7 @@ class SessionReportIndexTests(TestCase):
         with (
             patch.object(session_log.radius, "nas_addresses", return_value=[]),
             patch.object(session_log.radius, "report_usernames", return_value=(set(), [])),
+            patch.object(session_log.radius, "accounting_stop_devices", return_value=[]),
             patch.object(session_log.radius, "accepted_logins", return_value=[]),
             patch.object(session_log.radius, "accounting_stops", return_value=[]),
             patch.object(session_log.radius, "namer", return_value=lambda ip: ip),
@@ -621,3 +624,64 @@ class SessionReportIndexTests(TestCase):
         visits = [s for batch in batches for s in batch["sessions"]]
         self.assertTrue(all(s["status"] == "closed" and s["duration"] == 600 for s in visits))
         self.assertEqual([s["username"] for s in visits if s["commands"]], ["User-3"])
+
+    def test_complete_radius_report_and_live_count_without_fixed_limits(self):
+        """Real PostgreSQL reconstruction, index pages and dashboard candidate selection."""
+        from django.db import connection
+        from infrastructure.radius import selectors
+
+        now = timezone.now()
+        ip = "192.0.2.8"
+        with connection.cursor() as cur:
+            cur.execute("""CREATE TEMP TABLE radpostauth (
+                username text, reply text, authdate timestamp, nasipaddress text, callingstationid text
+            ) ON COMMIT DROP""")
+            cur.execute("""CREATE TEMP TABLE radacct (
+                username text, nasipaddress inet, acctstarttime timestamp, acctstoptime timestamp,
+                acctupdatetime timestamp, callingstationid text, acctsessiontime integer, acctinterval integer
+            ) ON COMMIT DROP""")
+            cur.execute("""INSERT INTO radpostauth SELECT 'busy', 'Access-Accept',
+                (now() AT TIME ZONE 'UTC') - (4*n+20) * interval '1 second', '192.0.2.8', '192.0.2.100'
+                FROM generate_series(1, 4000) n""")
+            cur.execute("""INSERT INTO radacct SELECT username, nasipaddress::inet, authdate,
+                authdate + interval '1 second', NULL, callingstationid, 1, NULL FROM radpostauth""")
+            # Accounting-only starts, including old ongoing sessions. No Access-Accept is retained.
+            cur.execute("""INSERT INTO radacct SELECT 'active-' || n, '192.0.2.8'::inet,
+                (now() AT TIME ZONE 'UTC') - (CASE WHEN n=1 THEN 72 ELSE 1 END) * interval '1 hour',
+                NULL, (now() AT TIME ZONE 'UTC') - interval '1 minute', '192.0.2.101', NULL, 120
+                FROM generate_series(1, 325) n""")
+            cur.execute("""INSERT INTO radacct VALUES ('long-closed', '192.0.2.8',
+                (now() AT TIME ZONE 'UTC') - interval '4 days', (now() AT TIME ZONE 'UTC') - interval '2 hours',
+                NULL, '192.0.2.102', 338400, NULL)""")
+        CommandEvent.objects.create(username="long-closed", device_ip=ip, source_ip="192.0.2.102",
+                                    received_at=now - timedelta(hours=3), kind="command", command="show version")
+        owner = User.objects.create_user(username="scale-admin", role="admin")
+        self.client.force_login(owner)
+        with (
+            patch.object(selectors, "DB", "default"),
+            patch.object(selectors, "_login_columns", return_value={"nasipaddress", "callingstationid"}),
+            patch.object(selectors, "_LOGIN_COLS", {"offset": 0, "acct": {"acctinterval"}}),
+            patch.object(session_log.radius, "nas_addresses", return_value=[(ip, "cisco")]),
+            patch.object(session_log.radius, "namer", return_value=lambda ip: "Core"),
+        ):
+            live = session_log.active_sessions()
+            self.assertEqual(len(live), 325)
+            self.assertEqual(len({s["key"] for s in live}), 325)
+            report = report_index.begin(owner.pk, report_index.scope_key({"hours": 24}), {})
+            start = time.perf_counter()
+            report_index.build(report, session_log, since=now-timedelta(hours=24), until=now,
+                               now=now, include_open=True)
+            elapsed = time.perf_counter() - start
+            report.refresh_from_db()
+            self.assertTrue(report.coverage["complete"])
+            active = report_index.page(report, result="active", size=100)
+            self.assertEqual((active["total"], active["pages"]), (325, 4))
+            self.assertEqual(len(report_index.page(report, result="active", size=100, number=4)["sessions"]), 25)
+            busy = report_index.page(report, user="busy", size=100)
+            self.assertEqual((busy["total"], busy["pages"]), (4000, 40))
+            self.assertEqual(len(report_index.page(report, user="busy", size=100, number=40)["sessions"]), 100)
+            closed = report_index.page(report, user="long-closed")
+            self.assertEqual(closed["total"], 1)
+            self.assertEqual(closed["sessions"][0]["status"], "closed")
+            self.assertEqual(closed["sessions"][0]["commands"], 1)
+            print(f"RADIUS REPORT sessions={report.period['totals']['sessions']} active={len(live)} build_seconds={elapsed:.3f}")

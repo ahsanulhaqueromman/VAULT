@@ -7,6 +7,7 @@ matching the accounting session to the login it belongs to: same user, started a
 address.
 """
 import ipaddress
+from bisect import bisect_left, bisect_right
 from datetime import timedelta
 
 SAME_LOGIN = timedelta(minutes=2)   # the accounting Start follows the Access-Accept within this long
@@ -26,49 +27,84 @@ def user_address(calling_station_id):
         return ""
 
 
-def place_stops(stops, logins, devices):
-    """Accounting Stops -> [(username, device address, stop time, session start or None)], each on the device
-    the user logged in to. The session start tells which login the Stop ends (see domain/commandlog/sessions.py).
+def nearest_login(started, login_times, *, before=None, window=SAME_LOGIN):
+    """Index of the nearest timestamp in a sorted timeline, within the inclusive window.
 
-    stops: (username, nas_ip, session start, stop time, Calling-Station-Id) from radacct.
+    Exact ties prefer the earliest timestamp and first occurrence, as in login_of.
+    A cutoff prevents a Stop from matching a login after the Stop occurred.
+    """
+    if started is None or not login_times:
+        return None
+    hi = bisect_right(login_times, before) if before is not None else len(login_times)
+    pos = bisect_left(login_times, started, hi=hi)
+    candidates = []
+    if pos < hi:
+        candidates.append(pos)
+    if pos:
+        candidates.append(bisect_left(login_times, login_times[pos - 1], hi=pos))
+    if not candidates:
+        return None
+    best = min(candidates, key=lambda i: (abs(login_times[i] - started), i))
+    return best if abs(login_times[best] - started) <= window else None
+
+
+def place_stops(stops, logins, devices, *, with_source=False):
+    """Place accounting Stops (or open accounting rows) on the device logged in to.
+
+    stops: (username, nas_ip, session start, stop/last seen, Calling-Station-Id).
     logins: (username, device address, login time, user's address or "") from radpostauth.
-    devices: the device addresses the Session Log shows.
-    A stop reported under one of those addresses stays there. Any other (the private NAS-IP-Address of a device
-    behind NAT) moves to the login of the same user that started within SAME_LOGIN of the accounting session,
-    from the same address when both rows know it - the closest one. A stop that matches no login is dropped:
-    it is another device's, not one the Session Log shows."""
-    by_user = {}
-    for user, device, t, source in logins:
-        by_user.setdefault(user.casefold(), []).append((t, device, source or ""))
-    window = SAME_LOGIN.total_seconds()
+    Known NAS addresses stay in place; NAT addresses need a matching login of the
+    same account and compatible source. Index both the account and source timeline
+    once: matching thousands of sessions from one account is O(n log n), not O(n²).
+    With with_source=True, include the accounting source as a fifth field (or the
+    matched login's source if that NAT accounting row did not name one).
+    """
+    records = {}
+    for i, (user, device, t, source) in enumerate(logins):
+        key = user.casefold()
+        record = (t, i, device, source or "")
+        records.setdefault((key, None), []).append(record)
+        records.setdefault((key, source or ""), []).append(record)
+    indexes = {}
+    for key, rows in records.items():
+        rows.sort()
+        indexes[key] = ([r[0] for r in rows], rows)
+
     out = []
     for user, nas_ip, start, stop, calling in stops:
+        source = user_address(calling)
         if nas_ip in devices:
-            out.append((user, nas_ip, stop, start))
+            result = (user, nas_ip, stop, start)
+            out.append((*result, source) if with_source else result)
             continue
         if start is None:
             continue
-        source = user_address(calling)
+        key = user.casefold()
         best = None
-        for t, device, login_source in by_user.get(user.casefold(), ()):
-            if source and login_source and source != login_source:
-                continue
-            gap = abs((t - start).total_seconds())
-            if gap <= window and (best is None or gap < best[0]):
-                best = (gap, device)
+        for src in (source, "") if source else (None,):
+            times, rows = indexes.get((key, src), ((), ()))
+            i = nearest_login(start, times, before=stop)
+            if i is not None:
+                t, order, device, login_source = rows[i]
+                candidate = (abs(t - start), order, device, login_source)
+                if best is None or candidate < best:
+                    best = candidate
         if best:
-            out.append((user, best[1], stop, start))
+            result = (user, best[2], stop, start)
+            out.append((*result, source or best[3]) if with_source else result)
     return out
 
 
 def login_of(started, login_times):
-    """Which of `login_times` an accounting session that began at `started` belongs to: the index of the closest
-    one within SAME_LOGIN, else None (also when the start is unknown)."""
+    """Closest login within SAME_LOGIN, including unsorted sequences (legacy API).
+
+    Use nearest_login for a reusable sorted timeline instead of scanning each time.
+    """
     if started is None:
         return None
-    gaps = [(abs((t - started).total_seconds()), i) for i, t in enumerate(login_times)]
-    gaps = [g for g in gaps if g[0] <= SAME_LOGIN.total_seconds()]
-    return min(gaps)[1] if gaps else None
+    gaps = [(abs(t - started), i) for i, t in enumerate(login_times)]
+    best = min(gaps, default=None)
+    return best[1] if best is not None and best[0] <= SAME_LOGIN else None
 
 
 def still_open(seen, interval, now):

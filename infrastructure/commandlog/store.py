@@ -283,6 +283,9 @@ class DjangoRadiusLogins:
     def accounting_stops(self, since, nas_ips, username, until, usernames, **kwargs):
         return self._read(radius.accounting_stops, since, nas_ips, username, until=until, usernames=usernames, **kwargs)
 
+    def accounting_stop_devices(self, since, until, nas_ips):
+        return self._read(radius.accounting_stop_devices, since, until, nas_ips)
+
     def accounting_open(self, since, nas_ips, username, usernames, **kwargs):
         return self._read(radius.accounting_open, since, nas_ips, username, usernames=usernames, **kwargs)
 

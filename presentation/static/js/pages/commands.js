@@ -151,8 +151,8 @@ function renderCmdStatus(){
       `If it is an old address the device no longer sends from, or not your device, nothing has to change.`,
       `Then dismiss this note.`],"rejected"));
   }
-  if(r.dropped)notes.push(cmdNote(`${fmtNum(r.dropped)} message${r.dropped===1?" was":"s were"} dropped`,"because a sender exceeded the rate limit or the database backlog filled the queue.",[
-    "Check database availability and reduce excessive syslog traffic.",
+  if(r.dropped)notes.push(cmdNote(`${fmtNum(r.dropped)} message${r.dropped===1?" was":"s were"} dropped`,"because a device or the receiver exceeded its processing capacity, the database backlog filled, or a UDP copy was suppressed.",[
+    "Check database availability, transport and receiver load; tune DBMS_SYSLOG_RATE_PER_SECOND only within available capacity.",
     `Then dismiss this note.`],"dropped"));
   box.innerHTML=notes.join("");
   box.querySelectorAll("[data-cmd-dismiss]").forEach(b=>b.onclick=async()=>{

@@ -9,7 +9,7 @@ import subprocess
 import threading
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connections, transaction
 from django.db.models import Q
 
 from core.nthash import nt_hash
@@ -399,19 +399,50 @@ _FIREWALL_DIRTY = False
 
 
 def name_nas_from_syslog(ip, hostname):
-    """Give the NAS Clients entry of `ip` the name the device sends in its syslog (Cisco "logging origin-id
-    hostname", Huawei / Juniper headers), but only while that entry has no name of its own: added without
-    one, its name is its address. A name someone typed is never changed. FreeRADIUS uses the name only as
-    a label, so nothing has to restart. Returns True when a name was written."""
+    """Compatibility entry point for one source; see name_nas_batch_from_syslog."""
+    return bool(name_nas_batch_from_syslog([(ip, hostname)]))
+
+
+def name_nas_batch_from_syslog(names):
+    """Set empty or address-only NAS labels from device names, without overwriting
+    manual names. UPDATE ... RETURNING identifies exactly the changed labels, even
+    if multiple receivers or an administrator edit the same device concurrently.
+    The audit trail is best-effort, as for the existing single-source mutation.
+    """
     import re
-    hostname = re.sub(r"[^A-Za-z0-9._-]", "", (hostname or "").strip())[:32]
-    if not ip or not hostname or hostname == ip:
-        return False
-    changed = Nas.objects.filter(nasname=ip).filter(Q(shortname="") | Q(shortname=ip)).update(shortname=hostname)
+    candidates = {}
+    for ip, hostname in names:
+        hostname = re.sub(r"[^A-Za-z0-9._-]", "", (hostname or "").strip())[:32]
+        if ip and hostname and hostname != ip:
+            candidates[ip] = hostname
+    if not candidates:
+        return 0
+    rows = sorted(candidates.items())
+    table = connections[DB].ops.quote_name(Nas._meta.db_table)
+    changed = set()
+    batch_size = 500
+    with transaction.atomic(using=DB), connections[DB].cursor() as cursor:
+        for start in range(0, len(rows), batch_size):
+            batch = rows[start:start + batch_size]
+            values = ", ".join(["(%s, %s)"] * len(batch))
+            cursor.execute(
+                f"UPDATE {table} AS nas SET shortname = incoming.hostname "
+                + f"FROM (VALUES {values}) AS incoming(ip, hostname) "
+                + "WHERE nas.nasname = incoming.ip AND (nas.shortname = '' OR nas.shortname = nas.nasname) "
+                + "RETURNING nas.nasname, nas.shortname",
+                [value for row in batch for value in row],
+            )
+            changed.update(cursor.fetchall())
     if changed:
-        audit("system", "nas.name", ip, f"name {hostname} taken from the device's syslog")
-        logger.info("NAS Clients: %s is now named %s (from its syslog)", ip, hostname)
-    return bool(changed)
+        try:
+            AuditLog.objects.using(DB).bulk_create(
+                [AuditLog(actor="system", action="nas.name", target=ip[:200],
+                          detail=f"name {name} taken from the device's syslog")
+                 for ip, name in sorted(changed)], batch_size=batch_size)
+        except Exception as exc:
+            logger.error("RADIUS audit unavailable for nas.name (%s)", type(exc).__name__)
+        logger.info("NAS Clients: %s unnamed device labels updated from syslog", len(changed))
+    return len(changed)
 
 
 def update_nas_type(device, vendor):

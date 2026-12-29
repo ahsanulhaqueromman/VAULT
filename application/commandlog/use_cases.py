@@ -7,7 +7,8 @@ rest). A RADIUS database that cannot be read only makes the sessions less comple
 first command and have no RADIUS logout. Presentation gets an instance from config/container.py.
 """
 import logging
-from collections import Counter
+from bisect import bisect_left
+from collections import Counter, defaultdict
 from datetime import timedelta
 
 from domain.commandlog import break_glass, hardware_alarms, radius_events, rules
@@ -29,6 +30,42 @@ def _identity_batches(counts):
         size += count
     if batch:
         yield tuple(batch)
+
+
+def _accounting_start_events(events):
+    """Return an indexed helper to restore missing login context for known NAS accounting.
+
+    A real login within the correlation window is preferred. Accounting starts outside
+    the read window (or without any matching login) are independent evidence, not a
+    guessed login. Never manufacture a login for an unrecognised NAT address.
+    """
+    by_source = defaultdict(list)
+    for e in events:
+        if e["kind"] == "login":
+            key = (e["username"].casefold(), e["device_ip"])
+            by_source[key + (None,)].append(e["ts"])
+            by_source[key + (e["source_ip"],)].append(e["ts"])
+    for times in by_source.values():
+        times.sort()
+    added = set()
+
+    def add(username, ip, started, source):
+        if started is None:
+            return
+        key = (username.casefold(), ip)
+        # an address-less login is eligible; a different known address is not.
+        candidates = (by_source[key + (source,)], by_source[key + ("",)]) if source else (by_source[key + (None,)],)
+        for times in candidates:
+            i = bisect_left(times, started)
+            if any(abs(t - started) <= radius_events.SAME_LOGIN for t in times[max(0, i - 1):i + 1]):
+                return
+        ident = key + (started, source)
+        if ident not in added:
+            events.append({"id": 0, "ts": started, "username": username, "device_ip": ip,
+                           "kind": "login", "command": "", "source_ip": source, "result": "",
+                           "radius": True, "accounting_start": True})
+            added.add(ident)
+    return add
 
 
 class SessionLogUseCases:
@@ -88,13 +125,18 @@ class SessionLogUseCases:
         for username, ip, t, source in logins:
             events.append({"id": 0, "ts": t, "username": username, "device_ip": ip, "kind": "login",
                            "command": "", "source_ip": source, "result": "", "radius": True})
-        stopping, online = set(), []
+        restore_start = _accounting_start_events(events)
+        stopping, online = set(report_context.get("stopping", ())) if report_context else set(), []
         try:   # logouts from RADIUS accounting (Stop), for devices whose syslog logout message does not arrive
             stops = self.radius.accounting_stops(read_from, devices, user, until, {u for u, *_ in logins}, **read_options)
-            for username, ip, t, started in radius_events.place_stops(stops, logins, devices):
+            direct_stops = {(u.casefold(), ip, started, stop) for u, ip, started, stop, _ in stops if ip in devices}
+            for username, ip, t, started, source in radius_events.place_stops(stops, logins, devices, with_source=True):
                 stopping.add(ip)
+                # The known NAS accounting row supplies the original start, even if it predates look-back.
+                if started is not None and started <= t and (username.casefold(), ip, started, t) in direct_stops:
+                    restore_start(username, ip, started, source)
                 events.append({"id": 0, "ts": t, "username": username, "device_ip": ip, "kind": "logout",
-                               "command": "", "source_ip": "", "result": "", "radius": True, "started": started})
+                               "command": "", "source_ip": source, "result": "", "radius": True, "started": started})
         except Unavailable:
             logger.debug("Session Log: no RADIUS accounting (radacct) to read logouts from")
             unavailable.append("RADIUS accounting stops")
@@ -115,22 +157,23 @@ class SessionLogUseCases:
                 open_rows = [r for r in rows if radius_events.still_open(r[3], r[5] if len(r) > 5 else None, now)]
                 interim_rows = [r[:5] for r in open_rows if _has_interim(r)]
                 stop_only_rows = [r[:5] for r in open_rows if not _has_interim(r)]
-                # An uninterrupted session may predate even the login look-back. Its accounting
-                # Start is usable for a known NAS with fresh Interim-Updates. Do not guess NAT mappings.
-                for username, ip, started, _, calling in interim_rows:
-                    if ip in devices and started is not None and started < read_from:
-                        events.append({"id": 0, "ts": started, "username": username, "device_ip": ip,
-                                       "kind": "login", "command": "", "result": "", "radius": True,
-                                       "source_ip": radius_events.user_address(calling)})
+                # Fresh interim accounting is positive evidence of an open session, including
+                # those without a recorded Access-Accept; older stop-only accounting is trusted
+                # only for devices known to send Stops.
+                trusted_rows = interim_rows + [r for r in stop_only_rows if r[1] in stopping]
+                for username, ip, started, seen, calling in trusted_rows:
+                    if ip in devices and started is not None and started <= now:
+                        restore_start(username, ip, started, radius_events.user_address(calling))
                 online = [
-                    (u, ip, started)
-                    for u, ip, _seen, started in radius_events.place_stops(interim_rows, logins, devices)
+                    (u, ip, started, source)
+                    for u, ip, _seen, started, source in radius_events.place_stops(interim_rows, logins, devices, with_source=True)
+                    if started is not None and started <= now
                 ]
                 if stopping and stop_only_rows:
                     online.extend(
-                        (u, ip, started)
-                        for u, ip, _seen, started in radius_events.place_stops(stop_only_rows, logins, devices)
-                        if ip in stopping
+                        (u, ip, started, source)
+                        for u, ip, _seen, started, source in radius_events.place_stops(stop_only_rows, logins, devices, with_source=True)
+                        if ip in stopping and started is not None and started <= now
                     )
             except Unavailable:
                 logger.debug("Session Log: open RADIUS accounting sessions could not be read")
@@ -151,14 +194,15 @@ class SessionLogUseCases:
         return {"hours": hours, "sessions": out, "totals": totals, "truncated": truncated,
                 "unavailable": unavailable}
 
-    def report_batches(self, *, since, until, now, q="", device="", include_open=False):
+    def report_batches(self, *, since, until, now, q="", device="", include_open=False, active_only=False):
         """Yield complete reconstructed rows per identity rather than cutting a raw-event page.
 
         Each batch also carries any unavailable source diagnostics. The report index must not publish
         an authoritative complete result if identity discovery or one of these sources fails.
         """
         read_from = since - rules.LOOK_BACK
-        users = Counter(self.store.session_usernames(read_from, until, device))
+        identity_since = now - sessions_rules.OPEN_FOR if active_only else read_from
+        users = Counter(self.store.session_usernames(identity_since, until, device))
         unavailable = []
         devices = set(self.store.syslog_devices())
         try:
@@ -169,7 +213,7 @@ class SessionLogUseCases:
             devices &= {device}
         try:
             open_since = now - radius_events.OPEN_FRESH if include_open else None
-            radius_users, source_unavailable = self.radius.report_usernames(read_from, until, devices,
+            radius_users, source_unavailable = self.radius.report_usernames(identity_since, until, devices,
                                                                            open_since=open_since)
             users.update(radius_users)
             unavailable.extend(source_unavailable)
@@ -180,19 +224,34 @@ class SessionLogUseCases:
             save_known = self.store.save_reporters(now - SAVE_REPORT_WINDOW)
         except Unavailable:
             unavailable.append("Configuration save history")
-        context = {"devices": devices, "save_known": save_known, "namer": self.namer()}
+        stopping = ()
+        if include_open:
+            try:
+                stopping = self.radius.accounting_stop_devices(read_from, until, devices)
+            except Unavailable:
+                unavailable.append("RADIUS stop device coverage")
+        context = {"devices": devices, "save_known": save_known, "namer": self.namer(), "stopping": stopping}
         yield {"sessions": [], "unavailable": unavailable, "truncated": False}
         # Avoid a separate round-trip to both databases per account. Keep busy identities
         # whole, even if they alone exceed the target, so a page never cuts a session in two.
         for batch in _identity_batches(users):
-            yield self.sessions(q=q, user=batch, device=device, with_events=True, limit=None,
+            yield self.sessions(q=q, user=batch, device=device, with_events=not active_only, limit=None,
                                 since=since, until=until, complete=True, as_of=now,
                                 include_open=include_open, report_context=context)
 
     def active_sessions(self):
         """Sessions with no logout and recent activity (the Dashboard's Active Sessions card)."""
-        since = self.clock() - timedelta(hours=12)
-        return [s for s in self.sessions(hours=24, since=since, limit=None)["sessions"] if s["status"] == "active"]
+        now = self.clock()
+        since = now - radius_events.OPEN_FRESH
+        # Candidate identities come only from recent activity or fresh accounting.
+        # Reconstruct each candidate completely, with no arbitrary event or row cap.
+        rows, missing = [], set()
+        for batch in self.report_batches(since=since, until=now, now=now, include_open=True, active_only=True):
+            rows.extend(s for s in batch["sessions"] if s["status"] == "active")
+            missing.update(batch["unavailable"])
+        if missing:
+            logger.warning("Active Sessions coverage incomplete: %s", ", ".join(sorted(missing)))
+        return sorted(rows, key=lambda s: s["start"] or s["last"], reverse=True)
 
     def last_changes(self, hours=24 * 7):
         """{device ip: (time, username)} of each device's newest configuration change in the last `hours`."""

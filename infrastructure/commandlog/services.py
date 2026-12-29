@@ -2,7 +2,7 @@
 import logging
 import time
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import F
 from django.utils import timezone
 
@@ -34,29 +34,55 @@ def record(events, stats, now=None):
                                                            kind=e["kind"], command=redact_command(e["command"]),
                                                            result=e["result"], vendor=e["vendor"])
                                               for e in events], batch_size=500)
-        for ip, s in stats.items():
-            source, _ = SyslogSource.objects.get_or_create(ip=ip, defaults={"first_seen": now, "last_seen": now})
-            changes = {"last_seen": now, "received": F("received") + s["received"],
-                       "recognized": F("recognized") + s["recognized"]}
-            if s.get("sample"):
-                changes["last_unrecognized"] = redact_command(s["sample"], 500)
-            if s.get("hostname"):
-                changes["hostname"] = s["hostname"][:64]
-            SyslogSource.objects.filter(pk=source.pk).update(**changes)
+        if stats:
+            _upsert_sources(stats, now)
     now_mono = time.monotonic()
     if now_mono >= _radius_retry_at:
-        if len(_named) >= MAX_NAMED:
+        keys = {(ip, s["hostname"]) for ip, s in stats.items() if s.get("hostname")}
+        if len(_named | keys) > MAX_NAMED:
             _named.clear()
-        for ip, s in stats.items():   # a NAS entry added without a name gets the device's own name
-            key = (ip, s.get("hostname") or "")
-            if key[1] and key not in _named:
-                try:
-                    radius.name_nas_from_syslog(*key)
-                    _named.add(key)
-                except Exception:
-                    globals()["_radius_retry_at"] = now_mono + RADIUS_NAME_BACKOFF
-                    logger.exception("Could not name NAS Clients entry %s from its syslog", ip)
-                    break
+        pending = keys - _named
+        if pending:
+            try:
+                radius.name_nas_batch_from_syslog(pending)
+                _named.update(pending)
+            except Exception:
+                globals()["_radius_retry_at"] = now_mono + RADIUS_NAME_BACKOFF
+                logger.exception("Could not name NAS Clients entries from syslog")
+
+
+SOURCE_BATCH_SIZE = 500
+
+
+def _upsert_sources(stats, now):
+    """PostgreSQL atomic upserts: no read/modify/write race and no query per device.
+
+    Preserve first_seen and the previous sample/hostname when the batch has none.
+    Sort keys for consistent lock order even when batches overlap.
+    """
+    table = connection.ops.quote_name(SyslogSource._meta.db_table)
+    rows = [(ip, now, now, s["received"], s["recognized"],
+             redact_command(s.get("sample") or "", 500), (s.get("hostname") or "")[:64])
+            for ip, s in sorted(stats.items())]
+    # Keep statement/parameter sizes bounded. PostgreSQL supports these conflict
+    # expressions, unlike Django bulk_create(update_conflicts=True) which overwrites.
+    suffix = f"""
+        ON CONFLICT (ip) DO UPDATE SET
+            last_seen = GREATEST({table}.last_seen, EXCLUDED.last_seen),
+            received = {table}.received + EXCLUDED.received,
+            recognized = {table}.recognized + EXCLUDED.recognized,
+            last_unrecognized = COALESCE(NULLIF(EXCLUDED.last_unrecognized, ''), {table}.last_unrecognized),
+            hostname = COALESCE(NULLIF(EXCLUDED.hostname, ''), {table}.hostname)
+    """
+    with connection.cursor() as cursor:
+        for start in range(0, len(rows), SOURCE_BATCH_SIZE):
+            batch = rows[start:start + SOURCE_BATCH_SIZE]
+            values = ", ".join(["(%s, %s, %s, %s, %s, %s, %s)"] * len(batch))
+            cursor.execute(
+                f"INSERT INTO {table} (ip, first_seen, last_seen, received, recognized, last_unrecognized, hostname) "
+                + "VALUES " + values + suffix,
+                [value for row in batch for value in row],
+            )
 
 
 # ---------- hardware alarms (power supply, fan, temperature, CPU) ----------

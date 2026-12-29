@@ -7,13 +7,14 @@ Stop, started (the accounting session's start). application/commandlog/use_cases
 the database and RADIUS and hands them to assemble().
 """
 import re
+from collections import OrderedDict
 from datetime import timedelta
 
-from domain.commandlog.radius_events import login_of
+from domain.commandlog.radius_events import nearest_login
 from domain.commandlog.syslog_parsers import AUTOSAVE_VENDORS, change_state, classify_change, command_mode
 
 SESSION_GAP = timedelta(minutes=30)      # this long without activity (and no logout) = the next action is a new session
-SAME_MOMENT = timedelta(seconds=15)      # two login (or logout) messages this close are the same login (or logout)
+SAME_MOMENT = timedelta(seconds=15)     # potential copies of one login/logout; an intervening boundary wins
 OPEN_FOR = timedelta(minutes=5)        # no logout and active this recently = shown as "Active"
 REFUSED_CLOSE = timedelta(minutes=2)   # a disconnect this soon after a refused login is that connection closing
 
@@ -33,65 +34,155 @@ def new_session(username, device_ip, start, login):
             "closed": False, "logins": [start] if login and start else []}
 
 
-def _radius_stop(out, cur, e):
-    """A RADIUS accounting Stop ends the session of the login it began with - not simply the one open now: a
-    MikroTik WebFig refresh or Winbox reconnect logs in again and only then stops the previous session, and that
-    Stop must not close the new one. A Stop whose start is unknown, or that matches no login seen, ends the open
-    session only when its login was not seen (it began before the period)."""
+def _radius_stop(out, cur, e, login_times, login_sessions, inferred):
+    """Close the matching login, not whichever connection is currently newest.
+
+    Accounting timestamps are indexed as the events are read; a busy account no
+    longer rescans all preceding sessions for every Stop. A Stop with a known start
+    but no login still supplies enough evidence for a closed inferred session.
+    """
     started = e.get("started")
-    # One login is often reported more than once (the RADIUS Access-Accept, and the device's own syslog login
-    # line or lines): every copy within SAME_MOMENT of the session's newest login is that newest login, so a Stop
-    # whose start is nearest the RADIUS copy still ends the session.
-    logins = [(t, s, s["logins"][-1] - t <= SAME_MOMENT) for s in out for t in s["logins"]]
-    which = login_of(started, [t for t, _, _ in logins])
+    which = nearest_login(started, login_times)
     if which is not None:
-        _, s, latest = logins[which]
-        if latest and not s["closed"]:
-            s.update(end=e["ts"], closed=True)
-            if s is cur:
-                s["last"] = e["ts"]
-        return                      # the Stop of an earlier login of this session, or of one already closed
-    if cur and not cur["closed"] and (started is None or not cur["logins"]):
+        s = login_sessions[which]
+        if s["logins"][-1] - login_times[which] <= SAME_MOMENT:
+            if not s["closed"]:
+                s.update(end=e["ts"], last=e["ts"], closed=True)
+                s["source_ip"] = s["source_ip"] or e["source_ip"]
+            return s
+        return None
+    if started is not None and started in inferred:
+        return
+    if cur and not cur["closed"] and (started is None or not cur["logins"] and started <= cur["start"]):
         cur.update(end=e["ts"], last=e["ts"], closed=True)
+        if started is not None:
+            cur["start"] = started
+            inferred.add(started)
+        return cur
+    elif started is not None and started <= e["ts"]:
+        session = new_session(e["username"], e["device_ip"], started, False)
+        session.update(end=e["ts"], last=e["ts"], closed=True, source_ip=e["source_ip"])
+        out.append(session)
+        inferred.add(started)
+        return session
 
 
-def build(items, held_starts=()):
-    """items of ONE user on ONE device, oldest first -> sessions. See SESSION_GAP / SAME_MOMENT."""
-    out, cur, refused = [], None, None
+def _matched_held_times(items, starts):
+    times = [e["ts"] for e in items if e["kind"] == "login"]
+    return {times[i] for start in starts if (i := nearest_login(start, times)) is not None}
+
+
+def build(items, held_starts=(), *, held_matches=None):
+    """items of ONE user on ONE device/source, oldest first -> sessions.
+
+    Duplicate syslog/RADIUS observations without an intervening logout belong to
+    one login. Distinct RADIUS accepts and explicit logout boundaries must not be
+    collapsed merely because they are close together. A WebFig-style refresh with
+    overlapping accounting Stop may keep an empty logical session continuous.
+    """
+    if held_matches is None:
+        held_matches = _matched_held_times(items, held_starts)
+    out, cur, refused, recent_radius_close = [], None, None, None
+    login_times, login_sessions = [], []
+    inferred = set()
+    # A refresh logs in again before stopping the preceding accounting session.
+    # Pre-index Stops by the nearest *RADIUS* login so the exceptional coalescing
+    # rule does not mistake an arbitrary later login (up to 30m) for a refresh.
+    accepts = [e["ts"] for e in items if e["kind"] == "login" and e.get("radius")]
+    all_logins = [e["ts"] for e in items if e["kind"] == "login"]
+    stop_time, confirmed_until = {}, {}
+    for e in items:
+        if e["kind"] == "logout" and e.get("radius"):
+            match = nearest_login(e.get("started"), accepts, before=e["ts"])
+            if match is not None:
+                start = accepts[match]
+                stop_time[start] = min(stop_time.get(start, e["ts"]), e["ts"])
+            match = nearest_login(e.get("started"), all_logins, before=e["ts"])
+            if match is not None:
+                start = all_logins[match]
+                confirmed_until[start] = min(confirmed_until.get(start, e["ts"]), e["ts"])
+
+    def record_login(session, event):
+        t = event["ts"]
+        login_times.append(t)
+        login_sessions.append(session)
+        session["last"] = t
+        if event.get("radius"):
+            session["radius_login"] = t
+        else:
+            session["syslog_login"] = t
+        if t in confirmed_until:
+            session["accounting_until"] = max(session.get("accounting_until", t), confirmed_until[t])
+        if t in held_matches:
+            session["held_latest"] = t
+        session["source_ip"] = session["source_ip"] or event["source_ip"]
+
     for e in items:
         t, kind = e["ts"], e["kind"]
         if kind == "login-failed":
             refused = t                 # refused logins are not sessions (they are on Authentication Audit)
             continue
         if kind == "login":
-            if cur and not cur["closed"] and not cur["events"] and t - cur["last"] <= SESSION_GAP:
-                cur["last"] = t                       # the same login reported twice (RADIUS + syslog, repeats)
+            duplicate = False
+            if cur and not cur["closed"] and cur["logins"]:
+                previous = cur.get("radius_login")
+                if e.get("radius") and previous is not None and previous != t:
+                    # A second Access-Accept is real evidence of another login.
+                    # Preserve the existing logical WebFig refresh behavior only
+                    # for a longer (not rapid) overlap with its old Stop.
+                    stop = stop_time.get(previous)
+                    duplicate = (not cur["events"] and SAME_MOMENT < t - previous <= SESSION_GAP
+                                 and stop is not None and t <= stop <= t + SAME_MOMENT and not _held_open(cur))
+                else:
+                    # The RADIUS and device copies may straddle an immediate command.
+                    other = cur.get("syslog_login" if e.get("radius") else "radius_login")
+                    cross_source = other is not None and t - other <= SAME_MOMENT
+                    duplicate = (t - cur["logins"][-1] <= SAME_MOMENT and (not cur["events"] or cross_source))
+            if duplicate:
                 cur["login_seen"] = True
                 cur["logins"].append(t)
-                cur["source_ip"] = cur["source_ip"] or e["source_ip"]
+                record_login(cur, e)
                 continue
-            if cur and not cur["closed"]:
-                cur["superseded"] = True              # a new login by the same user on the same device: the old one is over
+            if cur and not cur["closed"] and not _held_open(cur):
+                cur["superseded"] = True
             cur = new_session(e["username"], e["device_ip"], t, True)
-            cur["source_ip"] = e["source_ip"]
+            record_login(cur, e)
             out.append(cur)
+            refused = None
             continue
         if kind == "logout":
-            if e.get("radius"):     # RADIUS accounting Stop: ends the session of the login it belongs to
-                _radius_stop(out, cur, e)
+            if e.get("radius"):
+                matched = _radius_stop(out, cur, e, login_times, login_sessions, inferred)
+                if matched is not None:
+                    recent_radius_close = (t, matched)
                 continue
+            # The previous accounting Stop can precede a slow device's duplicate
+            # logout line, even after a new Login. Only prefer such a duplicate
+            # when the current login has its own, later accounting Stop and the
+            # device line is nearer the previous Stop. Otherwise preserve the
+            # device logout as an independent boundary instead of guessing.
+            if recent_radius_close and cur and not cur["closed"] and cur.get("accounting_until"):
+                previous_stop, previous = recent_radius_close
+                if (previous is not cur and not previous.get("syslog_logout")
+                        and timedelta(0) <= t - previous_stop <= SAME_MOMENT
+                        and t - previous_stop < abs(cur["accounting_until"] - t)):
+                    previous["syslog_logout"] = t
+                    previous["source_ip"] = previous["source_ip"] or e["source_ip"]
+                    continue
             if cur and cur["closed"] and cur["end"] and t - cur["end"] <= SAME_MOMENT:
-                cur["source_ip"] = cur["source_ip"] or e["source_ip"]     # the same logout reported twice
+                cur["source_ip"] = cur["source_ip"] or e["source_ip"]
+                cur["syslog_logout"] = t
                 continue
             if (not cur or cur["closed"]) and refused and timedelta(0) <= t - refused <= REFUSED_CLOSE:
-                continue    # the refused connection closing (Cisco SSH2_CLOSE after a failed login): no session
-            if not cur or cur["closed"] or (t - cur["last"] > SESSION_GAP and not _held_open(cur, held_starts)):
-                cur = new_session(e["username"], e["device_ip"], None, False)   # began before the period / not seen
+                continue
+            if not cur or cur["closed"] or (not cur["login_seen"] and t - cur["last"] > SESSION_GAP):
+                cur = new_session(e["username"], e["device_ip"], None, False)
                 out.append(cur)
-            cur.update(end=t, last=t, closed=True)
+            cur.update(end=t, last=t, closed=True, syslog_logout=t)
             cur["source_ip"] = cur["source_ip"] or e["source_ip"]
             continue
-        if not cur or cur["closed"] or (t - cur["last"] > SESSION_GAP and not _held_open(cur, held_starts)):
+        if not cur or cur["closed"] or (t - cur["last"] > SESSION_GAP and not _held_open(cur)
+                                       and t > cur.get("accounting_until", cur["last"])):
             cur = new_session(e["username"], e["device_ip"], t, False)
             out.append(cur)
         counted = True
@@ -130,10 +221,10 @@ def build(items, held_starts=()):
             if kind == "command" and e.get("mode_action"):
                 cur["mode_commands"] += 1
         cur["source_ip"] = cur["source_ip"] or e["source_ip"]
-    return out
+    return sorted(out, key=lambda session: session["start"] or session["last"])
 
 
-def split_by_source(items):
+def split_by_source(items, held_starts=()):
     """items of ONE user on ONE device, oldest first -> one list per address the user came from, so several
     people sharing one account (same user name, different addresses, at the same time) get a session each
     instead of one merged session. Events that carry no address (RADIUS rows, Cisco command lines) follow the
@@ -145,9 +236,19 @@ def split_by_source(items):
     out - that made one login show as two sessions (an empty one, and one starting at the first command).
     A RADIUS Stop follows the login it ends."""
     real = [e for e in items if e["kind"] != "login-failed"]
-    if len({e["source_ip"] for e in real if e["source_ip"]}) < 2:
-        return [items]
+    accounting = [(e["started"], e["source_ip"]) for e in real if e["kind"] == "logout"
+                  and e.get("started") is not None and e["source_ip"]]
+    accounting.extend((started, source) for started, source in held_starts if started is not None and source)
     logins = [(e["ts"], e["source_ip"]) for e in real if e["kind"] == "login" and e["source_ip"]]
+    # The accounting start can supply an address even when neither Access-Accept
+    # nor any command has Calling-Station-Id. Otherwise the Stop could go to a
+    # different stream and make one actual session appear twice.
+    logins.extend(accounting)
+    logins.sort()
+    sources = {e["source_ip"] for e in real if e["source_ip"]} | {source for _, source in accounting}
+    if not sources:
+        return [items]
+    addressed_login_times = [t for t, _ in logins]
     # for each event, the next event after it that carries an address: (time, address)
     following, after = [None] * len(items), None
     for i in range(len(items) - 1, -1, -1):
@@ -155,37 +256,57 @@ def split_by_source(items):
         e = items[i]
         if e["source_ip"] and e["kind"] not in ("login-failed", "logout"):
             after = (e["ts"], e["source_ip"])
-    streams, active, last = {}, {}, ""      # active: address -> time of its latest event, while it is logged in
-    login_src = []                          # (login time, address it was given)
+    # Ordered by latest activity, so discarding stale addresses and finding the
+    # newest is amortized O(1) even for thousands of simultaneous sources.
+    streams, active, last = {}, OrderedDict(), ""
+    login_src, login_times = [], []
+    logins_by_source, latest_boundary = {}, {}
     for i, e in enumerate(items):
         src = e["source_ip"]
         if not src and e["kind"] == "login":
-            near = [(abs((e["ts"] - t).total_seconds()), s) for t, s in logins]
-            near = [n for n in near if n[0] <= 120]
+            nearest = nearest_login(e["ts"], addressed_login_times)
             nxt = following[i]
-            if near:
-                src = min(near)[1]
+            if nearest is not None:
+                src = logins[nearest][1]
             elif nxt and nxt[0] - e["ts"] <= SESSION_GAP:
                 src = nxt[1]
+            if src:
+                e = {**e, "source_ip": src}
+        unresolved_stop = False
         if not src and e["kind"] == "logout" and e.get("started") is not None:
-            which = login_of(e["started"], [t for t, _ in login_src])
-            src = login_src[which][1] if which is not None else ""
-        if not src:
-            fresh = {s: t for s, t in active.items() if e["ts"] - t <= SESSION_GAP}
-            if len(fresh) > 1 and e["kind"] in ("command", "change"):
+            which = nearest_login(e["started"], login_times)
+            src = login_src[which] if which is not None else ""
+            unresolved_stop = not src and len(sources) > 1
+        if not src and not unresolved_stop:
+            while active and e["ts"] - next(iter(active.values())) > SESSION_GAP:
+                active.popitem(last=False)
+            if len(active) > 1 and e["kind"] in ("command", "change"):
                 # Keep every command, but do not attribute it to an arbitrary active
                 # source when several people share this account on this device.
                 e = {**e, "ambiguous_source": True}
             else:
-                src = max(fresh, key=fresh.get) if fresh else last
+                src = next(reversed(active)) if active else last or (next(iter(sources)) if len(sources) == 1 else "")
         if e["kind"] == "login":
-            login_src.append((e["ts"], src))
+            login_times.append(e["ts"])
+            login_src.append(src)
+            logins_by_source.setdefault(src, []).append(e["ts"])
+            previous = latest_boundary.get(src)
+            if e.get("radius") or src not in active or previous is None or e["ts"] - previous > SAME_MOMENT:
+                latest_boundary[src] = e["ts"]
         if src and e["kind"] != "login-failed":
-            last = src
+            stale_stop = False
             if e["kind"] == "logout":
-                active.pop(src, None)
+                if e.get("radius") and e.get("started") is not None:
+                    times = logins_by_source.get(src, ())
+                    match = nearest_login(e["started"], times)
+                    stale_stop = (match is not None and times[match] < latest_boundary.get(src, times[match]))
+                if not stale_stop:
+                    active.pop(src, None)
             else:
                 active[src] = e["ts"]
+                active.move_to_end(src)
+            if not stale_stop:
+                last = src
         stream = None if e.get("ambiguous_source") else src
         streams.setdefault(stream, []).append(e)
     return list(streams.values())
@@ -209,13 +330,42 @@ def saved_state(session, save_known=None):
     return saved.get(ip) is not None and saved[ip] >= real[ip][-1]
 
 
-def _held_open(session, starts):
-    """Is the newest login of this session one that RADIUS accounting still holds open (no Stop yet)?"""
-    logins = session["logins"]
-    if not logins:
-        return False
-    newest = [t for t in logins if logins[-1] - t <= SAME_MOMENT]
-    return any(login_of(started, newest) is not None for started in starts)
+def _held_open(session):
+    """Only an accounting start assigned to this login may keep it active."""
+    held = session.get("held_latest")
+    return held is not None and bool(session["logins"]) and session["logins"][-1] - held <= SAME_MOMENT
+
+
+def _build_group(items, starts):
+    parts = split_by_source(items, starts)
+    if not starts:
+        return [s for part in parts for s in build(part, held_matches=set())]
+    all_candidates, by_source = [], {}
+    for i, part in enumerate(parts):
+        # split_by_source routes a source-less login to its inferred stream.
+        # A real address in that stream is useful for accounting rows that know theirs.
+        source = next((e["source_ip"] for e in part if e["source_ip"]), "")
+        for e in part:
+            if e["kind"] != "login":
+                continue
+            row = (e["ts"], i)
+            all_candidates.append(row)
+            by_source.setdefault(source, []).append(row)
+
+    def index(rows):
+        rows.sort()
+        return [t for t, _ in rows], rows
+
+    all_index = index(all_candidates)
+    source_indexes = {source: index(rows) for source, rows in by_source.items()}
+    matched = {}
+    for start, source in starts:
+        times, rows = source_indexes.get(source, source_indexes.get("", ((), ()))) if source else all_index
+        nearest = nearest_login(start, times)
+        if nearest is not None:
+            t, part = rows[nearest]
+            matched.setdefault(part, set()).add(t)
+    return [s for i, part in enumerate(parts) for s in build(part, held_matches=matched.get(i, set()))]
 
 
 def assemble(events, since, now, q="", name_of=lambda ip: "", limit=500, with_events=False, online=(),
@@ -223,23 +373,22 @@ def assemble(events, since, now, q="", name_of=lambda ip: "", limit=500, with_ev
     """events (oldest first) -> (sessions, totals): the sessions active in the period that began at `since`,
     "Active" ones first, then newest first; at most `limit`. q matches user, device address or name, the
     user's address or a command. name_of(device_ip) gives the device name.
-    online: [(username, device ip, accounting start)] of the sessions RADIUS accounting still holds open; a
+    online: [(username, device ip, accounting start[, source ip])] of the sessions RADIUS accounting still holds open; a
     session whose login is one of them stays "Active" however long the user is idle.
     save_known: the devices that report their configuration saves (see saved_state); None = every device."""
     held = {}
-    for username, ip, started in online:
-        held.setdefault((username.casefold(), ip), []).append(started)
+    for username, ip, started, *source in online:
+        held.setdefault((username.casefold(), ip), []).append((started, source[0] if source else ""))
     groups = {}
     for e in events:
         groups.setdefault((e["username"].casefold(), e["device_ip"]), []).append(e)
-    found = [s for key, items in groups.items() for part in split_by_source(items)
-             for s in build(part, held.get(key, ()))]
+    found = [s for key, items in groups.items() for s in _build_group(items, held.get(key, ()))]
     q = (q or "").strip().lower()[:100]
     out = []
     key_counts = {}
     for s in found:
         held_open = (not s["closed"] and not s.get("superseded") and
-                     _held_open(s, held.get((s["username"].casefold(), s["device_ip"]), ())))
+                     _held_open(s))
         if (s["end"] or s["last"]) < since and not held_open:
             continue                    # over before the period began (read only to find logins)
         s["device"] = name_of(s["device_ip"])
@@ -284,4 +433,9 @@ def assemble(events, since, now, q="", name_of=lambda ip: "", limit=500, with_ev
         s.pop("pending", None)
         s.pop("logins", None)
         s.pop("save_state", None)
+        s.pop("radius_login", None)
+        s.pop("syslog_login", None)
+        s.pop("syslog_logout", None)
+        s.pop("accounting_until", None)
+        s.pop("held_latest", None)
     return out, totals

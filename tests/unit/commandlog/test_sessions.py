@@ -47,7 +47,10 @@ class RadiusRefreshTests(unittest.TestCase):
         self.assertEqual(shape(build(items)), [(True, 61), (False, None)])
 
     def test_stop_of_a_login_before_the_period_leaves_the_open_session(self):
-        self.assertEqual(shape(build([radius_login(0), radius_stop(300, -5000)])), [(False, None)])
+        sessions = build([radius_login(0), radius_stop(300, -5000)])
+        self.assertEqual(shape(sessions), [(True, 300), (False, None)])
+        self.assertEqual(sessions[0]["start"], at(-5000))
+        self.assertFalse(sessions[0]["login_seen"])
 
 
 class BuildTests(unittest.TestCase):
@@ -242,3 +245,96 @@ class ConfigModeAndLongIdleRegressionTests(unittest.TestCase):
         # Without trusted accounting, the old session is not silently held open.
         other,_=assemble(items,at(3600),at(7210),with_events=True)
         self.assertEqual(other[0]["start"],at(7200))
+
+
+class SessionReliabilityTests(unittest.TestCase):
+    def test_rapid_relogin_with_cross_source_duplicate_and_delayed_stop(self):
+        for vendor in ("cisco", "huawei", "juniper", "mikrotik", "fortinet", "arista", "comware", "bdcom",
+                       "vsol", "omada", "dell"):
+            with self.subTest(vendor=vendor):
+                source = "192.0.2.10"
+                events = [radius_login(0, source), ev(.1, "login", source=source, vendor=vendor),
+                          ev(1, "logout", source=source, vendor=vendor), radius_login(2, source),
+                          ev(2.1, "login", source=source, vendor=vendor), radius_stop(2.5, 0),
+                          ev(3, "command", "show status", source=source, vendor=vendor),
+                          ev(4, "logout", source=source, vendor=vendor), radius_stop(4.8, 2)]
+                sessions, totals = assemble(events, at(-1), at(5), with_events=True)
+                self.assertEqual(totals["sessions"], 2)
+                old, new = sorted(sessions, key=lambda session: session["start"])
+                self.assertEqual((old["start"], old["end"], old["status"]), (at(0), at(1), "closed"))
+                self.assertEqual((new["start"], new["end"], new["status"], new["commands"]),
+                                 (at(2), at(4), "closed", 1))
+
+    def test_rapid_radius_accepts_and_overlapping_stops_remain_distinct(self):
+        events = [radius_login(0), radius_login(2), radius_stop(2.5, 0), radius_stop(4, 2)]
+        sessions, totals = assemble(events, at(-1), at(5), limit=None)
+        self.assertEqual(totals["sessions"], 2)
+        self.assertEqual([(s["start"], s["end"], s["status"]) for s in reversed(sessions)],
+                         [(at(0), at(2.5), "closed"), (at(2), at(4), "closed")])
+
+    def test_vendor_copy_after_first_command_does_not_split_login(self):
+        events = [radius_login(0), ev(1, "command", "show version"), ev(2, "login"), radius_stop(10, 0)]
+        sessions, totals = assemble(events, at(-1), at(11), with_events=True)
+        self.assertEqual(totals["sessions"], 1)
+        self.assertEqual((sessions[0]["commands"], sessions[0]["status"]), (1, "closed"))
+
+    def test_long_closed_session_keeps_idle_commands(self):
+        events = [radius_login(0), ev(3600, "command", "show version"),
+                  ev(7200, "command", "show clock"), radius_stop(10800, 0)]
+        sessions, totals = assemble(events, at(1000), at(11000), with_events=True)
+        self.assertEqual((totals["sessions"], totals["active"], totals["commands"]), (1, 0, 2))
+        self.assertEqual((sessions[0]["start"], sessions[0]["end"], sessions[0]["status"]),
+                         (at(0), at(10800), "closed"))
+
+    def test_accounting_without_observed_login_is_not_lost(self):
+        items = [radius_stop(7200, 0), radius_stop(7203, 2)]
+        sessions, totals = assemble(items, at(3600), at(7210), limit=None)
+        self.assertEqual((totals["sessions"], totals["active"]), (2, 0))
+        self.assertEqual({s["start"] for s in sessions}, {at(0), at(2)})
+        self.assertTrue(all(s["status"] == "closed" and not s["login_seen"] for s in sessions))
+
+    def test_two_source_less_logins_use_accounting_sources(self):
+        first, second = "192.0.2.4", "192.0.2.5"
+        events = [radius_login(0, ""), radius_login(100, ""),
+                  {**radius_stop(200, 0), "source_ip": first}, {**radius_stop(300, 100), "source_ip": second}]
+        sessions, totals = assemble(events, at(-1), at(301), limit=None)
+        self.assertEqual(totals["sessions"], 2)
+        self.assertEqual({s["source_ip"]: (s["start"], s["end"]) for s in sessions},
+                         {first: (at(0), at(200)), second: (at(100), at(300))})
+
+    def test_source_aware_open_accounting_preserves_concurrent_logins(self):
+        first, second = "192.0.2.4", "192.0.2.5"
+        events = [radius_login(0, ""), radius_login(5, ""), ev(4000, "command", "show clock", source=second)]
+        online = [("ahsan", "203.0.113.10", at(0), first), ("ahsan", "203.0.113.10", at(5), second)]
+        sessions, totals = assemble(events, at(3600), at(4001), online=online, limit=None)
+        self.assertEqual((totals["sessions"], totals["active"]), (2, 2))
+        self.assertEqual({s["source_ip"]: s["start"] for s in sessions}, {first: at(0), second: at(5)})
+
+    def test_thousands_of_busy_account_sessions_are_all_counted(self):
+        events = [event for i in range(4000) for event in (radius_login(i * 10), radius_stop(i * 10 + 4, i * 10))]
+        sessions, totals = assemble(events, at(-1), at(40000), limit=None)
+        self.assertEqual((len(sessions), totals["sessions"], totals["active"]), (4000, 4000, 0))
+        self.assertEqual(len({s["key"] for s in sessions}), 4000)
+
+    def test_delayed_device_logout_does_not_close_new_accounting_session(self):
+        events = [radius_login(0), radius_stop(1, 0), radius_login(2), ev(2.1, "logout"),
+                  ev(2.2, "login"), ev(3, "command", "show version"), radius_stop(4, 2)]
+        sessions, totals = assemble(events, at(-1), at(5), with_events=True)
+        self.assertEqual((totals["sessions"], totals["active"], totals["commands"]), (2, 0, 1))
+        self.assertEqual([(s["start"], s["end"]) for s in reversed(sessions)], [(at(0), at(1)), (at(2), at(4))])
+
+    def test_previous_radius_stop_does_not_hide_reconnected_active_source(self):
+        first, second = "192.0.2.4", "192.0.2.5"
+        items = [radius_login(0, first), radius_login(1, second), radius_login(2, first),
+                 {**radius_stop(3, 0), "source_ip": first}, ev(4, "command", "show clock")]
+        sessions, _ = assemble(items, at(-1), at(5), with_events=True, limit=None)
+        command_session, = [s for s in sessions if s["commands"]]
+        self.assertEqual(command_session["status"], "unmatched")
+        self.assertTrue(command_session["events"][0]["ambiguous_source"])
+
+    def test_concurrent_accounting_sessions_from_same_source_remain_active(self):
+        source = "192.0.2.4"
+        events = [radius_login(0, source), radius_login(2, source)]
+        online = [("ahsan", "203.0.113.10", at(0), source), ("ahsan", "203.0.113.10", at(2), source)]
+        sessions, totals = assemble(events, at(3600), at(4000), online=online, limit=None)
+        self.assertEqual((len(sessions), totals["active"]), (2, 2))

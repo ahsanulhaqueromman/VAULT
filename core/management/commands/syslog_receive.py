@@ -3,13 +3,14 @@
 Production: started by systemd (deploy/systemd/vault-syslog.service), which gives it the right to use port 514
 without running as root. Settings in .env: SYSLOG_HOST (default 0.0.0.0), SYSLOG_PORT (default 514, UDP and TCP)
 and DBMS_SYSLOG_UDP (default 1; 0 = TCP only, when every device sends over TCP).
+DBMS_SYSLOG_RATE_PER_SECOND configures per-device parsing capacity (default 2000, 0 = no per-device limit).
 """
 import os
 import signal
 
 from django.core.management.base import BaseCommand, CommandError
 
-from infrastructure.commandlog.syslog_receiver import Receiver
+from infrastructure.commandlog.syslog_receiver import GLOBAL_RATE_PER_SECOND, RATE_PER_SECOND, Receiver
 
 
 def _switch(name, default):
@@ -19,6 +20,16 @@ def _switch(name, default):
     if value in ("1", "true", "yes", "on"):
         return True
     raise CommandError(f"Use 0 or 1 for {name}. Check the intended syslog transport before starting.")
+
+
+def _rate_limit(value):
+    try:
+        rate = int(value)
+    except (TypeError, ValueError):
+        raise CommandError("DBMS_SYSLOG_RATE_PER_SECOND must be an integer") from None
+    if not 0 <= rate <= GLOBAL_RATE_PER_SECOND:
+        raise CommandError(f"DBMS_SYSLOG_RATE_PER_SECOND must be between 0 and {GLOBAL_RATE_PER_SECOND}")
+    return rate
 
 
 class Command(BaseCommand):
@@ -38,7 +49,8 @@ class Command(BaseCommand):
         signal.signal(signal.SIGINT, ask_stop)
         receiver = Receiver(opts["host"], opts["port"], out=self.stdout.write,
                             udp=_switch("DBMS_SYSLOG_UDP", "1"),
-                            exact_only=_switch("DBMS_SYSLOG_EXACT_ONLY", "0"))
+                            exact_only=_switch("DBMS_SYSLOG_EXACT_ONLY", "0"),
+                            rate_limit=_rate_limit(os.environ.get("DBMS_SYSLOG_RATE_PER_SECOND", RATE_PER_SECOND)))
         try:
             receiver.bind()
         except PermissionError:

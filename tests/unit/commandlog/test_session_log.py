@@ -1,5 +1,6 @@
 """Session Log: the rules in domain/commandlog/rules.py and the use cases, with in-memory ports (no database)."""
 import unittest
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from application.commandlog.use_cases import SessionLogUseCases
@@ -25,8 +26,14 @@ class MemoryStore:
                 "seen": (q, kind)}
 
     def session_events(self, since, until, user, device, limit):
-        rows = [dict(e) for e in self.events if e["ts"] >= since and (not user or e["username"] == user)]
-        return rows[-limit:], len(rows) > limit
+        names = set(user) if isinstance(user, tuple) else {user.casefold()} if user else set()
+        rows = [dict(e) for e in self.events if e["ts"] >= since and (until is None or e["ts"] < until)
+                and (not names or e["username"].casefold() in names) and (not device or e["device_ip"] == device)]
+        return (rows, False) if limit is None else (rows[-limit:], len(rows) > limit)
+
+    def session_usernames(self, since, until, device):
+        return Counter(e["username"].casefold() for e in self.events if since <= e["ts"] < until
+                       and (not device or e["device_ip"] == device) and e["kind"] != "login-failed")
 
     def syslog_devices(self):
         return {e["device_ip"] for e in self.events}
@@ -93,17 +100,35 @@ class MemoryRadius:
         self._check()
         return self.nas
 
-    def accepted_logins(self, since, nas_ips, username, until):
+    def accepted_logins(self, since, nas_ips, username, until, **kwargs):
         self._check()
-        return [r for r in self.logins if r[1] in nas_ips]
+        return [r for r in self.logins if r[1] in nas_ips and self._matches(r, username)
+                and r[2] >= since and (until is None or r[2] < until)]
 
-    def accounting_stops(self, since, nas_ips, username, until, usernames):
+    def accounting_stops(self, since, nas_ips, username, until, usernames, **kwargs):
         self._check()
-        return self.stops
+        return [r for r in self.stops if self._matches(r, username) and r[3] >= since
+                and (until is None or r[3] < until)]
 
-    def accounting_open(self, since, nas_ips, username, usernames):
+    def accounting_stop_devices(self, since, until, nas_ips):
         self._check()
-        return self.open_rows
+        return [r[1] for r in self.stops if r[1] in nas_ips and since <= r[3] < until]
+
+    def accounting_open(self, since, nas_ips, username, usernames, **kwargs):
+        self._check()
+        return [r for r in self.open_rows if self._matches(r, username) and r[3] >= since]
+
+    @staticmethod
+    def _matches(row, username):
+        return not username or row[0].casefold() in (username if isinstance(username, tuple) else (username.casefold(),))
+
+    def report_usernames(self, since, until, nas_ips, *, open_since=None):
+        self._check()
+        users = Counter(r[0].casefold() for r in self.logins if r[1] in nas_ips and since <= r[2] < until)
+        users.update(r[0].casefold() for r in self.stops if r[1] in nas_ips and since <= r[3] < until)
+        if open_since is not None:
+            users.update(r[0].casefold() for r in self.open_rows if r[1] in nas_ips and r[2] < until and r[3] >= open_since)
+        return users, []
 
     def namer(self, hostnames):
         return lambda ip: hostnames.get(ip, "")
@@ -186,6 +211,38 @@ class UseCaseTests(unittest.TestCase):
     def test_active_sessions_are_not_limited_to_200(self):
         store = MemoryStore([ev(1, "login", user=f"operator{i}") for i in range(207)])
         self.assertEqual(len(make(store).active_sessions()), 207)
+
+    def test_accounting_only_closed_session_started_before_lookback(self):
+        start, end = NOW - timedelta(days=4), NOW - timedelta(hours=1)
+        radius = MemoryRadius(stops=[("alice", "10.0.0.1", start, end, "192.0.2.7")])
+        report = make(radius=radius).sessions(hours=24)
+        session, = report["sessions"]
+        self.assertEqual((session["start"], session["end"], session["status"], session["source_ip"]),
+                         (start, end, "closed", "192.0.2.7"))
+
+    def test_fresh_accounting_only_session_in_current_window(self):
+        started = NOW - timedelta(minutes=30)
+        radius = MemoryRadius(open_rows=[("alice", "10.0.0.1", started, NOW - timedelta(minutes=1),
+                                         "192.0.2.7", 120)])
+        session, = make(radius=radius).active_sessions()
+        self.assertEqual((session["start"], session["status"]), (started, "active"))
+
+    def test_stop_only_device_evidence_is_not_limited_to_current_identity(self):
+        started = NOW - timedelta(minutes=30)
+        radius = MemoryRadius(stops=[("other", "10.0.0.1", NOW - timedelta(hours=2),
+                                     NOW - timedelta(hours=1), "192.0.2.7")],
+                              open_rows=[("alice", "10.0.0.1", started, NOW-timedelta(minutes=1), "192.0.2.7")])
+        session, = make(radius=radius).active_sessions()
+        self.assertEqual((session["username"], session["start"], session["status"]), ("alice", started, "active"))
+
+    def test_more_than_twenty_thousand_events_do_not_evict_live_candidates(self):
+        # Older command-heavy accounts are not active candidates; the original raw-event limit
+        # must not cut off one recently active account's own session.
+        records = [ev(1, "login", user="old-active", id_=1)]
+        records.extend(ev(1, "command", user="busy", command="show clock", id_=i+2) for i in range(20100))
+        sessions = make(MemoryStore(records)).active_sessions()
+        self.assertEqual({s["username"] for s in sessions}, {"old-active", "busy"})
+        self.assertEqual(next(s for s in sessions if s["username"] == "busy")["commands"], 20100)
 
     def test_an_idle_user_stays_active_while_accounting_holds_the_session_open(self):
         login_t = NOW - timedelta(minutes=40)
