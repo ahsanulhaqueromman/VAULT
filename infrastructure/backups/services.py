@@ -133,18 +133,7 @@ def commit_result(device, name, status, message, *, staged=None, abort=None, rep
                 raise SaveFailed("Another device owns this backup folder. " + NOTHING_SAVED)
             if previous_file is not None and not previous_file.is_file():
                 raise SaveFailed("The comparison snapshot disappeared. Retry the backup. " + NOTHING_SAVED)
-            owner_changed=(staged is None and status in GOOD_STATUSES and
-                           not BackupLog.objects.filter(ip=device.ip,name=name,status__in=GOOD_STATUSES).exists())
-            if owner_changed:
-                from infrastructure.backups import duplicate_audit
-                duplicate_audit.enqueue_folder(name,replay=True)
             log = BackupLog.objects.create(ip=device.ip, name=name, status=status, message=message)
-            # A pre-commit file event alone cannot establish current ownership.
-            # Enqueue again after commit so ownership changes without a new file
-            # (including UNCHANGED) and a racing audit are reconciled.
-            if staged is not None or owner_changed:
-                from infrastructure.backups import duplicate_audit
-                transaction.on_commit(lambda: duplicate_audit.enqueue_folder(name))
             current_device = _devices().record_backup_status(device.id, status, name, expected_ip=device.ip)
             if staged is not None:
                 if approval:
@@ -482,9 +471,6 @@ def prune_old_logs(now=None):
     newer_good = BackupLog.objects.filter(ip=OuterRef("ip"), status__in=GOOD_STATUSES, id__gt=OuterRef("id"))
     removed, _ = (BackupLog.objects.filter(ts__lt=cutoff)
                   .exclude(Q(status__in=GOOD_STATUSES) & ~Exists(newer_good)).delete())
-    if removed:
-        from infrastructure.backups import duplicate_audit
-        duplicate_audit.mark_gap()
     removed += ConfigChange.objects.filter(reviewed_at__lt=cutoff).delete()[0]    # reviewed ones; open ones stay
     if removed:
         logger.info("Removed %s backup log entries older than %s months", removed, retention_months())

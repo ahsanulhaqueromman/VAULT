@@ -75,25 +75,6 @@ def _run_forever(name, func, interval, first_delay):
     threading.Thread(target=loop, name=name, daemon=True).start()
 
 
-def _run_index_worker(name, func, first_delay):
-    """Move a backlog in short bounded bursts; idle without busy looping."""
-    def loop():
-        if _STOP_EVENT.wait(first_delay):return
-        while not _STOP_EVENT.is_set() and not sys.is_finalizing():
-            delay=60
-            try:
-                result=func()
-                if result.get("state")=="building" or result.get("port_pending"):delay=5
-            except Exception:
-                if not sys.is_finalizing():
-                    logger.exception("%s error",name)
-            finally:
-                try:connections.close_all()
-                except Exception:pass
-            if _STOP_EVENT.wait(delay):break
-    threading.Thread(target=loop,name=name,daemon=True).start()
-
-
 def _warm_backup_index():
     """Read every device's backup folder once, right after start, so the first visit to the Backups page
     does not wait for it (20,000 device folders take a while to list)."""
@@ -130,7 +111,6 @@ def start_background():
     from infrastructure.accounts.throttle import clear_expired_windows
     from infrastructure.audit.services import prune_old_audit
     from infrastructure.backups.services import run_retention
-    from infrastructure.backups import duplicate_audit, ip_suggestions, repositories as backup_storage
     from infrastructure.backups.recovery import recheck
     from infrastructure.commandlog.services import prune_old_events
     from config import container
@@ -152,8 +132,6 @@ def start_background():
     _run_forever("scheduler", scheduler_tick, 30, first_delay=30)
     _run_forever("change-backup", change_backup_tick, 60, first_delay=90)    # System Settings: backup on change
     _run_forever("snapshot-verification", recheck, 15, first_delay=45)
-    _run_index_worker("duplicate-ip-audit", duplicate_audit.maintain, first_delay=120)
-    _run_index_worker("ip-suggestion-maintenance", lambda: ip_suggestions.refresh(backup_storage), first_delay=2)
     _run_forever("retention", run_retention, 24 * 3600, first_delay=120)
     _run_forever("command-history-retention", prune_old_events, 24 * 3600, first_delay=180)
     _run_forever("session-report-index", lambda: container.session_reports().run_next(container.session_log()), 2, first_delay=1)

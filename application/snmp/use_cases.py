@@ -5,10 +5,10 @@ import hashlib
 import secrets
 import time
 
-from domain.backups.ip_search import parse_query
 from domain.devices.rules import PAGE_SIZES
 from domain.shared.errors import Conflict, NotFound, OperationFailed, ValidationError
 from domain.snmp import mib, rules
+from domain.snmp.ip_query import parse_address_query
 from domain.snmp.live_pages import physical_counts, query_interfaces, validate_query
 from domain.snmp.entities import DeviceSnmp, SnmpProfile, SnmpTarget
 
@@ -839,19 +839,11 @@ class SnmpUseCases:
         return now, minutes
 
     def search_ips(self, *, query, page=1, size=10, suggest=False):
-        if not isinstance(query, str) or type(suggest) is not bool:
-            raise ValidationError("Enter a valid IP address, subnet or partial IP")
+        if type(suggest) is not bool:
+            raise ValidationError("Invalid suggestion option")
         if type(page) is not int or not 1 <= page <= 1_000_000 or type(size) is not int or size not in (10, 50, 100):
-            raise ValidationError("Invalid SNMP search page")
-        query = query.strip()
-        # Partial IPv6 searches end on a hextet boundary. Preserve valid
-        # compressed hosts (including addresses ending in a double colon).
-        if ":" in query and "::" not in query and "/" not in query and "." not in query:
-            prefix = query.rstrip(":")
-            bits = 16 * (prefix.count(":") + 1)
-            if prefix and not prefix.startswith(":") and bits < 128:
-                query = f"{prefix}::/{bits}"
-        parsed = parse_query(query, "direct")
+            raise ValidationError("Invalid IP search page")
+        parsed = parse_address_query(query)
         now, minutes = self._ip_window()
         report = self.repo.search_ips(since=now-timedelta(minutes=minutes), now=now, query=parsed,
                                       page=page, size=size, suggest=suggest)
@@ -862,10 +854,10 @@ class SnmpUseCases:
             page = int(page)
             group = int(group) if group is not None else None
         except (ValueError, TypeError):
-            raise ValidationError("Invalid SNMP report page")
+            raise ValidationError("Invalid duplicate report page")
         if (not 1 <= page <= 1_000_000 or (group is not None and not 1 <= group < 2**63)
                 or tier not in ("all", "up", "other") or len(query) > 128 or "\x00" in query):
-            raise ValidationError("Invalid SNMP report filter")
+            raise ValidationError("Invalid duplicate report filter")
         now, minutes = self._ip_window()
         report = self.repo.duplicate_ips(since=now-timedelta(minutes=minutes), now=now, query=query.strip(),
                                          tier=tier, page=page, group=group)

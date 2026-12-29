@@ -1063,30 +1063,14 @@ body[data-page="backups"]{
   #deviceWatch .watch-item{gap:5px 10px}
 }
 
-/* IP search owns its responsive grid; override the generic .tbl.stack fallback. */
-@media(max-width:900px){
-  #ipSearchForm .ip-search-table.tbl{overflow:hidden;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel)}
-  #ipSearchForm .ip-search-table table,#ipSearchForm .ip-search-table tbody{display:block;width:100%;min-width:0}
-  #ipSearchForm .ip-search-table thead{display:block;position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  #ipSearchForm .ip-search-table tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 12px;margin:0;padding:12px;border:0;border-bottom:1px solid var(--line);border-radius:0;box-shadow:none}
-  #ipSearchForm .ip-search-table td{display:block;width:auto;min-width:0;max-width:none;padding:0;border:0;white-space:normal;overflow-wrap:anywhere;text-align:left}
-  #ipSearchForm .ip-search-table td::before{content:attr(data-label);position:static;display:block;width:auto;margin:0 0 4px;padding:0;font-size:10.5px;color:var(--mute);font-weight:650;text-transform:uppercase;letter-spacing:.03em}
-  #ipSearchForm .ip-search-table td:nth-child(5),#ipSearchForm .ip-search-table td:nth-child(6){grid-column:1/-1}
-  #ipSearchForm .ip-search-table td:nth-child(5) .ip-subnet{display:inline-block;margin-inline-start:6px}
-  #ipSearchForm .ip-search-table tbody tr:last-child{border-bottom:0}
-}
-@media(max-width:480px){#ipSearchForm .ip-search-table tr{padding:10px;gap:8px}}
-
 /* Additional readings from the same live SNMP snapshot. */
 .snmp-neighbor-nav{display:flex;align-items:center;justify-content:end;flex-wrap:wrap;gap:10px;padding-top:10px}
 
 /* Saved SNMP IP observations, separate from the backup catalogue. */
-#snmpDuplicates{margin-top:18px;border-top:1px solid var(--line);padding-top:16px;font-size:13px}
-#ipSearchForm:has(#ipDuplicatePanel[hidden]) #snmpDuplicates{display:none}
+#snmpDuplicates{margin-top:14px;font-size:13px}
 .sd-heading,.sd-meta,.sd-controls,.sd-group header,.sd-filters{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .sd-heading,.sd-meta{justify-content:space-between}
-.sd-heading h3{margin:0;font-size:18px;line-height:1.4}
-.sd-heading h3 span{display:inline-block;vertical-align:middle;color:var(--blue);background:var(--soft);border:1px solid var(--line);padding:3px 6px;border-radius:6px;font-size:11px;letter-spacing:.05em}
+.sd-heading h2{margin:0;font-size:18px;line-height:1.4}
 .sd-meta{margin-block:12px}
 #sdCoverage,.sd-controls>span,.sd-row small,.sd-columns,.sd-empty{color:var(--mute);font-size:12px}
 .sd-controls{margin-bottom:12px}
@@ -1127,8 +1111,8 @@ body[data-page="backups"]{
   .sd-columns span:last-child{text-align:right}
 }
 @media(max-width:760px){
-  .sd-heading h3{font-size:16px;flex:1;min-width:130px}
-  .sd-heading h3::before{display:none}
+  .sd-heading h2{font-size:16px;flex:1;min-width:130px}
+  .sd-heading h2::before{display:none}
   .sd-controls input{max-width:none;flex-basis:100%;min-height:44px}
   .sd-filters{width:100%;gap:6px}
   .sd-filters button{flex:1;min-height:44px;padding:6px 3px}
@@ -1141,19 +1125,10 @@ body[data-page="backups"]{
 }
 
 /* IP and subnet search. Keep the query and SNMP results in separate panels. */
-#backups .ip-view-intro{display:none}
-#backups:has(#ipSearchForm:not([hidden]))>.title :is(.backup-intro,.tacts){display:none}
-#backups:has(#ipSearchForm:not([hidden])) .ip-view-intro{display:block}
-.ip-entry-head,.snmp-results header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px}
-.ip-source-switch{display:flex;padding:3px;background:var(--soft);border:1px solid var(--line);border-radius:9px}
-.ip-source-switch button{padding:6px 12px;border:0;border-radius:6px;color:var(--mute);font:600 12px var(--font);background:none;cursor:pointer}
-.ip-source-switch [aria-pressed=true]{color:var(--blue);background:var(--panel);box-shadow:0 1px 3px #10254a1a}
-.ip-search-controls{grid-template-columns:minmax(0,1fr) auto auto;align-items:center}
-.ip-search-controls .ip-all-versions{display:flex;align-items:center;gap:7px;font-weight:400}
-.ip-search-controls input[type=checkbox]{width:16px;height:16px;min-height:0}
+.snmp-results header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.ip-search-controls{grid-template-columns:minmax(0,1fr) auto;align-items:center}
 #ipSearchHelp{margin:7px 0 0}
-#ipSearchForm:has(.snmp-results){background:none;border:0;box-shadow:none;padding:0}
-#ipSearchForm:has(.snmp-results) .ip-entry,.snmp-results{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.ip-entry,.snmp-results{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
 .snmp-results{margin-top:14px}
 .snmp-results header{font-size:12px;color:var(--mute)}
 .snmp-results h2{font-size:19px;color:var(--ink);margin:0 0 4px;line-height:1.25}
@@ -1171,13 +1146,10 @@ body[data-page="backups"]{
 .snmp-result-table .sd-badge{min-width:94px;border-radius:6px;justify-content:center}
 .snmp-results .ip-search-note{margin:10px 0 0}
 @media(max-width:760px){
-  .ip-entry-head{font-size:14px}
-  .ip-source-switch button{padding:8px}
   .ip-search-controls{grid-template-columns:minmax(0,1fr) auto;gap:6px}
-  .ip-search-controls .ip-all-versions{grid-column:1/-1}
   .ip-search-actions{gap:5px}
   .ip-search-actions .b{padding-inline:10px}
-  #ipSearchForm:has(.snmp-results) .ip-entry,.snmp-results{padding:13px}
+  .ip-entry,.snmp-results{padding:13px}
   .snmp-results header{align-items:flex-start;flex-direction:column;gap:3px}
   .snmp-result-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   .snmp-result-table :is(table,tbody){display:block;width:100%;min-width:0}

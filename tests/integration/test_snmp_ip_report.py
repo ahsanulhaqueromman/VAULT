@@ -1,6 +1,9 @@
 from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from django.core.management import get_commands
 from django.test import TestCase
 from django.utils import timezone
 
@@ -17,6 +20,38 @@ class SnmpReportTests(TestCase):
 
     def setUp(self):
         self.client.force_login(User.objects.create(username="ip-reader", role="operator"))
+
+    def test_saved_configurations_are_only_available_to_file_search(self):
+        for path in ("search", "suggestions", "duplicates"):
+            request = self.client.get if path == "duplicates" else self.client.post
+            self.assertEqual(request(f"/api/config-ip-{path}", secure=True).status_code, 404)
+        for command in ("build_ip_index", "build_ip_suggestions", "build_duplicate_audit"):
+            self.assertNotIn(command, get_commands())
+
+        with TemporaryDirectory() as folder, self.settings(BACKUP_DIR=Path(folder)):
+            for name in ("Core", "Edge"):
+                device = Path(folder) / name
+                device.mkdir()
+                (device / "config.txt").write_text("interface Vlan20\n ip address 192.0.2.42 255.255.255.0\n")
+            result = self.client.post("/api/config-search", {"q": "192.0.2.42"},
+                                      content_type="application/json", secure=True)
+            self.assertEqual(result.json()["matched"], 2)
+            self.assertEqual(self.search("192.0.2.42")["count"], 0)
+            self.assertEqual(self.search("192.0.2", suggest=True)["ips"], [])
+            self.assertEqual(self.report()["total"], 0)
+
+    def test_ip_search_is_an_operator_page_separate_from_backups(self):
+        page = self.client.get("/ip-search", secure=True)
+        self.assertContains(page, 'data-tab="ip-search"')
+        self.assertContains(page, 'id="ipSearchForm"')
+        self.assertContains(page, 'id="snmpDuplicates"')
+        self.assertNotContains(page, 'id="ipDuplicatePanel"')
+        backups = self.client.get("/backups", secure=True)
+        self.assertContains(backups, 'href="/ip-search"')
+        self.assertNotContains(backups, 'id="ipSearchForm"')
+        self.client.force_login(User.objects.create(username="ip-viewer", role="viewer"))
+        self.assertNotContains(self.client.get("/dashboard", secure=True), 'href="/ip-search"')
+        self.assertEqual(self.client.get("/ip-search", secure=True).status_code, 403)
 
     def save(self, number, address="10.1.1.1", state="up", context="", agent=None):
         ip = f"192.0.2.{number}"

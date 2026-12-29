@@ -27,7 +27,7 @@
           <span>Search configs</span>
         </a>
         {% if request.user.role != "viewer" %}
-        <a class="b" id="dashIpSearch" href="{{ page_urls.backups }}#ip-search" aria-label="IP and subnet search" title="Search IP addresses and subnets in saved configurations">
+        <a class="b" id="dashIpSearch" href="{% url 'page-ip-search' %}" aria-label="IP and subnet search" title="Find assigned IP addresses and subnets">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4H6v4m6-4h6v4"/></svg>
           <span>IP/Subnet Search</span>
         </a>

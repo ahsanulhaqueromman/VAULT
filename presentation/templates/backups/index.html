@@ -5,7 +5,6 @@
     <div class="title">
       <div>
         <h1 class="page-heading">{% include "components/icons/backups.svg" %}Configuration Backups</h1>
-        <p class="ip-view-intro">Search saved configurations and assigned IP addresses.</p>
         <p class="backup-intro">{% if page_urls.users %}View, compare, download or delete{% elif request.user.role == "viewer" %}View (without downloading){% else %}View, compare or download{% endif %} every saved version of each device's configuration.</p>
       </div>
       <div class="tacts op">
@@ -17,51 +16,11 @@
     <nav class="backup-tabs" aria-label="Backup views">
       <button type="button" aria-controls="folderPanel" aria-pressed="true">Device backups</button>
       <button type="button" aria-controls="cfgForm" aria-pressed="false">Search file contents</button>
-      <button type="button" aria-controls="ipSearchForm" aria-pressed="false">IP &amp; Subnet Search</button>
     </nav>
     <form class="card cfg-search" id="cfgForm" role="search" autocomplete="off" hidden>
       <div class="cfg-head"><b>Search inside configurations</b><span class="t">All words must be on the same line, in any order. Use "quotes" for an exact phrase. For each device, the newest configuration that contains the text is shown.</span></div>
       <div class="backup-search"><input id="cfgQ" type="search" maxlength="200" spellcheck="false" placeholder='e.g. snmp-server community, ip route 10.20, "ntp server"' aria-label="Text to find inside configurations"><button class="b p" type="submit" id="cfgGo">Search</button><button class="b" id="cfgClear" type="button" hidden>Clear</button></div>
       <div id="cfgOut" aria-live="polite"></div>
-    </form>
-    <form class="card cfg-search ip-search" id="ipSearchForm" role="search" autocomplete="off" hidden>
-      <div class="ip-entry">
-      <div class="ip-entry-head"><b>IP &amp; Subnet Search</b>
-        <div class="ip-source-switch" role="group" aria-label="Search source">
-          <button type="button" data-ip-source="snmp" aria-pressed="true">SNMP</button>
-          <button type="button" data-ip-source="backups" aria-pressed="false">Backups</button>
-        </div>
-      </div>
-      <div class="ip-search-controls">
-        <div class="ip-suggest-wrap"><label><input aria-label="IP address, prefix or CIDR" id="ipSearchQ" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="ipSuggestions" type="search" maxlength="80" spellcheck="false" placeholder="10.10.10, 10.10.10.25 or 10.10.0.0/16" aria-describedby="ipSearchHelp" required></label><div class="ip-suggest-panel" id="ipSuggestPanel" hidden><div id="ipSuggestStatus" class="ip-suggest-status" role="status"></div><ul id="ipSuggestions" role="listbox" aria-label="SNMP IP suggestions"></ul></div></div>
-        <div class="ip-search-actions"><button class="b p" type="submit" id="ipSearchGo">Search</button><button class="b" id="ipSearchClear" type="button" hidden>Clear</button></div>
-        <label class="ck ip-all-versions"><input type="checkbox" id="ipAllVersions">Search every backup version</label>
-      </div>
-      <p id="ipSearchHelp" class="ip-search-note">IPv4, IPv6 or CIDR · <span id="ipVersionHelp">Latest SNMP readings. Use ::/0 for all IPv6 addresses.</span></p>
-      </div>
-      <section id="snmpDuplicates" aria-labelledby="snmpDupTitle">
-        <div class="sd-heading">
-          <h3 id="snmpDupTitle">Auto Duplicate IP candidates <span>SNMP</span></h3>
-          <button type="button" class="b" id="sdRefresh" aria-label="Refresh SNMP report">Refresh</button>
-        </div>
-        <div class="sd-meta"><span id="sdSummary" role="status">Loading saved readings…</span><span id="sdCoverage"></span></div>
-        <div class="sd-controls">
-          <input type="search" id="sdFind" maxlength="128" autocomplete="off" spellcheck="false" placeholder="Find IP, router, port or description" aria-label="Filter SNMP duplicate groups">
-          <div class="sd-filters" role="group" aria-label="Filter by port state">
-            <button type="button" data-sd-tier="all" aria-pressed="true">All</button>
-            <button type="button" data-sd-tier="up" aria-pressed="false">2+ Up</button>
-            <button type="button" data-sd-tier="other" aria-pressed="false">Other</button>
-          </div>
-          <span>2+ Up ports first</span>
-        </div>
-        <div id="sdResults" tabindex="-1"></div>
-        <p class="ip-search-note">Same IP across devices in matching SNMP contexts. VRFs may differ and shared addresses may be intentional. Refresh reads saved polls.</p>
-      </section>
-      <section class="ip-duplicate-panel" id="ipDuplicatePanel" aria-label="Duplicate IP candidates">
-        <div class="ip-duplicate-panel-head"><div><h3>Duplicate IP candidates</h3><p>Latest backups · same IP and VRF · 2+ Up ports first</p></div><button type="button" class="b" id="ipDuplicateRefresh">Refresh</button></div>
-        <div id="ipDuplicateOut" aria-live="polite"><p class="ip-search-note">Preparing duplicate analysis…</p></div>
-      </section>
-      <div id="ipSearchOut" aria-live="polite"></div>
     </form>
     {% endif %}
     <div id="folderPanel">

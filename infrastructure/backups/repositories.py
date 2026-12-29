@@ -24,7 +24,7 @@ from django.utils import timezone
 from core.exceptions import ApiError
 from domain.backups.config_guard import content_problem
 from core.utils import DT_FORMAT
-from infrastructure.backups import envelope, ip_candidate_index
+from infrastructure.backups import envelope
 
 
 _ROOT_CACHE = ("", None)
@@ -126,7 +126,7 @@ def _device_folder_of(path):
     return root() / rel.parts[0] if rel.parts else None
 
 
-def _changed(path,replay=False):
+def _changed(path):
     """A snapshot was added or removed under `path`: forget its device folder's version list."""
     folder = _device_folder_of(path)
     if folder is not None:
@@ -138,10 +138,7 @@ def _changed(path,replay=False):
             os.utime(folder, ns=(new, new))
         except OSError:
             pass
-    transition=_invalidate()
-    if folder is not None:
-        from infrastructure.backups import duplicate_audit
-        duplicate_audit.enqueue_folder(folder.name,replay=replay,transition=transition)
+    _invalidate()
 
 
 def versions(folder, stamp=None):
@@ -315,7 +312,7 @@ def publish_staged(staged):
             staged.rel = candidate.relative_to(dev_root).as_posix()
             break
     staged.published = True
-    _changed(staged.final,replay=True)
+    _changed(staged.final)
 
 
 def discard_staged(staged):
@@ -326,8 +323,6 @@ def discard_staged(staged):
                 path.unlink(missing_ok=True)
             except OSError:
                 pass
-            if path==staged.final:
-                _remove_candidate_index(path)
     _remove_empty_parents(staged.final.parent, staged.name)
     _changed(device_folder(staged.name))
 
@@ -360,16 +355,6 @@ def finalize_backup(staged):
     write_run_metadata(path.parent, status="SUCCESS", backup_at=staged.when,
                        last_change_at=staged.when.strftime(DT_FORMAT), last_change_file=staged.rel,
                        message="Configuration changed; a new snapshot was saved.")
-    # A bounded derivative only: the source backup remains authoritative.
-    ip_candidate_index.build(path,read_text)
-    from infrastructure.backups import ip_suggestions
-    ip_suggestions.enqueue(root(),path)
-
-
-def _remove_candidate_index(path):
-    ip_candidate_index.remove(path)
-    from infrastructure.backups import ip_suggestions
-    ip_suggestions.enqueue(root(),path)
 
 
 def _write_text_atomic(path, text):
@@ -399,7 +384,6 @@ def prune_versions(name):
         for old in old_files:
             old.unlink(missing_ok=True)
             old.with_suffix(old.suffix + ".sha256").unlink(missing_ok=True)
-            _remove_candidate_index(old)
             for parent in old.parents:
                 if parent == dev_folder or parent == root():
                     break
@@ -471,8 +455,6 @@ def summaries():
 
 def _invalidate():
     cache.delete(SUMMARY_KEY)
-    from infrastructure.backups import ip_suggestions
-    return ip_suggestions.mark_changed(root())
 
 
 _ROWS = {}            # device folder name -> (folder mtime_ns, summary row): rebuilt only for changed folders
@@ -610,7 +592,6 @@ def delete_file(path):
     path.with_suffix(".txt.keep").unlink(missing_ok=True)
     # Remove the matching checksum when a configuration snapshot is deleted.
     path.with_suffix(path.suffix + ".sha256").unlink(missing_ok=True)
-    _remove_candidate_index(path)
     for parent in path.parents:
         if parent == device_root or parent == root():
             break
@@ -658,7 +639,6 @@ def prune_older_than(cutoff, removed_from=None):
                 size = path.stat().st_size
                 path.unlink()
                 path.with_suffix(path.suffix + ".sha256").unlink(missing_ok=True)
-                _remove_candidate_index(path)
             except OSError:
                 continue
             count, freed, removed = count + 1, freed + size, True
@@ -694,12 +674,9 @@ def delete_folders(folders):
                 shutil.rmtree(folder)
             except FileNotFoundError:
                 continue
-            from infrastructure.backups import ip_suggestions
-            ip_suggestions.enqueue(root(),folder,folder=True)
             _changed(folder)
     except BaseException:
-        # An interrupted recursive deletion may have changed files before the
-        # folder event was emitted. A marker-only change forces reconciliation.
+        # Even a partial recursive deletion can change the backup summary.
         _invalidate()
         raise
     return count

@@ -1,7 +1,6 @@
-/* Compare saved inventory polls independently of the backup duplicate catalogue. */
-(() => {
+/* Compare recent IP assignments across devices. */
+const loadIpDuplicates=(()=>{
   const root=$("#snmpDuplicates");
-  if(!root)return;
   const input=$("#sdFind"), refresh=$("#sdRefresh"), results=$("#sdResults");
   const filters=root.querySelectorAll("[data-sd-tier]");
   const labels={all:"All",up:"2+ Up",other:"Other"};
@@ -36,7 +35,7 @@
     const counts={all:r.total,up:r.priority,other:r.total-r.priority};
     filters.forEach(b=>{const key=b.dataset.sdTier;b.textContent=labels[key]+"  "+counts[key];b.setAttribute("aria-pressed",String(tier===key))});
     const empty=r.changed?"Readings changed. Refresh the report.":!c.devices?
-      "No recent IP readings. Run Poll SNMP on devices or enable periodic inventory polling. The device must expose IP-MIB.":
+      "No recent IP readings. Check device polling and address availability.":
       input.value||tier!=="all"?"No groups match this filter.":"No duplicate candidates in the available readings.";
     const pager=r.pages>1?`<div class="ip-search-pager"><span>Page ${r.page} of ${r.pages}</span><span class="sp"></span>
       <button type="button" class="b" data-sd-page="${r.page-1}" ${r.page<=1?"disabled":""}>Previous</button>
@@ -47,7 +46,7 @@
   }
   async function load(page=1,detail=null,focus=false){
     clearTimeout(timer);
-    if($("#ipSearchForm").hidden||$("#ipDuplicatePanel").hidden){refresh.disabled=false;results.removeAttribute("aria-busy");return}
+    if(root.hidden){refresh.disabled=false;results.removeAttribute("aria-busy");return}
     const id=++seq;
     const params=new URLSearchParams({tier,page,q:input.value.trim()});
     if(detail)params.set("group",detail);
@@ -65,7 +64,7 @@
       $("#sdSummary").textContent="Readings unavailable";
       $("#sdCoverage").textContent="";
       filters.forEach(b=>{b.textContent=labels[b.dataset.sdTier]});
-      results.innerHTML=errorState("Could not load SNMP candidates",e);
+      results.innerHTML=errorState("Could not load duplicate candidates",e);
     }finally{
       if(id===seq){refresh.disabled=false;results.removeAttribute("aria-busy")}
     }
@@ -81,7 +80,5 @@
     else if(b.dataset.sdGroup)load(1,b.dataset.sdGroup,true);
     else if(b.dataset.sdPage)load(Number(b.dataset.sdPage),group,true);
   });
-  window.addEventListener("backup:view",e=>{if(e.detail==="ipSearchForm")load()});
-  $("#ipSearchClear").addEventListener("click",()=>load());
-  load();
+  return load;
 })();

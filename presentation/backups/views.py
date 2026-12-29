@@ -199,11 +199,6 @@ def backup_file(request, device, filename):
     logging.getLogger("dbms").info("backup viewed by %s: %s/%s", getattr(request.user, "username", "?"), device, filename)
     # All portal accounts are trusted to view the original snapshot.
     # Export permissions and masking are enforced separately above.
-    if "line_key" in request.GET:
-        if not request.user.has_role("operator"):
-            raise ApiError(403, "Search line navigation requires the Operator role")
-        return _text(backups_uc.verified_line_text(device,filename,_masked(request),
-                                                    request.GET.get("line"),request.GET.get("line_key")))
     return _text(backups_uc.text(device, filename, False))
 
 
@@ -236,45 +231,6 @@ def config_search(request):
     record_audit(request, "backup.config_search",
                  f"{data['matched']} device(s), {data['matched'] - data['in_newest']} only in an older version")
     return JsonResponse(data)
-
-
-@api(POST="operator")
-def config_ip_search(request):
-    """Network-aware, resumable scan of authorized saved backup files."""
-    payload=parse_json(request)
-    action=payload.get("action","start")
-    scan=action in ("start","continue")
-    if scan and not _SEARCH_SEM.acquire(timeout=1.0):
-        raise ApiError(503,"Too many config searches are running. Please try again in a moment.")
-    try:
-        data=backups_uc.search_ips(owner=request.user.pk,masked=_masked(request),action=action,
-                                   token=payload.get("token"),q=payload.get("q",""),scope=payload.get("scope","latest"),
-                                   relation=payload.get("relation","contained"),page=payload.get("page",1),size=payload.get("size",10))
-    finally:
-        if scan:
-            _SEARCH_SEM.release()
-    if action=="start":
-        record_audit(request,"backup.ip_search",f"{data['files']} saved backup(s) read",
-                     f"scope={data['scope']}; partial={not data['complete']}")
-    response=JsonResponse(data)
-    response["Cache-Control"]="no-store"
-    return response
-
-
-@api(GET="operator")
-def config_ip_duplicates(request):
-    response=JsonResponse(backups_uc.duplicate_audit(masked=_masked(request),
-        page=request.GET.get("page",1),size=request.GET.get("size",10),
-        group=request.GET.get("group"),generation=request.GET.get("generation")))
-    response["Cache-Control"]="no-store"
-    return response
-
-
-@api(POST="operator")
-def config_ip_suggestions(request):
-    response=JsonResponse(backups_uc.suggest_ips(parse_json(request).get("q","")))
-    response["Cache-Control"]="no-store"
-    return response
 
 
 @api(GET="operator")

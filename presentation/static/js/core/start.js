@@ -14,6 +14,7 @@ const PAGE_INIT={
   "racks-capacity":loadRacks,
   device:()=>loadDevicePage(Number(document.body.dataset.deviceId)),
   backups:loadBackups,
+  "ip-search":()=>loadIpSearch(),
   reports:loadReport,
   jobs:loadJobs,
   logs:loadLogs,
@@ -30,12 +31,11 @@ function initPage(){const f=PAGE_INIT[PAGE];if(f)Promise.resolve().then(f).catch
 
 /* Links saved from the older one-page version (/#devices, /#device/12, /#radius-users) open the new address. */
 (()=>{
-  const h=location.hash.slice(1);if(!h)return;
+  const h=location.hash.slice(1);
   const m=/^device\/(\d+)$/.exec(h),to=m?"/devices/"+m[1]:(Object.prototype.hasOwnProperty.call(PAGE_URL,h)&&typeof PAGE_URL[h]==="string"?PAGE_URL[h]:"");
   if(to)location.replace(to);
+  else if(!document.body.dataset.denied)initPage();
 })();
-
-if(!document.body.dataset.denied)initPage();
 loadMe().catch(()=>{});
 resumeJob();
 

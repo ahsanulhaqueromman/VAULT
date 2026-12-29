@@ -942,19 +942,20 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(self.page.locator("html").get_attribute("data-theme"), "dark")
         self.assert_no_page_errors()
 
-    def test_dashboard_ip_search_shortcut_opens_separate_tab(self):
+    def test_dashboard_ip_search_shortcut_opens_network_page(self):
         self.sign_in(ADMIN_USERNAME,ADMIN_PASSWORD)
         shortcut=self.page.locator("#dashIpSearch")
-        expect(shortcut).to_have_attribute("href","/backups#ip-search")
+        expect(shortcut).to_have_attribute("href","/ip-search")
         expect(self.page.locator('.network-actions a[href="/backups#search"] + #dashIpSearch')).to_be_visible()
         self.page.set_viewport_size({"width":320,"height":840})
         expect(shortcut).to_be_visible()
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
         shortcut.click()
         expect(self.page.locator("#ipSearchQ")).to_be_visible()
-        self.assertTrue(self.page.url.endswith("#ip-search"))
+        self.assertTrue(self.page.url.endswith("/ip-search"))
         expect(self.page.locator("#cfgForm")).to_be_hidden()
-        expect(self.page.locator('[aria-controls="ipSearchForm"]')).to_have_attribute("aria-pressed","true")
+        expect(self.page.locator('a[data-tab="ip-search"]')).to_have_attribute("aria-current","page")
+        expect(self.page.locator("#ip-search h1")).to_have_text("IP & Subnet Search")
         self.assert_no_page_errors()
 
     def test_dashboard_views_and_port_search(self):
@@ -1974,7 +1975,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertFalse(self.page.locator("#repPdf").is_visible())
         self.assert_no_page_errors()
 
-    def test_snmp_duplicate_groups_keep_backup_report_and_show_plain_port_names(self):
+    def test_snmp_duplicate_groups_show_only_device_readings_and_plain_port_names(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         def response(route):
             params = parse_qs(urlparse(route.request.url).query)
@@ -1990,11 +1991,15 @@ class BrowserSmokeTests(unittest.TestCase):
                                 "coverage": {"devices": 2, "total": 3, "legacy": 0, "addresses": 2},
                                 "groups": [] if params.get("tier") == ["other"] else groups})
         self.page.route("**/api/snmp/duplicate-ips?*", response)
-        self.page.goto(f"{BASE_URL}/backups#ip-search")
+        self.page.goto(f"{BASE_URL}/backups")
+        expect(self.page.locator("#ipSearchForm")).to_have_count(0)
+        self.page.locator('a[data-tab="ip-search"]').click()
         panel = self.page.locator("#snmpDuplicates")
         expect(panel).to_contain_text("Both ports Up")
         expect(panel).to_contain_text("Campus <uplink>")
-        expect(self.page.locator("#ipDuplicatePanel")).to_be_visible()
+        expect(self.page.locator("#ipDuplicatePanel, #ipAllVersions, [data-ip-source]")).to_have_count(0)
+        expect(self.page.locator("#ip-search")).not_to_contain_text("Search every backup version")
+        expect(self.page.locator("#ip-search")).not_to_contain_text("SNMP")
         expect(panel.get_by_text("Eth-Trunk12", exact=True)).to_be_visible()
         expect(panel.locator("details")).to_have_count(0)
         expect(panel).not_to_contain_text("ifIndex")
@@ -2004,108 +2009,6 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(panel).to_contain_text("No groups match this filter")
         panel.locator('[data-sd-tier="all"]').click()
         expect(panel).to_contain_text("Both ports Up")
-        self.assert_no_page_errors()
-
-    def test_duplicate_report_shows_saved_port_status_and_reading_timestamp(self):
-        self.sign_in(ADMIN_USERNAME,ADMIN_PASSWORD)
-        members=[]
-        for i,state in enumerate(("up","down","admin-down","unknown"),1):
-            members.append({"device":f"Campus-Core-{i}","device_ip":f"192.0.2.{i}",
-                            "interface":f"Vlan{i}","address":"10.30.252.45","network":"10.30.252.0/24","line":3,
-                            "file":"synthetic.txt","time":"2026-12-28 11:00:00","digest":"test",
-                            "source_verified":True,"port_status":{"state":state,
-                            "read_at":"2026-12-28T06:43:00+00:00","reason":"SNMP reading is stale" if state=="unknown" else "Last saved IF-MIB reading"}})
-        response={"state":"ready","candidates":1,"page":1,"size":10,
-                  "groups":[{"id":"0"*64,"address":"10.30.252.45","vrf":"default","member_count":4,"members":members}],
-                  "coverage":{"scanned":4,"total":4,"complete":True,"generation":"a"*24,"as_of":1798439000}}
-        self.page.route("**/api/config-ip-duplicates?*",lambda route:route.fulfill(json=response))
-        self.page.goto(f"{BASE_URL}/backups#ip-search")
-        expect(self.page.locator(".ip-dup-port-badge")).to_have_text(["Up","Down","Admin Down","Unknown"])
-        expect(self.page.locator("#ipDuplicateOut")).to_contain_text("Reading is stale")
-        expect(self.page.locator("#ipDuplicateOut")).to_contain_text("Last checked:")
-        self.assertNotIn("SNMP",self.page.locator("#ipDuplicateOut").inner_text())
-        expect(self.page.locator("#ipDuplicateOut")).to_contain_text("12:43 BDT")
-        expect(self.page.locator("#ipSearchQ")).to_have_value("")
-        self.page.set_viewport_size({"width":320,"height":850})
-        expect(self.page.locator(".ip-dup-port-badge").first).to_be_visible()
-        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),320)
-        self.assert_no_page_errors()
-
-    def test_duplicate_report_separates_assigned_host_prefix_from_network(self):
-        self.sign_in(ADMIN_USERNAME,ADMIN_PASSWORD)
-        examples=[
-            ("100.100.5.25","100.100.5.24/30","100.100.5.25/30"),
-            ("192.0.2.11","192.0.2.10/31","192.0.2.11/31"),
-            ("192.0.2.100","192.0.2.100/32","192.0.2.100/32"),
-            ("2001:db8::99","2001:db8::/64","2001:db8::99/64"),
-            ("2001:db8::1","2001:db8::1/128","2001:db8::1/128"),
-            ("198.51.100.8",None,"198.51.100.8"),
-        ]
-        groups=[]
-        for i,(address,network,_) in enumerate(examples,1):
-            members=[{"device":f"Core-{n}","device_id":n,"device_ip":f"192.0.2.{n}",
-                      "interface":"GigabitEthernet0/0/0","address":address,"network":network,
-                      "line":i,"file":"synthetic.txt","time":"2026-12-28 11:00:00","digest":"test",
-                      "source_verified":True} for n in (1,2)]
-            groups.append({"id":f"{i:064x}","address":address,"vrf":"default",
-                           "member_count":len(members),"members":members})
-        response={"state":"ready","candidates":len(groups),"page":1,"size":10,"groups":groups,
-                  "coverage":{"scanned":2,"total":2,"complete":True,"generation":"a"*24,"as_of":1798439000}}
-        self.page.route("**/api/config-ip-duplicates?*",lambda route:route.fulfill(json=response))
-        self.page.goto(f"{BASE_URL}/backups#ip-search")
-        for width in (1440,320):
-            self.page.set_viewport_size({"width":width,"height":900})
-            for i,(address,network,assigned) in enumerate(examples):
-                group=self.page.locator(".ip-dup-group").nth(i)
-                expect(group.locator("header b")).to_have_text(address)
-                expect(group.locator(".ip-dup-assigned")).to_have_text(["Assigned IP: "+assigned]*2)
-                if network and network!=assigned:
-                    expect(group.locator(".ip-dup-network")).to_have_text(["Subnet: "+network]*2)
-                else:
-                    expect(group.locator(".ip-dup-network")).to_have_count(0)
-                expect(group.locator(".ip-dup-prefix-missing")).to_have_count(0 if network else 2)
-            self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),width)
-        self.assert_no_page_errors()
-
-    def test_duplicate_report_device_name_opens_device_details(self):
-        self.sign_in(ADMIN_USERNAME,ADMIN_PASSWORD)
-        device_name="Campus <Core>"
-        members=[{"device":device_name,"device_id":7,"source_verified":True},
-                 {"device":"Missing inventory","device_id":None,"source_verified":True},
-                 {"device":"Unverified source","device_id":8,"source_verified":False},
-                 {"device":"Invalid identifier","device_id":"7/onmouseover","source_verified":True}]
-        for i,m in enumerate(members,1):
-            m.update(device_ip=f"192.0.2.{i}",interface=f"Vlan{i}",address="10.30.252.45",network="10.30.252.0/24",
-                     line=i,file="synthetic.txt",time="2026-12-28 11:00:00",digest="test")
-        response={"state":"ready","candidates":1,"page":1,"size":10,
-                  "groups":[{"id":"0"*64,"address":"10.30.252.45","vrf":"default","member_count":4,"members":members}],
-                  "coverage":{"scanned":4,"total":4,"complete":True,"generation":"a"*24,"as_of":1798439000}}
-        self.page.route("**/api/config-ip-duplicates?*",lambda route:route.fulfill(json=response))
-        fixtures={
-            "/api/devices/7":{"id":7,"name":"Current core","ip":"192.0.2.1","device_type":"cisco_ios"},
-            "/api/backup-tree/7":{"device":"Core","years":[]},
-            "/api/backups/Core":[],
-            "/api/snmp/devices/7":{"enabled":False},
-        }
-        for path in fixtures:
-            self.page.route(f"**{path}",lambda route:route.fulfill(json=fixtures[urlparse(route.request.url).path]))
-        self.page.goto(f"{BASE_URL}/backups#ip-search")
-        link=self.page.get_by_role("link",name=device_name,exact=True)
-        expect(link).to_have_attribute("href","/devices/7")
-        expect(self.page.locator(".ip-dup-device-link")).to_have_count(1)
-        expect(self.page.locator(".ip-dup-member").filter(has_text="Missing inventory")).to_be_visible()
-        link.click()
-        self.page.wait_for_url("**/devices/7")
-        expect(self.page.locator("#dpTitle")).to_contain_text("Current core")
-        self.page.goto(f"{BASE_URL}/backups#ip-search")
-        self.page.set_viewport_size({"width":320,"height":850})
-        expect(link).to_be_visible()
-        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),320)
-        link.focus()
-        expect(link).to_be_focused()
-        link.press("Enter")
-        self.page.wait_for_url("**/devices/7")
-        expect(self.page.locator("#dpTitle")).to_contain_text("Current core")
         self.assert_no_page_errors()
 
     def test_snmp_search_defaults_to_saved_readings_and_shows_plain_ports(self):
@@ -2118,10 +2021,11 @@ class BrowserSmokeTests(unittest.TestCase):
             route.fulfill(json={"query":request["q"], "coverage":{"devices":1, "total":2}, "minutes":35,
                                 "count":1,"interfaces":1,"devices":1,"rows":[row],"page":1,"pages":1,"size":10})
         self.page.route("**/api/snmp/ip-search", search)
-        self.page.goto(f"{BASE_URL}/backups#ip-search")
+        self.page.goto(f"{BASE_URL}/ip-search")
         self.page.locator("#ipSearchQ").fill("2001:db8::/64")
         self.page.locator("#ipSearchGo").click()
         results = self.page.locator(".snmp-results")
+        expect(self.page.locator("#ip-search")).not_to_contain_text("SNMP")
         expect(results.locator("tbody td")).to_have_text(["Edge","Gi0/1","2001:db8::25/64","Campus uplink","Up"])
         expect(self.page.locator("#snmpDuplicates")).to_be_hidden()
         for width in (390, 320):
@@ -2131,196 +2035,42 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(self.page.locator("#snmpDuplicates")).to_be_visible()
         self.assert_no_page_errors()
 
-    def test_ip_subnet_search_page_continue_and_exact_line_viewer(self):
-        from application.backups.ip_search import IpSearchSessions
-        from tests.unit.backups.test_ip_search import CISCO,HUAWEI,JUNOS,MIKROTIK,FORTI
-        self.sign_in(ADMIN_USERNAME,ADMIN_PASSWORD)
-        cases={"Cisco":CISCO,"Huawei":HUAWEI,"Juniper":JUNOS,"MikroTik":MIKROTIK,"Forti":FORTI}
-        # Extra matches on a synthetic latest config for genuine backend page navigation.
-        cases["Core-2"]="interface Vlan30\n"+"".join(f" ip address 192.0.2.{n} 255.255.255.0 secondary\n" for n in range(40,53))
-        cases["BroadOnly"]="ip route 0.0.0.0 0.0.0.0 198.51.100.1\nip prefix-list WIDE permit 192.0.0.0/16\n"
-        class Queries:
-            def ip_search_configs(self,masked,history,latest_first_skip=None):
-                identity="owner:OldCampus"
-                yield "OldCampus",{"file":"2026/Dec/27/OldCampus.txt","time":"2026-12-27 12:00:00","newest":True,"owner_verified":True,"device_identity":identity},"interface Vlan40\n ip address 172.20.1.1 255.255.255.0\n"
-                if latest_first_skip is not None and identity not in latest_first_skip:
-                    yield "OldCampus",{"file":"2026/Dec/26/OldCampus.txt","time":"2026-12-26 12:00:00","newest":False,"owner_verified":True,"device_identity":identity},"interface Vlan40\n ip address 192.0.2.88 255.255.255.0\n"
-                for name,text in cases.items():
-                    yield name,{"file":"2026/Dec/27/"+name+".txt","time":"2026-12-27 12:00:00","newest":True,"owner_verified":True,"device_identity":"owner:"+name},text
-        service=IpSearchSessions(Queries())
-        calls=[]
+    def test_ip_search_legacy_link_suggestions_and_paging_only_use_device_readings(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        requests = []
+        self.page.on("request", lambda req: requests.append(urlparse(req.url).path))
         def search(route):
-            payload=route.request.post_data_json
-            calls.append(payload)
-            from unittest.mock import patch
-            with patch("application.backups.ip_search.SCAN_FILES",2):
-                result=service.request(owner=1,masked=False,**payload)
-            route.fulfill(json=result)
-        self.page.route("**/api/config-ip-search",search)
-        self.page.route("**/api/backups",lambda route:route.fulfill(json=[]))
-        def backup_route(text):
-            def respond(route):
-                route.fulfill(content_type="text/plain",body=text)
-            return respond
-        for name,text in cases.items():
-            self.page.route(f"**/api/backups/{name}/2026/Dec/27/{name}.txt?*",backup_route(text))
+            payload = route.request.post_data_json
+            if payload.get("suggest"):
+                route.fulfill(json={"ips": ["192.0.2.25"]})
+                return
+            page = payload["page"]
+            row = {"address": "192.0.2.25", "prefix_length": None, "device": f"Edge-{page}",
+                   "device_id": page, "device_ip": "192.0.2.1", "interface": "Gi0/1", "description": "",
+                   "context": "", "state": "unknown", "polled_at": "2026-12-29T06:43:00Z"}
+            route.fulfill(json={"query": payload["q"], "coverage": {"devices": 11, "total": 11}, "minutes": 35,
+                                "count": 11, "interfaces": 11, "devices": 11, "rows": [row],
+                                "page": page, "pages": 2, "size": 10})
+        self.page.route("**/api/snmp/ip-search", search)
         self.page.goto(f"{BASE_URL}/backups#ip-search")
-        self.page.locator('[data-ip-source="backups"]').click()
-        self.page.locator("#ipSearchQ").fill("not an IP")
-        self.page.locator("#ipSearchGo").click()
-        expect(self.page.locator("#ipSearchOut [role=alert]")).to_have_text("Enter a valid IP address, subnet or partial IP")
-        self.assertEqual(calls,[])
-        expect(self.page.locator("#ipSearchQ")).to_have_attribute("aria-invalid","true")
-        self.page.locator("#ipSearchQ").fill("192.0.2")
-        self.page.locator("#ipSearchGo").click()
-        expect(self.page.locator("[data-ip-continue]")).to_be_visible()
-        self.assertEqual(len(calls),1)
-        self.assertIn("Provisional",self.page.locator(".ip-duplicate-summary").inner_text())
-        expect(self.page.locator("#ipNormalizedQuery")).to_have_text("192.0.2")
-        self.assertIn("IP series · Prefix 192.0.2 or Suffix 192.0.2",self.page.locator("#ipSearchOut").inner_text())
-        self.assertEqual(calls[-1]["relation"],"direct")
-        expect(self.page.locator("[data-ip-scope]")).to_have_count(0)
-        self.assertEqual(self.page.locator("#ipSearchRelation, #ipSearchScope").count(),0)
-        self.assertEqual(calls[-1]["scope"],"latest_first")
-        for _ in range(4):
-            if not self.page.locator("[data-ip-continue]").is_visible():
-                break
-            self.page.locator("[data-ip-continue]").click()
-            expect(self.page.locator("#ipSearchOut")).not_to_have_attribute("aria-busy","true")
-        expect(self.page.locator(".ip-match")).to_have_count(10)
-        self.assertTrue(any(c["action"]=="continue" for c in calls))
-        expect(self.page.locator(".ip-coverage")).to_have_text("Scan complete")
-        self.assertTrue(self.page.locator(".ip-search-summary").is_visible())
-        self.assertIn("6 latest · 1 previously found",self.page.locator(".ip-search-summary").inner_text())
-        self.assertIn("Previously found · not in latest",self.page.locator(".ip-results").inner_text())
-        self.assertIn("Duplicate candidate",self.page.locator(".ip-results").inner_text())
-        self.assertIn("Assigned IP",self.page.locator(".ip-results").inner_text())
-        self.assertIn("Route",self.page.locator(".ip-results").inner_text())
-        self.assertIn("ACL",self.page.locator(".ip-results").inner_text())
-        cisco_assignment=self.page.locator('.ip-match').filter(has=self.page.locator('.ip-match-primary > button[data-ip-view][data-d="Cisco"][data-line="5"]'))
-        expect(cisco_assignment.locator(".ip-interface")).to_have_text("Interface: GigabitEthernet0/0.1235")
-        expect(cisco_assignment.locator(".ip-peer-preview")).to_contain_text("Huawei · Eth-Trunk100.1235")
-        expect(cisco_assignment.locator(".ip-peer-preview")).to_contain_text("4 verified matching devices")
-        cisco_route=self.page.locator('.ip-match').filter(has=self.page.locator('.ip-match-primary > button[data-ip-view][data-d="Cisco"][data-line="12"]'))
-        self.assertEqual(cisco_route.locator(".ip-interface").count(),0)
-        self.page.locator("[data-ip-page]").filter(has_text="Next").click()
-        expect(self.page.locator(".ip-search-pager")).to_contain_text("Showing 11")
-        self.assertEqual(calls[-1]["action"],"page")
-        self.assertIn("token",calls[-1])
-        self.page.locator("[data-ip-page]").filter(has_text="Previous").click()
-        expect(self.page.locator(".ip-search-pager")).to_contain_text("Showing 1–10")
-        if os.environ.get("IP_PREVIEW_DESKTOP"):
-            self.page.set_viewport_size({"width":1600,"height":1100})
-            self.page.locator("#backups h1").evaluate("e => e.scrollIntoView({block:'start',behavior:'instant'})")
-            self.page.wait_for_timeout(200)
-            self.page.screenshot(path=os.environ["IP_PREVIEW_DESKTOP"])
-        link=self.page.locator('.ip-match-primary > button[data-ip-view][data-d="Cisco"][data-line="5"]').first
-        with self.page.expect_request("**/api/backups/Cisco/2026/Dec/27/Cisco.txt?*") as req:
-            link.click()
-        expect(self.page.locator("#vBody .v-line-target")).to_have_attribute("data-line","5")
-        self.assertIn("192.0.2.33",self.page.locator("#vBody .v-line-target").inner_text())
-        self.assertEqual(parse_qs(urlparse(req.value.url).query)["line"],["5"])
-        self.assertEqual(self.page.locator("#vBody .v-file-line").count(),len(CISCO.splitlines()))
-        self.assertEqual(self.page.evaluate("vRaw"),CISCO)
-        self.assertTrue(self.page.locator("#vCopy").is_enabled())
-        self.assertTrue(self.page.locator("#vDl").is_enabled())
-        self.context.grant_permissions(["clipboard-read","clipboard-write"])
-        self.page.locator("#vCopy").click()
-        self.assertEqual(self.page.evaluate("() => navigator.clipboard.readText()"),CISCO)
-        if os.environ.get("IP_PREVIEW_LINE"):
-            self.page.screenshot(path=os.environ["IP_PREVIEW_LINE"])
-        self.page.locator("#vClose").click()
-        if self.page.locator(".toast-x").count():
-            self.page.locator(".toast-x").first.click()
-        self.page.emulate_media(reduced_motion="reduce")
-        self.page.set_viewport_size({"width":390,"height":844})
-        self.page.wait_for_timeout(350)
-        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
-        self.assertTrue(self.page.locator(".ip-device-group").first.is_visible())
-        self.assertTrue(self.page.locator(".ip-line-preview mark").first.is_visible())
-        self.page.locator(".ip-line-details summary").first.click()
-        self.assertTrue(self.page.locator(".ip-line-details[open] dl").first.is_visible())
-        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
-        self.page.locator(".ip-line-details summary").first.click()
-        if os.environ.get("IP_PREVIEW_MOBILE"):
-            self.page.locator("#ipSummary").evaluate("e => e.scrollIntoView({block:'start',behavior:'instant'})")
-            self.page.wait_for_timeout(200)
-            self.page.screenshot(path=os.environ["IP_PREVIEW_MOBILE"])
-        self.page.set_viewport_size({"width":768,"height":1024})
-        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
-        self.page.set_viewport_size({"width":1440,"height":900})
-        self.page.evaluate("() => {document.documentElement.dataset.theme='dark';}")
-        self.assertTrue(self.page.locator(".ip-search-summary").is_visible())
-        self.assertTrue(self.page.locator(".ip-duplicate-badge").first.is_visible())
-        if os.environ.get("IP_PREVIEW_DARK"):
-            self.page.locator("#backups h1").evaluate("e=>e.scrollIntoView({block:'start',behavior:'instant'})")
-            self.page.wait_for_timeout(200)
-            self.page.screenshot(path=os.environ["IP_PREVIEW_DARK"])
-        self.page.evaluate("() => {document.documentElement.dataset.theme='light';}")
-        self.page.locator('[aria-controls="cfgForm"]').click()
-        expect(self.page.locator("#cfgQ")).to_be_visible()
-        self.assert_no_page_errors()
-
-    def test_ip_search_includes_broader_networks_only_on_request(self):
-        from application.backups.ip_search import IpSearchSessions
-        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
-
-        class Queries:
-            def ip_search_configs(self, masked, history, latest_first_skip=None):
-                meta = {"file":"new.txt", "time":"2026-12-27 12:00:00", "newest":True,
-                        "device_identity":"owner:Core", "owner_verified":True}
-                yield "Core", meta, "ip route 0.0.0.0 0.0.0.0 192.0.2.1\ndeny ip any 10.0.0.0 0.255.255.255"
-                if history or meta["device_identity"] not in latest_first_skip:
-                    yield "Core", {**meta, "file":"old.txt", "newest":False}, "interface Vlan10\n ip address 10.10.10.22 255.255.255.0"
-
-        service = IpSearchSessions(Queries())
-        self.page.route("**/api/config-ip-search", lambda r: r.fulfill(
-            json=service.request(owner=1, masked=False, **r.request.post_data_json)))
-        self.page.goto(f"{BASE_URL}/backups#ip-search")
-        self.page.locator('[data-ip-source="backups"]').click()
+        self.page.wait_for_url("**/ip-search")
         field = self.page.locator("#ipSearchQ")
-        field.fill("10.10.10.0/24")
-        self.page.locator("#ipSearchGo").click()
-        lines = self.page.locator(".ip-line-preview")
-        expect(lines).to_have_count(1)
-        expect(self.page.locator(".ip-analysis-head strong")).to_have_text("Exact subnet found")
-        expect(self.page.locator(".ip-networks")).to_contain_text("Vlan10")
-        expect(lines).to_contain_text("10.10.10.22")
-        expect(self.page.locator(".ip-search-summary")).to_contain_text("1 previously found")
-        self.page.get_by_role("button", name="Include broader networks").click()
-        expect(self.page.locator(".ip-relation.overlap")).to_have_count(2)
-        self.page.set_viewport_size({"width": 360, "height": 800})
-        self.page.get_by_role("button", name="Show direct matches only").click()
-        expect(lines).to_have_count(1)
-        expect(lines).to_contain_text("10.10.10.22")
-        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
-        field.fill("10.10.10.99")
+        field.fill("not an IP")
         field.press("Enter")
-        expect(self.page.locator("#ipSearchOut .empty")).to_contain_text("No matching addresses")
-        expect(self.page.locator(".ip-analysis-head strong")).to_have_text("Network match only")
-        expect(self.page.locator(".ip-networks")).to_contain_text("10.10.10.0/24")
-        self.page.locator("#ipAllVersions").check()
-        field.fill("10.10.10.22")
-        field.press("Enter")
-        expect(self.page.locator(".ip-analysis-head strong")).to_have_text("Saved assignment found")
-        expect(self.page.locator(".ip-analysis-head")).to_contain_text("All versions")
-        self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
-        self.assert_no_page_errors()
-
-    def test_ip_suggestions_retry_while_worker_builds_and_select_by_keyboard(self):
-        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
-        replies = [{"coverage":"unavailable","ips":[]},{"coverage":"indexed","ips":["10.2.3.4","10.5.6.7"]}]
-        self.page.route("**/api/config-ip-suggestions", lambda route: route.fulfill(json=replies.pop(0)))
-        self.page.goto(f"{BASE_URL}/backups#ip-search")
-        self.page.locator('[data-ip-source="backups"]').click()
-        field=self.page.locator("#ipSearchQ")
-        field.fill("10")
-        expect(self.page.locator("#ipSuggestStatus")).to_contain_text("Preparing")
-        expect(self.page.get_by_role("option",name="10.2.3.4")).to_be_visible()
+        expect(field).to_have_attribute("aria-invalid", "true")
+        field.fill("192.0.2")
+        expect(self.page.locator("#ipSuggestions")).to_contain_text("192.0.2.25")
         field.press("ArrowDown")
         field.press("Enter")
-        expect(field).to_have_value("10.2.3.4")
-        expect(self.page.locator("#ipSuggestPanel")).to_be_hidden()
+        expect(field).to_have_value("192.0.2.25")
+        field.press("Enter")
+        expect(self.page.locator(".snmp-results")).to_contain_text("Edge-1")
+        self.page.locator('[data-ip-nav="next"]').click()
+        expect(self.page.locator(".snmp-results")).to_contain_text("Edge-2")
+        self.page.locator("#ipSearchClear").click()
+        expect(self.page.locator("#snmpDuplicates")).to_be_visible()
+        self.assertIn("/api/snmp/duplicate-ips", requests)
+        self.assertFalse(any(p.startswith(("/api/config-ip-", "/api/backups")) for p in requests))
         self.assert_no_page_errors()
 
     def test_viewer_can_open_full_backup_without_export_controls(self):

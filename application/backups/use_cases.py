@@ -1,7 +1,7 @@
 """Backups - use cases: Back up now and Stop, the running job, Backup Jobs, Activity Logs and the audit trail,
 the top-bar notifications, the saved versions (view, compare, download, delete) and the reports.
 
-The rules are domain/backups/rules.py and secret_masking.py; the files, jobs and reports come through the
+The rules are in domain/backups/rules.py; the files, jobs and reports come through the
 ports in domain/backups/ports.py. The views record who did what (presentation/shared/audit.py) and turn
 datetimes into text. Presentation gets an instance from config/container.py.
 
@@ -10,9 +10,8 @@ datetimes into text. Presentation gets an instance from config/container.py.
 import logging
 import time
 
-from domain.backups import config_search, ip_search, rules, secret_masking
-from application.backups.ip_search import IpSearchSessions
-from domain.shared.errors import Conflict, NotFound, Unavailable, ValidationError
+from domain.backups import config_search, rules
+from domain.shared.errors import NotFound, Unavailable, ValidationError
 
 logger = logging.getLogger("dbms")
 
@@ -26,7 +25,6 @@ class BackupUseCases:
         self.alarms = alarms
         self.pings = pings
         self.snmp = snmp
-        self.ip_search_sessions = IpSearchSessions(queries)
 
     # ---------- jobs ----------
     def start(self, ids, force_ssh, started_by):
@@ -214,47 +212,6 @@ class BackupUseCases:
         return {"query": " ".join(str(query).split()), "terms": pieces, "searched": len(seen), "versions": versions,
                 "matched": matched, "in_newest": in_newest, "lines": lines, "rows": rows,
                 "more": matched - len(rows), "partial": partial}
-
-    def search_ips(self, **params):
-        return self.ip_search_sessions.request(**params)
-
-    def duplicate_audit(self, *, masked, page=1, size=10, group=None, generation=None):
-        import re
-        try:page,size=int(page),int(size)
-        except (TypeError,ValueError):
-            raise ValidationError("Invalid duplicate audit page")
-        if not 1<=page<=50_000 or size not in (10,25,50):
-            raise ValidationError("Invalid duplicate audit page")
-        if group is not None and (not isinstance(group,str) or not re.fullmatch(r"[0-9a-f]{64}",group)):
-            raise ValidationError("Invalid duplicate audit group")
-        if generation is not None and (not isinstance(generation,str) or not re.fullmatch(r"[0-9a-f]{24}",generation)):
-            raise ValidationError("Invalid duplicate audit generation")
-        return self.queries.duplicate_audit(masked=masked,page=page,size=size,group=group,generation=generation)
-
-    def suggest_ips(self, query):
-        # While typing an IPv6 prefix, use each completed group as 16 bits.
-        # The full search still requires a valid address or CIDR.
-        text=str(query or "").strip()
-        if ":" in text and "::" not in text and "/" not in text:
-            prefix=text.removesuffix(":")
-            groups=prefix.split(":")
-            if 1<=len(groups)<8 and all(group and len(group)<=4 for group in groups):
-                query=f"{prefix}::/{16*len(groups)}"
-        return self.queries.suggest_ips(ip_search.parse_query(query,"auto"))
-
-    def verified_line_text(self, device, filename, masked, line, digest):
-        try:
-            number=int(line)
-        except (TypeError,ValueError):
-            raise ValidationError("Invalid backup line")
-        if number<1 or not isinstance(digest,str) or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
-            raise ValidationError("Invalid backup line verification")
-        original=self.queries.version_text(device,filename,False)
-        displayed=secret_masking.mask(original) if masked else original
-        lines=displayed.split("\n")
-        if number>len(lines) or ip_search.line_digest(lines[number-1])!=digest:
-            raise Conflict("The searched backup line changed or cannot be verified; run the search again")
-        return original
 
     def zip_selected(self, names, every_version, masked):
         """(zip, file count) of the chosen devices: the newest version of each, or every version."""

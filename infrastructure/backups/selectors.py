@@ -4,7 +4,6 @@ Selectors only read (database, or the backup files through repositories.py); the
 """
 import difflib
 import json
-import ipaddress
 from datetime import datetime, time as dtime, timedelta
 
 from django.conf import settings
@@ -17,7 +16,6 @@ from infrastructure.devices import queries as devices
 from infrastructure.scheduling import selectors as scheduling
 
 from infrastructure.backups import repositories as storage
-from infrastructure.backups import ip_candidate_index
 from domain.backups import change_alert, secret_masking
 from infrastructure.backups.models import BackupJob, BackupLog, ConfigChange, RecoveryPoint
 from domain.backups.job_summary import summarize, unattempted
@@ -290,158 +288,6 @@ def all_configs(masked=False, skip=()):
             yield folder.name, info, secret_masking.mask(text) if masked else text
 
 
-def ip_search_configs(masked=False, history=False, *, latest_first_skip=None, query=None):
-    """Latest per known logged device owner, or all eligible saved versions.
-
-    Backup folder names are hostnames; several folders can belong to the same
-    device address after a rename. Use the latest successful/unchanged BackupLog
-    owner evidence with one grouped query, never guess from folder name alone.
-    History remains all files and only groups stable, single-owner names in retained
-    successful logs; ambiguous/missing owner metadata remains unverified. This
-    is logged identity evidence, not a per-file historical owner attestation.
-    """
-    folders=sorted(storage.device_folders(strict=True),key=lambda item:item[0].name.lower())
-    owners={}
-    good=BackupLog.objects.filter(status__in=GOOD).order_by()
-    if history or latest_first_skip is not None:
-        # Only names with a single owner in all retained successful snapshots.
-        # Do not assign a known current owner to a historically ambiguous name.
-        candidates=good.values("name").annotate(owner_count=Count("ip",distinct=True),owner=Max("ip")).filter(owner_count=1).values_list("name","owner")
-    else:
-        latest_ids=good.values("name").annotate(last=Max("id")).values("last")
-        candidates=BackupLog.objects.filter(id__in=latest_ids).values_list("name","ip")
-    for name,raw_ip in candidates:
-        try:
-            owners[name]=str(ipaddress.ip_address(raw_ip))
-        except ValueError:
-            continue
-    groups={}
-    for folder,stamp in folders:
-        owner=owners.get(folder.name)
-        identity=("owner:"+owner) if owner else ("folder:"+folder.name)
-        groups.setdefault(identity,[]).append((folder,stamp,bool(owner)))
-
-    def missing(folder,identity,verified,reason,file=""):
-        return folder.name,{"file":file,"time":"","newest":True,"skip_reason":reason,
-                            "device_identity":identity,"owner_verified":verified},None
-
-    def metadata(folder,path,identity,verified,newest):
-        return {**storage.file_info(path,folder),"newest":newest,"device_identity":identity,
-                "owner_verified":verified}
-
-    adaptive=ip_candidate_index.AdaptiveProbe() if query is not None else None
-
-    def read(folder,path,info):
-        try:
-            source=storage.resolve(folder.name,info["file"])
-            writer=None
-            if query is not None:
-                negative,writer,bypassed=adaptive.check(source,query,masked)
-                if bypassed:
-                    info={**info,"index_bypassed":True}
-                if negative:
-                    return folder.name,{**info,"index_negative":True},""
-            text=storage.read_text(source)
-        except (OSError,ApiError,ValueError):
-            return folder.name,{**info,"skip_reason":"Unable to read or verify saved backup"},None
-        if writer is not None:
-            info={**info,"index_writer":writer if masked else ip_candidate_index.admin_writer(writer,text)}
-        return folder.name,info,secret_masking.mask(text) if masked else text
-
-    for identity,members in groups.items():
-        if latest_first_skip is not None:
-            # One cursor per alias; only read the latest content first. Advance
-            # the newest-to-oldest metadata merge only if the caller observed
-            # no matches in that file. All aliases of a stable owner share skip.
-            heads=[]
-            latest_unverified=False
-            for folder,stamp,verified in members:
-                try:
-                    versions=iter(reversed(storage.versions(folder,stamp)))
-                except OSError:
-                    latest_unverified=True
-                    yield missing(folder,identity,verified,"Unable to enumerate backup folder")
-                    continue
-                path=next(versions,None)
-                if path is None:
-                    latest_unverified=True
-                    yield missing(folder,identity,verified,"No saved backup available")
-                while path is not None:
-                    try:
-                        info=metadata(folder,path,identity,verified,True)
-                        heads.append((folder,path,info,versions,verified))
-                        break
-                    except (OSError,ValueError):
-                        latest_unverified=True
-                        yield missing(folder,identity,verified,"Unable to inspect latest backup metadata",path.name)
-                        path=next(versions,None)
-                if len(members)>1:
-                    yield folder.name,{"progress_only":True},None
-            first=True
-            while heads and identity not in latest_first_skip:
-                pos=max(range(len(heads)),key=lambda i:(heads[i][2]["time"],heads[i][0].name,heads[i][2]["file"]))
-                folder,path,info,versions,verified=heads.pop(pos)
-                info={**info,"newest":first and not latest_unverified,"latest_unverified":latest_unverified}
-                result=read(folder,path,info)
-                if first and result[2] is None:
-                    latest_unverified=True
-                yield result
-                first=False
-                if identity in latest_first_skip:
-                    break
-                # An unreadable historical candidate makes most-recent-match
-                # coverage incomplete; do not silently discard the remaining files.
-                path=next(versions,None)
-                while path is not None:
-                    try:
-                        info=metadata(folder,path,identity,verified,False)
-                        heads.append((folder,path,info,versions,verified))
-                        break
-                    except (OSError,ValueError):
-                        yield missing(folder,identity,verified,"Unable to inspect saved backup metadata",path.name)
-                        path=next(versions,None)
-            latest_first_skip.discard(identity)
-            continue
-        if history:
-            for folder,stamp,verified in members:
-                try:
-                    versions=storage.versions(folder,stamp)
-                except OSError:
-                    yield missing(folder,identity,False,"Unable to enumerate backup folder")
-                    continue
-                for i,path in enumerate(reversed(versions)):
-                    try:
-                        info=metadata(folder,path,identity,verified,i==0)
-                    except (OSError,ValueError):
-                        yield missing(folder,identity,False,"Unable to read backup metadata",path.name)
-                        continue
-                    yield read(folder,path,info)
-            continue
-        newest=None
-        for folder,stamp,verified in members:
-            try:
-                versions=storage.versions(folder,stamp)
-                if versions:
-                    path=versions[-1]
-                    info=metadata(folder,path,identity,verified,True)
-                    order=(info["time"],folder.name,info["file"])
-                    if newest is None or order>newest[0]:
-                        newest=(order,folder,path,info)
-            except (OSError,ValueError):
-                yield missing(folder,identity,verified,"Unable to inspect backup folder or metadata")
-            if len(members)>1:
-                # Count alias-folder metadata traversal toward the resumable
-                # scan budget without counting this as a backup read/skip.
-                yield folder.name,{"progress_only":True},None
-        if newest:
-            _,folder,path,info=newest
-            yield read(folder,path,info)
-
-
-def indexed_ip_search_configs(masked,history,query,*,latest_first_skip=None):
-    return ip_search_configs(masked,history,latest_first_skip=latest_first_skip,query=query)
-
-
 def zip_selected(names, every_version, masked=False):
     """(zip buffer, file count) of the chosen devices: newest file of each, or every version."""
     folders = storage.folders_of(names)
@@ -614,13 +460,3 @@ def last_failure_messages(ips):
     newest_ids = (BackupLog.objects.filter(ip__in=ip_list, status="FAILED").exclude(message="")
                   .order_by().values("ip").annotate(last=Max("id")).values("last"))
     return dict(BackupLog.objects.filter(id__in=newest_ids).values_list("ip", "message"))
-
-
-def suggest_ips(query):
-    from infrastructure.backups import ip_suggestions, repositories
-    return ip_suggestions.suggest(repositories,query)
-
-
-def duplicate_audit(**options):
-    from infrastructure.backups import duplicate_audit as audit, duplicate_port_status
-    return duplicate_port_status.annotate(audit.page(**options))

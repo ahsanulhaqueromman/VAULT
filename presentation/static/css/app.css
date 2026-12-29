@@ -1923,80 +1923,23 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .cfg-age.new{background:var(--info-bg);color:var(--info)}
 .cfg-age.old{background:var(--warn-bg);color:var(--warn)}
 
-/* IP / subnet search: one query, device groups, original source lines. */
+/* IP and subnet search controls */
 .ip-search-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end;max-width:900px}
-.ip-search-controls label,.ip-search-advanced-controls label{display:grid;gap:5px;min-width:0;font-size:12px;color:var(--mute);font-weight:650}
-.ip-search-controls input,.ip-search-advanced-controls select{width:100%;min-width:0;min-height:42px;font-size:14px}
+.ip-search-controls input{width:100%;min-width:0;min-height:42px;font-size:14px}
 .ip-search-actions{display:flex;gap:8px}.ip-search-actions .b{min-height:42px}
-.ip-match-scope{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px}
-.ip-match-scope .link{font-size:inherit;min-height:32px}
-.ip-all-versions{width:fit-content;min-height:34px;cursor:pointer}
-.ip-overview{border:1px solid var(--line);border-radius:14px;margin:14px 0 8px;overflow:hidden;background:var(--panel)}
-.ip-analysis-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:13px 16px;background:var(--info-bg);color:var(--blue-d);font-size:12px}
-.ip-analysis-head strong{font-size:15px;display:flex;align-items:center;gap:9px}
-.ip-analysis-head strong::before{content:"";width:4px;height:16px;border-radius:4px;background:var(--grad)}
-.ip-breakdown{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line)}
-.ip-breakdown>div{display:flex;align-items:center;gap:9px;flex-wrap:wrap;background:var(--panel);padding:12px 16px;color:var(--mute);font-size:12px}
-.ip-breakdown b{font-size:18px;color:var(--ink);font-variant-numeric:tabular-nums}
-.ip-networks{border-top:1px solid var(--line);padding:13px 16px 4px;font-size:13px}
-.ip-networks p,.ip-networks small{margin:3px 0 8px;color:var(--mute);font-size:12px}
-.ip-network-row{display:grid;grid-template-columns:1fr 1.3fr 1fr;align-items:center;gap:6px 16px;border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
-.ip-network-row>div{display:grid;min-width:0;gap:3px;justify-items:start}
-.ip-network-row small{margin:0}
-.ip-network-row .link{overflow-wrap:anywhere;white-space:normal;max-width:100%;min-height:22px}
-.ip-networks summary{padding:10px 0;color:var(--blue);cursor:pointer;font-weight:600}
-@media(max-width:720px){
-  .ip-breakdown{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .ip-breakdown>div{padding:9px 12px;gap:6px}
-  .ip-network-row{grid-template-columns:minmax(0,1fr)}
-  .ip-network-row>div{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px}
-  .ip-network-row .link,.ip-match-scope .link{min-height:40px}
-}
-.ip-search-advanced{margin:8px 0 0;color:var(--mute);font-size:12px}.ip-search-advanced summary,.ip-line-details summary{cursor:pointer;font-weight:650;min-height:28px;line-height:28px}
-.ip-search-advanced-controls{display:grid;grid-template-columns:minmax(0,280px);gap:8px;padding:6px 0}
-.ip-search-summary{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin:18px 0 4px;border-top:1px solid var(--line);padding-top:12px}
-.ip-summary-main{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px;min-width:0}.ip-summary-main b{font-size:16px;overflow-wrap:anywhere;color:var(--ink)}.ip-summary-main span{color:var(--mute);font-size:13px}
-.ip-coverage{margin-inline-start:auto;font-size:12px;font-weight:650;border-radius:999px;padding:5px 9px}
-.ip-coverage.complete{background:var(--ok-bg);color:var(--ok)}.ip-coverage.partial{background:var(--warn-bg);color:var(--warn)}
-.ip-search-note{margin:5px 0;color:var(--mute);font-size:12px;line-height:1.45}.ip-search-note.actionable{color:var(--warn);font-weight:500}.ip-expiry{text-align:right;margin-top:5px}
-.ip-results{display:grid;gap:12px;margin-top:14px;min-width:0}
-.ip-device-group{min-width:0;border:1px solid var(--line);border-radius:var(--r-sm);overflow:hidden}
-.ip-device-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;padding:10px 13px;background:var(--soft);border-bottom:1px solid var(--line);overflow-wrap:anywhere}
-.ip-device-heading b{font-size:14px;color:var(--ink);font-weight:700}.ip-device-heading small{color:var(--mute);font-size:12px}
-.ip-device-lines{display:grid;list-style:none;margin:0;padding:0}.ip-match{padding:10px 13px;min-width:0;border-bottom:1px solid var(--line)}.ip-match:last-child{border-bottom:0}
-.ip-match-primary{display:grid;grid-template-columns:minmax(62px,auto) minmax(0,1fr);gap:10px;align-items:start}
-.ip-match-primary>.ip-source{font:650 12px/1.4 var(--mono);min-height:30px;padding:5px 0}
-.ip-match-config{min-width:0}.ip-interface{display:block;color:var(--mute);font-size:11.5px;line-height:1.4;padding-bottom:2px;overflow-wrap:anywhere}.ip-interface .m{color:var(--ink)}
-.ip-peer-preview{font-size:11.5px;color:var(--mute);line-height:1.5;overflow-wrap:anywhere}.ip-peer-preview .ip-source{font-size:11.5px;min-height:24px}.ip-peer-preview small,.ip-peer-count{display:block;font-size:11px;color:var(--mute);line-height:1.45;margin-top:2px}
-.ip-line-preview{display:block;min-width:0;font:13px/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink);padding:5px 0}
-.ip-line-preview mark{background:var(--warn-bg);color:var(--warn);font-weight:650;border-radius:2px}
-.ip-match-meta{display:flex;align-items:center;gap:5px 7px;flex-wrap:wrap;margin-inline-start:72px;font-size:11px;min-width:0}
-.ip-kind,.ip-relation,.ip-duplicate-badge{display:inline-block;padding:2px 6px;border-radius:5px;font-size:11px;font-weight:650;line-height:1.4}
-.ip-kind.assigned{color:var(--blue-d);background:var(--info-bg)}.ip-kind.reference{color:var(--ink);background:var(--soft);border:1px solid var(--line)}
-.ip-relation.overlap{background:var(--info-bg);color:var(--blue-d)}.ip-duplicate-badge{background:var(--bad-bg);color:var(--bad-ink)}
-.ip-line-details{min-width:0;font-size:12px;color:var(--mute)}.ip-line-details[open]{flex:1 1 100%}
-.ip-line-details dl{display:grid;grid-template-columns:minmax(90px,max-content) minmax(0,1fr);gap:5px 12px;margin:5px 0 0;padding:9px 11px;background:var(--soft);border-radius:5px;overflow-wrap:anywhere}
-.ip-line-details dt{font-weight:650}.ip-line-details dd{margin:0;min-width:0;color:var(--ink)}.ip-peer{display:block;margin-top:3px;font-size:12px}
-.ip-source{font-weight:650;min-height:24px;text-align:left;overflow-wrap:anywhere}
-.ip-source:focus-visible,.ip-search-pager:focus-visible,.ip-search-summary:focus-visible,.ip-line-details summary:focus-visible,.ip-search-advanced summary:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.ip-search-note{margin:5px 0;color:var(--mute);font-size:12px;line-height:1.45}.ip-search-note.actionable{color:var(--warn);font-weight:500}
+.ip-search-pager:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
 .ip-search-pager{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;color:var(--mute);font-size:12px}.ip-search-pager label{display:flex;align-items:center;gap:5px}
 .v-file-line{display:block;min-height:1.6em;line-height:1.6;position:relative;padding-inline-start:6.5ch;white-space:inherit;overflow-wrap:inherit}
 .v-file-line::before{content:attr(data-line);position:absolute;inset-inline-start:0;width:5ch;text-align:right;color:#a8b6c9;padding-inline-end:.7ch;border-inline-end:1px solid #334155;user-select:none}
-.v-file-line.v-line-target{background:#35271a;box-shadow:inset 3px 0 #fbbf24;color:#fafafa}
-.v-file-line.v-line-target::before{color:#fde68a}
 .vdlg pre.wrap .v-file-line{white-space:pre-wrap;overflow-wrap:anywhere}
-/* Keep desktop evidence rows dense; wrap only where necessary. */
-.ip-device-heading b{display:flex;align-items:center;flex-wrap:wrap;gap:7px}.ip-history-date{color:var(--mute);font-size:11px}
-@media(min-width:701px){.ip-match{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 13px}.ip-match-meta{margin:0;justify-content:flex-end}.ip-match:has(.ip-line-details[open]){display:block}.ip-match:has(.ip-line-details[open]) .ip-match-meta{justify-content:flex-start;margin-inline-start:72px}}
 @media(max-width:700px){
-  .ip-match{padding:9px 10px}.ip-match-primary{grid-template-columns:54px minmax(0,1fr);gap:8px}.ip-match-primary>.ip-source{min-height:44px;line-height:1.5;padding:5px 0}
-  .ip-line-preview{font-size:12.5px}.ip-match-meta{margin-inline-start:62px}.ip-line-details summary,.ip-search-advanced summary{min-height:36px;line-height:36px}
   .ip-search-pager .b,.ip-search-pager select{min-height:40px}
 }
 @media(max-width:480px){
   .ip-search-controls{grid-template-columns:1fr;gap:8px}.ip-search-actions>.b{flex:1;min-height:44px}
-  .ip-search-controls input,.ip-search-advanced-controls select{min-height:44px;font-size:16px}.ip-coverage{margin-inline-start:0}
-  .ip-search-pager .sp{display:none}.ip-search-pager .b{min-height:44px}.ip-line-details dl{grid-template-columns:1fr;gap:3px}.ip-line-details summary{min-height:44px;line-height:44px}
+  .ip-search-controls input{min-height:44px;font-size:16px}
+  .ip-search-pager .sp{display:none}.ip-search-pager .b{min-height:44px}
 }
 /* ---- Dashboard v3: skeleton tiles, last-updated time, quick actions, card loading, in-card figure strips ---- */
 .kpi.sk>*{width:60%;border-radius:6px;background:var(--soft);color:transparent;animation:skel-pulse 1.4s ease-in-out infinite}
@@ -2840,40 +2783,3 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .ip-suggest-panel ul{max-height:250px;overflow:auto;list-style:none;padding:0;margin:0}
 .ip-suggest-panel li{padding:9px 12px;cursor:pointer;font-family:ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere}
 .ip-suggest-panel li:hover,.ip-suggest-panel li[aria-selected=true]{background:var(--soft,#e5e7eb)}
-
-/* Query-independent, latest saved IP candidate report. */
-.ip-duplicate-panel{margin-top:18px;border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--soft)}
-.ip-duplicate-panel[hidden]{display:none}
-.ip-duplicate-panel-head,.ip-dup-summary,.ip-dup-group header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.ip-duplicate-panel-head h3{font-size:16px;margin:0 0 4px}
-.ip-duplicate-panel-head p,.ip-dup-summary small,.ip-dup-group small{font-size:12px;color:var(--mute);margin:0;display:block}
-.ip-dup-summary{margin-top:12px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
-.ip-dup-summary strong{font-size:24px;line-height:1.2;font-variant-numeric:tabular-nums;color:var(--ink)}
-.ip-dup-summary small{margin-top:5px}
-.ip-dup-group{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin-top:10px;overflow:hidden}
-.ip-dup-group header{padding:10px 12px;border-bottom:1px solid var(--line);align-items:center}
-.ip-dup-group header b{font-size:14px;color:var(--ink);overflow-wrap:anywhere}
-.ip-dup-group header span{font-size:12px;color:var(--mute);overflow-wrap:anywhere}
-.ip-dup-group ul{padding:0;margin:0;list-style:none}
-.ip-dup-member{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);gap:12px;align-items:center;padding:9px 12px}
-.ip-dup-member+.ip-dup-member{border-top:1px solid var(--line)}
-.ip-dup-member b,.ip-dup-member small{overflow-wrap:anywhere}
-.ip-dup-member .ip-dup-address{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
-.ip-dup-member .ip-dup-address>span{min-width:0;overflow-wrap:anywhere}
-.ip-dup-member .ip-dup-address strong{color:var(--ink);font-weight:600}
-.ip-dup-device-link{display:inline-block;max-width:100%;color:var(--blue);text-decoration:underline;text-underline-offset:2px;border-radius:4px}
-.ip-dup-device-link:hover{color:var(--blue-d)}
-.ip-dup-device-link:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
-.ip-dup-member .ip-source{min-height:40px;padding:6px}
-.ip-dup-group>.b{margin:8px 12px 12px}
-@media(max-width:480px){.ip-duplicate-panel{padding:10px}.ip-dup-member{grid-template-columns:minmax(0,1fr);gap:5px}.ip-duplicate-panel-head>.b{min-height:44px}.ip-dup-member .ip-source{min-height:44px}}
-
-/* Existing IF-MIB state beside each duplicate assignment; never a live poll. */
-.ip-dup-member{grid-template-columns:minmax(0,1fr) minmax(130px,.55fr) minmax(0,auto)}
-.ip-dup-port-status{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
-.ip-dup-port-badge{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 9px;font-size:12px;font-weight:700;line-height:1.3;white-space:nowrap;background:var(--idle-bg);color:var(--idle)}
-.ip-dup-port-badge::before{content:"";width:6px;height:6px;background:currentColor;border-radius:50%}
-.ip-dup-port-badge.up{background:var(--ok-bg);color:var(--ok)}
-.ip-dup-port-badge.down{background:var(--bad-bg);color:var(--bad-ink)}
-.ip-dup-port-badge.admin{background:var(--warn-bg);color:var(--warn)}
-@media(max-width:580px){.ip-dup-device-link{padding:10px 0;min-height:44px}.ip-dup-member{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}.ip-dup-member>div:first-child{grid-column:1/-1}.ip-dup-source{text-align:right}}
