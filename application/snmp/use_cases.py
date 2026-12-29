@@ -1,4 +1,5 @@
 """SNMPv2c & SNMPv3 use cases: credential profiles, inventory/uptime polling, live interfaces and rack sync."""
+from datetime import timedelta
 import threading
 import hashlib
 import secrets
@@ -826,6 +827,25 @@ class SnmpUseCases:
 
     def fleet_overview(self, limit=5):
         return {**self.repo.fleet_summary(limit), "unpolled": self.unpolled_devices()}
+
+    def duplicate_ips(self, *, query="", tier="all", page=1, group=None):
+        try:
+            page = int(page)
+            group = int(group) if group is not None else None
+        except (ValueError, TypeError):
+            raise ValidationError("Invalid SNMP report page")
+        if (not 1 <= page <= 1_000_000 or (group is not None and not 1 <= group < 2**63)
+                or tier not in ("all", "up", "other") or len(query) > 128 or "\x00" in query):
+            raise ValidationError("Invalid SNMP report filter")
+        try:
+            interval = int(self.settings_store.get("snmp_poll_minutes") or 30) if self.settings_store else 30
+        except (ValueError, TypeError):
+            interval = 30
+        minutes = max(15, min(360, interval)) + 5
+        now = self.clock()
+        report = self.repo.duplicate_ips(since=now-timedelta(minutes=minutes), now=now, query=query.strip(),
+                                         tier=tier, page=page, group=group)
+        return {**report, "minutes": minutes}
 
     def unpolled_devices(self, page=1, size=10):
         """Devices with a failed latest poll or no recorded SNMP inventory poll."""

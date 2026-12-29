@@ -1974,6 +1974,38 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertFalse(self.page.locator("#repPdf").is_visible())
         self.assert_no_page_errors()
 
+    def test_snmp_duplicate_groups_keep_backup_report_and_show_lacp_evidence(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        def response(route):
+            params = parse_qs(urlparse(route.request.url).query)
+            member = {"device": "Core", "device_id": 1, "device_ip": "192.0.2.1", "id": 1,
+                      "interface": "Eth-Trunk12", "if_index": 100, "description": "Campus <uplink>",
+                      "state": "up", "polled_at": "2026-12-28T06:43:00Z", "source": "ipAddressTable",
+                      "aggregate": "Eth-Trunk12", "member_count": 1,
+                      "members": [{"name": "GE0/1", "state": "up", "lacp": "forwarding", "source": "LAG-MIB"}]}
+            peer = {**member, "device": "Edge", "device_id": 2, "device_ip": "192.0.2.2", "id": 2,
+                    "interface": "Vlan10", "members": [], "aggregate": "", "member_count": 0}
+            groups = [{"address": "10.10.10.1", "context": "", "count": 2, "up": 2, "members": [member, peer]}]
+            route.fulfill(json={"total": 1, "priority": 1, "pages": 1, "page": 1, "minutes": 35,
+                                "coverage": {"devices": 2, "total": 3, "legacy": 0, "addresses": 2},
+                                "groups": [] if params.get("tier") == ["other"] else groups})
+        self.page.route("**/api/snmp/duplicate-ips?*", response)
+        self.page.goto(f"{BASE_URL}/backups#ip-search")
+        panel = self.page.locator("#snmpDuplicates")
+        expect(panel).to_contain_text("Both ports Up")
+        expect(panel).to_contain_text("Campus <uplink>")
+        expect(self.page.locator("#ipDuplicatePanel")).to_be_visible()
+        panel.locator("summary").first.click()
+        expect(panel.get_by_text("GE0/1")).to_be_visible()
+        expect(panel).to_contain_text("LACP collecting and distributing")
+        self.page.set_viewport_size({"width": 320, "height": 850})
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 320)
+        panel.locator('[data-sd-tier="other"]').click()
+        expect(panel).to_contain_text("No groups match this filter")
+        panel.locator('[data-sd-tier="all"]').click()
+        expect(panel).to_contain_text("Both ports Up")
+        self.assert_no_page_errors()
+
     def test_duplicate_report_shows_saved_port_status_and_reading_timestamp(self):
         self.sign_in(ADMIN_USERNAME,ADMIN_PASSWORD)
         members=[]

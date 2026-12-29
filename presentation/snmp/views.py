@@ -26,6 +26,13 @@ def _busy():
     return response
 
 
+@api(GET="operator")
+def duplicate_ips(request):
+    report = container.snmp().duplicate_ips(query=request.GET.get("q", ""), tier=request.GET.get("tier", "all"),
+                                            page=request.GET.get("page", 1), group=request.GET.get("group"))
+    return JsonResponse(report, headers={"Cache-Control": "private, no-store"})
+
+
 @api(GET="viewer")
 def unpolled_devices(request):
     """Subsequent pages of the dashboard list. Never initiates a poll."""

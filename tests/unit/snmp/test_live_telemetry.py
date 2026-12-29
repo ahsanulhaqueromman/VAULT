@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock
 
 from domain.shared.errors import OperationFailed
-from domain.snmp import codec, mib
+from domain.snmp import codec, ip_inventory as ips, mib
 from domain.snmp.entities import SnmpTarget
 from infrastructure.snmp.client import UdpSnmpClient, _OptionalTableSocket
 from presentation.snmp.serializers import interface_json
@@ -68,6 +68,76 @@ class LiveTelemetryTests(unittest.TestCase):
                 per_column.append(rows)
             values = [row[i] for i in range(repetitions) for row in per_column]
         return SimpleNamespace(error_status=0, varbinds=values)
+
+    def test_ip_inventory_uses_exact_indexes_and_does_not_copy_to_lacp_members(self):
+        self.client._get = Mock(return_value={mib.OID_SYS_UPTIME: 5000})
+        for index, name, kind in (("12", b"Eth12", 6), ("20", b"Port-channel1", 161),
+                                  ("21", b"Port-channel1.100", 135), ("30", b"Vlan30", 136)):
+            self.tables[mib.OID_IF_NAME][index] = name
+            self.tables[mib.OID_IF_TYPE][index] = kind
+            self.tables[mib.OID_IF_OPER_STATUS][index] = 1
+            self.tables[mib.OID_IF_ADMIN_STATUS][index] = 1
+        self.tables[mib.OID_IF_STACK_STATUS] = {"20.11":1, "20.12":1, "21.20":1}
+        self.tables[mib.OID_LAG_ATTACHED_AGG_ID] = {"11":20, "12":20}
+        self.tables[ips.ACTOR] = {"11":b"\xbc", "12":b"\xbc"}
+        self.tables[ips.PARTNER] = {"11":b"\x3c", "12":b"\x3d"}
+        ipv6 = "2.16.32.1.13.184." + "0."*11 + "1"
+        indexes = {"1.4.10.0.0.1":20, "1.4.10.0.0.2":21, "1.4.10.0.0.3":30, ipv6:11}
+        self.tables[ips.IP_INDEX] = indexes
+        for oid in (ips.IP_STATUS, ips.IP_ROW, ips.IP_TYPE):
+            self.tables[oid] = dict.fromkeys(indexes, 1)
+        inventory = self.client.poll_inventory(self.target).ip_inventory
+        self.assertEqual(inventory.source, "ipAddressTable")
+        found = {r["address"]:r for r in inventory.rows}
+        self.assertEqual(len(found), 4)
+        self.assertEqual(found["2001:db8::1"]["interface"], "Eth11")
+        self.assertEqual(found["10.0.0.3"]["interface"], "Vlan30")
+        self.assertEqual(found["10.0.0.3"]["members"], [])
+        self.assertEqual(found["10.0.0.1"]["interface"], "Port-channel1")
+        self.assertEqual(found["10.0.0.2"]["aggregate"], "Port-channel1")
+        self.assertEqual([p["lacp"] for p in found["10.0.0.2"]["members"]], ["forwarding","unconfirmed"])
+
+    def test_ip_inventory_rejects_partial_unusable_and_malformed_assignments(self):
+        self.client._get = Mock(return_value={mib.OID_SYS_UPTIME: 5000})
+        indexes = {"1.4.10.0.0.1":999, "1.4.10.0.0.2":11, "1.4.10.0.0.3":11,
+                   "1.4.10.0.0.4":11, "1.4.10.0.0.5":11, "1.4.224.0.0.5":11,
+                   "1.4.169.254.1.1":11, "1.4.10.1.999.1":11, "1.4.10.1.1":11}
+        self.tables[ips.IP_INDEX] = indexes
+        for oid in (ips.IP_STATUS, ips.IP_ROW, ips.IP_TYPE):
+            self.tables[oid] = dict.fromkeys(indexes, 1)
+        self.tables[ips.IP_STATUS]["1.4.10.0.0.2"] = 6
+        self.tables[ips.IP_TYPE]["1.4.10.0.0.3"] = 2
+        self.tables[ips.IP_ROW]["1.4.10.0.0.4"] = 2
+        del self.tables[ips.IP_STATUS]["1.4.10.0.0.5"]
+        self.tables[ips.V4_INDEX] = {"10.0.0.3":11}
+        self.tables[ips.V4_ADDR] = {"10.0.0.3":"10.0.0.3"}
+        self.assertIsNone(self.client.poll_inventory(self.target).ip_inventory)
+        self.assertNotIn(ips.V4_INDEX, self.requested)
+        self.tables[ips.IP_STATUS] = OperationFailed("timeout")
+        snap = self.client.poll_inventory(self.target)
+        self.assertIsNone(snap.ip_inventory)
+        self.assertTrue(snap.interfaces)
+
+    def test_legacy_address_check_and_restart(self):
+        self.client._get = Mock(return_value={mib.OID_SYS_UPTIME: 5000})
+        self.tables[ips.V4_INDEX] = {"10.0.0.4":11, "10.0.0.5":11}
+        self.tables[ips.V4_ADDR] = {"10.0.0.4":"10.0.0.4", "10.0.0.5":"10.0.0.6"}
+        snap = self.client.poll_inventory(self.target)
+        self.assertEqual(snap.ip_inventory.source, "ipAddrTable")
+        self.assertEqual([r["address"] for r in snap.ip_inventory.rows], ["10.0.0.4"])
+        self.client._get = Mock(return_value={mib.OID_SYS_UPTIME: 10})
+        self.assertIsNone(self.client._poll_addresses(self.socket, None, self.target.ip, self.target,
+                                                      snap.interfaces, 5000))
+
+    def test_ambiguous_lag_and_stack_only_never_invent_lacp(self):
+        ports = mib.parse_interfaces({"type":{"1":6,"2":161,"3":161},
+                                      "name":{"1":"Eth1","2":"Po1","3":"Po2"}})
+        def sample(stack, lag):
+            return ips.inventory(ports, {"10.1.1.1":2}, self.target.ip, "", "ipAddressTable",
+                                 stack, lag).rows[0]["members"]
+        self.assertEqual(sample({"2.1":1}, {})[0]["lacp"], "unknown")
+        self.assertEqual(sample({"2.1":1, "3.1":1}, {mib.OID_LAG_ATTACHED_AGG_ID:{"1":2}}), [])
+        self.assertEqual(sample({"2.1":1}, {mib.OID_LAG_ATTACHED_AGG_ID:{"1":0}}), [])
 
     def test_live_for_all_families_and_standard_fallback(self):
         for pen in (9, 2011, 2636, 14988, 12356, 3320, 37950, 6027, 25506, 30065, 11863, 99999):

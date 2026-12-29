@@ -12,7 +12,7 @@ import time
 
 from core.netguard import resolve_allowed_host
 from domain.shared.errors import OperationFailed, ValidationError
-from domain.snmp import codec, mib
+from domain.snmp import codec, ip_inventory as ips, mib
 from domain.snmp.entities import SnmpSnapshot
 from domain.snmp.live_pages import physical_counts
 from infrastructure.snmp import v3_crypto
@@ -1274,6 +1274,46 @@ class UdpSnmpClient:
         # infer state from an alternative when the learned source fails.
         return self._poll_huawei_css_presence(sock, addr, pinned_ip, target)
 
+    def _poll_addresses(self, sock, addr, pinned_ip, target, ports, uptime):
+        """Best-effort extension to the same inventory poll. No per-port requests."""
+        if not ports or uptime is None:
+            return None
+        bounded = _OptionalTableSocket(sock, 96, deadline=time.monotonic() + 3)
+        bounded.allow_v3_resync = False
+        target = replace(target, retries=0)
+        args = (bounded, addr, pinned_ip, target)
+        try:
+            modern = (ips.IP_INDEX, ips.IP_TYPE, ips.IP_STATUS, ips.IP_ROW)
+            tables = self._walk_columns(*args, modern, repetitions=6)
+            source = "ipAddressTable"
+            # A partial modern table must never be bypassed via the legacy one.
+            if not any(tables.values()):
+                tables = self._walk_columns(*args, (ips.V4_INDEX, ips.V4_ADDR))
+                source = "ipAddrTable"
+            addresses = ips.assignments(ports, tables)
+            if not addresses:
+                return None
+            # Confirm that ifIndexes were not joined across a device restart.
+            end = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
+            if type(end) is not int or end < uptime:
+                return None
+        except (OperationFailed, OSError, ValueError, TypeError):
+            return None
+        stack, lag = {}, {}
+        if any(port.if_type == 161 for port in ports):
+            try:
+                lag = self._walk_columns(*args, (mib.OID_LAG_ATTACHED_AGG_ID, ips.ACTOR, ips.PARTNER))
+                stack = self._walk(*args, mib.OID_IF_STACK_STATUS, strict=True, allow_getnext_fallback=False)
+                if lag or stack:
+                    after_lag = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
+                    if type(after_lag) is not int or after_lag < end:
+                        return None
+            except (OperationFailed, OSError, ValueError, TypeError):
+                # An incomplete hierarchy must not erase verified IP assignments
+                # or leave partially validated membership attached to them.
+                stack, lag = {}, {}
+        return ips.inventory(ports, addresses, pinned_ip, target.context_name, source, stack, lag)
+
     def poll_inventory(self, target, include_static: bool = True) -> SnmpSnapshot:
         pinned_ip = self._resolve_pinned(target.ip)
         sock, addr = self._open_socket(pinned_ip, target.port, target.timeout_s)
@@ -1431,6 +1471,7 @@ class UdpSnmpClient:
             stack_members, stack_table = (self._poll_huawei_stack(sock, addr, pinned_ip, target)
                                            if stack_checked else (None, ""))
             return SnmpSnapshot(
+                ip_inventory=self._poll_addresses(sock, addr, pinned_ip, target, ports, uptime_cs),
                 stack_checked=stack_checked,
                 stack_members=stack_members,
                 stack_table=stack_table,

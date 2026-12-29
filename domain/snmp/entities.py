@@ -1,7 +1,10 @@
 """SNMPv2c & SNMPv3 domain entities: profiles, per-device config/snapshots, live interfaces and neighbors."""
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from domain.snmp.ip_inventory import AddressInventory
 
 
 @dataclass
@@ -195,6 +198,7 @@ class SnmpSnapshot:
     stack_checked: bool = False
     stack_members: Optional[dict] = None  # None = unavailable/incomplete; map = complete member table
     stack_table: str = ""
+    ip_inventory: Optional["AddressInventory"] = None
 
 
 @dataclass(frozen=True)

@@ -80,3 +80,45 @@ evidence and readings older than the configured SNMP interval plus five minutes
 are shown as Unknown, not guessed. The timestamp is the actual last successful
 saved device port reading (or legacy row timestamp). This is context, not proof
 of a present duplicate-IP conflict or real-time link state.
+
+## Auto Duplicate IP candidates (SNMP)
+
+This second report in **Configuration Backups → IP & Subnet Search** compares
+recent SNMP observations across inventory devices. The existing backup report
+continues to use saved configurations and known VRFs independently.
+
+Apply migration `snmp.0008_ip_inventory` during the normal release and restart
+the web and worker processes. The regular SNMP inventory sweep collects address
+evidence for enabled devices with credentials. **Poll SNMP** on an individual
+device also updates its evidence. **Refresh** reads the saved fleet report
+without sending packets. The report is available to operators and admins.
+
+- The read-only inventory client reuses the pinned target, credential context
+  and IF-MIB port list. Extra reads share a three-second deadline and a
+  96-datagram budget, with no per-port requests. Missing IP evidence leaves
+  the health poll usable.
+- [IP-MIB](https://www.rfc-editor.org/rfc/rfc4293.html) supplies local addresses.
+  The primary table requires a preferred unicast IPv4 or IPv6 address, an active
+  row when row status is exposed, and an exact same-poll interface index.
+  An empty modern table permits the legacy IPv4 table with matching address
+  and index columns. Missing and malformed mappings, loopback addresses,
+  link-local, multicast and unspecified addresses are excluded. The legacy
+  table does not expose address type or preference.
+- A VLAN interface, routed physical port, aggregate or subinterface owns only
+  the addresses reported on its own index. [IEEE8023-LAG-MIB](https://mibs.observium.org/mib/IEEE8023-LAG-MIB/tables)
+  attachment and actor/partner operational state provide member details.
+  Active IF-MIB stack edges can identify a parent or member but cannot prove
+  LACP synchronization. Contradictory attachments are omitted. Expand a port
+  for its source, index and up to 64 attached members. Member ports never
+  inherit the aggregate address.
+- The comparison uses the latest successful inventory poll per device, within
+  the configured interval (15–360 minutes) plus five minutes. A failed or
+  incomplete replacement poll removes previous address evidence. Devices
+  without usable assignments do not contribute to the device coverage count.
+  Poll times can differ across devices.
+- Groups require matching canonical IP and SNMP context on at least two
+  distinct inventory devices with distinct pinned agent addresses. Matching
+  contexts, including unnamed contexts, do not establish a shared VRF or
+  broadcast domain. Confirm the routing domain, redundancy and anycast design
+  before treating a candidate as a conflict. Two or more Up interfaces take
+  priority. Search and state filters retain all peers of a matching group.

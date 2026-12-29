@@ -83,3 +83,24 @@ class DeviceSnmp(models.Model):
 
     def __str__(self):
         return f"SNMP({self.device_id})"
+
+
+class SnmpAddress(models.Model):
+    """One IP-MIB row in the device's most recent inventory poll."""
+    device = models.ForeignKey("devices.Device", on_delete=models.CASCADE)
+    device_ip = models.CharField(max_length=253)
+    agent = models.CharField(max_length=45)
+    context = models.CharField(max_length=128, blank=True)
+    address = models.CharField(max_length=45, db_index=True)
+    source = models.CharField(max_length=16)
+    if_index = models.PositiveIntegerField()
+    interface = models.CharField(max_length=120)
+    description = models.CharField(max_length=255, blank=True)
+    state = models.CharField(max_length=16)
+    aggregate = models.CharField(max_length=120, blank=True)
+    member_count = models.PositiveIntegerField(default=0)
+    members = models.JSONField(default=list)
+    polled_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["device", "context", "address"], name="unique_snmp_device_ip")]

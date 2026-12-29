@@ -11,6 +11,7 @@ from infrastructure.devices import operations
 from infrastructure.devices.models import PortReading, Replacement
 from infrastructure.devices.models import Device as DeviceRow
 from infrastructure.racks.models import RackItem
+from infrastructure.snmp import ip_report
 from infrastructure.snmp.models import DeviceSnmp as DeviceSnmpRow
 from infrastructure.snmp.models import SnmpProfile as SnmpProfileRow
 
@@ -167,6 +168,9 @@ class DjangoSnmpRepository:
         if operations.update_ports(device_id, ip, ports, at, live=True) and counts:
             DeviceSnmpRow.objects.filter(device_id=device_id).update(port_count=counts[0], ports_up=counts[1], ports_other=counts[2])
 
+    def duplicate_ips(self, **options):
+        return ip_report.duplicate_ips(**options)
+
     def save_device_snmp(self, cfg, *, expected_ip=None, snapshot=None, is_poll=False, reset_snapshot=False):
         settings = {
             "enabled": cfg.enabled,
@@ -253,6 +257,9 @@ class DjangoSnmpRepository:
                     transaction.on_commit(lambda: operations.dispatch_replacement(event.pk), robust=True)
                 operations.update_ports(device.pk, device.ip, snapshot.interfaces, cfg.last_poll_at)
             row, _ = DeviceSnmpRow.objects.update_or_create(device_id=cfg.device_id, defaults=defaults)
+            if snapshot is not None or is_poll or reset_snapshot or not row.enabled:
+                inventory = snapshot.ip_inventory if snapshot is not None else None
+                ip_report.replace_addresses(row.device_id, expected_ip or row.device.ip, inventory, row.last_poll_at)
             if not row.enabled and row.reboot_detected_at and (
                 row.reboot_ack_at is None or row.reboot_ack_at < row.reboot_detected_at
             ):
