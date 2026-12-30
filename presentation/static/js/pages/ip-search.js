@@ -58,7 +58,8 @@ const loadIpSearch=(()=>{
       ${kind==="broad"?'<p class="ip-search-note">Whole-address-space references are shown for inspection only. They do not establish address ownership or effective policy action.</p>':""}
       ${rows?`<div class="snmp-result-table"><table aria-label="Matching IP and route evidence"><thead><tr>
       <th>Router Name</th><th>Interface / Protocol</th>${sortHeading({k:"address",dir:sortDir},"address","IP / Subnet")}<th>Description</th><th>Status</th><th>Location</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}`:`<p class="sd-empty">${empty}</p>`}
-      <p class="ip-search-note">${num(c.devices)} of ${num(c.total)} devices with IP readings · ${num(c.route_devices)} with recent route readings · ${num(c.backup_route_devices)} with indexed backup routes${c.route_missing!=null?` · ${num(c.route_missing)} without route evidence`:""}${c.route_limited?` · ${num(c.route_limited)} large tables need a separate collector`:""}. ${num(c.indexed)} indexed backups · ${num(c.unsupported)} unreadable or unrecognized. Only installed routes have routing-table evidence.</p>
+      ${(c.devices<c.total||c.indexed<c.total||c.route_missing>0||c.route_limited||c.unsupported)?'<p class="ip-search-note actionable">Incomplete coverage — verify before IP allocation. A missing match is not proof of an unused address.</p>':""}
+      <p class="ip-search-note">${num(c.devices)} of ${num(c.total)} devices with IP readings · ${num(c.route_devices)} with recent route readings · ${num(c.backup_route_devices)} with indexed backup routes${c.route_missing!=null?` · ${num(c.route_missing)} without route evidence`:""}${c.route_limited?` · ${num(c.route_limited)} large route tables awaiting collection`:""}. ${num(c.indexed)} indexed backups · ${num(c.unsupported)} unreadable or unrecognized. Only installed routes have routing-table evidence.</p>
     </section>`;
   }
   function resetSearch(){

@@ -1,7 +1,7 @@
 """Exercise GETBULK walks, parsers and interface assembly without sending traffic."""
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from domain.shared.errors import OperationFailed
 from domain.snmp import codec, ip_inventory as ips, mib
@@ -69,10 +69,10 @@ class LiveTelemetryTests(unittest.TestCase):
             values = [row[i] for i in range(repetitions) for row in per_column]
         return SimpleNamespace(error_status=0, varbinds=values)
 
-    def test_route_poll_refuses_unbounded_table_and_uses_active_evidence(self):
+    def test_route_poll_requires_complete_active_evidence(self):
         from domain.snmp import route_inventory as ri
         self.client._get=Mock(return_value={ri.MODERN_COUNT:100_001,mib.OID_SYS_UPTIME:5000})
-        self.assertEqual(self.client.poll_routes(self.target),("limited",()))
+        self.assertEqual(self.client.poll_routes(self.target),("incomplete",()))
         self.client._get=Mock(return_value={ri.MODERN_COUNT:1,mib.OID_SYS_UPTIME:5000})
         suffix="1.4.198.51.100.0.24.2.0.0.1.4.192.0.2.1"
         self.tables[ri.MODERN[0]]={suffix:11}
@@ -83,6 +83,45 @@ class LiveTelemetryTests(unittest.TestCase):
         self.assertEqual((rows[0].prefix,rows[0].protocol),("198.51.100.0/24","BGP"))
         self.tables[ri.MODERN[2]]={}
         self.assertEqual(self.client.poll_routes(self.target),("incomplete",()))
+
+    def test_route_collection_over_old_row_limits_is_complete_and_staged(self):
+        from domain.snmp import route_inventory as ri
+        from infrastructure.snmp.route_spool import RouteSpool
+
+        total = 6001
+        self.client._get = Mock(return_value={ri.MODERN_COUNT:total,mib.OID_SYS_UPTIME:5000})
+        def page(sock, addr, ip, target, tag, oids, **options):
+            self.assertEqual(tag, codec.TAG_GETBULK_REQUEST)
+            values = []
+            for i in range(options["field2"]):
+                for cursor in oids:
+                    root = next(r for r in ri.MODERN if cursor == r or cursor.startswith(r+"."))
+                    if cursor == root:
+                        n = i
+                    else:
+                        suffix = cursor[len(root)+1:].split(".")
+                        n = int(suffix[4])*256+int(suffix[5])+1+i
+                    if n >= total:
+                        values.append((cursor,codec.END_OF_MIB))
+                        continue
+                    suffix = f"1.4.10.0.{n//256}.{n%256}.32.2.0.0.1.4.192.0.2.1"
+                    values.append((root+"."+suffix, 14 if root==ri.MODERN[1] else 1))
+            return SimpleNamespace(error_status=0,varbinds=values)
+        self.client._pdu_request = page
+        status, rows = self.client.poll_routes(self.target)
+        self.assertEqual(status,"ready")
+        self.assertIsInstance(rows,RouteSpool)
+        try:
+            self.assertEqual(len(rows),total)
+            first,last = None,None
+            for row in rows:
+                if first is None:
+                    first = row
+                last = row
+            self.assertEqual(first.prefix,"10.0.0.0/32")
+            self.assertEqual(last.prefix,"10.0.23.112/32")
+        finally:
+            rows.close()
 
     def test_large_address_table_keeps_uptime_check_within_packet_budget(self):
         ports = mib.parse_interfaces({"type":{"11":6}, "name":{"11":"Eth11"}})
@@ -110,6 +149,39 @@ class LiveTelemetryTests(unittest.TestCase):
         result = self.client._poll_addresses(self.socket, None, self.target.ip, self.target, ports, 5000)
         self.assertEqual(len(result.rows), total)
         self.assertLess(self.socket.sendto.call_count, 96)
+
+    def test_address_budget_fallback_collects_beyond_old_row_limit(self):
+        ports = mib.parse_interfaces({"type":{"11":6},"name":{"11":"Eth11"}})
+        modern=(ips.IP_INDEX,ips.IP_TYPE,ips.IP_STATUS,ips.IP_ROW,ips.IP_PREFIX)
+        total=6001
+        self.client._get=Mock(return_value={mib.OID_SYS_UPTIME:5001})
+        extended_attempts=[]
+        def page(sock, addr, ip, target, tag, oids, **options):
+            sock.sendto(b"fixture",None)
+            extended_attempts.append(sock.remaining is None)
+            values=[]
+            for i in range(options["field2"]):
+                for cursor in oids:
+                    root=next((r for r in modern if cursor==r or cursor.startswith(r+".")),None)
+                    if root is None:
+                        values.append((cursor,codec.END_OF_MIB))
+                        continue
+                    if cursor==root:
+                        n=i
+                    else:
+                        suffix=cursor[len(root)+1:].split(".")
+                        n=int(suffix[4])*256+int(suffix[5])+1+i
+                    if n>=total:
+                        values.append((cursor,codec.END_OF_MIB))
+                    else:
+                        values.append((root+f".1.4.10.0.{n//256}.{n%256}",11 if root==ips.IP_INDEX else 1))
+            return SimpleNamespace(error_status=0,varbinds=values)
+        self.client._pdu_request=page
+        with patch("infrastructure.snmp.client.time.sleep"):
+            result=self.client._poll_addresses(self.socket,None,self.target.ip,self.target,ports,5000)
+        self.assertEqual(len(result.rows),total)
+        self.assertIn(False,extended_attempts)
+        self.assertIn(True,extended_attempts)
 
     def test_small_agent_retries_too_big_once(self):
         self.client._pdu_request = Mock(side_effect=[

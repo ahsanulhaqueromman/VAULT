@@ -5,6 +5,7 @@ from an ACL, peer address, interface IP or an unrecognised command.
 """
 
 import ipaddress
+import io
 import re
 import shlex
 from dataclasses import dataclass, field, replace
@@ -153,16 +154,17 @@ def configured_routes(text):
     """
     from domain.backups.secret_masking import mask_line
 
-    lines = []
-    pending = ""
-    for raw in text.splitlines():
-        if len(raw) + len(pending) > 16384:
-            raise ValueError("Oversized configuration line")
-        if raw.rstrip().endswith("\\"):
-            pending += raw.rstrip()[:-1] + " "
-            continue
-        lines.append(pending + raw)
+    def logical_lines():
         pending = ""
+        for raw in io.StringIO(text):
+            raw = raw.rstrip("\r\n")
+            if raw.rstrip().endswith("\\"):
+                pending += raw.rstrip()[:-1] + " "
+                continue
+            yield pending + raw
+            pending = ""
+        if pending:
+            yield pending
     bgp = False
     context = ""
     mt = ""
@@ -170,7 +172,7 @@ def configured_routes(text):
     entry = None
     junos = []
     local_as = family = ""
-    for number, raw in enumerate(lines, 1):
+    for number, raw in enumerate(logical_lines(), 1):
         line = raw.strip()
         if not line or line.startswith(("#", "!")):
             continue

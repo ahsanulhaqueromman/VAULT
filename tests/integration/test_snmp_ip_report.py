@@ -210,6 +210,40 @@ class SnmpReportTests(TestCase):
             index_backup(point)
             self.assertEqual(self.search("198.51.100.20")["count"], 0)
 
+    def test_large_backup_has_no_fixed_record_or_file_size_cutoff(self):
+        from ipaddress import IPv4Address
+        device = self.save(1)
+        now = timezone.now()
+        count = 100001
+        with TemporaryDirectory() as folder, self.settings(BACKUP_DIR=Path(folder)):
+            root = Path(folder) / device.name
+            root.mkdir()
+            file = root / "large.txt"
+            # Size alone must not invalidate a valid configuration; long
+            # comment is valid and deliberately exceeds the old byte limit.
+            with file.open("w") as stream:
+                stream.write("! " + "x"*(33*1024*1024) + "\n")
+                for i in range(count):
+                    stream.write(f"ip route {IPv4Address(int(IPv4Address('10.100.0.0')) + i)} 255.255.255.255 Null0\n")
+            point = RecoveryPoint.objects.create(device=device, ip=device.ip, folder=root.name, file=file.name,
+                                                 captured_at=now, collected_at=now, state="unverified")
+            index_backup(point)
+            snapshot = RouteSnapshot.objects.get(device=device,source="backup")
+            self.assertEqual(snapshot.status,"ready")
+            self.assertEqual(snapshot.entries.count(),count)
+            self.assertEqual(self.search("10.100.0.0",kind="route")["count"],1)
+            last=str(IPv4Address(int(IPv4Address('10.100.0.0'))+count-1))
+            self.assertEqual(self.search(last,kind="route")["count"],1)
+            self.assertEqual(self.search(last,kind="route")["rows"][0]["address"],last)
+
+    def test_suffix_search_finds_backup_route_and_policy_literals(self):
+        dev = self.save(1,"10.0.100.66")
+        self.config(dev,"ip route 172.20.100.66 255.255.255.255 Null0\nip prefix-list TEST permit 192.0.100.66/32")
+        result=self.search(".100.66")
+        self.assertEqual(result["count"],3)
+        self.assertEqual({r["address"] for r in result["rows"]},{"10.0.100.66","172.20.100.66","192.0.100.66"})
+        self.assertEqual(self.search("100.66")["count"],3)
+
     def test_risk_group_paging_preserves_every_match(self):
         for n in range(1, 12):
             self.save(n*2-1, f"10.0.0.{n}")

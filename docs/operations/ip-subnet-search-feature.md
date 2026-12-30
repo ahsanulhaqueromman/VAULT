@@ -50,9 +50,12 @@ Do not infer ownership from free text.
   device-bound recovery point is eligible. Identity, file, timestamp, folder
   collisions, replacement and integrity state are checked. Unbound files,
   old versions, invalid checksums and authentication failures are excluded.
-  Legacy snapshots without checksum sidecars remain readable. Input and decoded
-  data each have a 32 MiB budget. A backup over 100,000 occurrences or with
-  oversized logical lines is skipped as a unit. Failed reads retry after 15 minutes.
+  Legacy snapshots without checksum sidecars remain readable. Valid configuration
+  backups are no longer rejected based on the former 32 MiB file or 100,000-row
+  indexing cutoffs. Parsed evidence is staged in a private temporary file and
+  inserted in 500-row database batches; publication remains atomic. The snapshot
+  encryption/authentication format and compressed-envelope integrity safeguards
+  are unchanged. Failed reads retry after 15 minutes.
 - The reader supports plaintext, GZIP, authenticated v1 and GZIP-encrypted
   v2 snapshots. Existing files are read only. Compression on new writes
   defaults off. Indexed excerpts and descriptions are masked before publication.
@@ -60,13 +63,18 @@ Do not infer ownership from free text.
 - The existing SNMP worker accepts one shared refresh request from the IP
   page. Claims use a database lease, a 64-device batch and up to five workers.
   Recent attempts remain subject to the existing retry interval. Disabled
-  polling stays disabled. The optional address walk has a three-second,
-  96-datagram limit.
-- Read-only IP-FORWARD-MIB collection has a six-second, 128-datagram budget
-  per device and a 1,000-route ceiling. Larger, unavailable or incomplete
-  tables do not count as full route evidence. The legacy table is IPv4 only.
-  Defaults are `DBMS_ROUTE_WORKERS=8`, `DBMS_ROUTE_BATCH=64` and
-  `DBMS_ROUTE_POLL_MINUTES=360`. Failed attempts wait at least 15 minutes.
+  polling stays disabled. The normal address walk keeps its three-second,
+  96-datagram fast path. When that budget is exhausted, a slower paced retry
+  removes the fixed IP-MIB row cutoff (20-minute safety deadline).
+- Read-only IP-FORWARD-MIB collection no longer refuses a route table because
+  of its row count. It reads paced GETBULK pages (at most about ten requests
+  per second per router), stages parsed records to disk and atomically
+  publishes the complete validated snapshot. At most two route reads run
+  concurrently, with per-request timeouts and a six-hour safety deadline.
+  If a read fails or the advertised count changes, the result is incomplete,
+  not a clean bill of health. Legacy routing tables are IPv4 only.
+  Failed attempts wait at least 15 minutes. Firmware/MIB visibility, network
+  availability, and unsupported vendor syntax can still limit evidence.
 - Every 60 seconds after the prior pass, a database-locked worker evaluates
   all ownership evidence and publishes changed findings and summary counts
   atomically. Operator notifications reuse recent summaries. The report
@@ -117,3 +125,11 @@ multi-vendor parsing were tested with fixtures.
 | Automatic background analysis | 1.22 seconds |
 | Published groups | 1 High Risk; all 15,000 backup-only pairs excluded |
 | Targeted regression | 31 integration and 4 Chrome checks passed |
+
+
+### Large configuration and route regression
+The isolated test indexed all 100,001 records from a configuration larger
+than 32 MiB and retrieved its first and last route by IP. Mocked SNMP
+walks exercised more than 5,000 route and IP-MIB rows. No live device
+traffic was sent. Suffix-only IPv4 queries include literal backup route
+and policy references; interface bindings remain SNMP-only.
