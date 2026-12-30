@@ -2,10 +2,7 @@
 
 from datetime import timedelta
 from functools import wraps
-from dataclasses import asdict
-import json
-import tempfile
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 import ipaddress
 import logging
 
@@ -13,7 +10,6 @@ from django.conf import settings
 from django.db import connection, transaction
 from django.db.models import (
     BooleanField,
-    CharField,
     Count,
     Exists,
     F,
@@ -29,13 +25,14 @@ from django.utils import timezone
 
 from core.exceptions import ApiError
 from domain.snmp.config_inventory import inventory, port_key, safe
-from domain.snmp.route_inventory import RouteFact
 from infrastructure.backups import recovery, repositories as storage
 from infrastructure.backups.models import RecoveryPoint
 from infrastructure.devices.models import Device, Replacement, PortReading
 from infrastructure.snmp.models import RouteEntry, RouteSnapshot
 
 logger = logging.getLogger("dbms")
+MAX_BACKUP_BYTES = 32 * 1024 * 1024
+MAX_BACKUP_ROUTES = 100_000
 BACKUP_BATCH = 100
 READY = ("ready", "ipv4-only", "empty")
 
@@ -111,15 +108,14 @@ def publish(device_id, ip, source, status, rows, captured_at, *, context="", fol
     snapshot.save()
     snapshot.entries.all().delete()
     seen = set()
-    deduplicate = source == "snmp" and not getattr(rows, "unique_route_keys", False)
     entries = []
     if status in READY:
         for row in rows:
             net = ipaddress.ip_network(row.prefix, strict=True)
             key = (str(net), row.protocol, row.context, row.interface, row.next_hop, row.route_key)
-            if deduplicate and key in seen:
+            if source == "snmp" and key in seen:
                 continue
-            if deduplicate:
+            if source == "snmp":
                 seen.add(key)
             details = {key: safe(value) if isinstance(value, str) else value for key, value in row.details.items()}
             start = ipaddress.ip_address(details.get("first", str(net.network_address)))
@@ -156,31 +152,34 @@ def index_backup(point):
     with recovery.try_folder_read(point.folder) as acquired:
         if not acquired or not _valid_points(point.folder).filter(device_id=point.device_id, **identity).exists():
             return
-        # Spool parsed, masked evidence locally before publishing. Keep DB
-        # transactions short during parsing, and never accumulate a whole list
-        # of records or reject a valid backup because of its byte/row count.
-        with tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode="w+t", encoding="utf-8") as staged:
-            status = "failed"
-            count = 0
-            try:
-                path = storage.resolve(point.folder, point.file)
-                verified, _, plain = storage.checked_snapshot(path)
-                if verified not in ("verified", "unverified") or plain is None:
-                    raise ValueError("Backup integrity check failed")
-                for row in inventory(plain.decode("utf-8", errors="replace"), point.device.device_type):
-                    staged.write(json.dumps(asdict(row), ensure_ascii=True) + "\n")
-                    count += 1
-                status = "ready" if count else "no-prefixes"
-                del plain
-            except (OSError, ApiError, ValueError, IndexError, OverflowError):
-                logger.warning("Backup route indexing unavailable for device %s", point.device_id)
-            if _valid_points(point.folder).filter(device_id=point.device_id, **identity).exists():
-                staged.seek(0)
-                publish(
-                    point.device_id, point.ip, "backup", status,
-                    (RouteFact(**json.loads(line)) for line in staged),
-                    point.captured_at, folder=point.folder, file=point.file,
-                )
+        status = "failed"
+        rows = []
+        try:
+            path = storage.resolve(point.folder, point.file)
+            if path.stat().st_size > MAX_BACKUP_BYTES:
+                raise ValueError("Backup exceeds route index budget")
+            verified, _, plain = storage.checked_snapshot(path)
+            if verified not in ("verified", "unverified") or plain is None or len(plain) > MAX_BACKUP_BYTES:
+                raise ValueError("Backup integrity check failed")
+            for row in inventory(plain.decode("utf-8", errors="replace"), point.device.device_type):
+                rows.append(row)
+                if len(rows) > MAX_BACKUP_ROUTES:
+                    raise ValueError("Backup exceeds route row budget")
+            status = "ready" if rows else "no-prefixes"
+        except (OSError, ApiError, ValueError, IndexError, OverflowError):
+            rows = []
+            logger.warning("Backup route indexing unavailable for device %s", point.device_id)
+        if _valid_points(point.folder).filter(device_id=point.device_id, **identity).exists():
+            publish(
+                point.device_id,
+                point.ip,
+                "backup",
+                status,
+                rows,
+                point.captured_at,
+                folder=point.folder,
+                file=point.file,
+            )
 
 
 @_single_worker(0x5641554C544942)
@@ -235,7 +234,7 @@ def route_poll_tick():
             Q(route_checked__isnull=True)
             | Q(route_checked__lt=now - timedelta(minutes=interval))
             | Q(
-                route_status__in=("no-profile", "failed", "incomplete", "limited"),
+                route_status__in=("no-profile", "failed", "incomplete"),
                 route_checked__lt=now - timedelta(minutes=15),
             )
         )
@@ -270,15 +269,10 @@ def route_poll_tick():
         return device_id, target, began, status, rows
 
     with ThreadPoolExecutor(
-        max_workers=min(settings.ROUTE_WORKERS, len(targets), 2), thread_name_prefix="vault-route"
+        max_workers=min(settings.ROUTE_WORKERS, len(targets)), thread_name_prefix="vault-route"
     ) as pool:
-        for future in as_completed([pool.submit(read, pair) for pair in targets]):
-            device_id, target, began, status, rows = future.result()
-            try:
-                publish(device_id, target.ip, "snmp", status, rows, began, context=target.context_name)
-            finally:
-                if hasattr(rows, "close"):
-                    rows.close()
+        for device_id, target, began, status, rows in pool.map(read, targets):
+            publish(device_id, target.ip, "snmp", status, rows, began, context=target.context_name)
 
 
 def _snapshots(now, minutes):
@@ -325,30 +319,24 @@ def matching_routes(query, now, minutes):
         Q(snapshot_id__in=live.values("pk")) | Q(snapshot_id__in=backup.values("pk"))
     )
     net = query.network or (ipaddress.ip_network(query.address) if query.address else None)
-    from django.db.models.functions import NullIf
-    eligible = eligible.alias(hop_ip=Cast(NullIf("next_hop", Value("")), GenericIPAddressField()))
-    prefix = Q(pk__isnull=True)
-    if net is not None:
-        overlap = InetOverlap(Cast("prefix", GenericIPAddressField()), Cast(Value(str(net)), GenericIPAddressField()))
-        prefix = Q(overlap, family=net.version, start__lte=int(net.broadcast_address), end__gte=int(net.network_address))
-        # For non-contiguous ACL wildcards, only bits fixed in BOTH masks must agree.
-        if net.version == 4:
-            bits = F("fixed_bits").bitand(int(net.netmask))
-            from django.db.models import BigIntegerField
-            eligible = eligible.alias(
-                fixed_start=Cast("start", BigIntegerField()).bitand(bits),
-                fixed_query=bits.bitand(int(net.network_address)),
-            )
-            prefix &= Q(fixed_bits__isnull=True) | Q(fixed_start=F("fixed_query"))
-        prefix |= Q(hop_ip__range=(str(net.network_address), str(net.broadcast_address)))
-    if query.suffix:
-        suffix = "." + ".".join(map(str, query.suffix))
-        eligible = eligible.alias(
-            literal_host=Func(Cast("prefix", GenericIPAddressField()), function="HOST", output_field=CharField())
-        )
-        prefix |= Q(family=4, literal_host__endswith=suffix) | Q(next_hop__endswith=suffix)
-    return eligible.filter(prefix), live, backup
+    if net is None:
+        return eligible.none(), live, backup
+    match = InetOverlap(Cast("prefix", GenericIPAddressField()), Cast(Value(str(net)), GenericIPAddressField()))
+    # For non-contiguous ACL wildcards, only bits fixed in BOTH masks must agree.
+    if net.version == 4:
+        bits = F("fixed_bits").bitand(int(net.netmask))
+        from django.db.models import BigIntegerField
 
+        eligible = eligible.alias(
+            fixed_start=Cast("start", BigIntegerField()).bitand(bits),
+            fixed_query=bits.bitand(int(net.network_address)),
+        ).filter(Q(fixed_bits__isnull=True) | Q(fixed_start=F("fixed_query")))
+    prefix = Q(match, family=net.version, start__lte=int(net.broadcast_address), end__gte=int(net.network_address))
+    hop = Q(hop_ip__range=(str(net.network_address), str(net.broadcast_address)))
+    from django.db.models.functions import NullIf
+
+    eligible = eligible.alias(hop_ip=Cast(NullIf("next_hop", Value("")), GenericIPAddressField()))
+    return eligible.filter(prefix | hop), live, backup
 
 
 def _prefix_policy_relation(row, requested, net):
@@ -387,7 +375,7 @@ def _prefix_policy_relation(row, requested, net):
 def serialize_route(row, query):
     snap = row.snapshot
     net = ipaddress.ip_network(row.prefix)
-    requested = query.network or (ipaddress.ip_network(query.address) if query.address else None)
+    requested = query.network or ipaddress.ip_network(query.address)
     details = row.details.copy()
     ip = details.get("first", str(net.network_address))
     length = details.get("length", net.prefixlen)
@@ -403,10 +391,6 @@ def serialize_route(row, query):
     match = ""
     if details.get("last"):
         length = None
-    elif kind != "interface" and requested is None:
-        match = "Suffix reference"
-    elif kind != "interface" and not net.overlaps(requested):
-        match = "Suffix reference"
     elif kind != "interface":
         match = (
             "Exact prefix"
@@ -417,11 +401,11 @@ def serialize_route(row, query):
             if requested.subnet_of(net)
             else "More-specific prefix"
         )
-    if row.protocol == "Prefix List" and requested is not None and net.overlaps(requested):
+    if row.protocol == "Prefix List":
         match = _prefix_policy_relation(row, requested, net)
     elif row.protocol in REFERENCES and net.prefixlen == 0 and not details.get("last"):
         match = "Broad policy scope (not address ownership)"
-    if requested is not None and row.next_hop and ipaddress.ip_address(row.next_hop) in requested:
+    if row.next_hop and ipaddress.ip_address(row.next_hop) in requested:
         match = "Destination and next hop" if net.overlaps(requested) else "Next hop"
     backup = snap.source == "backup"
     return {

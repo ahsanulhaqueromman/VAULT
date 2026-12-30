@@ -42,28 +42,18 @@ def _complete_interfaces(types, opers, names, descriptions):
 
 class _OptionalTableSocket:
     """Limit actual outbound datagrams, including retries and SNMPv3 discovery."""
-    def __init__(self, sock, limit, *, deadline=None, minimum_interval=0):
+    def __init__(self, sock, limit, *, deadline=None):
         self._sock = sock
         self.remaining = limit
         self.deadline = deadline
         self.allow_v3_resync = True
-        self.minimum_interval = minimum_interval
-        self.last_send = None
 
     def sendto(self, *args, **kwargs):
         if self.deadline is not None and time.monotonic() >= self.deadline:
             raise OperationFailed("SNMP optional table deadline reached")
-        if self.remaining is not None:
-            if self.remaining <= 0:
-                raise OperationFailed("SNMP optional table datagram budget exhausted")
-            self.remaining -= 1
-        if self.minimum_interval and self.last_send is not None:
-            pause = self.minimum_interval - (time.monotonic() - self.last_send)
-            if pause > 0:
-                time.sleep(pause)
-        if self.deadline is not None and time.monotonic() >= self.deadline:
-            raise OperationFailed("SNMP optional table deadline reached")
-        self.last_send = time.monotonic()
+        if self.remaining <= 0:
+            raise OperationFailed("SNMP optional table datagram budget exhausted")
+        self.remaining -= 1
         return self._sock.sendto(*args, **kwargs)
 
     def recvfrom(self, *args, **kwargs):
@@ -451,7 +441,7 @@ class UdpSnmpClient:
                 break
         return out
 
-    def _walk_columns(self, sock, addr, pinned_ip, target, roots, repetitions=12, *, fallback_repetitions=None, page_sink=None, max_rows=MAX_WALK_ROWS, row_ceiling=None):
+    def _walk_columns(self, sock, addr, pinned_ip, target, roots, repetitions=12, *, fallback_repetitions=None):
         """Read independent scalar table columns with one bounded GETBULK cursor per root.
 
         SNMP GETBULK returns repetition-major varbinds. Validate each cursor
@@ -460,7 +450,6 @@ class UdpSnmpClient:
         """
         cursors = {root: root for root in roots}
         tables = {root: {} for root in roots}
-        counts = {root: 0 for root in roots}
         # A failed batch should fall back promptly, not exhaust the normal retry
         # allowance for every cursor. Individual fallback walks keep that allowance.
         batch_target = replace(target, retries=0)
@@ -484,7 +473,7 @@ class UdpSnmpClient:
                     continue
                 current = cursors[root]
                 if val is codec.END_OF_MIB or val is codec.NO_SUCH:
-                    if val is codec.NO_SUCH and counts[root]:
+                    if val is codec.NO_SUCH and tables[root]:
                         raise OperationFailed("SNMP multi-column walk ended with noSuch after data")
                     del cursors[root]
                     continue
@@ -496,16 +485,10 @@ class UdpSnmpClient:
                     continue
                 suffix = oid[len(prefix):]
                 tables[root][suffix] = val
-                counts[root] += 1
                 cursors[root] = oid
-                if max_rows is not None and counts[root] >= max_rows:
+                if len(tables[root]) >= MAX_WALK_ROWS:
                     raise OperationFailed("SNMP multi-column walk reached its safety limit")
-                if row_ceiling is not None and counts[root] > row_ceiling:
-                    raise OperationFailed("SNMP table grew beyond its reported count")
-            if page_sink is not None:
-                page_sink(tables)
-                tables = {root: {} for root in roots}
-        return counts if page_sink is not None else tables
+        return tables
 
     def _safe_walk_columns(self, sock, addr, pinned_ip, target, roots, repetitions=12):
         """Batch when supported; fall back to the original strict per-column reader."""
@@ -1294,20 +1277,11 @@ class UdpSnmpClient:
         # infer state from an alternative when the learned source fails.
         return self._poll_huawei_css_presence(sock, addr, pinned_ip, target)
 
-    def _poll_addresses(self, sock, addr, pinned_ip, target, ports, uptime, *, extended=False):
+    def _poll_addresses(self, sock, addr, pinned_ip, target, ports, uptime):
         """Best-effort extension to the same inventory poll. No per-port requests."""
         if not ports or uptime is None:
             return None
-        bounded = _OptionalTableSocket(
-            sock, None if extended else 96,
-            deadline=time.monotonic() + (1200 if extended else 3),
-            minimum_interval=0.05 if extended else 0,
-        )
-        def exhausted():
-            return bounded.remaining == 0 or time.monotonic() >= bounded.deadline
-        def retry_extended():
-            return self._poll_addresses(sock, addr, pinned_ip, target, ports, uptime, extended=True)
-
+        bounded = _OptionalTableSocket(sock, 96, deadline=time.monotonic() + 3)
         bounded.allow_v3_resync = False
         target = replace(target, retries=0)
         args = (bounded, addr, pinned_ip, target)
@@ -1315,11 +1289,11 @@ class UdpSnmpClient:
             modern = (ips.IP_INDEX, ips.IP_TYPE, ips.IP_STATUS, ips.IP_ROW, ips.IP_PREFIX)
             # Leave room for the final uptime check on large tables without
             # increasing the deadline, retries or per-device packet budget.
-            tables = self._walk_columns(*args, modern, repetitions=16 if extended else 8, fallback_repetitions=5, max_rows=None)
+            tables = self._walk_columns(*args, modern, repetitions=8, fallback_repetitions=5)
             source = "ipAddressTable"
             # A partial modern table must never be bypassed via the legacy one.
             if not any(tables.values()):
-                tables = self._walk_columns(*args, (ips.V4_INDEX, ips.V4_ADDR, ips.V4_MASK), max_rows=None)
+                tables = self._walk_columns(*args, (ips.V4_INDEX, ips.V4_ADDR, ips.V4_MASK))
                 source = "ipAddrTable"
             addresses = ips.assignments(ports, tables)
             diagnostics = ips.address_diagnostics(ports, tables)
@@ -1330,14 +1304,12 @@ class UdpSnmpClient:
             if type(end) is not int or end < uptime:
                 return None
         except (OperationFailed, OSError, ValueError, TypeError):
-            if not extended and exhausted():
-                return retry_extended()
             return None
         legacy_v6 = {}
         if not any(key.startswith("2.16.") for key in tables.get(ips.IP_INDEX, {})):
             try:
                 v6 = self._walk_columns(*args, (ips.V6_LOWER, ips.V6_PREFIX, ips.V6_ANYCAST, ips.V6_STATUS),
-                                        repetitions=6, max_rows=None)
+                                        repetitions=6)
                 extra = ips.legacy_ipv6(ports, v6)
                 if extra:
                     after_v6 = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
@@ -1347,10 +1319,7 @@ class UdpSnmpClient:
                     legacy_v6 = {key: value for key, value in extra.items() if key not in addresses}
                     addresses.update(legacy_v6)
             except (OperationFailed, OSError, ValueError, TypeError):
-                if not extended and exhausted():
-                    return retry_extended()
-                # An unavailable legacy IPv6 table does not invalidate IPv4.
-                pass
+                pass  # Optional legacy IPv6 must not erase validated IP-MIB data.
         if not addresses:
             return None
         stack, lag = {}, {}
@@ -1370,23 +1339,12 @@ class UdpSnmpClient:
                              legacy_v6, states)
 
     def poll_routes(self, target, descriptions=None):
-        """Read complete route tables in paced GETBULK pages; stage to disk.
-
-        No route-count cutoff. The advertised count and uptime must remain
-        consistent. Never publish a partly collected table as complete.
-        """
+        """A separate, bounded read-only route snapshot. No poll on web search."""
         from domain.snmp import route_inventory as ri
-        from infrastructure.snmp.route_spool import RouteSpool
         pinned = self._resolve_pinned(target.ip)
         sock, addr = self._open_socket(pinned, target.port, target.timeout_s)
-        staged = None
-        handed_off = False
         try:
-            staged = RouteSpool()
-            # Keep independent background collection conservative even for
-            # full tables; the per-packet socket timeout remains enforced.
-            bounded = _OptionalTableSocket(sock, None, deadline=time.monotonic() + 6 * 3600,
-                                           minimum_interval=0.1)
+            bounded = _OptionalTableSocket(sock, 128, deadline=time.monotonic() + 6)
             target = replace(target, retries=0)
             args = (bounded, addr, pinned, target)
             scalars = self._get(*args, [ri.MODERN_COUNT, ri.LEGACY_COUNT, mib.OID_SYS_UPTIME])
@@ -1404,42 +1362,33 @@ class UdpSnmpClient:
             elif type(legacy) is int and legacy == 0:
                 return "empty", ()
             else:
+                # A missing scalar is not proof the table is empty. Probe the
+                # standardized modern table within the same datagram budget.
                 roots, count_oid, count = ri.MODERN, ri.MODERN_COUNT, None
-
-            def collect(columns, expected):
-                def page(tables):
-                    for row in ri.parse_routes(tables, columns, target.context_name, descriptions):
-                        staged.append(row)
-                return self._walk_columns(*args, columns, repetitions=32,
-                                          fallback_repetitions=8, page_sink=page,
-                                          max_rows=None, row_ceiling=expected)
-
-            counts = collect(roots, count)
-            if not any(counts.values()) and roots == ri.MODERN and count is None:
-                roots, count_oid = ri.LEGACY, ri.LEGACY_COUNT
-                count = legacy if type(legacy) is int and legacy >= 0 else None
-                counts = collect(roots, count)
-            if not any(counts.values()):
-                return "unsupported" if count is None else "incomplete", ()
-            if len(set(counts.values())) != 1 or (count is not None and counts[roots[1]] != count):
-                return "incomplete", ()
+            if count is not None and count > 1000:
+                return "limited", ()
+            tables = self._walk_columns(*args, roots, repetitions=12)
+            if not any(tables.values()):
+                if roots == ri.MODERN and count is None:
+                    roots, count_oid = ri.LEGACY, ri.LEGACY_COUNT
+                    count = legacy if type(legacy) is int else None
+                    if count is not None and count > 1000:
+                        return "limited", ()
+                    tables = self._walk_columns(*args, roots, repetitions=12)
+                if not any(tables.values()):
+                    return "unsupported" if count is None else "incomplete", ()
+            if len(tables.get(roots[1], {})) > 1000:
+                return "limited", ()
+            rows = ri.parse_routes(tables, roots, target.context_name, descriptions)
             after = self._get(*args, [count_oid, mib.OID_SYS_UPTIME])
             end = after.get(mib.OID_SYS_UPTIME)
             end_count = after.get(count_oid)
-            if type(end) is not int or end < before or (count is not None and end_count != count):
+            if type(end) is not int or end < before or (count is not None and (end_count != count or len(rows) != count)):
                 return "incomplete", ()
-            status = "ready" if roots == ri.MODERN else "ipv4-only"
-            # Preserve the existing small-table tuple interface; large tables
-            # stay on disk until the worker publishes the snapshot in batches.
-            if len(staged) <= 500:
-                return status, tuple(staged)
-            handed_off = True
-            return status, staged
+            return ("ready" if roots == ri.MODERN else "ipv4-only"), tuple(rows)
         except (OperationFailed, OSError, ValueError, TypeError, IndexError):
             return "incomplete", ()
         finally:
-            if staged is not None and not handed_off:
-                staged.close()
             sock.close()
 
     def poll_inventory(self, target, include_static: bool = True) -> SnmpSnapshot:

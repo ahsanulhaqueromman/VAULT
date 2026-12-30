@@ -1,7 +1,6 @@
 """Positive CLI grammars. Only explicit local bindings may create ownership."""
 
 from collections import defaultdict
-import io
 from dataclasses import replace
 from ipaddress import IPv4Address, ip_address, ip_interface, ip_network
 import re
@@ -42,7 +41,7 @@ def _commands(text):
     stack = []
     in_pem = False
     pending = ""
-    for number, raw in enumerate(io.StringIO(text), 1):
+    for number, raw in enumerate(text.splitlines(), 1):
         raw = pending + raw.strip()
         pending = ""
         if "-----BEGIN " in raw and "PRIVATE KEY-----" in raw:
@@ -56,6 +55,8 @@ def _commands(text):
             continue
         if not raw or raw.startswith(("# ", "! ", "/*", "##")):
             continue
+        if len(raw) > 16384:
+            raise ValueError("Oversized configuration line")
         if stack or ("{" in raw and not raw.startswith(("/", "add ", "set "))):
             for chunk in re.findall(r'(?:"[^"]*"|[^{};"])*[{};]', raw):
                 label = chunk[:-1].strip()

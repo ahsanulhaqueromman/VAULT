@@ -247,10 +247,6 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction):
             prefix_length=0, family=net.version, start=0,
             end=(1 << net.max_prefixlen) - 1, fixed_bits__isnull=True,
         ) & filters["reference"]
-    if net is None and query.suffix:
-        suffix = "." + ".".join(map(str, query.suffix))
-        defaults = Q(prefix_length=0, family=4) & (filters["route"] | Q(protocol="BGP")) & ~Q(next_hop__endswith=suffix)
-        broad = Q(prefix_length=0, family=4, start=0, end=2**32-1, fixed_bits__isnull=True) & filters["reference"]
     filters["reference"] &= ~broad
     filters["broad"] = broad
     filters["route"] &= ~defaults
