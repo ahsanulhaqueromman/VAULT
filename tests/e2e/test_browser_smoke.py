@@ -25,7 +25,8 @@ class BrowserSmokeTests(unittest.TestCase):
             raise RuntimeError("Set the browser-test credentials: " + ", ".join(missing))
 
         cls.playwright = sync_playwright().start()
-        cls.browser = cls.playwright.chromium.launch()
+        chrome=os.environ.get("VAULT_E2E_CHROME_PATH")
+        cls.browser = cls.playwright.chromium.launch(**({"executable_path":chrome} if chrome else {}))
 
     @classmethod
     def tearDownClass(cls):
@@ -1986,8 +1987,11 @@ class BrowserSmokeTests(unittest.TestCase):
                       "members": [{"name": "GE0/1", "state": "up", "lacp": "forwarding", "source": "LAG-MIB"}]}
             peer = {**member, "device": "Edge", "device_id": 2, "device_ip": "192.0.2.2", "id": 2,
                     "interface": "Vlan10", "members": [], "aggregate": "", "member_count": 0}
-            groups = [{"address": "10.10.10.1", "context": "", "count": 2, "up": 2, "members": [member, peer]}]
-            route.fulfill(json={"total": 1, "priority": 1, "pages": 1, "page": 1, "minutes": 35,
+            groups = [{"address": "10.10.10.1", "context": "", "count": 2, "agents": 2, "up": 2, "up_agents": 2, "members": [member, peer]}]
+            current_page=int(params.get("page",["1"])[0])
+            size=int(params.get("size",["10"])[0])
+            if current_page==2: groups[0]["address"]="10.10.10.2"
+            route.fulfill(json={"total": 16, "priority": 16, "pages": 2 if size==10 else 1, "page": current_page, "size":size, "minutes": 35,
                                 "coverage": {"devices": 2, "total": 3, "legacy": 0, "addresses": 2},
                                 "groups": [] if params.get("tier") == ["other"] else groups})
         self.page.route("**/api/snmp/duplicate-ips?*", response)
@@ -1996,10 +2000,30 @@ class BrowserSmokeTests(unittest.TestCase):
         self.page.locator('a[data-tab="ip-search"]').click()
         panel = self.page.locator("#snmpDuplicates")
         expect(panel).to_contain_text("Both ports Up")
+        expect(panel.locator("#snmpDupTitle")).to_have_text("Duplicate IP")
+        expect(panel.locator("#sdFind, [data-sd-tier=confirmed]")).to_have_count(0)
+        expect(panel.locator("[data-sd-tier=risk]")).to_have_text("High Risk  16")
+        expect(panel.locator(".pager[data-pager=snmpDuplicates]")).to_contain_text("Page 1 of 2")
+        pager=panel.locator(".pager[data-pager=snmpDuplicates]")
+        expect(pager.locator(".pg-info")).to_have_text("Showing 1–10 of 16")
+        expect(pager.locator(".pg-size select")).to_have_value("10")
+        expect(panel.locator(".sd-controls #sdPageSize")).to_have_count(0)
+        panel.get_by_role("button",name="Next",exact=True).click()
+        expect(panel).to_contain_text("10.10.10.2")
+        expect(panel.locator(".pager[data-pager=snmpDuplicates]")).to_contain_text("Page 2 of 2")
+        panel.get_by_role("button",name="Previous",exact=True).click()
+        expect(panel).to_contain_text("10.10.10.1")
+        size=panel.locator("#sdPageSize")
+        expect(size).to_have_value("10")
+        for choice in ("50","100"):
+            with self.page.expect_request(lambda req: "/api/snmp/duplicate-ips?" in req.url and f"size={choice}" in req.url):
+                size.select_option(choice)
+            expect(panel.locator(".pager[data-pager=snmpDuplicates]")).to_contain_text("Page 1 of 1")
+        expect(panel.locator(".sd-high-risk")).to_have_count(1)
         expect(panel).to_contain_text("Campus <uplink>")
         expect(self.page.locator("#ipDuplicatePanel, #ipAllVersions, [data-ip-source]")).to_have_count(0)
         expect(self.page.locator("#ip-search")).not_to_contain_text("Search every backup version")
-        expect(self.page.locator("#ip-search")).not_to_contain_text("SNMP")
+        expect(self.page.locator("#ip-search")).to_contain_text("SNMP")
         expect(panel.get_by_text("Eth-Trunk12", exact=True)).to_be_visible()
         expect(panel.locator("details")).to_have_count(0)
         expect(panel).not_to_contain_text("ifIndex")
@@ -2018,16 +2042,28 @@ class BrowserSmokeTests(unittest.TestCase):
             row = {"address":"2001:db8::25", "prefix_length":64, "device":"Edge", "device_id":1,
                    "device_ip":"192.0.2.1", "interface":"Gi0/1", "description":"Campus uplink",
                    "context":"", "state":"up", "polled_at":"2026-12-29T06:43:00Z"}
+            extra=[{**row,"address":"2001:db8::26","state":"down","address_status":"inaccessible"},
+                   {**row,"address":"2001:db8::27","state":"admin-down","address_status":"inaccessible"},
+                   {**row,"address":"2001:db8::28","state":"up","address_status":"duplicate"}]
             route.fulfill(json={"query":request["q"], "coverage":{"devices":1, "total":2}, "minutes":35,
-                                "count":1,"interfaces":1,"devices":1,"rows":[row],"page":1,"pages":1,"size":10})
+                                "count":4,"interfaces":4,"devices":1,"rows":[row,*extra],"page":1,"pages":1,"size":10})
         self.page.route("**/api/snmp/ip-search", search)
         self.page.goto(f"{BASE_URL}/ip-search")
         self.page.locator("#ipSearchQ").fill("2001:db8::/64")
         self.page.locator("#ipSearchGo").click()
         results = self.page.locator(".snmp-results")
-        expect(self.page.locator("#ip-search")).not_to_contain_text("SNMP")
-        expect(results.locator("tbody td")).to_have_text(["Edge","Gi0/1","2001:db8::25/64","Campus uplink","Up"])
-        expect(self.page.locator("#snmpDuplicates")).to_be_hidden()
+        expect(self.page.locator("#ip-search")).to_contain_text("SNMP")
+        expect(results.locator("tbody td").nth(0)).to_have_text("Edge")
+        expect(results.locator("tbody td").nth(1)).not_to_contain_text("Interface IP")
+        expect(results.locator("tbody td").nth(1)).to_contain_text("Gi0/1")
+        expect(results.locator("tbody td").nth(2)).to_contain_text("2001:db8::25/64")
+        expect(results.locator("tbody td").nth(2)).not_to_contain_text("Assigned IP")
+        expect(results.locator("tbody td").nth(4).locator(".sd-badge")).to_have_text("Up")
+        expect(results.locator("tbody tr").nth(1).locator("td").nth(4).locator(".sd-badge")).to_have_text("Down")
+        expect(results.locator("tbody tr").nth(2).locator("td").nth(4).locator(".sd-badge")).to_have_text("Admin Down")
+        expect(results.locator("tbody tr").nth(3).locator("td").nth(4).locator(".sd-badge")).to_have_text("Up")
+        expect(results.locator("tbody tr").nth(3).locator("td").nth(4)).to_contain_text("Duplicate address")
+        expect(self.page.locator("#snmpDuplicates")).to_be_visible()
         for width in (390, 320):
             self.page.set_viewport_size({"width":width, "height":840})
             self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), width)
@@ -2035,9 +2071,100 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(self.page.locator("#snmpDuplicates")).to_be_visible()
         self.assert_no_page_errors()
 
+    def test_missing_ip_device_coverage_drilldown(self):
+        self.sign_in(ADMIN_USERNAME,ADMIN_PASSWORD)
+        requests=[]
+        completed=[False]
+        def auto_refresh(route):
+            requests.append(route.request.method)
+            if route.request.method=="GET":completed[0]=True
+            return route.fulfill(json={"status":"complete" if completed[0] else "queued",
+                "attempted":1 if completed[0] else 0,"examined":1 if completed[0] else 0})
+        self.page.route("**/api/snmp/ip-refresh",auto_refresh)
+        self.page.route("**/api/snmp/duplicate-ips?*",lambda r:r.fulfill(json={
+            "total":0,"priority":0,"confirmed_total":0,"page":1,"pages":1,"minutes":35,
+            "coverage":{"devices":20 if completed[0] else 19,"total":20,"legacy":0,"addresses":334},"groups":[]}))
+        self.page.clock.install()
+        self.page.route("**/api/snmp/ip-coverage?*",lambda r:r.fulfill(json={
+            "missing":1,"total":20,"page":1,"pages":1,"size":10,"minutes":35,
+            "rows":[{"id":22,"name":"Fixture missing router","ip":"192.0.2.22",
+                     "last_poll_at":"2026-12-29T06:43:00Z","reason":"SNMP poll OK; no current eligible IP-MIB addresses"}]}))
+        self.page.goto(f"{BASE_URL}/ip-search")
+        expect(self.page.locator("#sdRefreshStatus")).to_contain_text("Refreshing missing readings")
+        self.assertEqual(requests,["POST"])
+        self.page.locator("#sdRefresh").click()
+        expect(self.page.locator("#sdCoverage")).to_contain_text("Missing 1")
+        self.assertEqual(requests,["POST"])
+        self.page.get_by_role("button",name="Missing 1",exact=True).click()
+        panel=self.page.locator("#sdCoverageDetails")
+        expect(panel).to_be_visible()
+        expect(panel).to_have_attribute("open","")
+        expect(panel).to_contain_text("Fixture missing router")
+        expect(panel).to_contain_text("192.0.2.22")
+        expect(panel).to_contain_text("SNMP poll OK; no current eligible IP-MIB addresses")
+        self.page.set_viewport_size({"width":320,"height":840})
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),320)
+        self.page.locator("#sdCoverageClose").click()
+        expect(panel).to_be_hidden()
+        self.page.clock.fast_forward(21000)
+        expect(self.page.locator("#sdCoverage")).to_contain_text("20 of 20 devices")
+        expect(self.page.get_by_role("button",name="Missing 1",exact=True)).to_have_count(0)
+        expect(self.page.locator("#sdRefreshStatus")).to_be_hidden()
+        self.assertEqual(requests,["POST","GET"])
+        self.assert_no_page_errors()
+
+    def test_hybrid_ip_search_route_status_backup_date_and_type_filter(self):
+        self.sign_in(ADMIN_USERNAME,ADMIN_PASSWORD)
+        base={"device_id":1,"device":"Fixture router","device_ip":"192.0.2.1","context":"",
+              "address":"2001:db8::","prefix_length":64,"description":"","polled_at":"2026-12-29T06:43:00Z"}
+        rows=[{**base,"state":"installed","interface":"BGP","protocol":"BGP","kind":"bgp","relation":"Covering route"},
+              {**base,"state":"backup","interface":"Static · TenGigabitEthernet0/0/21.802","protocol":"Static","outgoing_interface":"TenGigabitEthernet0/0/21.802","kind":"route","relation":"Covering route",
+               "details":{"line":"ipv6 route 2001:db8::/64 <hidden>"},"backup_at":"2026-12-28T04:30:00Z"}]
+        scopes=[]
+        def search(route):
+            p=route.request.post_data_json
+            if p.get("suggest"):return route.fulfill(json={"ips":[]})
+            kind=p.get("kind","all")
+            found=rows if kind=="all" else [r for r in rows if r["kind"]==kind]
+            return route.fulfill(json={"query":p["q"],"kind":kind,"count":len(found),"devices":1,
+                "interfaces":0,"counts":{"all":2,"interface":0,"route":1,"bgp":1},
+                "coverage":{"devices":1,"total":1,"route_devices":1,"backup_route_devices":1},
+                "minutes":35,"rows":found,"page":1,"pages":1,"size":10})
+        def duplicates(route):
+            scopes.append(parse_qs(urlparse(route.request.url).query).get("subnet",[]))
+            return route.fulfill(json={"total":0,"confirmed_total":0,"priority":0,"groups":[],
+                "page":1,"pages":1,"minutes":35,"coverage":{"devices":1,"total":1,"addresses":1,"legacy":0}})
+        self.page.route("**/api/snmp/ip-search",search)
+        self.page.route("**/api/snmp/duplicate-ips?*",duplicates)
+        self.page.goto(f"{BASE_URL}/ip-search")
+        self.page.locator("#ipSearchQ").fill("2001:db8::25")
+        self.page.locator("#ipSearchGo").click()
+        results=self.page.locator(".snmp-results")
+        expect(results.locator("tbody tr")).to_have_count(2)
+        expect(results.locator(".pager[data-pager=ipSearch] select[data-ip-size]")).to_be_visible()
+        expect(results.locator(".pager[data-pager=ipSearch] select[data-ip-size] option")).to_have_count(4)
+        expect(results.locator(".ip-backup-status")).to_contain_text("28 Dec 2026")
+        expect(results.locator("tbody tr").nth(1).locator(".ip-result-type")).to_have_text("Static route")
+        expect(results.locator("tbody tr").nth(1)).to_contain_text("Out: TenGigabitEthernet0/0/21.802")
+        expect(results.locator("tbody tr").nth(1)).to_contain_text("Destination subnet")
+        expect(results.locator("tbody tr").first).to_contain_text("Installed")
+        results.locator(".ip-config summary").click()
+        expect(results.locator(".ip-config mark")).to_have_text("ipv6 route 2001:db8::/64 <hidden>")
+        expect(results.locator(".ip-config mark hidden")).to_have_count(0)
+        expect(self.page.locator("#snmpDuplicates")).to_be_visible()
+        self.assertTrue(scopes)
+        self.assertTrue(all(not scope for scope in scopes))
+        results.locator('[data-ip-kind="bgp"]').click()
+        expect(results.locator("tbody tr")).to_have_count(1)
+        expect(results.locator(".ip-backup-status")).to_have_count(0)
+        self.page.set_viewport_size({"width":320,"height":840})
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),320)
+        self.assert_no_page_errors()
+
     def test_ip_search_legacy_link_suggestions_and_paging_only_use_device_readings(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         requests = []
+        sort_requests=[]
         self.page.on("request", lambda req: requests.append(urlparse(req.url).path))
         def search(route):
             payload = route.request.post_data_json
@@ -2045,12 +2172,13 @@ class BrowserSmokeTests(unittest.TestCase):
                 route.fulfill(json={"ips": ["192.0.2.25"]})
                 return
             page = payload["page"]
+            sort_requests.append((page,payload.get("direction")))
             row = {"address": "192.0.2.25", "prefix_length": None, "device": f"Edge-{page}",
                    "device_id": page, "device_ip": "192.0.2.1", "interface": "Gi0/1", "description": "",
                    "context": "", "state": "unknown", "polled_at": "2026-12-29T06:43:00Z"}
             route.fulfill(json={"query": payload["q"], "coverage": {"devices": 11, "total": 11}, "minutes": 35,
                                 "count": 11, "interfaces": 11, "devices": 11, "rows": [row],
-                                "page": page, "pages": 2, "size": 10})
+                                "page": page, "pages": 2, "size": 10,"direction":payload["direction"]})
         self.page.route("**/api/snmp/ip-search", search)
         self.page.goto(f"{BASE_URL}/backups#ip-search")
         self.page.wait_for_url("**/ip-search")
@@ -2067,6 +2195,19 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(self.page.locator(".snmp-results")).to_contain_text("Edge-1")
         self.page.locator('[data-ip-nav="next"]').click()
         expect(self.page.locator(".snmp-results")).to_contain_text("Edge-2")
+        header=self.page.locator('th[data-sort="address"]')
+        expect(header).to_have_attribute("aria-sort","ascending")
+        header.locator("button").click()
+        expect(header).to_have_attribute("aria-sort","descending")
+        expect(self.page.locator(".snmp-results")).to_contain_text("Edge-1")
+        self.assertEqual(sort_requests[-1],(1,"desc"))
+        self.page.set_viewport_size({"width":320,"height":840})
+        mobile=self.page.locator("[data-ip-sort]")
+        expect(mobile).to_be_visible()
+        mobile.click()
+        expect(mobile).to_contain_text("Ascending")
+        self.assertEqual(sort_requests[-1],(1,"asc"))
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),320)
         self.page.locator("#ipSearchClear").click()
         expect(self.page.locator("#snmpDuplicates")).to_be_visible()
         self.assertIn("/api/snmp/duplicate-ips", requests)

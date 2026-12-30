@@ -1,64 +1,53 @@
-# Duplicate IP candidates
+# Duplicate IP investigation
 
-**Network → IP & Subnet Search** opens the [device report](#duplicate-ip-candidates-from-device-readings)
-at `/ip-search`. The dashboard shortcut and old `/backups#ip-search` links open the same page.
+Open **Network → IP & Subnet Search** as an operator or administrator.
+The Duplicate IP report covers the fleet and retains its own filter and page
+when you search. Changing the filter never sends a packet. The list shows
+10, 50 or 100 complete groups, each keyed by canonical address and routing
+context. IPv6 link-local device reports also include the agent and interface
+scope in the key.
 
-## Duplicate IP candidates from device readings
+## Reading the evidence
 
-The report compares recent SNMP observations across inventory devices.
-It opens automatically before a search and returns when you select **Clear**.
+- **High Risk** applies when a device currently reports a duplicate unicast
+  address, or at least two distinct pinned agents report eligible bindings
+  on Up ports in the same recorded context. Only the first case is a device
+  declaration. The second is a candidate requiring investigation.
+- **Review** includes matching configured owners across devices with no
+  confirming readings, mixed or inactive ports, stale readings, uncertain
+  context and possible static translation ownership.
+- **Backup Only** means there is no current IP-MIB confirmation on the same
+  device, port and address in a compatible context. A current IF-MIB port
+  observation can appear separately. An Up port alone cannot confirm an IP.
+- **Stale** means the last successful reading is older than the inventory
+  interval plus five minutes. Eligible readings remain available for review
+  for up to seven days. Failed or incomplete replacement polls clear the
+  prior inventory. Disabled, replaced and repointed devices cannot supply
+  current SNMP evidence.
+- **Missing** shows devices without current IP readings and their last poll,
+  including disabled, failed, stale and empty readings. Check the indexed
+  backup count and recent route coverage separately.
 
-Apply migrations through `snmp.0010_scoped_ipv6` during the normal release and restart
-the web and worker processes. The regular SNMP inventory sweep collects address
-evidence for enabled devices with credentials. **Poll SNMP** on an individual
-device also updates its evidence. **Refresh** reads the saved fleet report
-without sending packets. The report is available to operators and admins.
+The comparison keeps the newest observation of each agent, context and
+interface index, including secondary addresses. Multiple inventory aliases
+or ports on one agent cannot establish a conflict by themselves. A LAG
+member never inherits its parent's address. Static destinations, ordinary
+next hops, BGP advertisements and neighbors, ACLs, policy matches, firewall
+objects and NAT pools never establish ownership. Explicit one-to-one IOS
+inside-source static global addresses and FortiOS VIPs with ARP reply
+enabled can support Review. An installed route alone cannot establish who
+owns the destination.
 
-- The read-only inventory client reuses the pinned target, credential context
-  and IF-MIB port list. Extra reads share a three-second deadline and a
-  96-datagram budget, with no per-port requests. Missing IP evidence leaves
-  the health poll usable.
-- [IP-MIB](https://www.rfc-editor.org/rfc/rfc4293.html) supplies local addresses.
-  The primary table requires a preferred unicast IPv4 or IPv6 address, an active
-  row when row status is exposed, and an exact same-poll interface index.
-  An empty modern table permits the legacy IPv4 table with matching address
-  and index columns. Missing and malformed mappings, loopback addresses,
-  link-local, multicast and unspecified addresses are excluded from duplicate comparisons. The legacy
-  table does not expose address type or preference.
-- A VLAN interface, routed physical port, aggregate or subinterface owns only
-  the addresses reported on its own index. [IEEE8023-LAG-MIB](https://mibs.observium.org/mib/IEEE8023-LAG-MIB/tables)
-  attachment and actor/partner operational state provide member details.
-  Active IF-MIB stack edges can identify a parent or member but cannot prove
-  LACP synchronization. Contradictory attachments are omitted. The Port
-  column shows just the interface that owns the IP. Member ports never
-  inherit the aggregate address.
-- The comparison uses the latest successful inventory poll per device, within
-  the configured interval (15–360 minutes) plus five minutes. A failed or
-  incomplete replacement poll removes previous address evidence. Devices
-  without usable assignments do not contribute to the device coverage count.
-  Poll times can differ across devices.
-- Groups require matching canonical IP and SNMP context on at least two
-  distinct inventory devices with distinct pinned agent addresses. Matching
-  contexts, including unnamed contexts, do not establish a shared VRF or
-  broadcast domain. Confirm the routing domain, redundancy and anycast design
-  before treating a candidate as a conflict. Two or more Up interfaces take
-  priority. Search and state filters retain all peers of a matching group.
+Named contexts compare exactly. An unnamed poll can inherit a configured
+VRF from a matching binding. The unnamed default context is compared across
+devices. Equal names and unnamed contexts do not prove L2 connectivity.
+Recognized VRRP, HSRP, GLBP, virtual-router and anycast bindings are excluded
+unless the agent explicitly reports a duplicate. Unmarked intentional sharing
+and locally reused VRF names still need operator verification.
 
+Before remediation compare the original backup date and polling times,
+check the interface and routing instance on each device, and verify any
+redundancy or anycast design. VAULT makes no device changes.
 
-## IP & Subnet Search
-
-Search, suggestions and duplicate checks use only saved SNMP readings. Exact host queries return assigned interfaces,
-including addresses seen only once. CIDR searches return assigned hosts
-inside the block. Try `::/0` for all observed IPv6 addresses, `2001:db8:`
-for the first two hextets, or `2001:db8::/48` for a network. Results use
-the same freshness checks as the SNMP report, with Up interfaces first.
-To find text in configuration files, use **Configuration Backups → Search file contents**.
-
-The SNMP poll verifies the IP-MIB prefix pointer against the interface,
-address family and network. Legacy IPv4 masks must be contiguous. If the
-device supplies no standard IPv6 address rows, the poll also checks
-[IPv6-MIB](https://www.rfc-editor.org/rfc/rfc2465.html) for preferred
-unicast addresses with a verified pointer to the lower IF-MIB interface.
-IPv6 link-local addresses are searchable per port and excluded from
-duplicate comparisons. An address with no verified mask appears without a
-prefix. Apply migrations and allow an inventory poll to refresh saved data.
+See [Indexing and validation](ip-subnet-search-feature.md) for collection
+limits, background behavior and test instructions.

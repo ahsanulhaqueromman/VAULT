@@ -746,7 +746,12 @@ def zip_of(folders, every_version=False, transform=None):
 
 def verify_snapshot(device, filename):
     """Check a saved snapshot without returning its contents or trusting a missing digest."""
-    path = resolve(device, filename)
+    status, message, _ = checked_snapshot(resolve(device, filename))
+    return status, message
+
+
+def checked_snapshot(path):
+    """Return the exact bytes checked, only for a usable snapshot."""
     sidecar = path.with_suffix(path.suffix + ".sha256")
     try:
         raw = path.read_bytes()
@@ -754,19 +759,19 @@ def verify_snapshot(device, filename):
         try:
             plain = envelope.open_snapshot(raw)
         except envelope.BackupEnvelopeError:
-            return "invalid", "Encrypted configuration authentication failed"
+            return "invalid", "Encrypted configuration authentication failed", None
         if problem := content_problem(plain):
-            return problem
+            return (*problem, None)
         if sidecar.is_symlink():
-            return "invalid", "Invalid checksum file"
+            return "invalid", "Invalid checksum file", None
         if not sidecar.is_file():
-            return "unverified", "No saved checksum for this version"
+            return "unverified", "No saved checksum for this version", plain
         with sidecar.open("rb") as stream:
             checksum = stream.read(1024)
         if not re.fullmatch(rb"[0-9a-fA-F]{64}  [^\r\n]+\r?\n?", checksum):
-            return "invalid", "Malformed checksum file"
+            return "invalid", "Malformed checksum file", None
         if checksum[:64].lower() != digest.hexdigest().encode("ascii"):
-            return "mismatch", "File differs from the saved checksum"
-        return "verified", "SHA-256 matches the saved snapshot"
+            return "mismatch", "File differs from the saved checksum", None
+        return "verified", "SHA-256 matches the saved snapshot", plain
     except OSError:
-        return "unreadable", "Could not read the snapshot or its checksum"
+        return "unreadable", "Could not read the snapshot or its checksum", None

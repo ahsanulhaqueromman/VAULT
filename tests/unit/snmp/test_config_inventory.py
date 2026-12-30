@@ -1,0 +1,142 @@
+from unittest import TestCase
+from domain.snmp.config_inventory import inventory, port_key
+
+
+class ConfigInventoryTests(TestCase):
+    def test_vendor_bindings_are_hosts_with_context(self):
+        for vendor, text, port, context in (
+            (
+                "cisco_ios",
+                "interface GigabitEthernet0/1.4\n vrf forwarding blue\n ip address 10.1.2.3 255.255.255.0 secondary",
+                "Gi0/1.4",
+                "blue",
+            ),
+            (
+                "huawei",
+                "interface Vlanif12\n ip binding vpn-instance RED\n ip address 10.1.2.3 24 sub",
+                "Vlanif12",
+                "RED",
+            ),
+            (
+                "juniper_junos",
+                "set interfaces ge-0/0/0 unit 20 family inet address 10.1.2.3/24\nset routing-instances north interface ge-0/0/0.20",
+                "ge-0/0/0.20",
+                "north",
+            ),
+            (
+                "juniper_junos",
+                "interfaces { ge-0/0/0 { unit 20 { family inet { address 10.1.2.3/24; } } } }",
+                "ge-0/0/0.20",
+                "",
+            ),
+            (
+                "mikrotik_routeros",
+                '/ip address\nadd address=10.1.2.3/24 interface=bridge1 comment="Main office"\n/ip vrf\nadd interfaces=bridge1 name=blue',
+                "bridge1",
+                "blue",
+            ),
+            ("bdcom", "interface VLAN 6\n ip address 10.1.2.3 255.255.255.0", "Vlan6", ""),
+            ("arista_eos", "interface Ethernet2\n vrf member dept\n ip address 10.1.2.3/24", "Eth2", "dept"),
+            (
+                "hp_comware",
+                "interface Vlan-interface10\n ip binding vpn-instance lab\n ip address 10.1.2.3 24",
+                "Vlan10",
+                "lab",
+            ),
+            (
+                "fortinet",
+                'config system interface\n edit "port1"\n set ip 10.1.2.3 255.255.255.0\n next\nend',
+                "port1",
+                "",
+            ),
+        ):
+            with self.subTest(vendor=vendor):
+                (item,) = inventory(text, vendor)
+                self.assertEqual(
+                    (item.prefix, item.details["length"], item.ownership), ("10.1.2.3/32", 24, "assigned")
+                )
+                self.assertEqual((port_key(item.interface), item.context), (port_key(port), context))
+
+    def test_shared_ips_and_descriptions(self):
+        rows = list(
+            inventory("""interface Vlan4
+ description Primary
+ ip address 10.0.0.1/24
+ standby 4 ip 10.0.0.254
+ vrrp 5 ip 10.0.0.253
+!
+interface Loopback0
+ ipv6 address 2001:db8::a/128
+ description Anycast DNS
+!
+interface Management1
+ ip address 10.8.0.1/24""")
+        )
+        self.assertEqual([r.ownership for r in rows], ["assigned", "shared", "shared", "shared", "assigned"])
+        self.assertEqual(rows[-1].description, "")
+
+    def test_forward_objects_and_route_policy_are_references(self):
+        rows = list(
+            inventory("""ip access-list extended EDGE
+ 10 remark Students
+ 20 deny tcp object-group WIFI host 198.51.100.2 eq 443
+ 30 permit ip any host 203.0.113.5
+!
+object-group network WIFI
+ network-object 10.8.0.0 255.255.0.0
+!
+ip prefix-list ALLOWED seq 10 permit 10.8.0.0/16 le 24
+route-map EXPORT permit 10
+ match ip address prefix-list ALLOWED""")
+        )
+        self.assertFalse(any(r.ownership for r in rows))
+        acl = [r for r in rows if r.protocol == "Access List"]
+        src = next(r for r in acl if r.details["role"] == "Source")
+        self.assertEqual(
+            (src.details["name"], src.details["rule"], src.details["action"], src.description),
+            ("EDGE", "20", "deny", "Students"),
+        )
+        self.assertEqual(src.prefix, "10.8.0.0/16")
+        self.assertEqual(next(r for r in acl if r.details["rule"] == "30").description, "")
+        self.assertEqual([r.prefix for r in rows if r.protocol == "Route Policy"], ["10.8.0.0/16"])
+
+    def test_bgp_as_and_family_and_no_credentials(self):
+        rows = list(
+            inventory("""router bgp 64500
+ address-family ipv6 vrf CORP
+ neighbor 2001:db8::1 remote-as 64501
+ neighbor 2001:db8::1 description Research peer
+ neighbor 2001:db8::1 password 7 SENSITIVE
+ network 2001:db8:10::/48
+!
+ip route 10.1.0.0 255.255.0.0 192.0.2.9 name password SENSITIVE""")
+        )
+        self.assertNotIn("SENSITIVE", str(rows))
+        peer = next(r for r in rows if r.protocol == "BGP Neighbor")
+        self.assertEqual((peer.context, peer.description), ("CORP", "Research peer"))
+        self.assertEqual(
+            (peer.details["local_as"], peer.details["remote_as"], peer.details["family"]),
+            ("64500", "64501", "ipv6 vrf CORP"),
+        )
+        self.assertFalse(any(r.ownership for r in rows))
+
+    def test_named_objects_cannot_leak_between_namespaces(self):
+        rows = list(
+            inventory("""object network TENANT
+ host 203.0.113.7
+!
+ip prefix-list TENANT permit 192.0.2.0/24
+route-map FILTER permit 10
+ match ip address prefix-list TENANT
+!
+access-list EDGE extended permit ip object TENANT any
+ip nat pool TEST 198.51.100.10 198.51.100.20 netmask 255.255.255.0
+interface Vlan9
+ hsrp 9
+  ip 198.51.100.1""")
+        )
+        self.assertEqual([r.prefix for r in rows if r.protocol == "Route Policy"], ["192.0.2.0/24"])
+        self.assertEqual([r.prefix for r in rows if r.protocol == "Access List"], ["203.0.113.7/32"])
+        self.assertEqual([r.ownership for r in rows if r.ownership], ["shared"])
+        (pool,) = [r for r in rows if r.protocol == "NAT"]
+        self.assertEqual((pool.details["first"], pool.details["last"]), ("198.51.100.10", "198.51.100.20"))

@@ -46,6 +46,7 @@ def env_list(name, default=""):
 DATA_DIR = data_directory(BASE_DIR, os.environ)
 BACKUP_DIR = DATA_DIR / "backups"
 BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+BACKUP_COMPRESSION = env_flag("DBMS_BACKUP_COMPRESSION", False)
 
 # Fernet key that encrypts device passwords. Never overwrite it: old passwords would become unreadable.
 FERNET_KEY_FILE = DATA_DIR / "secret.key"
@@ -262,6 +263,11 @@ PING_WORKERS = max(1, min(env_int("DBMS_PING_WORKERS", 20), 64))   # ping_many()
 PING_TIMEOUT_MS = max(250, min(env_int("DBMS_PING_TIMEOUT_MS", 1000), 5000))
 PING_ATTEMPTS = max(1, min(env_int("DBMS_PING_ATTEMPTS", 1), 3))
 SNMP_WORKERS = max(1, min(env_int("DBMS_SNMP_WORKERS", 5), 64))
+# Stagger routing snapshots independently from hardware/IP inventory. Full
+# internet BGP RIBs need streaming/BMP, not high-frequency SNMP walks.
+ROUTE_WORKERS = max(1, min(env_int("DBMS_ROUTE_WORKERS", 8), 64))
+ROUTE_BATCH = max(1, min(env_int("DBMS_ROUTE_BATCH", 64), 512))
+ROUTE_POLL_MINUTES = max(30, min(env_int("DBMS_ROUTE_POLL_MINUTES", 360), 1440))
 SLOW_DEVICES = env_flag("DBMS_SLOW_DEVICES")          # more patient CLI handling for old switches
 # ---- patient backups (docs/architecture/BACKUP_RELIABILITY.md) ----
 # Reading a configuration: keep waiting while the device sends data; give up only after it was SILENT for

@@ -1,47 +1,70 @@
-/* IP & Subnet Search uses only recent device address readings. */
+/* Hybrid search of current address/route evidence and dated backup route configuration. */
 const loadIpSearch=(()=>{
-  const ipSearchForm=$("#ipSearchForm"), dupPanel=$("#snmpDuplicates");
+  const ipSearchForm=$("#ipSearchForm");
   const input=$("#ipSearchQ"), panel=$("#ipSuggestPanel"), list=$("#ipSuggestions");
   const suggestionStatus=$("#ipSuggestStatus");
   const search=payload=>api("/api/snmp/ip-search",J("POST",payload));
-  let state=null, seq=0, busy=false, size=10;
+  let state=null, seq=0, busy=false, size=10, kind="all", sortDir=1;
   const out=$("#ipSearchOut"), go=$("#ipSearchGo"), clear=$("#ipSearchClear");
   const num=n=>Number(n||0).toLocaleString();
   function renderResults(r){
     const c=r.coverage;
-    const status={up:["Up","up"],down:["Down","down"],"admin-down":["Admin Down","admin"]};
-    const stamp=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+    const status={up:["Up","up"],down:["Down","down"],"admin-down":["Admin Down","admin"],stale:["Stale","unknown"]};
+    const stamp=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
     const rows=r.rows.map(m=>{
+      const reported=m.address_status;
       const [label,tone]=status[m.state]||["Unknown","unknown"];
-      const address=m.address+(m.prefix_length==null?"":"/"+m.prefix_length);
+      const addressNote={duplicate:"Duplicate address",deprecated:"Deprecated address",tentative:"Tentative address",invalid:"Invalid address",inaccessible:"Inaccessible address",optimistic:"Optimistic address"}[reported];
+      const showAddressNote=addressNote&&!(reported==="inaccessible"&&["down","admin-down"].includes(m.state));
+      const backup=m.state==="backup";
+      const d=m.details||{};
+      const when=t=>stamp.format(new Date(t))+" BDT";
+      const statusCell=backup?"<b>Backup Only</b>":m.state==="installed"?"<b>Installed</b>":
+        `<span class="sd-badge ${tone}">${label}</span>${showAddressNote?"<small>"+addressNote+"</small>":""}`;
+      const evidence=(m.port_state?`<small>Port ${status[m.port_state]?.[0]||"Unknown"} · SNMP ${when(m.port_polled_at)}</small>`:"")+
+        (m.polled_at&&!backup?`<small>SNMP · ${when(m.polled_at)}</small>`:"")+
+        (m.stale_at?`<small>Stale SNMP · ${when(m.stale_at)}</small>`:"")+
+        (m.backup_at?`<small>Backup · ${when(m.backup_at)}</small>`:"");
+      const address=m.address+(d.wildcard?" wildcard "+d.wildcard:d.last?" – "+d.last:m.prefix_length==null?"":"/"+m.prefix_length);
+      const isRoute=m.kind==="route"||m.protocol==="BGP";
+      const type=m.protocol==="BGP"?(backup?"BGP Prefix":"BGP route"):m.kind==="route"?(m.protocol||"")+" route":m.protocol;
+      const info=[d.name,d.rule?"Rule "+d.rule:"",d.action,d.role,d.object,d.local_as?"Local AS "+d.local_as:"",
+                  d.remote_as?"Peer AS "+d.remote_as:"",d.family].filter(Boolean).join(" · ");
+      const reference=m.kind==="interface"||!m.kind?`<span class="m ip-interface-name">${esc(m.interface||"—")}</span>`:
+        `<span class="ip-result-type route-type">${esc(type||"Route")}</span>${m.outgoing_interface?`<small>Out: <span class="m">${esc(m.outgoing_interface)}</span></small>`:""}${m.next_hop?`<small>Next hop: <span class="m">${esc(m.next_hop)}</span></small>`:""}`;
+      const detail=d.line?`<details class="ip-config"><summary>Configuration</summary><code><mark>${esc(d.line)}</mark></code></details>`:"";
+      const relation=[isRoute?"Destination subnet":"",m.relation].filter(Boolean).join(" · ");
       return `<tr>
-        <td><a class="sd-link" href="/devices/${m.device_id}" title="${esc(m.device_ip)}">${esc(m.device)}</a></td>
-        <td class="m" data-label="Interface">${esc(m.interface)}</td>
-        <td class="m" data-label="IP">${esc(address)}${m.context?`<small>Context ${esc(m.context)}</small>`:""}</td>
-        <td>${esc(m.description||"—")}</td>
-        <td><span class="sd-badge ${tone}" title="Last checked ${stamp.format(new Date(m.polled_at))} BDT">${label}</span></td>
+        <td><a class="sd-link" href="/devices/${m.device_id}" title="${esc(m.device_ip)}">${esc(m.device)}</a>${m.vendor?`<small>${esc(m.vendor)}</small>`:""}</td>
+        <td data-label="Interface / Type">${reference}${info?`<small>${esc(info)}</small>`:""}</td>
+        <td class="m" data-label="IP / Subnet">${esc(address)}${relation?`<small class="ip-address-role">${esc(relation)}</small>`:""}<small>Context · ${esc(m.context||"Default / unspecified")}</small></td>
+        <td>${esc(m.description||"—")}${m.snmp_description&&m.snmp_description!==m.description?`<small>SNMP · ${esc(m.snmp_description)}</small>`:""}${detail}</td>
+        <td data-label="Status / Evidence" class="${backup?"ip-backup-status":""}">${statusCell}${evidence}</td>
       </tr>`;
     }).join("");
-    const empty=c.devices?"No assigned IPs matched the available device readings.":"No recent IP addresses. Refresh the device inventory or enable periodic polling.";
-    const pager=r.pages>1||r.count>10?`<div class="ip-search-pager" tabindex="-1">
-      <span>Page ${num(r.page)} of ${num(r.pages)} · ${num(r.count)} addresses</span><span class="sp"></span>
-      <label>Rows <select data-ip-size aria-label="Rows per page">${[10,50,100].map(n=>`<option${r.size===n?" selected":""}>${n}</option>`).join("")}</select></label>
-      <button class="b" type="button" data-ip-page="${r.page-1}" data-ip-nav="prev" ${r.page===1?"disabled":""}>Previous</button>
-      <button class="b" type="button" data-ip-page="${r.page+1}" data-ip-nav="next" ${r.page>=r.pages?"disabled":""}>Next</button></div>`:"";
+    const empty=r.counts?.default&&kind==="all"?"Only default routes cover this query. Select Default routes to inspect them.":"No matching evidence in the available readings. This does not establish that an IP is free.";
+    const counts=r.counts||{all:r.count,interface:r.count,route:0,bgp:0};
+    const tabs=`<div class="sd-filters ip-kind-filters" role="group" aria-label="Result type">${Object.entries({all:"All",interface:"Interface",route:"Route",bgp:"BGP",reference:"References",...(counts.default?{default:"Default routes"}:{})}).map(([key,name])=>`<button type="button" class="b" data-ip-kind="${key}" aria-pressed="${kind===key}">${name} ${num(counts[key])}</button>`).join("")}</div>`;
+    const pager=pagerBar("ipSearch",{page:r.page,pages:r.pages,total:r.count,size:r.size},{sizes:[10,20,50,100]})
+      .replace('class="pager"','class="pager ip-results-pager" tabindex="-1"')
+      .replace('aria-label="Rows per page"','data-ip-size aria-label="Rows per page"')
+      .replace('data-pg="'+(r.page-1)+'"','data-ip-page="'+(r.page-1)+'" data-ip-nav="prev"')
+      .replace('data-pg="'+(r.page+1)+'"','data-ip-page="'+(r.page+1)+'" data-ip-nav="next"');
     out.innerHTML=`<section class="snmp-results" aria-label="IP search results">
-      <header><div><h2>Search results</h2><span>${num(r.interfaces)} matching interface${r.interfaces===1?"":"s"} · ${num(r.devices)} router${r.devices===1?"":"s"}</span></div>
-      <span>Last saved port status · Up first</span></header>
-      ${rows?`<div class="snmp-result-table"><table aria-label="Matching interfaces"><thead><tr>
-      <th>Router Name</th><th>Interface</th><th>IP</th><th>Description</th><th>Up / Down</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}`:`<p class="sd-empty">${empty}</p>`}
-      <p class="ip-search-note">${num(c.devices)} of ${num(c.total)} devices with usable IPs · Last ${r.minutes} min · Prefix shown when reported.</p>
+      <header><div><h2>Search results</h2><span>${num(r.count)} matching results · ${num(r.devices)} router${r.devices===1?"":"s"}</span></div>
+      <span>SNMP and configuration backups</span></header>
+      <div class="ip-results-toolbar">${tabs}<button type="button" class="b ip-mobile-sort" data-ip-sort aria-label="Change IP sort direction">IP ${sortDir===1?"↑ Ascending":"↓ Descending"}</button></div>
+      ${rows?`<div class="snmp-result-table"><table aria-label="Matching IP and route evidence"><thead><tr>
+      <th>Router Name</th><th>Interface / Type</th>${sortHeading({k:"address",dir:sortDir},"address","IP / Subnet")}<th>Description</th><th>Status / Evidence</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}`:`<p class="sd-empty">${empty}</p>`}
+      <p class="ip-search-note">${num(c.devices)} of ${num(c.total)} devices with IP readings · ${num(c.route_devices)} with recent route readings · ${num(c.backup_route_devices)} with indexed backup routes${c.route_missing!=null?` · ${num(c.route_missing)} without route evidence`:""}${c.route_limited?` · ${num(c.route_limited)} large tables need a separate collector`:""}. ${num(c.indexed)} indexed backups · ${num(c.unsupported)} unreadable or unrecognized. Only installed routes have routing-table evidence.</p>
     </section>`;
   }
   function resetSearch(){
-    closeSuggestions();seq++;busy=false;go.disabled=false;go.textContent="Search";state=null;
+    closeSuggestions();seq++;busy=false;kind="all";sortDir=1;go.disabled=false;go.textContent="Search";state=null;
     out.innerHTML="";out.removeAttribute("aria-busy");input.removeAttribute("aria-invalid");
     input.value="";
     clear.hidden=true;
-    if(dupPanel.hidden){dupPanel.hidden=false;loadIpDuplicates()}
+
     input.focus();
   }
   const ipValidationMessage="Enter a valid IP address, subnet or partial IP";
@@ -53,8 +76,10 @@ const loadIpSearch=(()=>{
   async function requestIP(page=1, focusSelector=null){
     if(busy)return;
     const paging=Boolean(focusSelector);
-    const q=paging ? state.query : input.value.trim();
+    const q=paging && state ? state.query : input.value.trim();
+    if(!paging){kind="all";sortDir=1;}
     if(!q || !/^[0-9a-f:./]+$/i.test(q)){
+
       invalidIPInput();
       return;
     }
@@ -62,7 +87,7 @@ const loadIpSearch=(()=>{
     busy=true;
     go.disabled=true;
     clear.hidden=false;
-    dupPanel.hidden=true;
+
     input.removeAttribute("aria-invalid");
     out.setAttribute("aria-busy","true");
     if(paging){
@@ -73,25 +98,31 @@ const loadIpSearch=(()=>{
       out.innerHTML='<div class="loading-block" role="status"><span class="spin"></span>Searching device readings…</div>';
     }
     try{
-      const next=await search({q,page,size});
+      const next=await search({q,page,size,kind,direction:sortDir===1?"asc":"desc"});
       if(id!==seq)return;
       state=next;
+      if(next.direction)sortDir=next.direction==="desc"?-1:1;
       renderResults(next);
+
       if(paging){
         const target=out.querySelector(focusSelector);
-        const focus=target&&!target.disabled ? target : out.querySelector(".ip-search-pager");
+        const focus=target&&!target.disabled ? target : out.querySelector(".ip-results-pager");
         focus?.focus({preventScroll:true});
       }
     }catch(err){
       if(id!==seq)return;
       if(paging){
         size=state.size;
+        kind=state.kind||"all";
+        sortDir=state.direction==="desc"?-1:1;
         renderResults(state);
         out.insertAdjacentHTML("afterbegin",`<p class="ip-search-note actionable" role="alert">${esc(err.message)}</p>`);
       }else if(err.status===400){
+
         invalidIPInput(err.message||ipValidationMessage);
       }else{
         out.innerHTML=errorState("Could not search IP addresses",err);
+
       }
     }finally{
       if(id===seq){
@@ -123,7 +154,7 @@ const loadIpSearch=(()=>{
     return !!match&&match[1].split(".").every(n=>Number(n)<=255&&(n==="0"||!n.startsWith("0")))&&(!match[2]||Number(match[2])<=32);
   }
   function suggestIPs(){
-    closeSuggestions();const q=input.value.trim();if(!plausibleSuggestion(q))return;
+    closeSuggestions();const q=input.value.trim();if(q===state?.query||!plausibleSuggestion(q))return;
     const id=suggestSeq;
     suggestTimer=setTimeout(async()=>{
       try{
@@ -132,10 +163,10 @@ const loadIpSearch=(()=>{
         suggestItems=Array.isArray(r.ips)?r.ips.slice(0,15):[];
         list.innerHTML=suggestItems.map((ip,i)=>`<li role="option" aria-selected="false" id="ipSuggest-${i}" data-suggest="${i}">${esc(ip)}</li>`).join("");
         if(!suggestItems.length)return;
-        suggestionStatus.textContent="Recent IP addresses";
+        suggestionStatus.textContent="Observed IPs and prefixes";
         panel.hidden=false;input.setAttribute("aria-expanded","true");
       }catch(_){if(id===suggestSeq)closeSuggestions()}
-    },250);
+    },350);
   }
   input.addEventListener("input",()=>{
     input.removeAttribute("aria-invalid");
@@ -158,6 +189,10 @@ const loadIpSearch=(()=>{
   });
   clear.onclick=resetSearch;
   out.addEventListener("click",event=>{
+    const sortButton=event.target.closest('[data-sort="address"],[data-ip-sort]');
+    if(sortButton&&state&&!busy){sortDir=-sortDir;requestIP(1,sortButton.hasAttribute("data-ip-sort")?"[data-ip-sort]":'[data-sort="address"] .th-sort');return;}
+    const typeButton=event.target.closest("[data-ip-kind]");
+    if(typeButton&&state&&!busy){kind=typeButton.dataset.ipKind;requestIP(1,`[data-ip-kind="${kind}"]`);return;}
     const button=event.target.closest("[data-ip-page]");
     if(button && state && !busy){
       requestIP(Number(button.dataset.ipPage),`[data-ip-nav="${button.dataset.ipNav}"]`);
@@ -169,5 +204,5 @@ const loadIpSearch=(()=>{
     const firstRow=(state.page-1)*state.size;
     requestIP(Math.floor(firstRow/size)+1,"[data-ip-size]");
   });
-  return ()=>dupPanel.hidden ? requestIP() : loadIpDuplicates();
+  return ()=>loadIpDuplicates();
 })();

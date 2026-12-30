@@ -441,7 +441,7 @@ class UdpSnmpClient:
                 break
         return out
 
-    def _walk_columns(self, sock, addr, pinned_ip, target, roots, repetitions=12):
+    def _walk_columns(self, sock, addr, pinned_ip, target, roots, repetitions=12, *, fallback_repetitions=None):
         """Read independent scalar table columns with one bounded GETBULK cursor per root.
 
         SNMP GETBULK returns repetition-major varbinds. Validate each cursor
@@ -460,6 +460,9 @@ class UdpSnmpClient:
                 sock, addr, pinned_ip, batch_target, codec.TAG_GETBULK_REQUEST,
                 [cursors[root] for root in active], field1=0, field2=repetitions,
             )
+            if resp.error_status == 1 and fallback_repetitions:  # tooBig, retry the same cursors once
+                repetitions, fallback_repetitions = fallback_repetitions, None
+                continue
             if resp.error_status or len(resp.varbinds) < width or len(resp.varbinds) > width * repetitions:
                 raise OperationFailed("SNMP multi-column walk returned an incomplete or invalid response")
             for i, (oid, val) in enumerate(resp.varbinds):
@@ -1284,13 +1287,18 @@ class UdpSnmpClient:
         args = (bounded, addr, pinned_ip, target)
         try:
             modern = (ips.IP_INDEX, ips.IP_TYPE, ips.IP_STATUS, ips.IP_ROW, ips.IP_PREFIX)
-            tables = self._walk_columns(*args, modern, repetitions=5)
+            # Leave room for the final uptime check on large tables without
+            # increasing the deadline, retries or per-device packet budget.
+            tables = self._walk_columns(*args, modern, repetitions=8, fallback_repetitions=5)
             source = "ipAddressTable"
             # A partial modern table must never be bypassed via the legacy one.
             if not any(tables.values()):
                 tables = self._walk_columns(*args, (ips.V4_INDEX, ips.V4_ADDR, ips.V4_MASK))
                 source = "ipAddrTable"
             addresses = ips.assignments(ports, tables)
+            diagnostics = ips.address_diagnostics(ports, tables)
+            states = {key: value[1] for key, value in diagnostics.items()}
+            addresses.update({key:value[0] for key,value in diagnostics.items()})
             # Confirm that ifIndexes were not joined across a device restart.
             end = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
             if type(end) is not int or end < uptime:
@@ -1328,7 +1336,60 @@ class UdpSnmpClient:
                 # or leave partially validated membership attached to them.
                 stack, lag = {}, {}
         return ips.inventory(ports, addresses, pinned_ip, target.context_name, source, stack, lag,
-                             legacy_v6)
+                             legacy_v6, states)
+
+    def poll_routes(self, target, descriptions=None):
+        """A separate, bounded read-only route snapshot. No poll on web search."""
+        from domain.snmp import route_inventory as ri
+        pinned = self._resolve_pinned(target.ip)
+        sock, addr = self._open_socket(pinned, target.port, target.timeout_s)
+        try:
+            bounded = _OptionalTableSocket(sock, 128, deadline=time.monotonic() + 6)
+            target = replace(target, retries=0)
+            args = (bounded, addr, pinned, target)
+            scalars = self._get(*args, [ri.MODERN_COUNT, ri.LEGACY_COUNT, mib.OID_SYS_UPTIME])
+            before = scalars.get(mib.OID_SYS_UPTIME)
+            if type(before) is not int:
+                return "failed", ()
+            modern = scalars.get(ri.MODERN_COUNT)
+            legacy = scalars.get(ri.LEGACY_COUNT)
+            if type(modern) is int and modern > 0:
+                roots, count_oid, count = ri.MODERN, ri.MODERN_COUNT, modern
+            elif type(legacy) is int and legacy > 0:
+                roots, count_oid, count = ri.LEGACY, ri.LEGACY_COUNT, legacy
+            elif type(modern) is int and modern == 0:
+                return "empty", ()
+            elif type(legacy) is int and legacy == 0:
+                return "empty", ()
+            else:
+                # A missing scalar is not proof the table is empty. Probe the
+                # standardized modern table within the same datagram budget.
+                roots, count_oid, count = ri.MODERN, ri.MODERN_COUNT, None
+            if count is not None and count > 1000:
+                return "limited", ()
+            tables = self._walk_columns(*args, roots, repetitions=12)
+            if not any(tables.values()):
+                if roots == ri.MODERN and count is None:
+                    roots, count_oid = ri.LEGACY, ri.LEGACY_COUNT
+                    count = legacy if type(legacy) is int else None
+                    if count is not None and count > 1000:
+                        return "limited", ()
+                    tables = self._walk_columns(*args, roots, repetitions=12)
+                if not any(tables.values()):
+                    return "unsupported" if count is None else "incomplete", ()
+            if len(tables.get(roots[1], {})) > 1000:
+                return "limited", ()
+            rows = ri.parse_routes(tables, roots, target.context_name, descriptions)
+            after = self._get(*args, [count_oid, mib.OID_SYS_UPTIME])
+            end = after.get(mib.OID_SYS_UPTIME)
+            end_count = after.get(count_oid)
+            if type(end) is not int or end < before or (count is not None and (end_count != count or len(rows) != count)):
+                return "incomplete", ()
+            return ("ready" if roots == ri.MODERN else "ipv4-only"), tuple(rows)
+        except (OperationFailed, OSError, ValueError, TypeError, IndexError):
+            return "incomplete", ()
+        finally:
+            sock.close()
 
     def poll_inventory(self, target, include_static: bool = True) -> SnmpSnapshot:
         pinned_ip = self._resolve_pinned(target.ip)

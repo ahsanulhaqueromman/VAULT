@@ -140,6 +140,18 @@ def notifications(request):
         }
         cache.set(key, base, _NOTIF_TTL)
     data = {**base, "ringing": {**base["ringing"], "can_silence": request.user.has_role("operator")}}
+    # IP inventory is restricted to operators. Keep these notifications outside
+    # the viewer/shared cache to avoid revealing addresses or device names.
+    if request.user.has_role("operator"):
+        try:
+            duplicate_key="vault:ip-duplicate-notices"
+            notices=None if request.GET.get("fresh")=="1" else cache.get(duplicate_key)
+            if notices is None:
+                notices=container.snmp().duplicate_notices()
+                cache.set(duplicate_key,notices,30)
+            data["items"]=rules.by_severity([*base["items"],*notices])
+        except Exception:
+            logging.getLogger("dbms").warning("Duplicate IP notifications could not be evaluated",exc_info=True)
     return JsonResponse(data)
 
 

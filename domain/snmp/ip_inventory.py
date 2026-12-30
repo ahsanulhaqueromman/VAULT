@@ -150,7 +150,48 @@ def _lacp(actor, partner):
     return "forwarding" if (a & b & 0x0c) == 0x0c else "synchronized"
 
 
-def inventory(ports, addresses, agent, context, source, stack, lag, legacy_v6=None):
+ADDRESS_STATES = {1:"preferred", 2:"deprecated", 3:"invalid", 4:"inaccessible", 5:"unknown",
+                  6:"tentative", 7:"duplicate", 8:"optimistic"}
+
+
+def address_diagnostics(ports, tables):
+    """Read device-reported unicast address status, including actual DAD failures.
+
+    These rows are evidence of assignment, not necessarily usable addresses.
+    An anycast row is excluded, as it cannot establish a unicast conflict.
+    """
+    known = {p.index for p in ports}
+    result = {}
+    for suffix, index in tables.get(IP_INDEX, {}).items():
+        status = tables.get(IP_STATUS, {}).get(suffix)
+        if type(index) is not int or index not in known or type(status) is not int or status not in ADDRESS_STATES:
+            continue
+        if tables.get(IP_TYPE, {}).get(suffix) != 1:
+            continue
+        row_status = tables.get(IP_ROW, {})
+        if row_status and row_status.get(suffix) != 1 and status != 7:
+            continue
+        try:
+            family, length, *octets = map(int, suffix.split("."))
+            if len(octets) != length or (family, length) not in ((1,4),(2,16),(4,20)):
+                continue
+            packed = bytes(octets)
+            addr = IPv6Address(packed[:16]) if family == 4 else ip_address(packed)
+            if family == 4 and not addr.is_link_local:
+                continue
+            if _usable(addr):
+                key = (str(addr), index)
+                # If conflicting scoped rows collapse to the same interface, preserve
+                # explicit duplicate evidence instead of masking it with a preferred row.
+                value = ADDRESS_STATES[status]
+                if key not in result or value == "duplicate":
+                    result[key] = (_prefix(addr,index,suffix,tables),value)
+        except (ValueError,TypeError,OverflowError):
+            continue
+    return result
+
+
+def inventory(ports, addresses, agent, context, source, stack, lag, legacy_v6=None, address_states=None):
     """Only the IP-MIB ifIndex owns the address. Members are supporting evidence."""
     by_index = {p.index: p for p in mib.attach_interface_hierarchy(ports, stack)}
     members = defaultdict(list)
@@ -191,6 +232,7 @@ def inventory(ports, addresses, agent, context, source, stack, lag, legacy_v6=No
             aggregate = parent
         group = members[aggregate.index] if aggregate else []
         rows.append(dict(address=address, prefix_length=prefix, if_index=index,
+                         address_status=(address_states or {}).get((address,index), "unknown"),
                          source="ipv6AddrTable" if legacy_v6 and (address, index) in legacy_v6 else source,
                          interface=port.name, state=_state(port),
                          description=port.alias or (port.descr if port.descr != port.name else ""),

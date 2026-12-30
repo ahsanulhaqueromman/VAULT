@@ -171,8 +171,20 @@ class DjangoSnmpRepository:
     def search_ips(self, **options):
         return ip_report.search_ips(**options)
 
+    def analysis_summary(self, now):
+        from datetime import timedelta
+        from infrastructure.snmp.models import IpAnalysis, IpConflict
+        result = IpAnalysis.objects.filter(pk=1, analyzed_at__range=(now-timedelta(minutes=3),now)).first()
+        if result:
+            examples = {risk: list(IpConflict.objects.filter(risk=risk).order_by("address").values_list(
+                "address",flat=True)[:2]) for risk in ("reported","high")}
+            return {"priority": result.priority, "confirmed_total": result.confirmed, "groups": [], "examples": examples}
+
     def duplicate_ips(self, **options):
         return ip_report.duplicate_ips(**options)
+
+    def missing_ip_devices(self, **options):
+        return ip_report.missing_devices(**options)
 
     def save_device_snmp(self, cfg, *, expected_ip=None, snapshot=None, is_poll=False, reset_snapshot=False):
         settings = {

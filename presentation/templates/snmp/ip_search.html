@@ -2,7 +2,7 @@
 {% block content %}
 <section id="ip-search">
   <div class="title">
-    <div>{% include "components/_page_heading.html" with title=page.title subtitle="Find assigned addresses and duplicate IPs across devices." %}</div>
+    <div>{% include "components/_page_heading.html" with title=page.title subtitle="Find assignments, routes, policies and address conflicts." %}</div>
   </div>
   <form class="card ip-entry" id="ipSearchForm" role="search" autocomplete="off">
     <div class="ip-search-controls">
@@ -20,26 +20,32 @@
         <button class="b" id="ipSearchClear" type="button" hidden>Clear</button>
       </div>
     </div>
-    <p id="ipSearchHelp" class="ip-search-note">IPv4, IPv6 or CIDR · Latest device readings · Use ::/0 for all IPv6 addresses.</p>
+    <p id="ipSearchHelp" class="ip-search-note">IPv4, IPv6 or CIDR · Search one address or the entire subnet.</p>
   </form>
   <div id="ipSearchOut" aria-live="polite"></div>
   <section class="card" id="snmpDuplicates" aria-labelledby="snmpDupTitle">
     <div class="sd-heading">
-      <h2 id="snmpDupTitle">Duplicate IP candidates</h2>
+      <h2 id="snmpDupTitle">Duplicate IP</h2>
       <button type="button" class="b" id="sdRefresh" aria-label="Refresh duplicate report">Refresh</button>
     </div>
     <div class="sd-meta"><span id="sdSummary" role="status">Loading saved readings…</span><span id="sdCoverage"></span></div>
+    <p id="sdRefreshStatus" class="ip-search-note" role="status" hidden></p>
+    <dialog id="sdCoverageDetails" class="sd-coverage-dialog" aria-labelledby="sdCoverageTitle" aria-describedby="sdCoverageIntro">
+      <header class="dh">
+        <div><h2 id="sdCoverageTitle">Missing devices</h2><p id="sdCoverageIntro">Devices without current IP address readings</p></div>
+        <button type="button" class="x" id="sdCoverageClose" aria-label="Close" title="Close (Esc)">×</button>
+      </header>
+      <div class="sd-coverage-body" id="sdCoverageRows" aria-live="polite"></div>
+    </dialog>
     <div class="sd-controls">
-      <input type="search" id="sdFind" maxlength="128" autocomplete="off" spellcheck="false" placeholder="Find IP, router, port or description" aria-label="Filter duplicate groups">
-      <div class="sd-filters" role="group" aria-label="Filter by port state">
+      <div class="sd-filters" role="group" aria-label="Filter by risk">
         <button type="button" data-sd-tier="all" aria-pressed="true">All</button>
-        <button type="button" data-sd-tier="up" aria-pressed="false">2+ Up</button>
-        <button type="button" data-sd-tier="other" aria-pressed="false">Other</button>
+        <button type="button" data-sd-tier="risk" aria-pressed="false">High Risk</button>
+        <button type="button" data-sd-tier="other" aria-pressed="false">Review</button>
       </div>
-      <span>2+ Up ports first</span>
     </div>
     <div id="sdResults" tabindex="-1"></div>
-    <p class="ip-search-note">Same IP across devices in matching contexts. Check the VRF and any intentional address sharing before treating a match as a conflict.</p>
+    <p class="ip-search-note">The fleet report is independent of your search. Check VRFs and intentional sharing before acting on a finding.</p>
   </section>
 </section>
 {% endblock %}

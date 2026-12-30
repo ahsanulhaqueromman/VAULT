@@ -5,6 +5,8 @@ from presentation.snmp import views
 urlpatterns = [
     path("api/snmp/ip-search", views.ip_search, name="api-snmp-ip-search"),
     path("api/snmp/duplicate-ips", views.duplicate_ips, name="api-snmp-duplicate-ips"),
+    path("api/snmp/ip-refresh", views.ip_refresh, name="api-snmp-ip-refresh"),
+    path("api/snmp/ip-coverage", views.missing_ip_devices, name="api-snmp-ip-coverage"),
     path("api/snmp/unpolled", views.unpolled_devices, name="api-snmp-unpolled"),
     path("api/snmp/profiles", views.profiles, name="api-snmp-profiles"),
     path("api/snmp/profiles/<int:pk>", views.profile_detail, name="api-snmp-profile-detail"),
