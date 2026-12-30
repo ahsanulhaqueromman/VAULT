@@ -33,6 +33,58 @@ class DjangoRackRepository:
     def list_racks(self):
         return [_to_rack(row) for row in RackRow.objects.order_by("site", "name", "id")]
 
+    def layout(self):
+        # Occupancy and power summaries do not need serial numbers, free text
+        # or telemetry for every unit in the data centre.
+        fields = ("id", "rack_id", "device_id", "category", "start_u", "u_size", "face", "power_w")
+        return [RackItem(label="", **r) for r in RackItemRow.objects.order_by(
+            "rack_id", "-start_u", "face", "pk").values(*fields)]
+
+    def rack_page(self, paging, keys, *, sites=False):
+        # Each key is a site or rack, sorted by its derived capacity metric.
+        from django.db import connection
+
+        window, meta = paging.window(len(keys))
+        source = ("SELECT DISTINCT site AS key FROM racks_rack" if sites
+                  else "SELECT id AS key FROM racks_rack")
+        kind = "text" if sites else "bigint"
+        with connection.cursor() as cursor:
+            cursor.execute(f"""
+                SELECT key FROM unnest(%s::{kind}[]) WITH ORDINALITY AS eligible(key, pos)
+                JOIN ({source}) inventory USING (key) ORDER BY pos LIMIT %s OFFSET %s
+            """, [keys, paging.size, window.start])
+            return [key for key, in cursor.fetchall()], meta
+
+    def equipment_page(self, paging, filters, categories):
+        from django.db.models import CharField, F, Q, Value
+        from django.db.models.functions import Concat
+
+        rows = RackItemRow.objects.all()
+        for key, field in (("site", "rack__site"), ("rack", "rack_id"), ("face", "face")):
+            value = filters.get(key, "all")
+            if value != "all":
+                if key == "rack" and (not value.isdecimal() or len(value) > 18):
+                    raise ValidationError("Invalid rack")
+                rows = rows.filter(**{field: value})
+        if filters.get("layer", "all") != "all":
+            rows = rows.filter(category__in=[k for k, cat in categories.items() if cat["group"] == filters["layer"]])
+        if filters.get("link") in ("linked", "standalone"):
+            rows = rows.filter(device__isnull=filters["link"] == "standalone")
+        term = filters.get("q", "").strip()
+        if term:
+            end = F("start_u") + F("u_size") - 1
+            rows = rows.alias(slot=Concat(Value("u"), "start_u", Value("-"), end, Value(" u"), end,
+                                          output_field=CharField()))
+            match = Q(category__in=[k for k, cat in categories.items() if term.lower() in cat["label"].lower()])
+            for field in ("label", "vendor", "model_name", "mgmt_ip", "serial_number", "notes", "slot",
+                          "device__name", "device__ip", "device__device_type", "rack__name", "rack__site",
+                          "rack__room", "rack__notes"):
+                match |= Q(**{field + "__icontains": term})
+            rows = rows.filter(match)
+        window, meta = paging.window(rows.count())
+        rows = rows.order_by("rack__site", "rack__name", "rack_id", "-start_u", "face", "pk")[window]
+        return [_to_item(row) for row in rows], meta
+
     def get_rack(self, rack_id):
         row = RackRow.objects.filter(pk=rack_id).first()
         return _to_rack(row) if row else None

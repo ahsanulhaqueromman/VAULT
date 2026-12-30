@@ -410,7 +410,7 @@ class BrowserSmokeTests(unittest.TestCase):
                 route.fulfill(status=503, json={"error": "Service unavailable"})
 
         available = False
-        self.page.route(f"**/api/radius/{path}", directory)
+        self.page.route(f"**/api/radius/{path}?*", directory)
         self.page.goto(f"{BASE_URL}/radius/{path}")
         host = self.page.locator(f"#{prefix}List")
         retry = host.locator("[data-retry]")
@@ -1161,7 +1161,14 @@ class BrowserSmokeTests(unittest.TestCase):
             route.fulfill(json=[{"name": "Core", "ip": "192.0.2.1", "ts": "2026-01-01 00:00:00",
                                  "status": "FAILED" if status == "FAILED" else "SUCCESS"}])
 
-        self.page.route("**/api/logs?*", logs)
+        def log_response(route):
+            params = parse_qs(urlparse(route.request.url).query)
+            if params.get("format") == ["csv"]:
+                return route.fulfill(body="status\n" + params["status"][0], content_type="text/csv",
+                                     headers={"Content-Disposition": "attachment; filename=logs.csv"})
+            return logs(route)
+
+        self.page.route("**/api/logs?*", log_response)
         self.page.route("**/api/logs/summary?*", lambda route: route.fulfill(json={"total": 1}))
         self.page.goto(f"{BASE_URL}/logs")
         export = self.page.locator("#logExport")
@@ -1970,7 +1977,7 @@ class BrowserSmokeTests(unittest.TestCase):
         latest = {"file": "core.txt", "size": 500, "time": "2026-01-01 12:00:00"}
         data = [{"name": "Core", "count": 2, "latest": latest, "previous": "prev.txt"},
                 {"name": "Empty", "count": 0, "device_id": 2}]
-        self.page.route("**/api/backups", lambda route: route.fulfill(json=data))
+        self.page.route("**/api/backups?*", lambda route: route.fulfill(json=data))
         self.page.route("**/api/backups/Core", lambda route: route.fulfill(json=[latest, {**latest, "file": "prev.txt"}]))
         self.page.goto(f"{BASE_URL}/backups#search")
         self.page.locator("#cfgQ").wait_for()
@@ -2009,7 +2016,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertFalse(self.page.locator("#repPdf").is_visible())
         self.assert_no_page_errors()
 
-    def test_dad_ignore_restore_history_and_backup_interface_filter(self):
+    def test_dad_ignore_restore_history_and_snmp_interface_filter(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         ignored = []
         when = "2026-12-28T04:30:00Z"
@@ -2037,19 +2044,21 @@ class BrowserSmokeTests(unittest.TestCase):
             route.fulfill(json={"ok": True})
         def search(route):
             payload = route.request.post_data_json
-            self.assertTrue(payload["include_config"])
-            row = dict(members[0], kind="configured", state="backup", backup_at=when, address="10.1.1.1",
-                       prefix_length=24, relation="Configured interface")
+            self.assertFalse(payload["include_config"])
+            row = dict(members[0], kind="interface", address="10.1.1.1", prefix_length=24)
             route.fulfill(json=dict(query=payload["q"], count=1, rows=[row], devices=1, size=10, page=1,
-                                    pages=1, coverage=dict(total=2), counts=dict(all=1, configured=1)))
+                                    pages=1, coverage=dict(total=2), counts=dict(all=1, interface=1, configured=0)))
         self.page.route("**/api/snmp/duplicate-ips?*", report)
         self.page.route("**/api/snmp/duplicate-ips", change)
         self.page.route("**/api/snmp/ip-search", search)
         self.page.goto(f"{BASE_URL}/ip-search")
         self.page.locator("#ipSearchQ").fill("10.1.1.1")
         self.page.locator("#ipSearchGo").click()
-        self.page.locator('[data-ip-kind="configured"]').click()
-        expect(self.page.locator(".snmp-results tbody")).to_contain_text("Configured interface")
+        interfaces = self.page.get_by_role("button", name="Interfaces 1", exact=True)
+        interfaces.click()
+        expect(interfaces).to_have_attribute("aria-pressed", "true")
+        expect(self.page.locator(".snmp-results tbody .ip-location")).to_contain_text("SNMP")
+        expect(self.page.locator(".snmp-results tbody")).to_contain_text("Gi0/1")
         self.page.locator("#sdSubnet").fill("10.1.1.0/24")
         self.page.locator("#sdSubnet").press("Enter")
         expect(self.page.locator("#sdSummary")).to_contain_text("10.1.1.0/24")
@@ -2068,6 +2077,95 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(self.page.locator("#sdResults")).to_contain_text("Both ports Up")
         self.page.set_viewport_size({"width": 320, "height": 850})
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 320)
+        self.assert_no_page_errors()
+
+    def test_ip_pagers_keep_options_below_control_and_show_complete_pages(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        self.page.set_viewport_size({"width": 1280, "height": 620})
+        total = 113
+        revision = "1"
+        fail = []
+        coverage = dict(total=2, devices=2, addresses=226)
+
+        def report(route):
+            params = parse_qs(urlparse(route.request.url).query)
+            page, size = (int(params[key][0]) for key in ("page", "size"))
+            if fail:
+                fail.pop()
+                return route.fulfill(status=503, json={"error": "Unavailable"})
+            members = [dict(device=f"R{i}", device_ip=f"192.0.2.{i}", device_id=i, interface="Gi0/0",
+                            state="up") for i in (1, 2)]
+            groups = [dict(address=f"10.0.0.{i+1}", context="", members=members, up=2, count=2, up_agents=2)
+                      for i in range((page-1)*size, min(total, page*size))]
+            route.fulfill(json=dict(page=page, pages=(total+size-1)//size, size=size, total=total, priority=total,
+                                    filtered=total, minutes=35, coverage=coverage, groups=groups, revision=revision))
+
+        def search(route):
+            data = route.request.post_data_json
+            if data.get("suggest"):
+                return route.fulfill(json={"ips": []})
+            page, size = data["page"], data["size"]
+            rows = [dict(address=f"10.0.0.{i+1}", device="R1", device_id=1, device_ip="192.0.2.1",
+                         interface="Gi0/0", state="up") for i in range((page-1)*size, min(total, page*size))]
+            route.fulfill(json=dict(page=page, pages=(total+size-1)//size, size=size, query=data["q"],
+                                    count=total, devices=1, rows=rows, coverage=coverage))
+
+        self.page.route("**/api/snmp/duplicate-ips?*", report)
+        self.page.route("**/api/snmp/ip-search", search)
+        self.page.goto(f"{BASE_URL}/ip-search")
+        dad = self.page.locator("#sdResults")
+        size = dad.locator("#sdPageSize")
+        expect(dad.locator(".sd-group")).to_have_count(10)
+        if self.page.evaluate("CSS.supports('appearance','base-select')"):
+            size.evaluate("el => el.scrollIntoView({block:'end'})")
+            size.click()
+            options = size.locator("option")
+            expect(options.last).to_be_in_viewport(ratio=1)
+            box = size.bounding_box()
+            self.assertGreaterEqual(options.first.bounding_box()["y"], box["y"] + box["height"] - 1)
+            options.nth(1).click()
+        else:
+            size.select_option("50")
+        expect(dad.locator(".sd-group")).to_have_count(50)
+        expect(size).to_have_value("50")
+        dad.get_by_role("button", name="Next").click()
+        expect(dad.locator(".sd-group header b").first).to_have_text("10.0.0.51")
+        dad.get_by_role("button", name="Next").click()
+        expect(dad.locator(".sd-group")).to_have_count(13)
+        expect(dad.get_by_role("button", name="Next")).to_be_disabled()
+        fail.append(True)
+        size.select_option("100")
+        expect(self.page.locator("#sdLoadError")).to_be_visible()
+        expect(size).to_have_value("50")
+        size.select_option("100")
+        expect(dad.locator(".pg-info")).to_have_text("Showing 101–113 of 113")
+        expect(size).to_have_value("100")
+        dad.get_by_role("button", name="Previous").click()
+        expect(dad.locator(".sd-group")).to_have_count(100)
+        revision = "2"
+        dad.get_by_role("button", name="Next").click()
+        expect(self.page.locator("#sdLoadError")).to_contain_text("changed while paging")
+        self.page.locator("#sdRefresh").click()
+        expect(self.page.locator("#sdLoadError")).to_be_hidden()
+        expect(dad.locator(".sd-group")).to_have_count(100)
+        self.page.locator("#ipSearchQ").fill("10.0.0.0/24")
+        self.page.locator("#ipSearchGo").click()
+        results = self.page.locator(".snmp-results")
+        control = results.locator("select[data-ip-size]")
+        expect(results.locator("tbody tr")).to_have_count(10)
+        if self.page.evaluate("CSS.supports('appearance','base-select')"):
+            control.focus()
+            control.press("Space")
+            expect(control.locator("option").last).to_be_in_viewport(ratio=1)
+            self.page.keyboard.press("End")
+            self.page.keyboard.press("Enter")
+        else:
+            control.select_option("100")
+        expect(results.locator("tbody tr")).to_have_count(100)
+        results.get_by_role("button", name="Next").click()
+        expect(results.locator("tbody tr")).to_have_count(13)
+        expect(results.locator("tbody tr").first).to_contain_text("10.0.0.101")
+        expect(dad.locator(".sd-group")).to_have_count(100)
         self.assert_no_page_errors()
 
     def test_snmp_duplicate_groups_show_only_device_readings_and_plain_port_names(self):
@@ -2228,17 +2326,14 @@ class BrowserSmokeTests(unittest.TestCase):
         rows=[{**base,"state":"installed","interface":"BGP","protocol":"BGP","kind":"bgp","relation":"Covering route"},
               {**base,"state":"backup","interface":"Static · TenGigabitEthernet0/0/21.802","protocol":"Static","outgoing_interface":"TenGigabitEthernet0/0/21.802","kind":"route","relation":"Covering route",
                "details":{"line":"ipv6 route 2001:db8::/64 <hidden>"},"backup_at":"2026-12-28T04:30:00Z"}]
-        broad={**base,"address":"::","prefix_length":0,"state":"backup","protocol":"Prefix List","kind":"reference",
-               "relation":"Policy scope (queried prefix does not match rule)","details":{"name":"DEFAULT","line":"ipv6 prefix-list DEFAULT permit ::/0"},
-               "backup_at":"2026-12-28T04:30:00Z"}
         scopes=[]
         def search(route):
             p=route.request.post_data_json
             if p.get("suggest"):return route.fulfill(json={"ips":[]})
             kind=p.get("kind","all")
-            found=rows if kind=="all" else [broad] if kind=="broad" else [r for r in rows if r["kind"]==kind]
+            found=rows if kind=="all" else [r for r in rows if r["kind"]==kind]
             return route.fulfill(json={"query":p["q"],"kind":kind,"count":len(found),"devices":1,
-                "interfaces":0,"counts":{"all":2,"interface":0,"route":1,"bgp":1,"broad":1},
+                "interfaces":0,"counts":{"all":2,"interface":0,"route":1,"bgp":1,"default":1,"broad":1},
                 "coverage":{"devices":1,"total":1,"route_devices":1,"backup_route_devices":1},
                 "minutes":35,"rows":found,"page":1,"pages":1,"size":10})
         def duplicates(route):
@@ -2271,10 +2366,8 @@ class BrowserSmokeTests(unittest.TestCase):
         results.locator('[data-ip-kind="bgp"]').click()
         expect(results.locator("tbody tr")).to_have_count(1)
         expect(results.locator(".ip-location")).not_to_contain_text("Backup")
-        results.get_by_role("button",name="Broad policies 1").click()
-        expect(results.locator("tbody tr")).to_have_count(1)
-        expect(results.locator("tbody tr")).to_contain_text("::/0")
-        expect(results.get_by_text("Whole-address-space references",exact=False)).to_be_visible()
+        expect(results.locator("[data-ip-kind]")).to_have_text(
+            ["All 2", "Interfaces 0", "Route 1", "BGP 1", "References 0"])
         results.get_by_role("button",name="All 2",exact=True).click()
         expect(results.locator("tbody tr")).to_have_count(2)
         expect(results.locator("tbody tr").filter(has_text="::/0")).to_have_count(0)
@@ -2343,7 +2436,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.sign_in(VIEWER_USERNAME, VIEWER_PASSWORD)
         latest = {"file": "core.txt", "size": 100, "time": "2026-01-01 12:00:00"}
         config = "hostname Core\nusername demo secret TEST-ONLY-SECRET"
-        self.page.route("**/api/backups", lambda route: route.fulfill(json=[
+        self.page.route("**/api/backups?*", lambda route: route.fulfill(json=[
             {"name": "Core", "count": 1, "latest": latest, "previous": ""},
         ]))
         self.page.route("**/api/backups/Core/core.txt", lambda route: route.fulfill(

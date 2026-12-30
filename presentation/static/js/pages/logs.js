@@ -3,18 +3,17 @@
    Loaded by presentation/templates/base.html on every screen; all scripts share one global scope (see core/helpers.js). */
 
 /* ---- Device activity & backup audit log ---- */
-let logData=[],logSum=null,logSeq=0;
-const LOG_LIMIT=2000;            /* newest matching rows sent to the browser; search and filters run on the server */
+let logData=[],logSum=null,logPage=null,logSeq=0;
 const logParams=()=>new URLSearchParams({status:$("#logStatus")?.value||"ALL",period:$("#logPeriod")?.value||"ALL",q:($("#logSearch")?.value||"").trim()});
 async function fetchLogs(){
   const seq=++logSeq,p=logParams();
   $("#logExport").disabled=true;
   try{
-    const [rows,sum]=await Promise.all([api(`/api/logs?${p}&limit=${LOG_LIMIT}`),api(`/api/logs/summary?${p}`)]);
+    const [data,sum]=await Promise.all([api(`/api/logs?${p}&${pageParams("logs")}`),api(`/api/logs/summary?${p}`)]);
     if(seq!==logSeq)return;
-    logData=rows;logSum=sum;
+    logData=data.rows||data;logPage=data.pagination;logSum=sum;
     renderLogs();
-    $("#logExport").disabled=!rows.length;
+    $("#logExport").disabled=!logData.length;
   }catch(e){
     if(seq!==logSeq)return;
     logData=[];logSum=null;
@@ -24,15 +23,15 @@ async function fetchLogs(){
   }
 }
 async function loadLogs(){await fetchLogs();await loadAudit()}
-let auditRows=null,auditPartial=false,auditSeq=0,lastFullAudit="";
+let auditRows=null,auditPage=null,auditPartial=false,auditSeq=0,lastFullAudit="";
 async function loadAudit(){
   const panel=$("#auditPanel");
   if(!panel||!document.body.classList.contains("r-admin"))return;
   const seq=++auditSeq,coverage=$("#auditCoverage");
   try{
-    const page=await api("/api/audit?limit=1000&coverage=1");
+    const page=await api("/api/audit?coverage=1&"+pageParams("audit"));
     if(seq!==auditSeq)return;
-    auditRows=page.rows;
+    auditRows=page.rows;auditPage=page.pagination;
     auditPartial=page.partial;
     const messages=[];
     if(auditPartial){
@@ -53,7 +52,7 @@ async function loadAudit(){
 function renderAudit(){
   const host=$("#auditList");if(!host||!auditRows)return;
   if(!auditRows.length){host.innerHTML=`<div class="empty">${auditPartial?"No VAULT changes to show.":"No audit events recorded yet."}</div>`;return}
-  const {rows,bar}=paginate("audit",auditRows);
+  const rows=auditRows,bar=serverBar("audit",auditPage);
   host.innerHTML=`<div class="tbl"><table><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Device / target</th><th>Details</th><th class="ctr">Source IP</th></tr></thead><tbody>`+
     rows.map(r=>`<tr><td class="when m">${esc(r.ts?fmtBdDateTime(r.ts,true):"-")}</td><td><strong>${esc(r.username||"System")}</strong></td><td>${r.area==="RADIUS"?'<span class="pill area-tag area-radius">RADIUS</span>':'<span class="pill area-tag area-panel">VAULT</span>'}${esc((r.action||"-").replace(/^radius\./,""))}</td><td>${esc(r.target||"-")}</td><td class="log-message">${esc(r.detail||"-")}</td><td class="m ctr">${esc(r.remote_addr||"-")}</td></tr>`).join("")+
     `</tbody></table></div>`+bar;
@@ -72,9 +71,9 @@ const LOG_DEFAULT={
 };
 function renderLogs(){
   const filtered=logFiltered();renderLogKpis();
-  const total=logSum?logSum.total:filtered.length;
-  $("#logResultCount").textContent=total>filtered.length?`Newest ${filtered.length.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} matching events (narrow the filters to see older ones)`:`${total.toLocaleString("en-US")} matching events`;
-  const {rows:l,bar}=paginate("logs",filtered);
+  const total=logPage?.total??logSum?.total??filtered.length;
+  $("#logResultCount").textContent=`${total.toLocaleString("en-US")} matching events`;
+  const l=filtered,bar=serverBar("logs",logPage);
   $("#logList").innerHTML=filtered.length?`<div class="tbl log-table"><table><thead><tr><th>Timestamp</th><th>Device</th><th class="ctr">Management IP</th><th class="ctr">Result</th><th>Event details</th></tr></thead><tbody>`+
   l.map(r=>`<tr class="lg-${esc(r.status||"NONE")}"><td class="m lg-ts">${esc(r.ts?fmtBdDateTime(r.ts,true):"-")}</td><td class="lg-dev"><strong>${esc(r.name||"Unnamed device")}</strong></td><td class="m lg-ip ctr">${esc(r.ip||"-")}</td><td class="lg-res ctr">${pill(r.status)}</td><td class="log-message">${esc(r.message?backupMessage(r.message):LOG_DEFAULT[r.status]||"No details were recorded for this event.")}</td></tr>`).join("")+`</tbody></table></div>`+bar:`<div class="empty"><b>${logParams().get("q")||logParams().get("status")!=="ALL"||logParams().get("period")!=="ALL"?"No matching events":"No activity recorded yet"}</b>${logParams().get("q")||logParams().get("status")!=="ALL"||logParams().get("period")!=="ALL"?"Try changing the search or filters.":"Backup and device activity will appear here when events are recorded."}</div>`;
 }
@@ -89,7 +88,7 @@ let logDebounce=0;
 }));
 document.getElementById("logRefresh")?.addEventListener("click",fetchLogs);
 document.getElementById("logExport")?.addEventListener("click",()=>{
-  const rows=logFiltered(),cols=["ts","name","ip","status","message"];
-  const csv=[cols.join(","),...rows.map(r=>cols.map(k=>csvCell(k==="ts"?fmtBdDateTime(r[k],true):r[k])).join(","))].join("\r\n");
-  const url=URL.createObjectURL(new Blob(["\ufeff",csv],{type:"text/csv;charset=utf-8;"})),a=document.createElement("a");a.href=url;a.download=`dbms-logs-${bdDateKey(new Date())}.csv`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
+  const link=document.createElement("a");
+  link.href="/api/logs?"+logParams()+"&format=csv";
+  link.click();
 });

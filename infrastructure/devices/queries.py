@@ -21,6 +21,21 @@ def devices_by_id():
     return _entities(DeviceRow.objects.all())
 
 
+def unracked_page(paging, query):
+    from domain.devices.vendors import vendor_meta
+
+    rows = DeviceRow.objects.filter(rack_mounts__isnull=True)
+    total = rows.count()
+    if query:
+        vendors = [key for key, v in vendor_meta().items()
+                   if query.lower() in (v["label"] + " " + v["group"]).lower()]
+        rows = rows.filter(Q(name__icontains=query) | Q(ip__icontains=query) |
+                           Q(device_type__icontains=query) | Q(device_type__in=vendors))
+    window, meta = paging.window(rows.count() if query else total)
+    meta["unfiltered"] = total
+    return list(rows.order_by("pk").values("id", "name", "ip", "port", "device_type", "last_status")[window]), meta
+
+
 def backup_inventory():
     """Read identity and backup eligibility without credentials or a join to creator accounts."""
     return list(DeviceRow.objects.order_by("id").values_list(
@@ -57,6 +72,17 @@ def backup_disabled_ids(ids):
 
 def backup_enabled_count(ids):
     return DeviceRow.objects.filter(pk__in=ids, backup_enabled=True).count()
+
+
+def retry_page(ids, transient, paging):
+    from django.db.models import Case, Value, When
+    from django.db.models.functions import Coalesce, Lower, NullIf
+
+    rows = DeviceRow.objects.filter(pk__in=ids, backup_enabled=True)
+    window, pagination = paging.window(rows.count())
+    priority = Case(When(pk__in=transient, then=0), default=1)
+    name = Lower(Coalesce(NullIf("name", Value("")), "ip"))
+    return list(rows.order_by(priority, name, "pk").values("id", "name", "ip")[window]), pagination
 
 
 def device_names(pk_list):

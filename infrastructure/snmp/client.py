@@ -1305,18 +1305,40 @@ class UdpSnmpClient:
                 return None
         except (OperationFailed, OSError, ValueError, TypeError):
             return None
-        legacy_v6 = {}
-        if not any(key.startswith("2.16.") for key in tables.get(ips.IP_INDEX, {})):
+        # Some agents publish the two families in different tables. Never
+        # bypass a partial modern family or its anycast/invalid exclusions.
+        legacy_v4, legacy_v6 = {}, {}
+        modern_keys = {key for column in tables.values() for key in column} if source == "ipAddressTable" else set()
+        if modern_keys and all(key.startswith(("2.16.", "4.20.")) for key in modern_keys):
+            try:
+                v4 = self._walk_columns(*args, (ips.V4_INDEX, ips.V4_ADDR, ips.V4_MASK))
+                extra = ips.assignments(ports, v4)
+                if extra:
+                    after_v4 = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
+                    if type(after_v4) is not int:
+                        raise OperationFailed("Missing uptime after optional table")
+                    if after_v4 < end:
+                        return None
+                    end = after_v4
+                    legacy_v4 = extra
+                    addresses.update(extra)
+            except (OperationFailed, OSError, ValueError, TypeError):
+                pass  # Optional legacy data must not erase validated IP-MIB data.
+        modern_local = any(key.startswith("4.20.") or ips.link_local_index(key) for key in modern_keys)
+        if not any(key.startswith("2.") and not ips.link_local_index(key) for key in modern_keys):
             try:
                 v6 = self._walk_columns(*args, (ips.V6_LOWER, ips.V6_PREFIX, ips.V6_ANYCAST, ips.V6_STATUS),
                                         repetitions=6)
                 extra = ips.legacy_ipv6(ports, v6)
                 if extra:
                     after_v6 = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
-                    if type(after_v6) is not int or after_v6 < end:
+                    if type(after_v6) is not int:
+                        raise OperationFailed("Missing uptime after optional table")
+                    if after_v6 < end:
                         return None
                     end = after_v6
-                    legacy_v6 = {key: value for key, value in extra.items() if key not in addresses}
+                    legacy_v6 = {key: value for key, value in extra.items() if key not in addresses
+                                 and not (modern_local and ipaddress.ip_address(key[0]).is_link_local)}
                     addresses.update(legacy_v6)
             except (OperationFailed, OSError, ValueError, TypeError):
                 pass  # Optional legacy IPv6 must not erase validated IP-MIB data.
@@ -1329,14 +1351,16 @@ class UdpSnmpClient:
                 stack = self._walk(*args, mib.OID_IF_STACK_STATUS, strict=True, allow_getnext_fallback=False)
                 if lag or stack:
                     after_lag = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
-                    if type(after_lag) is not int or after_lag < end:
+                    if type(after_lag) is not int:
+                        raise OperationFailed("Missing uptime after optional table")
+                    if after_lag < end:
                         return None
             except (OperationFailed, OSError, ValueError, TypeError):
                 # An incomplete hierarchy must not erase verified IP assignments
                 # or leave partially validated membership attached to them.
                 stack, lag = {}, {}
         return ips.inventory(ports, addresses, pinned_ip, target.context_name, source, stack, lag,
-                             legacy_v6, states)
+                             legacy_v6, states, legacy_v4)
 
     def poll_routes(self, target, descriptions=None):
         """A separate, bounded read-only route snapshot. No poll on web search."""

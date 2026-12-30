@@ -34,7 +34,21 @@
     power: "Power",
   };
 
-  let rkState = null;
+  let rkState = null, rackRequest = 0, rackTimer;
+  function rackParams() {
+    if (PAGE === "racks-sites") return pageParams("rackSites", {
+      view:sitesView === "cards" ? "sites" : "racks", q:sitesQ, filter:sitesFlt, sort:sitesSort
+    });
+    if (PAGE === "racks-equipment") return pageParams("rackEquip", {
+      view:eqTab, q:eqQ, site:eqSite, rack:eqRack, layer:eqLayer, link:eqLink, face:eqFace
+    });
+    return pageParams("rackCap", {view:"capacity", q:capQ, site:capSite, tier:capTier});
+  }
+  function searchRacks(){
+    rackRequest++;
+    clearTimeout(rackTimer);
+    rackTimer=setTimeout(loadRacks,250);
+  }
   let rkInitDone = false;
 
   // /racks (2D Elevation) state
@@ -972,21 +986,18 @@
   }
 
   /* ---- Submenu 2: Sites & Racks (/racks/sites) ---- */
-  function buildSiteEntries() {
+  function buildSiteEntries(state) {
     const racksBySite = new Map();
-    for (const r of rkState.racks) {
+    for (const r of state.racks) {
       if (!racksBySite.has(r.site)) racksBySite.set(r.site, []);
       racksBySite.get(r.site).push(r);
     }
-    return (rkState.sites || []).map(s => {
-      const siteRacks = racksBySite.get(s.site) || [];
-      return { ...s, rackList: siteRacks };
-    });
+    return state.sites.map(s => ({...s, rackList:racksBySite.get(s.site) || []}));
   }
 
-  function filterSitesAndRacks() {
+  function filterSitesAndRacks(state) {
     const q = sitesQ.trim().toLowerCase();
-    const entries = buildSiteEntries();
+    const entries = buildSiteEntries(state);
     const matchedSites = entries.filter(s => {
       if (q) {
         const hit = s.site.toLowerCase().includes(q) || s.rackList.some(r => rackMatchesMeta(r, q));
@@ -1021,8 +1032,7 @@
   function renderSitesPage() {
     if (!rkState) return;
     const s = rkState.summary;
-    const allSites = rkState.sites || [];
-    const hotspotSites = allSites.filter(st => st.utilization_pct >= 75 || (st.power_pct != null && st.power_pct >= 75)).length;
+    const hotspotSites = s.hotspots;
 
     rkMorph($("#rkSitesKpis"), `
       <div class="kpi"><small>Total Sites / PoPs</small><strong>${fmtNum(s.sites)}</strong><span class="d">${s.sites ? "Active data centers & PoPs" : "No sites added yet"}</span></div>
@@ -1031,7 +1041,7 @@
       <div class="kpi"><small>High-Density Alert</small><strong class="${hotspotSites ? "warn" : "g"}">${fmtNum(hotspotSites)}</strong><span class="d">${hotspotSites ? "Sites &ge;75% U or power load" : "All sites within safe threshold"}</span></div>
     `);
 
-    const hasRacks = rkState.racks.length > 0;
+    const hasRacks = s.racks > 0;
     $("#rkSitesBar").hidden = !hasRacks;
     $("#rkSitesCsv").disabled = !hasRacks;
 
@@ -1045,15 +1055,14 @@
     $("#rkSitesState").hidden = true;
     $("#rkSitesBody").hidden = false;
 
-    const { matchedSites, matchedRacks } = filterSitesAndRacks();
-    if ((sitesView === "cards" && !matchedSites.length) || (sitesView === "table" && !matchedRacks.length)) {
+    if (!rkState.pagination.total) {
       rkMorph($("#rkSitesBody"), '<div class="card"><div class="empty"><b>No matching sites or cabinets</b>Try clearing the search query or switching the occupancy filter back to All.</div></div>');
       return;
     }
 
     const elevationUrl = PAGE_URL.racks || "/racks";
     if (sitesView === "cards") {
-      const { rows, bar } = paginate("rackSites", matchedSites);
+      const rows = buildSiteEntries(rkState), bar = serverBar("rackSites", rkState.pagination);
       const cardsHTML = rows.map(site => {
         const uLvl = levelClass(site.utilization_pct);
         const hasBudget = site.power_budget_w > 0;
@@ -1097,7 +1106,7 @@
       return;
     }
 
-    const { rows, bar } = paginate("rackSites", matchedRacks);
+    const rows = rkState.racks, bar = serverBar("rackSites", rkState.pagination);
     const tblRows = rows.map(r => {
       const st = r.stats;
       const uLvl = levelClass(st.utilization_pct);
@@ -1153,10 +1162,10 @@
     eqLayer = layerSel.value;
   }
 
-  function filteredEquipmentRows() {
+  function filteredEquipmentRows(racks) {
     const q = eqQ.trim().toLowerCase();
     const out = [];
-    for (const r of rkState.racks) {
+    for (const r of racks) {
       if (eqSite !== "all" && r.site !== eqSite) continue;
       if (eqRack !== "all" && String(r.id) !== String(eqRack)) continue;
       for (const it of r.items) {
@@ -1171,37 +1180,23 @@
     return out;
   }
 
-  function filteredUnrackedDevices() {
-    const q = eqQ.trim().toLowerCase();
-    return (rkState.devices || []).filter(d => {
-      if (d.mounted) return false;
-      if (!q) return true;
-      const v = vInfo(d.device_type);
-      const hay = [d.name, d.ip, d.device_type, v.label, v.group].map(x => String(x || "").toLowerCase());
-      return hay.some(h => h.includes(q));
-    });
-  }
-
   function renderEquipmentPage() {
     if (!rkState) return;
-    const allUnits = allItems();
-    const linkedCnt = allUnits.filter(i => Boolean(i.device)).length;
-    const netCompCnt = allUnits.filter(i => i.group === "network" || i.group === "security" || i.group === "compute").length;
-    const passPwrCnt = allUnits.length - netCompCnt;
-    const unrackedAll = (rkState.devices || []).filter(d => !d.mounted);
+    const {items:unitCount, linked_devices:linkedCnt, network_compute:netCompCnt, importable} = rkState.summary;
+    const passPwrCnt = unitCount - netCompCnt;
 
     rkMorph($("#rkEqKpis"), `
-      <div class="kpi"><small>Mounted Units</small><strong>${fmtNum(allUnits.length)}</strong><span class="d">Across ${fmtNum(rkState.summary.racks)} rack${rkState.summary.racks === 1 ? "" : "s"}</span></div>
+      <div class="kpi"><small>Mounted Units</small><strong>${fmtNum(unitCount)}</strong><span class="d">Across ${fmtNum(rkState.summary.racks)} rack${rkState.summary.racks === 1 ? "" : "s"}</span></div>
       <div class="kpi"><small>Network &amp; Compute</small><strong>${fmtNum(netCompCnt)}</strong><span class="d">Switches, routers, firewalls, servers</span></div>
       <div class="kpi"><small>Passive &amp; Power</small><strong>${fmtNum(passPwrCnt)}</strong><span class="d">ODF, patch panels, PDU &amp; UPS</span></div>
-      <div class="kpi"><small>Backup-Linked</small><strong class="g">${fmtNum(linkedCnt)}</strong><span class="d">${fmtNum(allUnits.length - linkedCnt)} rack-only &middot; ${fmtNum(unrackedAll.length)} importable</span></div>
+      <div class="kpi"><small>Backup-Linked</small><strong class="g">${fmtNum(linkedCnt)}</strong><span class="d">${fmtNum(unitCount - linkedCnt)} rack-only &middot; ${fmtNum(importable)} importable</span></div>
     `);
 
-    const hasAnyContent = rkState.racks.length > 0 || unrackedAll.length > 0;
+    const hasAnyContent = rkState.racks.length > 0 || importable > 0;
     const hasRacks = rkState.racks.length > 0;
     $("#rkMountBtn").disabled = !hasRacks;
     $("#rkEqBar").hidden = !hasAnyContent;
-    $("#rkEqCsv").disabled = !allUnits.length;
+    $("#rkEqCsv").disabled = !unitCount;
 
     if (!hasAnyContent) {
       $("#rkEqBody").hidden = true;
@@ -1214,11 +1209,11 @@
     $("#rkEqBody").hidden = false;
 
     populateEquipmentSelects();
-    const mountedRows = filteredEquipmentRows();
-    const unrackedRows = filteredUnrackedDevices();
+    const mountedRows = rkState.racks.flatMap(rack => rack.items.map(item=>({rack,item})));
+    const unrackedRows = rkState.devices;
 
-    $("#rkEqMountedCnt").textContent = fmtNum(allUnits.length);
-    $("#rkEqUnrackedCnt").textContent = fmtNum(unrackedAll.length);
+    $("#rkEqMountedCnt").textContent = fmtNum(unitCount);
+    $("#rkEqUnrackedCnt").textContent = fmtNum(importable);
     const isUnracked = eqTab === "unracked";
     ["#rkEqSite", "#rkEqRack", "#rkEqLayer", "#rkEqLink", "#rkEqFace"].forEach(sel => {
       const el = $(sel);
@@ -1232,7 +1227,7 @@
         rkMorph($("#rkEqBody"), `<div class="card"><div class="empty"><b>No mounted equipment matches your filters</b>${hasRacks ? "Adjust the filters above or mount new hardware into a cabinet." : "Add a rack first to mount equipment."}</div></div>`);
         return;
       }
-      const { rows, bar } = paginate("rackEquip", mountedRows);
+      const rows = mountedRows, bar = serverBar("rackEquip",rkState.pagination);
       const trs = rows.map(({ rack, item: it }) => {
         const dev = it.device;
         const ipStr = itemDisplayIp(it);
@@ -1264,7 +1259,7 @@
       rkMorph($("#rkEqBody"), '<div class="card"><div class="empty"><b>No unracked VAULT devices found</b>All matching devices in Device Inventory are already assigned to physical rack slots.</div></div>');
       return;
     }
-    const { rows, bar } = paginate("rackEquip", unrackedRows);
+    const rows = unrackedRows, bar = serverBar("rackEquip",rkState.pagination);
     const devRows = rows.map(d => {
       const v = vInfo(d.device_type);
       const grp = v.group || d.device_type;
@@ -1283,9 +1278,9 @@
   }
 
   /* ---- Submenu 4: Capacity & Power (/racks/capacity) ---- */
-  function filteredCapacityRacks() {
+  function filteredCapacityRacks(racks) {
     const q = capQ.trim().toLowerCase();
-    return rkState.racks.filter(r => {
+    return racks.filter(r => {
       if (capSite !== "all" && r.site !== capSite) return false;
       if (q && !rackMatchesMeta(r, q)) return false;
       const load = maxRackLoad(r);
@@ -1300,7 +1295,7 @@
   function renderCapacityPage() {
     if (!rkState) return;
     const s = rkState.summary;
-    const hotspots = rkState.racks.filter(r => maxRackLoad(r) >= 75).length;
+    const hotspots = s.hotspots;
 
     rkMorph($("#rkCapKpis"), `
       <div class="kpi"><small>Fleet U Utilization</small><strong>${s.total_u ? s.utilization_pct + "%" : "-"}</strong><span class="d">${fmtNum(s.occupied_u)} of ${fmtNum(s.total_u)} U occupied</span></div>
@@ -1309,7 +1304,7 @@
       <div class="kpi"><small>Capacity Hotspots</small><strong class="${hotspots ? "warn" : "g"}">${fmtNum(hotspots)}</strong><span class="d">${hotspots ? "Cabinets &ge;75% U or power load" : "All cabinets under 75% load"}</span></div>
     `);
 
-    const hasRacks = rkState.racks.length > 0;
+    const hasRacks = s.racks > 0;
     $("#rkCapBar").hidden = !hasRacks;
     $("#rkCapCsv").disabled = !hasRacks;
 
@@ -1331,9 +1326,9 @@
       capSite = siteSel.value;
     }
 
-    const pool = filteredCapacityRacks();
-    $("#rkCapCsv").disabled = !pool.length;
-    if (!pool.length) {
+    const count = rkState.pagination.total;
+    $("#rkCapCsv").disabled = !count;
+    if (!count) {
       $("#rkCapCharts").hidden = true;
       $("#rkCapTable").hidden = false;
       rkMorph($("#rkCapTable"), '<div class="card"><div class="empty"><b>No racks match the selected capacity threshold</b>Switch back to All Racks or clear your site/search filters.</div></div>');
@@ -1344,21 +1339,8 @@
     $("#rkCapTable").hidden = false;
 
     const elevationUrl = PAGE_URL.racks || "/racks";
-    const totalU = pool.reduce((a, r) => a + r.u_height, 0);
-    const occU = pool.reduce((a, r) => a + r.stats.occupied_u, 0);
-    const freeU = pool.reduce((a, r) => a + r.stats.free_u, 0);
-
-    const grpTotals = {};
-    Object.keys(rkState.groups).forEach(g => { grpTotals[g] = { u: 0, items: 0, power: 0 }; });
-    for (const r of pool) {
-      Object.keys(rkState.groups).forEach(g => { grpTotals[g].u += (r.stats.groups_u[g] || 0); });
-      for (const it of r.items) {
-        if (grpTotals[it.group]) {
-          grpTotals[it.group].items += 1;
-          grpTotals[it.group].power += (it.power_w || 0);
-        }
-      }
-    }
+    const {total_u:totalU, occupied_u:occU, groups:grpTotals, watchlist} = s.chart;
+    const freeU = totalU - occU;
 
     const segHTML = Object.keys(rkState.groups).map(g => {
       const u = grpTotals[g].u;
@@ -1385,7 +1367,7 @@
     </tr>`;
 
     const footprintCard = `<div class="card">
-      <div class="title"><div><h3>Hardware Layer Footprint</h3><p class="d">${fmtNum(occU)}U occupied &middot; ${fmtNum(freeU)}U free across ${fmtNum(pool.length)} cabinet${pool.length === 1 ? "" : "s"}</p></div></div>
+      <div class="title"><div><h3>Hardware Layer Footprint</h3><p class="d">${fmtNum(occU)}U occupied &middot; ${fmtNum(freeU)}U free across ${fmtNum(count)} cabinet${count === 1 ? "" : "s"}</p></div></div>
       <div class="rk-cap-bar" role="img" aria-label="Fleet layer distribution">${segHTML}</div>
       <div class="tbl"><table class="rk-layer-tbl">
         <thead><tr><th>Hardware Layer</th><th class="ctr">Space</th><th class="ctr">Share</th><th class="ctr">Units</th><th class="ctr">Power</th></tr></thead>
@@ -1393,9 +1375,6 @@
       </table></div>
     </div>`;
 
-    const watchlist = [...pool]
-      .sort((a, b) => (maxRackLoad(b) - maxRackLoad(a)) || (b.stats.power_w - a.stats.power_w))
-      .slice(0, 8);
     const watchHTML = watchlist.map(r => {
       const st = r.stats;
       const uLvl = watchLevelClass(st.utilization_pct);
@@ -1421,11 +1400,7 @@
 
     rkMorph($("#rkCapCharts"), `${footprintCard}${watchCard}`);
 
-    const sortedPool = [...pool].sort((a, b) =>
-      a.site.localeCompare(b.site, undefined, { sensitivity: "base" }) ||
-      a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
-    );
-    const { rows, bar } = paginate("rackCap", sortedPool);
+    const rows = rkState.racks, bar = serverBar("rackCap", rkState.pagination);
     const trs = rows.map(r => {
       const st = r.stats;
       const segs = Object.keys(rkState.groups).map(g => {
@@ -1537,11 +1512,19 @@
 
   async function loadRacks() {
     if (!RACK_PAGES.has(PAGE)) return;
+    clearTimeout(rackTimer);
+    const seq=++rackRequest;
     try {
-      rkState = await api("/api/racks");
+      const url=()=>PAGE==="racks"?"/api/racks":"/api/racks?"+rackParams();
+      const requested=url();
+      const data=await api(requested);
+      if(seq!==rackRequest)return;
+      rkState=data;
       initParamsForPage();
+      if(requested!==url())return loadRacks();
       renderActiveView();
     } catch (e) {
+      if(seq!==rackRequest)return;
       const stateSel = PAGE === "racks" ? "#rkState"
         : PAGE === "racks-sites" ? "#rkSitesState"
         : PAGE === "racks-equipment" ? "#rkEqState"
@@ -1636,7 +1619,20 @@
     }
   }
 
-  function openItemModal({ item = null, startU = null, face = null, rackId = null, deviceId = null } = {}) {
+  async function openItemModal({ item = null, startU = null, face = null, rackId = null, deviceId = null } = {}) {
+    // The editor needs every occupied slot and all inventory choices.
+    if(rkState?.pagination){
+      const seq=++rackRequest;
+      try{
+        const full=await api("/api/racks");
+        if(seq!==rackRequest)return;
+        rkState={...full,pagination:rkState.pagination};
+        if(item) {
+          item=findItem(item.id);
+          if(!item)return loadRacks();
+        }
+      }catch(e){toast(e.message,{type:"error"});return}
+    }
     const rack = (rackId ? rkState?.racks?.find(r => r.id === Number(rackId)) : null)
       || (item ? rkState?.racks?.find(r => r.id === item.rack_id) : null)
       || (eqRack !== "all" ? rkState?.racks?.find(r => String(r.id) === String(eqRack)) : null)
@@ -1835,7 +1831,9 @@
     }
     const csvBtn = e.target.closest("[data-csv-rack]");
     if (csvBtn) {
-      const r = rkState?.racks?.find(x => x.id === Number(csvBtn.dataset.csvRack));
+      let r;
+      try { r = (await api("/api/racks")).racks.find(x => x.id === Number(csvBtn.dataset.csvRack)); }
+      catch (error) { toast(error.message, {type:"error"}); return; }
       if (r) exportCsvForRacks([r], `${r.site}_${r.name}_elevation.csv`.replace(/[^a-z0-9_.-]+/gi, "_"));
       return;
     }
@@ -2083,28 +2081,30 @@
   });
 
   // Submenu 2 controls (Sites & Racks)
-  $o("#rkSitesQ").oninput = e => { sitesQ = e.target.value; PAGES.rackSites = 1; renderActiveView(); };
+  $o("#rkSitesQ").oninput = e => { sitesQ = e.target.value; PAGES.rackSites = 1; searchRacks(); };
   $o("#rkSitesFlt").addEventListener("click", e => {
     const b = e.target.closest("[data-flt]");
     if (!b) return;
     sitesFlt = b.dataset.flt;
     PAGES.rackSites = 1;
     syncSegActive("#rkSitesFlt", "flt", sitesFlt);
-    renderActiveView();
+    loadRacks();
   });
-  $o("#rkSitesSort").onchange = e => { sitesSort = e.target.value; PAGES.rackSites = 1; renderActiveView(); };
+  $o("#rkSitesSort").onchange = e => { sitesSort = e.target.value; PAGES.rackSites = 1; loadRacks(); };
   $o("#rkSitesView").addEventListener("click", e => {
     const b = e.target.closest("[data-view]");
     if (!b) return;
     sitesView = b.dataset.view;
     PAGES.rackSites = 1;
     syncSegActive("#rkSitesView", "view", sitesView);
-    renderActiveView();
+    loadRacks();
   });
-  $o("#rkSitesCsv").onclick = () => {
+  $o("#rkSitesCsv").onclick = async () => {
     if (!rkState || !rkState.racks.length) return;
-    const { matchedRacks } = filterSitesAndRacks();
-    exportCsvForRacks(matchedRacks.length ? matchedRacks : rkState.racks, "vault_sites_racks.csv");
+    try {
+      const {matchedRacks} = filterSitesAndRacks(await api("/api/racks"));
+      exportCsvForRacks(matchedRacks, "vault_sites_racks.csv");
+    }catch(e){toast(e.message,{type:"error"})}
   };
 
   // Submenu 3 controls (Mounted Equipment)
@@ -2114,36 +2114,40 @@
     eqTab = b.dataset.tab;
     PAGES.rackEquip = 1;
     syncSegActive("#rkEqTab", "tab", eqTab);
-    renderActiveView();
+    loadRacks();
   });
-  $o("#rkEqQ").oninput = e => { eqQ = e.target.value; PAGES.rackEquip = 1; renderActiveView(); };
-  $o("#rkEqSite").onchange = e => { eqSite = e.target.value; eqRack = "all"; PAGES.rackEquip = 1; renderActiveView(); };
-  $o("#rkEqRack").onchange = e => { eqRack = e.target.value; PAGES.rackEquip = 1; renderActiveView(); };
-  $o("#rkEqLayer").onchange = e => { eqLayer = e.target.value; PAGES.rackEquip = 1; renderActiveView(); };
-  $o("#rkEqLink").onchange = e => { eqLink = e.target.value; PAGES.rackEquip = 1; renderActiveView(); };
-  $o("#rkEqFace").onchange = e => { eqFace = e.target.value; PAGES.rackEquip = 1; renderActiveView(); };
-  $o("#rkEqCsv").onclick = () => {
+  $o("#rkEqQ").oninput = e => { eqQ = e.target.value; PAGES.rackEquip = 1; searchRacks(); };
+  $o("#rkEqSite").onchange = e => { eqSite = e.target.value; eqRack = "all"; PAGES.rackEquip = 1; loadRacks(); };
+  $o("#rkEqRack").onchange = e => { eqRack = e.target.value; PAGES.rackEquip = 1; loadRacks(); };
+  $o("#rkEqLayer").onchange = e => { eqLayer = e.target.value; PAGES.rackEquip = 1; loadRacks(); };
+  $o("#rkEqLink").onchange = e => { eqLink = e.target.value; PAGES.rackEquip = 1; loadRacks(); };
+  $o("#rkEqFace").onchange = e => { eqFace = e.target.value; PAGES.rackEquip = 1; loadRacks(); };
+  $o("#rkEqCsv").onclick = async () => {
     if (!rkState) return;
-    const rows = filteredEquipmentRows();
+    let rows;
+    try{rows=filteredEquipmentRows((await api("/api/racks")).racks)}
+    catch(e){toast(e.message,{type:"error"});return}
     const lines = [CSV_ITEM_HDR.map(csvCell).join(",")];
     rows.forEach(({ rack, item: it }) => lines.push(itemCsvRow(rack, it)));
     triggerCsvDownload(lines, "vault_rack_equipment.csv");
   };
 
   // Submenu 4 controls (Capacity & Power)
-  $o("#rkCapQ").oninput = e => { capQ = e.target.value; PAGES.rackCap = 1; renderActiveView(); };
-  $o("#rkCapSite").onchange = e => { capSite = e.target.value; PAGES.rackCap = 1; renderActiveView(); };
+  $o("#rkCapQ").oninput = e => { capQ = e.target.value; PAGES.rackCap = 1; searchRacks(); };
+  $o("#rkCapSite").onchange = e => { capSite = e.target.value; PAGES.rackCap = 1; loadRacks(); };
   $o("#rkCapTier").addEventListener("click", e => {
     const b = e.target.closest("[data-tier]");
     if (!b) return;
     capTier = b.dataset.tier;
     PAGES.rackCap = 1;
     syncSegActive("#rkCapTier", "tier", capTier);
-    renderActiveView();
+    loadRacks();
   });
-  $o("#rkCapCsv").onclick = () => {
+  $o("#rkCapCsv").onclick = async () => {
     if (!rkState) return;
-    const pool = filteredCapacityRacks();
+    let pool;
+    try { pool = filteredCapacityRacks((await api("/api/racks")).racks); }
+    catch (e) { toast(e.message, {type:"error"}); return; }
     const hdr = ["Site", "Rack", "Room", "Height_U", "Occupied_U", "Free_U", "U_Utilization_Pct", "Power_W", "Power_Budget_W", "Power_Pct", "Mounted_Units", "Linked_Devices"];
     const lines = [hdr.map(csvCell).join(",")];
     pool.forEach(r => {
@@ -2408,5 +2412,5 @@
   });
 
   window.loadRacks = loadRacks;
-  window.renderRackSubpage = renderActiveView;
+  window.renderRackSubpage = loadRacks;
 })();

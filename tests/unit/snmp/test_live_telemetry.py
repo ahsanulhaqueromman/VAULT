@@ -183,6 +183,40 @@ class LiveTelemetryTests(unittest.TestCase):
         self.assertIsNone(snap.ip_inventory)
         self.assertTrue(snap.interfaces)
 
+    def test_split_family_agent_keeps_legacy_ipv4_and_modern_duplicate_ipv6(self):
+        self.client._get = Mock(return_value={mib.OID_SYS_UPTIME: 5000})
+        key = "2.16.32.1.13.184." + "0."*11 + "9"
+        for oid, value in ((ips.IP_INDEX, 11), (ips.IP_TYPE, 1), (ips.IP_STATUS, 7)):
+            self.tables[oid] = {key: value}
+        self.tables[ips.V4_INDEX] = {"10.0.0.4":11}
+        self.tables[ips.V4_ADDR] = {"10.0.0.4":"10.0.0.4"}
+        rows = self.client.poll_inventory(self.target).ip_inventory.rows
+        self.assertEqual({(r["address"], r["source"], r["address_status"]) for r in rows}, {
+            ("2001:db8::9", "ipAddressTable", "duplicate"), ("10.0.0.4", "ipAddrTable", "unknown")})
+        ports = mib.parse_interfaces({"type":{"11":6}, "name":{"11":"Eth11"}})
+        args = (self.socket, None, self.target.ip, self.target, ports, 5000)
+        self.client._get.side_effect = [{mib.OID_SYS_UPTIME: 5001}, {}]
+        self.assertEqual([r["address_status"] for r in self.client._poll_addresses(*args).rows], ["duplicate"])
+        self.client._get.side_effect = [{mib.OID_SYS_UPTIME: 5001}, {mib.OID_SYS_UPTIME: 3}]
+        self.assertIsNone(self.client._poll_addresses(*args))
+        self.client._get.side_effect = None
+        self.tables[ips.V4_INDEX] = OperationFailed("timeout")
+        rows = self.client.poll_inventory(self.target).ip_inventory.rows
+        self.assertEqual([r["address_status"] for r in rows], ["duplicate"])
+
+    def test_link_local_modern_evidence_does_not_hide_legacy_global_ipv6(self):
+        self.client._get = Mock(return_value={mib.OID_SYS_UPTIME: 5000})
+        local = "2.16.254.128." + "0."*13 + "1"
+        for oid, value in ((ips.IP_INDEX, 11), (ips.IP_TYPE, 1), (ips.IP_STATUS, 7)):
+            self.tables[oid] = {local: value}
+        key = "42.32.1.13.184." + "0."*11 + "9"
+        self.tables[ips.V6_LOWER] = {"42":ips.IF_INDEX+"11"}
+        self.tables[ips.V6_ANYCAST] = {key:2}
+        self.tables[ips.V6_STATUS] = {key:1}
+        rows = self.client.poll_inventory(self.target).ip_inventory.rows
+        self.assertEqual({r["address"]: r["address_status"] for r in rows},
+                         {"fe80::1": "duplicate", "2001:db8::9": "unknown"})
+
     def test_legacy_ipv6_requires_verified_ifindex_and_coexists_with_ipv4(self):
         self.client._get = Mock(return_value={mib.OID_SYS_UPTIME: 5000})
         key = "42.32.1.13.184." + "0."*11 + "9"

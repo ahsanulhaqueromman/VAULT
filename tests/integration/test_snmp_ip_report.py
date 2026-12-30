@@ -226,6 +226,47 @@ class SnmpReportTests(TestCase):
             self.assertEqual((report["size"],report["pages"],len(report["groups"])),(size,1,11))
         self.assertEqual(self.client.get(self.url,{"size":1000},secure=True).status_code,400)
 
+    def test_complete_duplicate_and_search_pages_across_sizes_and_tiers(self):
+        # One poll per device, including secondary addresses and mixed risk levels.
+        addresses = [f"10.22.0.{i}" for i in range(1, 114)]
+        for router in (1, 2):
+            device = self.save(router)
+            row = SnmpAddress.objects.get(device=device)
+            copies = []
+            for i, address in enumerate(addresses):
+                copies.append(SnmpAddress(device=device, device_ip=device.ip, agent=device.ip,
+                    polled_at=row.polled_at, source=row.source, interface="Vlan1", if_index=1,
+                    address=address, state="down" if router==2 and i%3==0 else "up",
+                    address_status="duplicate" if i==0 and router==1 else "preferred"))
+            row.delete()
+            SnmpAddress.objects.bulk_create(copies)
+        risk = {a for i, a in enumerate(addresses) if i==0 or i%3}
+        for tier, expected in (("all", set(addresses)), ("risk", risk), ("other", set(addresses)-risk),
+                               ("history", set(addresses))):
+            for size in (10, 50, 100):
+                seen = []
+                for page in range(1, (len(expected)+size-1)//size+1):
+                    result = self.report(tier=tier, subnet="10.22.0.0/24", page=page, size=size)
+                    self.assertEqual(result["filtered"], len(expected))
+                    self.assertEqual(result["page"], page)
+                    self.assertTrue(all(len(g["members"]) == 2 for g in result["groups"]))
+                    seen.extend(g["address"] for g in result["groups"])
+                self.assertCountEqual(seen, expected)
+        for size in (10, 20, 50, 100):
+            seen = []
+            for page in range(1, (226+size-1)//size+1):
+                data = self.search("10.22.0.0/24", page=page, size=size, include_config=True)
+                seen.extend((r["address"], r["device_ip"]) for r in data["rows"])
+            self.assertCountEqual(seen, [(a, f"192.0.2.{n}") for a in addresses for n in (1, 2)])
+        self.assertEqual(self.report(page=999, size=50)["page"], 3)
+        first = self.report(page=1)
+        self.assertEqual(first["revision"], self.report(page=2)["revision"])
+        # A group can move even when the total number of duplicates stays constant.
+        SnmpAddress.objects.filter(device=device, address=addresses[1]).update(state="down")
+        second = self.report(page=2)
+        self.assertEqual(first["total"], second["total"])
+        self.assertNotEqual(first["revision"], second["revision"])
+
     def test_auto_refresh_coalesces_and_skips_fresh_disabled_and_recent_failures(self):
         from infrastructure.snmp import ip_refresh
         from infrastructure.scheduling.services import put_settings
@@ -702,6 +743,10 @@ ip route 0.0.0.0 0.0.0.0 192.0.2.254
 ip route 0.0.0.0 0.0.0.0 10.20.30.9
 ip route 172.16.0.0/16 10.20.30.9
 """)
+        visible = self.search("10.20.30.7", include_config=False)
+        self.assertEqual([r["kind"] for r in visible["rows"]], ["interface"])
+        self.assertEqual((visible["count"], visible["counts"]["all"], visible["counts"]["interface"]), (1, 1, 1))
+        self.assertEqual(self.search("2001:db8::9", include_config=False, suggest=True)["ips"], [])
         result = self.search("10.20.30.7", include_config=True)
         self.assertEqual([r["kind"] for r in result["rows"]], ["interface", "configured"])
         self.assertEqual((result["interfaces"], result["devices"]), (1, 1))
@@ -746,6 +791,27 @@ access-list 10 permit host 198.51.100.10
         point.state = "mismatch"
         point.save()
         self.assertEqual(self.report(tier="backup")["total"], 0)
+
+    def test_duplicate_at_end_of_large_compressed_backup_is_searchable(self):
+        import gzip
+
+        with TemporaryDirectory() as folder, self.settings(BACKUP_DIR=Path(folder)):
+            for n in (1, 2):
+                device = self.save(n)
+                root = Path(folder) / device.name
+                root.mkdir()
+                point = self.config(device, "")
+                path = root / point.file
+                with gzip.open(path, "wb") as stream:
+                    stream.write(b"hostname test-router\n")
+                    if n == 2:
+                        stream.write((b"!" + b"x" * 1022 + b"\n") * 12288)
+                    stream.write(b"interface Gi0/1\n ip address 10.77.99.7 255.255.255.0\n")
+                index_backup(point)
+            self.assertEqual(self.search("10.77.99.7", kind="configured")["count"], 2)
+            report = self.report(tier="backup", subnet="10.77.99.0/24")
+            self.assertEqual([(g["address"], g["count"]) for g in report["groups"]], [("10.77.99.7", 2)])
+            self.assertEqual(self.report(subnet="10.77.99.0/24")["total"], 0)
 
     def test_upgrade_reindexes_once_and_limits_never_publish_partial_evidence(self):
         from infrastructure.snmp.route_report import backup_route_tick

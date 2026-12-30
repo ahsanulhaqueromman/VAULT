@@ -225,8 +225,12 @@ def signins(request):
         limit = min(max(int(request.GET.get("limit", "500")), 1), 2000)
     except ValueError:
         raise ApiError(400, "limit must be a number")
+    from domain.shared.pagination import PageRequest
+    paging = PageRequest.optional(request.GET)
     rows = container.accounts().signin_history((request.GET.get("account") or "").strip(),
-                                               request.GET.get("result") or "", (request.GET.get("q") or "").strip()[:100], limit)
+                                               request.GET.get("result") or "", (request.GET.get("q") or "").strip()[:100], limit, paging=paging)
+    if paging:
+        rows, meta = rows
 
     def loopback(a):
         try:
@@ -235,6 +239,7 @@ def signins(request):
             return False
     return JsonResponse({
         "rows": rows,
+        **({"pagination": meta} if paging else {}),
         "summary": container.accounts().signin_summary(),
         "ip_diag": _ip_diagnosis(request, loopback),       # why addresses may show 127.0.0.1, with the fix
     })

@@ -656,7 +656,7 @@ class SnmpUseCases:
                 self._live_pages[snapshot] = {"owner_id":owner_id,"device_id":device_id,"scope":scope,"ts":now,
                                               "count":count,"data":data}
         queried = query_interfaces(data["interfaces"],page=page,size=size,filter_key=filter_key,
-                                   query=query,sort=sort,direction=direction)
+                                   query=query,sort=sort,direction=direction,window=self.repo.live_port_window)
         total = len(data["neighbors"])
         pages = max(1, (total + NEIGHBOR_PAGE_SIZE - 1) // NEIGHBOR_PAGE_SIZE)
         neighbor_page = min(neighbor_page, pages)

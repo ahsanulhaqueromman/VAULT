@@ -57,6 +57,17 @@ const loadIpDuplicates=(()=>{
       <ul>${g.members.map(member).join("")}</ul>
     </section>`;
   }
+  let deferredRefresh;
+  function refreshAfterInteraction(){
+    clearTimeout(deferredRefresh);
+    if(root.hidden)return;
+    if(refresh.disabled ||
+       (CSS.supports("selector(select:open)") && results.querySelector("select:open"))){
+      deferredRefresh=setTimeout(refreshAfterInteraction,1000);
+      return;
+    }
+    load(listPage);
+  }
   async function checkAutoRefresh(start=false){
     clearTimeout(autoTimer);
     try {
@@ -64,8 +75,10 @@ const loadIpDuplicates=(()=>{
       const active=["queued","running"].includes(r.status);
       autoStatus.hidden=!active;
       if(active)autoStatus.textContent="Refreshing missing readings in background · "+r.attempted+" polled";
-      if(!start && (r.attempted!==lastProgress||r.status==="complete") && !root.hidden &&
-          !results.hasAttribute("aria-busy"))load(listPage);
+      if(!start && (r.attempted!==lastProgress||r.status==="complete") && !root.hidden){
+        // The final refresh must survive an open picker or a pending page request.
+        refreshAfterInteraction();
+      }
       lastProgress=r.attempted;
       if(active)autoTimer=setTimeout(()=>checkAutoRefresh(),20000);
 
@@ -110,13 +123,20 @@ const loadIpDuplicates=(()=>{
       const r=await api("/api/snmp/duplicate-ips?"+params);
       if(id!==seq)return;
       listPage=r.page;
+      size=r.size||size;
       render(r);
-      displayed={tier,subnet,groups:r.groups};
-      error.hidden=true;
-      if(focus)results.focus();
+      const sameList=displayed && tier===displayed.tier && subnet===displayed.subnet;
+      const revision=sameList && listPage>1 ? displayed.revision : r.revision;
+      displayed={tier,subnet,size,revision,groups:r.groups};
+      error.hidden=!revision || revision===r.revision;
+      if(!error.hidden)error.textContent="Duplicate IPs changed while paging. Click Refresh to review from page 1.";
+      if(focus){results.focus({preventScroll:true});pagerTop("snmpDuplicates")}
     }catch(e){
       if(id!==seq)return;
       if(displayed&&tier===displayed.tier&&subnet===displayed.subnet){
+        size=displayed.size;
+        const control=results.querySelector("#sdPageSize");
+        if(control)control.value=String(size);
         error.textContent="Refresh failed. Showing the previous report. "+e.message;
         error.hidden=false;
         return;
@@ -174,7 +194,12 @@ const loadIpDuplicates=(()=>{
   };
   scope.onreset=()=>{subnet="";resetScope.hidden=true;load()};
   refresh.onclick=()=>load();
-  results.addEventListener("change",e=>{if(e.target.id==="sdPageSize"){size=Number(e.target.value);load(1,true)}});
+  results.addEventListener("change",e=>{
+    if(e.target.id!=="sdPageSize")return;
+    const first=(listPage-1)*displayed.size;
+    size=Number(e.target.value);
+    load(Math.floor(first/size)+1,true);
+  });
   filters.forEach(b=>b.onclick=()=>{if(!refresh.disabled&&tier!==b.dataset.sdTier){tier=b.dataset.sdTier;load()}});
   results.addEventListener("click",async e=>{
     const b=e.target.closest("button");

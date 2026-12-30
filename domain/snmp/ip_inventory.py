@@ -191,7 +191,16 @@ def address_diagnostics(ports, tables):
     return result
 
 
-def inventory(ports, addresses, agent, context, source, stack, lag, legacy_v6=None, address_states=None):
+def link_local_index(key):
+    """An unscoped IPv6 index within fe80::/10."""
+    try:
+        return key.startswith("2.16.254.") and 128 <= int(key.split(".", 4)[3]) <= 191
+    except ValueError:
+        return False
+
+
+def inventory(ports, addresses, agent, context, source, stack, lag, legacy_v6=None, address_states=None,
+              legacy_v4=None):
     """Only the IP-MIB ifIndex owns the address. Members are supporting evidence."""
     by_index = {p.index: p for p in mib.attach_interface_hierarchy(ports, stack)}
     members = defaultdict(list)
@@ -233,7 +242,8 @@ def inventory(ports, addresses, agent, context, source, stack, lag, legacy_v6=No
         group = members[aggregate.index] if aggregate else []
         rows.append(dict(address=address, prefix_length=prefix, if_index=index,
                          address_status=(address_states or {}).get((address,index), "unknown"),
-                         source="ipv6AddrTable" if legacy_v6 and (address, index) in legacy_v6 else source,
+                         source=("ipv6AddrTable" if legacy_v6 and (address, index) in legacy_v6 else
+                                 "ipAddrTable" if legacy_v4 and (address, index) in legacy_v4 else source),
                          interface=port.name, state=_state(port),
                          description=port.alias or (port.descr if port.descr != port.name else ""),
                          aggregate=aggregate.name if aggregate else "", member_count=len(group),

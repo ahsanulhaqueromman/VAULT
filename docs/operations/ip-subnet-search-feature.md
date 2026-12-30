@@ -8,12 +8,11 @@ daemon or network writer is needed. The first pass builds the index incrementall
 ## Search scope
 
 Enter a host, CIDR or partial IP. The search reads indexed database evidence.
-**All** includes live SNMP assignments, dated backup interface addresses,
-routes, BGP and policy evidence. The **SNMP interfaces** filter requires
-current IP-MIB readings. **Backup interfaces** shows the configured host,
-subnet length, interface and backup time. Search suggestions include both.
-The page sends `include_config: true` to the IP search API. Existing clients
-that omit this flag keep the earlier SNMP-only interface behavior.
+**All** includes SNMP interface assignments, routes, BGP and references.
+**Interfaces** shows current IP-MIB readings only. Backup interface assignments
+are excluded from this search and its suggestions. To compare configured
+addresses across routers, open **Backup review** in Duplicate Address Detection.
+API clients can still request configured assignments with `include_config: true`.
 Use `.30.9` for an IPv4 suffix, `10.20.` for a prefix or `10.20` for both.
 Suffixes match recorded hosts, route destinations, range endpoints and next hops.
 CIDR searches include overlapping prefixes, ranges and non-contiguous ACL wildcards.
@@ -26,12 +25,10 @@ do not establish ownership. Unknown command text is omitted. Comments,
 credential directives and private key blocks are skipped by the literal scan.
 Times are shown in Bangladesh time.
 
-The initial list separates default routes into **Default routes** so thousands
-of /0 rows cannot precede an exact hit. An explicit /0 query includes them
-in the normal results. A matching next hop also remains in the normal list.
-Whole-address-space references (such as prefix-list 0.0.0.0/0 and ::/0)
-are separately available in **Broad policies**, outside All and References
-for non-/0 searches. Restricted wildcard/range entries are not treated as
+For ordinary host and subnet searches, the result list excludes default
+routes and whole-address-space policies that would match every address.
+An explicit /0 query includes them. A route with a matching next hop also
+remains in the normal list. Restricted wildcard/range entries are not treated as
 catch-alls. Explicit IOS-style prefix-list rules distinguish queried-prefix
 matches and more-specific scope using ge/le bounds from the masked indexed
 line. Each result describes one rule. Upgrading marks older indexes for

@@ -50,6 +50,8 @@ class DeviceDirectory(Protocol):
 
     def devices_by_id(self) -> list: ...                          # [Device], in the order they were added
 
+    def unracked_page(self, paging, query) -> tuple: ...
+
     def backup_inventory(self) -> list: ...                       # id, name, IP, type and backup flag
 
     def devices_with_ids(self, ids: Iterable[int]) -> list: ...   # [Device]; empty ids = every device

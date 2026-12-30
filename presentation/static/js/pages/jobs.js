@@ -1,18 +1,31 @@
 /* VAULT - pages/jobs.js
-   Backup Jobs page (/jobs): history of backup runs (last 200) with result counts, duration, throughput and
+   Backup Jobs page (/jobs): history of backup runs with result counts, duration, throughput and
    the devices that need attention, 10 / 50 / 100 per page. Data: /api/jobs/history (stored job summaries).
    Refreshes itself every 4 s while a job runs. Loaded by presentation/templates/base.html on every screen. */
 
-let jobsData=null,jobsTimer=0;
+let jobsData=null,jobsTimer=0,jobsSeq=0;
 const fmtDur=s=>{if(s==null||s<0)return "-";      /* negative = clock/time-zone mismatch in old data: show "-", never "-234001 s" */
 s=Math.round(s);if(s<60)return s+" s";const m=Math.floor(s/60);if(m<60)return `${m} min ${s%60} s`;return `${Math.floor(m/60)} h ${m%60} min`};
 
+function refreshJobs(){
+  if(document.hidden)return;
+  if(CSS.supports("selector(select:open)") && document.querySelector(".pager select:open")){
+    jobsTimer=setTimeout(refreshJobs,1000);
+    return;
+  }
+  loadJobs();
+}
 async function loadJobs(){
   clearTimeout(jobsTimer);
-  try{jobsData=await api("/api/jobs/history");renderJobs()}
-  catch(e){$("#jobsKpis").innerHTML="";$("#jobsList").innerHTML=errorState("Could not load the backup jobs",e)}
+  const seq=++jobsSeq;
+  try{
+    const data=await api("/api/jobs/history?"+pageParams("jobs",{retry_page:PAGES.retry,retry_size:SIZES.retry}));
+    if(seq!==jobsSeq)return;
+    jobsData=data;renderJobs()
+  }
+  catch(e){if(seq!==jobsSeq)return;$("#jobsKpis").innerHTML="";$("#jobsList").innerHTML=errorState("Could not load the backup jobs",e)}
   clearTimeout(jobsTimer);     /* overlapping loads must not leave two 4 s chains */
-  if(jobsData&&jobsData.jobs.some(j=>!j.finished))jobsTimer=setTimeout(()=>{if(!document.hidden)loadJobs()},4000);
+  if(jobsData&&(jobsData.running??jobsData.jobs.some(j=>!j.finished)))jobsTimer=setTimeout(refreshJobs,4000);
 }
 if(PAGE==="jobs")document.addEventListener("visibilitychange",()=>{if(!document.hidden)loadJobs()});
 $o("#jobsRefresh").onclick=loadJobs;
@@ -29,8 +42,8 @@ function jobState(j){
 }
 
 function renderJobKpis(){
-  const done=jobsData.jobs.filter(j=>j.finished),last=done[0],c=last?last.counts:{};
-  const avg=done.map(j=>j.avg_device_s).find(v=>v!=null);
+  const done=jobsData.jobs.filter(j=>j.finished),last=jobsData.last_finished||done[0],c=last?last.counts:{};
+  const avg=last?.avg_device_s;
   const okRate=last?Math.round(((c.SUCCESS||0)+(c.UNCHANGED||0))/Math.max(1,last.total)*100):null;
   morph($("#jobsKpis"),
     `<div class="kpi"><small>Last run</small><strong class="sm2">${last?esc(fmtBdDateTime(last.started)):"Never"}</strong><span class="d">${last?esc(last.reason_label):"No backup has run yet"}</span></div>
@@ -73,9 +86,9 @@ const RETRY_LABEL={offline:"Offline",transient:"Temporary failure",auth:"Login r
 function renderRetryQueue(){
   const q=jobsData.retry_queue||[],box=$("#jobsRetry");if(!box)return;
   if(!q.length){box.innerHTML="";return}
-  const {rows,bar}=paginate("retry",q);
+  const rows=q,bar=serverBar("retry",jobsData.retry_pagination);
   morph(box,`<section class="card retry-card">
-    <div class="job-fh"><b>Waiting to retry (${q.length})</b><span class="d">VAULT retries these automatically: offline devices as soon as they answer ping, temporary failures after a short wait.</span></div>
+    <div class="job-fh"><b>Waiting to retry (${jobsData.retry_pagination?.total??q.length})</b><span class="d">VAULT retries these automatically: offline devices as soon as they answer ping, temporary failures after a short wait.</span></div>
     <div class="tbl"><table><thead><tr><th>Device</th><th class="ctr">IP address</th><th>Why</th><th class="ctr">Tries</th><th class="ctr">Waiting since</th><th class="ctr">Next check</th></tr></thead><tbody>${rows.map(r=>`<tr>
       <td><strong>${esc(r.name)}</strong></td><td class="m ctr">${esc(r.ip)}</td>
       <td><span class="pill retry-${esc(r.kind)}">${esc(RETRY_LABEL[r.kind]||r.kind)}</span><span class="sub" title="${esc(r.message?backupMessage(r.message):"")}">${esc(r.why)}</span></td>
@@ -89,7 +102,7 @@ function renderJobs(){
   const jobs=jobsData.jobs;
   if(!jobs.length){$("#jobsList").innerHTML='<div class="empty"><b>No backup jobs yet</b>Run "Back up all devices" or wait for the schedule; each run is listed here.'+emptyAct("Back up all devices","#jobsRunAll")+'</div>';return}
   const open=new Set([...document.querySelectorAll("#jobsList details[open]")].map(d=>d.dataset.job));
-  const {rows,bar}=paginate("jobs",jobs);
+  const rows=jobs,bar=serverBar("jobs",jobsData.pagination);
   morph($("#jobsList"),`<div class="job-list">${rows.map(j=>jobCard(j,open.has(j.id))).join("")}</div>`+bar);
 }
 

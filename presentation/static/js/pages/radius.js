@@ -7,6 +7,7 @@
    Pages: presentation/templates/radius/index.html. Data: /api/radius/* (presentation/radius/views.py), administrators only.
    Buttons inside the tables use data-rad-* attributes because inline onclick is blocked by the Content-Security-Policy.
    ============================================================================ */
+let radUserPage,radNasPage,radFilterTimer;
 let radUsers=[],radLevels=[],radNas=[],radVendors=[],radRoles=[],radLogins=[];
 let radDevices=[];          /* RADIUS devices a user can be limited to: [{name, ip, single, role}] */
 /* "Device type" suggestions (Core router, ... + any custom label already in use) shared by every such
@@ -37,7 +38,13 @@ const radOptions=(items)=>items.map(o=>`<option value="${esc(o.key??o)}">${esc(o
 /* Users and NAS are separate pages. Only the newest response may enable a directory. */
 let radDirectorySeq=0,radReady=false;
 const radLastChecked={};
+function filterDirectory(load){
+  clearTimeout(radFilterTimer);
+  radDirectorySeq++;
+  radFilterTimer=setTimeout(load,300);
+}
 function beginRadLoad(prefix,add){
+  clearTimeout(radFilterTimer);
   radReady=false;
   $(add).disabled=true;
   $(prefix+"Count").textContent="";
@@ -67,9 +74,9 @@ async function loadRadUsers(){
   $("#radLimitWarn")?.replaceChildren();
   $("#radDisabledWarn")?.replaceChildren();
   try{
-    const d=await api("/api/radius/users");
+    const d=await api("/api/radius/users?"+pageParams("radUsers",{q:$("#radQ").value.trim(),level:$("#radLevel").value}));
     if(seq!==radDirectorySeq)return;
-    radDown="";radUsers=d.users;radLevels=d.levels;radDevices=d.devices||[];radRoles=d.roles||radRoles;radViolations=d.limit_violations||[];radDisabledOk=d.disabled_accepted||[];
+    radDown="";radUserPage=d.pagination;radUsers=d.users;radLevels=d.levels;radDevices=d.devices||[];radRoles=d.roles||radRoles;radViolations=d.limit_violations||[];radDisabledOk=d.disabled_accepted||[];
     const f=$("#radLevel"),keep=f.value;
     f.innerHTML=`<option value="ALL">All access levels</option>`+lvOptions();
     f.value=radLevels.includes(keep)?keep:"ALL";
@@ -112,15 +119,16 @@ function renderRadUsers(){
   if(!radReady)return;
   paintRadViolations();paintRadDisabledOk();
   const q=$("#radQ").value.trim().toLowerCase(),lv=$("#radLevel").value;
-  const list=radUsers.filter(u=>(lv==="ALL"||u.level===lv)&&(!q||u.username.toLowerCase().includes(q)));
-  const off=radUsers.filter(u=>u.active===false).length;
-  radKpis("#radUserKpis",[["RADIUS users",radUsers.length,off?`${off} deactivated`:"All access levels","","ki-users"],...radLevels.map(l=>[lvLabel(l),radUsers.filter(u=>u.level===l).length,RAD_LEVEL_NOTE[l]||"Access level","",RAD_LEVEL_ICON[l]||"ki-shield"])]);
-  $("#radUserCount").textContent=`${list.length} of ${radUsers.length} users`;
-  const {rows,bar}=paginate("radUsers",list);
+  const list=radUserPage?radUsers:radUsers.filter(u=>(lv==="ALL"||u.level===lv)&&(!q||u.username.toLowerCase().includes(q)));
+  const total=radUserPage?.unfiltered??radUsers.length;
+  const off=radUserPage?.inactive??radUsers.filter(u=>u.active===false).length;
+  radKpis("#radUserKpis",[["RADIUS users",total,off?`${off} deactivated`:"All access levels","","ki-users"],...radLevels.map(l=>[lvLabel(l),radUserPage?.levels[l]??radUsers.filter(u=>u.level===l).length,RAD_LEVEL_NOTE[l]||"Access level","",RAD_LEVEL_ICON[l]||"ki-shield"])]);
+  $("#radUserCount").textContent=`${radUserPage?.total??list.length} of ${total} users`;
+  const rows=list,bar=serverBar("radUsers",radUserPage);
   $("#radUserList").innerHTML=list.length?`<div class="tbl"><table><thead><tr><th>Username</th><th class="ctr">Access level</th><th class="ctr">Can log in on</th><th class="ctr">Status</th><th class="acts">Action</th></tr></thead><tbody>`+
     rows.map(u=>{const off=u.active===false;return `<tr${off?' class="rad-off"':""}><td><span class="dn">${esc(u.username)}</span></td><td class="ctr">${lvPill(u.level)}</td><td class="ctr">${radScope(u)}</td><td class="ctr">${radStatus(off)}</td>
      <td class="acts">${actMenu(u.username,`<button class="link" type="button" data-rad-edit="${esc(u.username)}">Edit</button><button class="link${off?"":" w"}" type="button" data-rad-active="${esc(u.username)}" data-on="${off?1:0}">${off?"Activate":"Deactivate"}</button><button class="link d" type="button" data-rad-del="${esc(u.username)}">Delete</button>`)}</td></tr>`}).join("")+`</tbody></table></div>`+bar
-    :`<div class="empty"><b>${radUsers.length?"No matching users":"No RADIUS users yet"}</b>${radUsers.length?"Try changing the search or the access level.":"Use Add user to create the first device login."}${radUsers.length?"":emptyAct("Add user","#radAddUser")}</div>`;
+    :`<div class="empty"><b>${total?"No matching users":"No RADIUS users yet"}</b>${total?"Try changing the search or the access level.":"Use Add user to create the first device login."}${total?"":emptyAct("Add user","#radAddUser")}</div>`;
 }
 /* Access is granted by device TYPE (follows the type: a device of that type added later is included at once)
    and/or by individual device. Only an explicit wildcard grants all devices. Types compare without case, like the server. */
@@ -222,7 +230,7 @@ function openRadUser(u){
 }
 $o("#radAddUser").onclick=()=>radDown?toast(radDown):openRadUser();
 $o("#radUserRefresh").onclick=loadRadUsers;
-$o("#radQ").oninput=$o("#radLevel").onchange=()=>{PAGES.radUsers=1;renderRadUsers()};
+$o("#radQ").oninput=$o("#radLevel").onchange=()=>{PAGES.radUsers=1;if(radUserPage)filterDirectory(loadRadUsers);else renderRadUsers()};
 rufrm.onsubmit=async e=>{
   e.preventDefault();const f=rufrm.elements;
   const b={username:f.username.value.trim(),level:f.level.value,password:f.password.value};
@@ -241,9 +249,9 @@ async function loadRadNas(){
   const seq=beginRadLoad("#radNas","#radAddNas");
   $("#radReloadWarn")?.replaceChildren();
   try{
-    const d=await api("/api/radius/nas");
+    const d=await api("/api/radius/nas?"+pageParams("radNas",{q:$("#radNasQ").value.trim(),check:new URL(location.href).searchParams.get("add")||""}));
     if(seq!==radDirectorySeq)return;
-    radDown="";radNas=d.devices;radVendors=d.vendors;radRoles=d.roles||radRoles;
+    radDown="";radNasPage=d.pagination;radNas=d.devices;radVendors=d.vendors;radRoles=d.roles||radRoles;
     /* new / removed switches only take effect after FreeRADIUS restarts: warn if the app is not allowed to restart it */
     let warn=$("#radReloadWarn");if(!warn){warn=document.createElement("div");warn.id="radReloadWarn";$("#radNasList").before(warn)}
     warn.innerHTML=d.reload_ok===false?`<div class="rad-note"><b>New NAS devices will not work until FreeRADIUS is restarted by hand.</b>
@@ -253,7 +261,7 @@ async function loadRadNas(){
     radReady=true;
     renderRadNas();
     $("#radAddNas").disabled=false;
-    rnFromLink();
+    rnFromLink(d.already_registered);
   }catch(e){
     if(seq!==radDirectorySeq)return;
     radReady=false;
@@ -265,15 +273,16 @@ function renderRadNas(){
   if(!radReady)return;
   const vendor=k=>(radVendors.find(v=>v.key===k)||{}).label||k||"-";
   const q=$("#radNasQ").value.trim().toLowerCase();
-  const list=radNas.filter(d=>!q||`${d.name} ${d.nasname} ${vendor(d.vendor)} ${d.role||""}`.toLowerCase().includes(q));
-  $("#radNasCount").textContent=`${list.length} of ${radNas.length} devices`;
-  const {rows,bar}=paginate("radNas",list);
+  const total=radNasPage?.unfiltered??radNas.length;
+  const list=radNasPage?radNas:radNas.filter(d=>!q||`${d.name} ${d.nasname} ${vendor(d.vendor)} ${d.role||""}`.toLowerCase().includes(q));
+  $("#radNasCount").textContent=`${radNasPage?.total??list.length} of ${total} devices`;
+  const rows=list,bar=serverBar("radNas",radNasPage);
   $("#radNasList").innerHTML=list.length?`<div class="tbl"><table><thead><tr><th>Name</th><th class="ctr">Vendor</th><th class="ctr">Device Group</th><th class="ctr">Shared secret</th><th class="acts">Action</th></tr></thead><tbody>`+
     rows.map(d=>{const on=radShown.has(d.id);return `<tr><td><span class="dn">${esc(d.name)}</span>${d.name===d.nasname?"":`<span class="sub m">${esc(d.nasname)}</span>`}</td><td class="ctr"><select class="rad-type" data-rad-vendor="${d.id}" aria-label="Vendor of ${esc(d.name)}">${radVendors.map(v=>`<option value="${esc(v.key)}"${v.key===d.vendor?" selected":""}>${esc(v.label)}</option>`).join("")}${radVendors.some(v=>v.key===d.vendor)?"":`<option selected>${esc(vendor(d.vendor))}</option>`}</select></td>
      <td class="ctr"><input class="rad-role-edit" data-rad-role="${d.id}" list="radRoleList" autocomplete="off" maxlength="50" aria-label="Device Group of ${esc(d.name)}" value="${esc(d.role||"Other")}"></td>
      <td class="rad-sec ctr">${on?`<code>${esc(radSecrets.get(d.id)||"")}</code>`:`<span class="dots" aria-label="Hidden">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span>`}<button class="link" type="button" data-rad-show="${d.id}">${on?"Hide":"Show"}</button><button class="link" type="button" data-rad-copy="${d.id}">Copy</button></td>
      <td class="acts">${actMenu(d.name,`<button class="link" type="button" data-rad-copy="${d.id}">Copy shared secret</button><button class="link d" type="button" data-rad-nasdel="${d.id}">Remove</button>`)}</td></tr>`}).join("")+`</tbody></table></div>`+bar
-    :`<div class="empty"><b>${radNas.length?"No matching devices":"No NAS devices yet"}</b>${radNas.length?"Try changing the search.":"Use Add NAS to register the first switch, router, OLT or firewall."}${radNas.length?"":emptyAct("Add NAS","#radAddNas")}</div>`;
+    :`<div class="empty"><b>${total?"No matching devices":"No NAS devices yet"}</b>${total?"Try changing the search.":"Use Add NAS to register the first switch, router, OLT or firewall."}${total?"":emptyAct("Add NAS","#radAddNas")}</div>`;
 }
 /* vendor / device type are changed in place; vendor applies from the next login (FreeRADIUS reads nas.type on
    every request, e.g. Huawei levels 0-3); device type is a VAULT-only grouping, nothing to reload either way */
@@ -311,15 +320,15 @@ function rnCount(){
 }
 ["nasname","name"].forEach(n=>rnfrm.elements[n].addEventListener("input",rnCount));
 /* "Add ... to NAS" on the Session Log (?add=IP): open Add NAS with that address filled in, once */
-function rnFromLink(){
+function rnFromLink(registered){
   const u=new URL(location.href),ip=(u.searchParams.get("add")||"").trim();if(!ip)return;
   u.searchParams.delete("add");history.replaceState(history.state,"",u.pathname+u.search+u.hash);
   if(!/^[0-9a-fA-F.:/]{2,49}$/.test(ip))return;
-  if(radNas.some(d=>d.nasname===ip))return toast(`${ip} is already in NAS.`,{type:"info"});
+  if(registered||radNas.some(d=>d.nasname===ip))return toast(`${ip} is already in NAS.`,{type:"info"});
   rnfrm.reset();rnfrm.elements.nasname.value=ip;rnCount();rndlg.showModal();rnfrm.elements.name.focus();
 }
 $o("#radNasRefresh").onclick=loadRadNas;
-$o("#radNasQ").oninput=()=>{PAGES.radNas=1;renderRadNas()};
+$o("#radNasQ").oninput=()=>{PAGES.radNas=1;if(radNasPage)filterDirectory(loadRadNas);else renderRadNas()};
 rnfrm.onsubmit=async e=>{
   e.preventDefault();const f=rnfrm.elements;
   const b={name:f.name.value.trim(),nasname:f.nasname.value.trim(),vendor:f.vendor.value,role:f.role.value,secret:f.secret.value.trim()};

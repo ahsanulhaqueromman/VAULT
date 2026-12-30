@@ -92,7 +92,7 @@ def _line_count(path, mtime):
     return len(normalize(storage.read_text(Path(path))).splitlines())
 
 
-def change_report(months=None, start=None, end=None):
+def change_report(months=None, start=None, end=None, *, paging=None, query="", only_changes=False):
     """Changes in the last `months` (1, 3, 6, 12), or between `start` and `end` (a chosen month range)."""
     now = timezone.localtime()
     if start is None:
@@ -109,18 +109,24 @@ def change_report(months=None, start=None, end=None):
         device = devices_by_key.get(folder.name.lower())
         # Fresh dicts every call: the cached part is shared, and the view blanks previews for Viewers.
         rows.append({**part, "device_id": device.id if device else None, "ip": device.ip if device else "",
-                     "type": device.device_type if device else "", "timeline": [dict(c) for c in part["timeline"]]})
+                     "type": device.device_type if device else "", "timeline": part["timeline"]})
     with _PARTS_LOCK:                                   # devices whose folder is gone: forget their cached part
         for name in [n for n in _PARTS if n not in present]:
             del _PARTS[name]
-    rows.sort(key=lambda r: (-r["changes"], r["last_change"] == "", r["device"].lower()))
+    rows.sort(key=lambda r: (-r["changes"], r["last_change"] == "", r["device"].lower(), r["device"]))
     changed = [r for r in rows if r["changes"]]
+    selected, extra = rows, {}
+    if paging:
+        from infrastructure.backups.selectors import folder_page
+        selected, extra["pagination"] = folder_page(changed if only_changes else rows, paging, query, report=True)
+    for row in selected:
+        row["timeline"] = [dict(c) for c in row["timeline"]]
     return {
-        "months": months, "from": start.strftime("%Y-%m-%d"), "to": end.strftime("%Y-%m-%d"),
+        **extra, "months": months, "from": start.strftime("%Y-%m-%d"), "to": end.strftime("%Y-%m-%d"),
         "summary": {"devices": len(rows), "changed": len(changed), "unchanged": len(rows) - len(changed),
                     "changes": sum(r["changes"] for r in rows), "added": sum(r["added"] for r in rows),
                     "removed": sum(r["removed"] for r in rows)},
-        "devices": rows,
+        "devices": selected,
     }
 
 

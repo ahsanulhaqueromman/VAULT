@@ -8,6 +8,7 @@ from domain.devices.entities import Device
 from domain.scheduling import rules as sched_rules
 from domain.shared.errors import Conflict, NotFound, ValidationError
 from domain.snmp import rules
+from domain.snmp.live_pages import port_window
 from domain.snmp.entities import InterfaceRow, NeighborRow, SnmpSnapshot
 from tests.unit.devices.fakes import FakeBox
 
@@ -37,6 +38,8 @@ class FakeDevices:
 
 
 class FakeSnmpRepo:
+    live_port_window = staticmethod(port_window)
+
     def __init__(self, devices=()):
         self.profiles = {}
         self.next_pid = 1

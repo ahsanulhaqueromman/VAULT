@@ -7,6 +7,19 @@ when you search. Changing the filter never sends a packet. The list shows
 context. IPv6 link-local device reports also include the agent and interface
 scope in the key.
 
+Each page reads the current database snapshot. When live or backup groups
+change rank or enter or leave the result between pages, the report warns
+that some rows may have moved. Use **Refresh** to review from page 1.
+If a page request fails, check the warning before acting on any previous
+results still displayed.
+
+Some routers expose IPv6 in the modern address table and IPv4 only in the
+legacy table. VAULT checks the legacy IPv4 table when the modern table
+contains only IPv6 rows. It also checks the older IPv6 table for global
+addresses when modern IPv6 entries are limited to link-local addresses.
+These checks share the existing poll budget and uptime checks. Missing or
+incomplete SNMP data can still hide a conflict.
+
 ## Reading the evidence
 
 - **High Risk** applies when a device currently reports a duplicate unicast

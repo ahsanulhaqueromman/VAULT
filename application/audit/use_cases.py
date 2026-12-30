@@ -31,6 +31,9 @@ class AuditUseCases:
         own list (User Management -> Sign-in history)."""
         return self.store.recent(rules.bounded(limit), exclude_actions=rules.SIGNIN_ACTIONS)
 
+    def recent_window(self, window):
+        return self.store.recent_window(rules.SIGNIN_ACTIONS, window)
+
     def last_signin(self, username):
         """The newest successful sign-in of this user, or None."""
         return self.store.last_of(username, "login.success")
@@ -39,13 +42,17 @@ class AuditUseCases:
         """Newest successful sign-in per exact username, omitting accounts without history."""
         return self.store.last_by_username(usernames, "login.success")
 
-    def signin_history(self, account="", result="", q="", limit=500):
+    def signin_history(self, account="", result="", q="", limit=500, *, paging=None):
         """Sign-ins, failed attempts and sign-outs, newest first. result = "Signed in" | "Failed" |
         "Blocked" | "Signed out" | "" (all). Each row: the entry and its result label."""
         self.flush_blocked()
         wanted = rules.signin_action(result)
         actions = [wanted] if wanted else list(rules.SIGNIN_ACTIONS)
-        rows = self.store.find(actions, (account or "").strip(), (q or "").strip()[:100], rules.bounded(limit))
+        args = actions, (account or "").strip(), (q or "").strip()[:100], rules.bounded(limit)
+        if paging:
+            rows, meta = self.store.find(*args, paging=paging)
+            return [(e, rules.SIGNIN_ACTIONS[e.action]) for e in rows], meta
+        rows = self.store.find(*args)
         return [(e, rules.SIGNIN_ACTIONS[e.action]) for e in rows]
 
     def signin_summary(self, hours=24):

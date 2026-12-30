@@ -13,6 +13,7 @@ The use cases are application/radius; this module reads the request and answers.
 from django.http import JsonResponse
 
 from config import container
+from domain.shared.pagination import PageRequest
 from core import period as periods
 from core.api import api
 from core.utils import fmt_dt, parse_json
@@ -28,7 +29,8 @@ def _actor(request):
 @api(GET="admin", POST="admin")
 def users(request):
     if request.method == "GET":
-        return JsonResponse(radius.users_page(request.GET.get("q", "")))
+        return JsonResponse(radius.users_page(request.GET.get("q", ""), level=request.GET.get("level", ""),
+                                              paging=PageRequest.optional(request.GET)))
     return JsonResponse(radius.create_user(*_actor(request), parse_json(request)), status=201)
 
 
@@ -49,7 +51,8 @@ def user_active(request, username):
 @api(GET="admin", POST="admin")
 def nas(request):
     if request.method == "GET":
-        return JsonResponse(radius.nas_page())
+        return JsonResponse(radius.nas_page(query=request.GET.get("q", ""), check=request.GET.get("check", ""),
+                                           paging=PageRequest.optional(request.GET)))
     response = JsonResponse(radius.add_nas(*_actor(request), parse_json(request)), status=201)
     response["Cache-Control"] = "no-store, private"
     return response

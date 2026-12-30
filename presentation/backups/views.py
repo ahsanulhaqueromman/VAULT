@@ -16,6 +16,7 @@ from config import container
 from core.api import ApiError, actor_of, api
 from core.utils import csv_safe, fmt_dt, fmt_dt_ampm, parse_json
 from domain.backups import rules
+from domain.shared.pagination import PageRequest
 from presentation.shared.audit import record_audit
 from presentation.shared.notifications import NOTIF_KEYS, clear_notif_cache
 
@@ -73,7 +74,8 @@ def job_status(request, job_id):
 @api(GET="viewer")
 def jobs_history(request):
     """Backup Jobs page: the latest runs (up to ?limit=, max 200) with totals, duration and problem devices."""
-    return JsonResponse(backups_uc.history(request.GET.get("limit")))
+    return JsonResponse(backups_uc.history(request.GET.get("limit"), paging=PageRequest.optional(request.GET),
+                                           retry=PageRequest.optional(request.GET, "retry_")))
 
 
 # ---------- activity log ----------
@@ -84,8 +86,26 @@ def _log_filter(request):
 
 @api(GET="viewer")
 def logs(request):
-    """Log lines, newest first: up to ?limit= (default 1000, max 5000)."""
-    return JsonResponse(backups_uc.logs(*_log_filter(request), request.GET.get("limit")), safe=False)
+    """Page the matching events or stream a complete CSV without buffering the full report."""
+    if request.GET.get("format") == "csv":
+        from django.http import StreamingHttpResponse
+
+        class Echo:
+            def write(self, value):
+                return value
+
+        def content():
+            writer = csv.writer(Echo())
+            yield "\ufeff" + writer.writerow(["ts", "name", "ip", "status", "message"])
+            for ts, *fields in backups_uc.export_logs(*_log_filter(request)):
+                yield writer.writerow([fmt_dt_ampm(ts), *(csv_safe(value) for value in fields)])
+
+        response = StreamingHttpResponse(content(), content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = f'attachment; filename="dbms-logs-{timezone.localdate()}.csv"'
+        response["Cache-Control"] = "private, no-store"
+        return response
+    return JsonResponse(backups_uc.logs(*_log_filter(request), request.GET.get("limit"),
+                                         paging=PageRequest.optional(request.GET)), safe=False)
 
 
 @api(GET="viewer")
@@ -100,10 +120,10 @@ def audit_events(request):
     settings, panel users) and the changes made on the RADIUS pages (users, NAS), newest first.
     Sign-ins are not here (User Management -> Sign-in history). Secrets and raw configurations are never
     recorded."""
-    page = backups_uc.audit_page(request.GET.get("limit"))
+    page = backups_uc.audit_page(request.GET.get("limit"), paging=PageRequest.optional(request.GET))
     for r in page["rows"]:
         r["ts"] = fmt_dt(r.pop("when"))
-    if request.GET.get("coverage") == "1":
+    if request.GET.get("coverage") == "1" or "pagination" in page:
         return JsonResponse(page)
     return JsonResponse(page["rows"], safe=False)
 
@@ -165,7 +185,9 @@ def verify_version(request):
 @api(GET="viewer")
 def backups(request):
     """One summary per device: version count and latest file, linked to a configured device."""
-    return JsonResponse(backups_uc.overview(), safe=False)
+    return JsonResponse(backups_uc.overview(paging=PageRequest.optional(request.GET),
+                                            query=request.GET.get("q", ""), focus=request.GET.get("focus", ""),
+                                            names_only=request.GET.get("names") == "1"), safe=False)
 
 
 @api(GET="viewer", DELETE="admin")
@@ -339,7 +361,8 @@ def change_report(request):
     """What changed on every device in the last ?months=1|3|6|12, or ?from=YYYY-MM&to=YYYY-MM."""
     return JsonResponse(backups_uc.change_report(request.GET.get("months"), request.GET.get("from"),
                                                  request.GET.get("to"), can_read=request.user.has_role("operator"),
-                                                 masked=_masked(request)))
+                                                 masked=_masked(request), paging=PageRequest.optional(request.GET),
+                                                 query=request.GET.get("q", ""), only_changes=request.GET.get("only") == "1"))
 
 
 @api(GET="viewer")

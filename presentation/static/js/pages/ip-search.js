@@ -3,7 +3,7 @@ const loadIpSearch=(()=>{
   const ipSearchForm=$("#ipSearchForm");
   const input=$("#ipSearchQ"), panel=$("#ipSuggestPanel"), list=$("#ipSuggestions");
   const suggestionStatus=$("#ipSuggestStatus");
-  const search=payload=>api("/api/snmp/ip-search",J("POST",{...payload,include_config:true}));
+  const search=payload=>api("/api/snmp/ip-search",J("POST",{...payload,include_config:false}));
   let state=null, seq=0, busy=false, size=10, kind="all", sortDir=1;
   const out=$("#ipSearchOut"), go=$("#ipSearchGo"), clear=$("#ipSearchClear");
   const num=n=>Number(n||0).toLocaleString();
@@ -30,7 +30,7 @@ const loadIpSearch=(()=>{
       const type=m.protocol==="BGP"?(backup?"BGP Prefix":"BGP route"):m.kind==="route"?(m.protocol||"")+" route":m.protocol;
       const info=[d.name,d.rule?"Rule "+d.rule:"",d.action,d.role,d.object,d.local_as?"Local AS "+d.local_as:"",
                   d.remote_as?"Peer AS "+d.remote_as:"",d.family].filter(Boolean).join(" · ");
-      const reference=isInterface||m.kind==="configured"?`<span class="m ip-interface-name">${esc(m.interface||"—")}</span>`:
+      const reference=isInterface?`<span class="m ip-interface-name">${esc(m.interface||"—")}</span>`:
         `<span class="ip-result-type route-type">${esc(type||"Route")}</span>${m.outgoing_interface?`<small>Out: <span class="m">${esc(m.outgoing_interface)}</span></small>`:""}${m.next_hop?`<small>Next hop: <span class="m">${esc(m.next_hop)}</span></small>`:""}`;
       const detail=d.line?`<details class="ip-config"><summary>Configuration</summary><code><mark>${esc(d.line)}</mark></code></details>`:"";
       const context=m.context?.trim();
@@ -44,20 +44,18 @@ const loadIpSearch=(()=>{
         <td data-label="Location" class="ip-location">${location}</td>
       </tr>`;
     }).join("");
-    const broadOnly=kind==="all"&&(r.counts?.default||r.counts?.broad);
-    const empty=broadOnly?"No address-specific evidence. Inspect Default routes or Broad policies where available. This does not establish that an IP is free.":"No matching evidence in the available readings. This does not establish that an IP is free.";
-    const counts=r.counts||{all:r.count,interface:r.count,route:0,bgp:0};
-    const tabs=`<div class="sd-filters ip-kind-filters" role="group" aria-label="Result type">${Object.entries({all:"All",interface:"SNMP interfaces",...(counts.configured||kind==="configured"?{configured:"Backup interfaces"}:{}),route:"Route",bgp:"BGP",reference:"References",...(counts.default?{default:"Default routes"}:{}),...(counts.broad?{broad:"Broad policies"}:{})}).map(([key,name])=>`<button type="button" class="b" data-ip-kind="${key}" aria-pressed="${kind===key}">${name} ${num(counts[key])}</button>`).join("")}</div>`;
+    const empty="No matching evidence in the available readings. This does not establish that an IP is free.";
+    const counts=r.counts||{all:r.count,interface:r.count};
+    const filters={all:"All",interface:"Interfaces",route:"Route",bgp:"BGP",reference:"References"};
+    const tabs=`<div class="sd-filters ip-kind-filters" role="group" aria-label="Result type">${Object.entries(filters).map(([key,name])=>`<button type="button" class="b" data-ip-kind="${key}" aria-pressed="${kind===key}">${name} ${num(counts[key])}</button>`).join("")}</div>`;
     const pager=pagerBar("ipSearch",{page:r.page,pages:r.pages,total:r.count,size:r.size},{sizes:[10,20,50,100]})
       .replace('class="pager"','class="pager ip-results-pager" tabindex="-1"')
       .replace('aria-label="Rows per page"','data-ip-size aria-label="Rows per page"')
       .replace('data-pg="'+(r.page-1)+'"','data-ip-page="'+(r.page-1)+'" data-ip-nav="prev"')
       .replace('data-pg="'+(r.page+1)+'"','data-ip-page="'+(r.page+1)+'" data-ip-nav="next"');
     out.innerHTML=`<section class="snmp-results" aria-label="IP search results">
-      <header><div><h2>Search results</h2><span>${num(r.count)} ${kind==="broad"?"policy references":"matching results"} · ${num(r.devices)} router${r.devices===1?"":"s"}</span></div></header>
+      <header><div><h2>Search results</h2><span>${num(r.count)} matching results · ${num(r.devices)} router${r.devices===1?"":"s"}</span></div></header>
       <div class="ip-results-toolbar">${tabs}<button type="button" class="b ip-mobile-sort" data-ip-sort aria-label="Change IP sort direction">IP ${sortDir===1?"↑ Ascending":"↓ Descending"}</button></div>
-      ${counts.configured&&(kind==="all"||kind==="configured")?'<p class="ip-search-note">Backup interfaces show configured addresses at the backup date. Check SNMP for current assignments.</p>':""}
-      ${kind==="broad"?'<p class="ip-search-note">Whole-address-space references are shown for inspection only. They do not establish address ownership or effective policy action.</p>':""}
       ${rows?`<div class="snmp-result-table"><table aria-label="Matching IP and route evidence"><thead><tr>
       <th>Router Name</th><th>Interface / Protocol</th>${sortHeading({k:"address",dir:sortDir},"address","IP / Subnet")}<th>Description</th><th>Status</th><th>Location</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}`:`<p class="sd-empty">${empty}</p>`}
       <p class="ip-search-note">${num(c.devices)} of ${num(c.total)} devices with IP readings · ${num(c.route_devices)} with recent route readings · ${num(c.backup_route_devices)} with indexed backup routes${c.route_missing!=null?` · ${num(c.route_missing)} without route evidence`:""}${c.route_limited?` · ${num(c.route_limited)} large tables need a separate collector`:""}. ${num(c.indexed)} indexed backups · ${num(c.unsupported)} unreadable or unrecognized. Only installed routes have routing-table evidence.</p>
@@ -109,9 +107,11 @@ const loadIpSearch=(()=>{
       renderResults(next);
 
       if(paging){
-        const target=out.querySelector(focusSelector);
+        const navigating=focusSelector.startsWith("[data-ip-nav")||focusSelector==="[data-ip-size]";
+        const target=navigating?out.querySelector('[data-ip-kind][aria-pressed="true"]'):out.querySelector(focusSelector);
         const focus=target&&!target.disabled ? target : out.querySelector(".ip-results-pager");
         focus?.focus({preventScroll:true});
+        if(navigating)pagerTop("ipSearch");
       }
     }catch(err){
       if(id!==seq)return;

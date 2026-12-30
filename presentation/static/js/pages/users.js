@@ -75,7 +75,7 @@ setInterval(()=>{if(PAGE==="users"&&!document.hidden&&!userListBusy())loadUsers(
 /* ---- Sign-in history (User Management): who signed in, from which IP and browser; failed attempts too ---- */
 let signinData=null,signinT=0,signinSeq=0;
 async function loadSignins(){
-  const seq=++signinSeq,p=new URLSearchParams({account:$("#signinAccount").value,result:$("#signinResult").value,q:$("#signinQ").value.trim(),limit:"1000"});
+  const seq=++signinSeq,p=pageParams("signins",{account:$("#signinAccount").value,result:$("#signinResult").value,q:$("#signinQ").value.trim()});
   try{const d=await api("/api/users/signins?"+p);if(seq!==signinSeq)return;signinData=d;renderSignins()}
   catch(e){if(seq===signinSeq)$("#signinList").innerHTML=errorState("Could not load the sign-in history",e)}
 }
@@ -90,9 +90,10 @@ function renderSignins(){
     not_applied:"The proxy settings have not taken effect. Ask the server administrator to restart VAULT."
   };
   $("#signinNote").innerHTML=IP_FIX[d.ip_diag]?`<div class="rad-note"><b>Visitor IP addresses unavailable.</b> ${IP_FIX[d.ip_diag]} Existing records will stay unchanged.</div>`:"";
-  $("#signinCount").textContent=`${d.rows.length}${d.rows.length>=1000?"+":""} event${d.rows.length===1?"":"s"}`;
+  const total=d.pagination?.total??d.rows.length;
+  $("#signinCount").textContent=`${fmtNum(total)} event${total===1?"":"s"}`;
   if(!d.rows.length){$("#signinList").innerHTML='<div class="empty"><b>No matching sign-ins</b>Change the account, result or search.</div>';return}
-  const {rows,bar}=paginate("signins",d.rows);
+  const rows=d.rows,bar=serverBar("signins",d.pagination);
   morph($("#signinList"),`<div class="tbl"><table><thead><tr><th>Time</th><th>Account</th><th class="ctr">Result</th><th class="ctr">IP address</th><th>Browser</th></tr></thead><tbody>`+
     rows.map(r=>`<tr data-key="${esc(r.id??[r.ts,r.account,r.result,r.ip].join("|"))}"><td class="when">${fmtWhen(r.ts)}</td><td><strong>${esc(r.account||"-")}</strong></td>
       <td class="ctr"><span class="pill ${r.result==="Signed in"?"UP":(r.result==="Failed"||r.result==="Blocked")?"DOWN":""}">${esc(r.result)}</span>${r.occurrences>1?`<span class="sub">${fmtNum(r.occurrences)} attempts</span>`:""}${r.reason?`<span class="sub">${esc(r.reason)}</span>`:""}</td>
@@ -100,7 +101,7 @@ function renderSignins(){
 }
 $o("#signinRefresh").onclick=loadSignins;
 $o("#signinAccount").onchange=$o("#signinResult").onchange=()=>{PAGES.signins=1;loadSignins()};
-$o("#signinQ").oninput=()=>{clearTimeout(signinT);signinT=setTimeout(()=>{PAGES.signins=1;loadSignins()},350)};
+$o("#signinQ").oninput=()=>{++signinSeq;clearTimeout(signinT);signinT=setTimeout(()=>{PAGES.signins=1;loadSignins()},350)};
 $o("#userList").addEventListener("click",e=>{
   const b=e.target.closest("[data-user-history]");if(!b)return;
   $("#signinAccount").value=b.dataset.userHistory;PAGES.signins=1;loadSignins();

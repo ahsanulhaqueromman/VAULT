@@ -38,10 +38,13 @@ _LOGIN_COLS = {"at": None, "cols": set(), "offset": 0, "acct": set()}
 is_single_ip = rules.is_single_ip
 
 
-def user_devices(unrestricted=None):
+def user_devices(unrestricted=None, usernames=None):
     """{username: [ip, ...]}: the addresses FreeRADIUS lets each limited user log in on (dbms_user_nas)."""
     limits = {}
-    for name, ip in UserDevice.objects.order_by("id").values_list("username", "nasname"):
+    rows = UserDevice.objects
+    if usernames is not None:
+        rows = rows.filter(username__in=usernames)
+    for name, ip in rows.order_by("id").values_list("username", "nasname"):
         if ip == ALL_DEVICES:
             if unrestricted is not None:
                 unrestricted.add(name)
@@ -53,10 +56,13 @@ def user_devices(unrestricted=None):
     return limits
 
 
-def user_grants():
+def user_grants(usernames=None):
     """{username: {"types": [...], "devices": [...]}}: what the administrator chose for each user."""
     grants = {}
-    for name, kind, value in UserGrant.objects.order_by("id").values_list("username", "kind", "value"):
+    rows = UserGrant.objects
+    if usernames is not None:
+        rows = rows.filter(username__in=usernames)
+    for name, kind, value in rows.order_by("id").values_list("username", "kind", "value"):
         g = grants.setdefault(name, {"types": [], "devices": []})
         g["types" if kind == UserGrant.TYPE else "devices"].append(value)
     return grants
@@ -100,15 +106,43 @@ def user_exists(username):
     return RadCheck.objects.filter(username__iexact=username).exists()
 
 
+def paged_users(query, level, paging):
+    from django.db.models import Count, OuterRef, Subquery, Value
+    from django.db.models.functions import Coalesce, Lower
+
+    group = RadUserGroup.objects.filter(username=OuterRef("username")).order_by("priority", "groupname")
+    users = RadCheck.objects.filter(attribute__in=PASSWORD_ATTRS).annotate(
+        access_level=Coalesce(Subquery(group.values("groupname")[:1]), Value("-")))
+    levels = dict(users.values_list("access_level").annotate(n=Count("username", distinct=True)))
+    disabled = RadCheck.objects.filter(**DISABLED_ROW).values("username")
+    inactive = users.filter(username__in=disabled).values("username").distinct().count()
+    if query:
+        users = users.filter(username__icontains=query)
+    if level and level != "ALL":
+        users = users.filter(access_level=level)
+    names = users.values_list("username", flat=True).order_by(Lower("username"), "username").distinct()
+    window, meta = paging.window(names.count())
+    meta.update(levels=levels, inactive=inactive, unfiltered=sum(levels.values()))
+    return _user_rows(list(names[window]), paged=True), meta
+
+
 def list_users(query=""):
     names = RadCheck.objects.filter(attribute__in=PASSWORD_ATTRS)
     if query:
         names = names.filter(username__icontains=query)
     names = sorted(set(names.values_list("username", flat=True)), key=str.lower)
-    groups = dict(RadUserGroup.objects.values_list("username", "groupname"))
+    return _user_rows(names)
+
+
+def _user_rows(names, *, paged=False):
+    selected = names if paged else None
+    memberships = RadUserGroup.objects.filter(username__in=names) if paged else RadUserGroup.objects
+    groups = dict(memberships.order_by(
+        "-priority", "-groupname").values_list("username", "groupname"))
     unrestricted = set()
-    limits, grants = user_devices(unrestricted), user_grants()
-    disabled = disabled_users()
+    limits, grants = user_devices(unrestricted, selected), user_grants(selected)
+    disabled = (set(RadCheck.objects.filter(username__in=names, **DISABLED_ROW).values_list("username", flat=True))
+                if paged else disabled_users())
     out = []
     for n in names:
         access = grants.get(n) or {"types": [], "devices": limits.get(n, [])}
@@ -719,6 +753,24 @@ def _limit_diagnostic(hours=24):
     ]
 
 
+def paged_nas(query, paging):
+    from django.db.models import OuterRef, Q, Subquery, Value
+    from django.db.models.functions import Coalesce
+
+    roles = NasRole.objects.filter(nasname=OuterRef("nasname")).values("role")[:1]
+    rows = Nas.objects.defer("secret").annotate(network_role=Coalesce(Subquery(roles), Value("Other")))
+    unfiltered = rows.count()
+    if query:
+        vendors = [k for k, label in rules.VENDORS if query.lower() in label.lower()]
+        rows = rows.filter(Q(shortname__icontains=query) | Q(nasname__icontains=query) |
+                           Q(type__in=vendors) | Q(type__icontains=query) | Q(network_role__icontains=query))
+    window, meta = paging.window(rows.count() if query else unfiltered)
+    meta["unfiltered"] = unfiltered
+    return [{"id": d.pk, "name": d.shortname, "nasname": d.nasname, "vendor": d.type,
+             "role": d.network_role, "description": d.description or ""}
+            for d in rows.order_by("shortname", "pk")[window]], meta
+
+
 def nas_rows():
     """NAS Clients list. Shared secrets are NOT included: one is sent only when asked for (get_nas)."""
     roles = roles_by_nasname()
@@ -755,5 +807,18 @@ def admin_events(limit=500):
         # A missing table or denied read also makes this source unavailable.
         logger.warning("Could not read RADIUS audit history (%s)", type(exc).__name__)
         raise Unavailable("RADIUS history is unavailable.") from exc
+    return _audit_entries(rows)
+
+
+def admin_event_window(window):
+    from django.db import DatabaseError
+    try:
+        rows = AuditLog.objects.order_by("-created_at", "-pk")
+        return rows.count() if window is None else _audit_entries(rows[window])
+    except DatabaseError as exc:
+        raise Unavailable("RADIUS history is unavailable.") from exc
+
+
+def _audit_entries(rows):
     return [AuditEntry(id=r.id, ts=r.created_at, username=r.actor, action="radius." + r.action, target=r.target,
                        detail=r.detail, remote_addr=r.ip) for r in rows]

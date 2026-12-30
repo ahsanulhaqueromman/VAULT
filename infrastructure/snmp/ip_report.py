@@ -483,7 +483,11 @@ _DUPLICATES = """, grouped AS (
 ), stats AS (
     SELECT count(*) AS total, count(*) FILTER (WHERE confirmed=0 AND up_agents>=2) AS priority,
            count(*) FILTER (WHERE confirmed>0) AS confirmed_total,
-           count(*) FILTER (WHERE {tier}) AS filtered
+           count(*) FILTER (WHERE {tier}) AS filtered,
+           -- Detect changes to group membership or rank between page requests.
+           -- Exclude poll timestamps so a routine poll does not invalidate the list.
+           bit_xor(hashtextextended(ROW(address,context,scope,confirmed,up_agents,up,assignments)::text,0))
+               FILTER (WHERE {tier}) AS revision
     FROM candidates
 )
 """
@@ -522,7 +526,7 @@ _PUBLISH_FINDINGS = """, removed AS (
     SET risk=excluded.risk, agents=excluded.agents, assignments=excluded.assignments
     WHERE (f.risk,f.agents,f.assignments) IS DISTINCT FROM (excluded.risk,excluded.agents,excluded.assignments)
 )
-SELECT * FROM stats
+SELECT total,priority,confirmed_total,filtered FROM stats
 """
 
 _DUPLICATE_PAGE = """, selected AS MATERIALIZED (
@@ -873,6 +877,7 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
         "coverage": coverage,
         "total": stats["total"],
         "filtered": stats["filtered"],
+        "revision": str(stats["revision"] or 0),
         "priority": stats["priority"],
         "confirmed_total": stats["confirmed_total"],
         "size": size,
