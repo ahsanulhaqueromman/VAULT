@@ -209,18 +209,20 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction):
     from infrastructure.snmp.route_report import BGP, REFERENCES, matching_routes, serialize_route
 
     rows = _current(since, now)
-    assignments = _latest_assignments(rows if suggest else _current(now - timedelta(days=7), now), query)
+    assignments = _latest_assignments(rows, query)
     if suggest:
         ips = list(assignments.order_by("address").values_list("address", flat=True).distinct()[:15])
         if len(ips) < 15 and query.network is not None:
             routes, _, _ = matching_routes(query, now, minutes)
-            routes = routes.filter(
+            routes = routes.exclude(protocol="Interface IP").filter(
                 start__gte=int(query.network.network_address), end__lte=int(query.network.broadcast_address)
             )
             prefixes = routes.order_by("prefix").values_list("prefix", flat=True).distinct()[: 15 - len(ips)]
             ips.extend(p for p in prefixes if p not in ips)
         return {"ips": ips}
     routes, live, backup = matching_routes(query, now, minutes)
+    # Interface bindings come exclusively from valid recent IP-MIB readings.
+    routes = routes.exclude(protocol="Interface IP")
     filters = {
         "interface": Q(protocol="Interface IP"),
         "bgp": Q(protocol__in=BGP),
@@ -251,24 +253,6 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction):
     filters["bgp"] &= ~defaults
     filters["default"] = defaults
     route_counts = routes.aggregate(**{k: Count("pk", filter=v) for k, v in filters.items()})
-    observed = assignments
-    if route_counts["interface"]:
-        # One result for a configured address verified on this exact port. An
-        # unnamed SNMP context inherits the routing instance of the binding.
-        configured = (
-            routes.filter(
-                filters["interface"], snapshot__device_id=OuterRef("device_id"), port_key=OuterRef("port_key")
-            )
-            .alias(
-                address_text=Func(
-                    Cast("prefix", GenericIPAddressField()), function="HOST", output_field=CharField()
-                )
-            )
-            .filter(address_text=OuterRef("address"))
-            .annotate(poll_context=Cast(OuterRef("context"), CharField()))
-            .filter(Q(poll_context="") | Q(context=OuterRef("context")))
-        )
-        assignments = assignments.filter(~Exists(configured))
     interface_key = Func(F("device_id"), F("if_index"), function="ROW", output_field=CharField())
     assignment_stats = assignments.aggregate(
         count=Count("id"),
@@ -359,35 +343,11 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction):
             item["vendor"] = item.pop("device__device_type")
             item["description"] = safe(item["description"])
             hydrated[(0, item.pop("id"))] = item
-        configured = list(RouteEntry.objects.filter(pk__in=rid).select_related("snapshot__device"))
-        device_ids = {r.snapshot.device_id for r in configured if r.protocol == "Interface IP"}
-        readings = {
-            (r.device_id, r.address, r.port_key, r.context): r
-            for r in observed.filter(
-                device_id__in=device_ids,
-                address__in={r.prefix.split("/")[0] for r in configured if r.protocol == "Interface IP"},
-            )
-        }
-        for route in configured:
-            item = serialize_route(route, query)
-            if item["kind"] == "interface":
-                key = (item["device_id"], item["address"], route.port_key)
-                live_ip = readings.get((*key, route.context)) or readings.get((*key, ""))
-                if live_ip and live_ip.polled_at < since:
-                    item["stale_at"] = live_ip.polled_at
-                elif live_ip:
-                    item.update(
-                        state=live_ip.state,
-                        polled_at=live_ip.polled_at,
-                        address_status=live_ip.address_status,
-                        source=live_ip.source,
-                        snmp_description=safe(live_ip.description),
-                    )
-            hydrated[(1, route.pk)] = item
+        for route in RouteEntry.objects.filter(pk__in=rid).select_related("snapshot__device"):
+            hydrated[(1, route.pk)] = serialize_route(route, query)
         results = [
             hydrated[(k["sort_kind"], k["row_id"])] for k in page_keys if (k["sort_kind"], k["row_id"]) in hydrated
         ]
-    _port_evidence([m for m in results if m["kind"] == "interface"], since, now)
     if ic and rc:
         devices = (
             assignments.order_by()
@@ -466,7 +426,10 @@ WITH ranked AS MATERIALIZED (
     FROM (SELECT * FROM ranked WHERE rank=1) a
     FULL JOIN bindings b ON b.dev=a.device_id AND b.address=a.address AND b.port_key=a.port_key
         AND (a.context='' OR a.context=b.context) AND b.ownership!='nat'
-    WHERE (coalesce(a.scope,'')='' OR (a.address_status='duplicate' AND NOT a.stale))
+        AND b.captured_at>=a.polled_at
+    -- A backup may supplement a matching live binding, never create an interface owner.
+    WHERE (a.id IS NOT NULL OR b.ownership='nat')
+      AND (coalesce(a.scope,'')='' OR (a.address_status='duplicate' AND NOT a.stale))
       AND (coalesce(b.ownership,'')!='shared' OR (a.address_status='duplicate' AND NOT a.stale))
 ), candidates AS MATERIALIZED (
     SELECT address, context, scope, count(*) AS assignments, count(DISTINCT agent) AS agents,
@@ -544,7 +507,7 @@ def _member(row, live, backup):
     reading = live.get(row["live_id"])
     config = backup.get(row["backup_id"])
     device = reading.device if reading else config.snapshot.device
-    description = (config.description if config else "") or (reading.description if reading else "")
+    description = (reading.description if reading else "") or (config.description if config else "")
     return dict(
         id=reading.pk if reading else -config.pk,
         device_id=device.pk,
@@ -606,7 +569,7 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
         coverage = _coverage(_current(since, now))
         coverage["indexed"] = backup.count()
         coverage["analysis_at"] = IpAnalysis.objects.filter(pk=1).values_list("analyzed_at", flat=True).first()
-    rows = _current(now - timedelta(days=7), now)
+    rows = _current(since, now)
     if subnet:
         rows = _latest_assignments(rows, subnet)
     matched, device_match = _duplicate_match(query)
@@ -637,6 +600,11 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
         host_ip=Cast("prefix", GenericIPAddressField()),
         address=Func(Cast("prefix", GenericIPAddressField()), function="HOST", output_field=CharField()),
     )
+    live_binding = rows.filter(
+        device_id=OuterRef("snapshot__device_id"), port_key=OuterRef("port_key"),
+        address=OuterRef("address"), polled_at__lte=OuterRef("snapshot__captured_at"),
+    ).filter(Q(context="") | Q(context=OuterRef("context")))
+    configs = configs.filter(Q(ownership="nat") | Exists(live_binding))
     if subnet:
         configs = configs.filter(_address_filter(subnet))
     match = Value(True)
@@ -669,6 +637,7 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
         "ownership",
         dev=F("snapshot__device_id"),
         management=F("snapshot__device_ip"),
+        captured_at=F("snapshot__captured_at"),
         matched=match,
         pinned=Subquery(pinned.values("agent")[:1]),
     )

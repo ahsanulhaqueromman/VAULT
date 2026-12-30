@@ -176,12 +176,12 @@ for n in range(3):
         flush=True,
     )
 
-assert result["total"] == 15001 and result["priority"] == 1
+assert result["total"] == 1 and result["priority"] == 1
 
 from infrastructure.snmp.ip_report import analysis_tick
 from infrastructure.snmp.models import IpConflict
 
 start = perf_counter()
 analysis_tick()
-assert IpConflict.objects.count() == 15001
+assert IpConflict.objects.count() == 1
 print(f"BACKGROUND {perf_counter() - start:.4f}s findings={IpConflict.objects.count()}", flush=True)

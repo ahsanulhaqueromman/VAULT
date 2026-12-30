@@ -13,17 +13,16 @@ scope in the key.
   address, or at least two distinct pinned agents report eligible bindings
   on Up ports in the same recorded context. Only the first case is a device
   declaration. The second is a candidate requiring investigation.
-- **Review** includes matching configured owners across devices with no
-  confirming readings, mixed or inactive ports, stale readings, uncertain
-  context and possible static translation ownership.
-- **Backup Only** means there is no current IP-MIB confirmation on the same
-  device, port and address in a compatible context. A current IF-MIB port
-  observation can appear separately. An Up port alone cannot confirm an IP.
-- **Stale** means the last successful reading is older than the inventory
-  interval plus five minutes. Eligible readings remain available for review
-  for up to seven days. Failed or incomplete replacement polls clear the
-  prior inventory. Disabled, replaced and repointed devices cannot supply
-  current SNMP evidence.
+- **Review** includes mixed or inactive ports, uncertain context and possible
+  static translation ownership. Interface bindings require current IP-MIB
+  confirmation; a backup-only interface never generates a finding.
+- **Backup Only** is reserved for non-interface configuration evidence such
+  as explicit static translation ownership. An Up IF-MIB port alone cannot
+  confirm an IP binding.
+- A reading older than the configured inventory interval plus five minutes
+  is excluded from interface search and duplicate analysis. Failed or
+  incomplete replacement polls clear the prior inventory. Disabled, replaced
+  and repointed devices cannot supply current SNMP evidence.
 - **Missing** shows devices without current IP readings and their last poll,
   including disabled, failed, stale and empty readings. Check the indexed
   backup count and recent route coverage separately.
@@ -38,8 +37,10 @@ inside-source static global addresses and FortiOS VIPs with ARP reply
 enabled can support Review. An installed route alone cannot establish who
 owns the destination.
 
-Named contexts compare exactly. An unnamed poll can inherit a configured
-VRF from a matching binding. The unnamed default context is compared across
+Named contexts compare exactly. Only a backup captured at or after the
+current matching SNMP observation may supplement its routing context or
+shared-address metadata. An older backup never adds or overrides an
+interface assignment. The unnamed default context is compared across
 devices. Equal names and unnamed contexts do not prove L2 connectivity.
 Recognized VRRP, HSRP, GLBP, virtual-router and anycast bindings are excluded
 unless the agent explicitly reports a duplicate. Unmarked intentional sharing

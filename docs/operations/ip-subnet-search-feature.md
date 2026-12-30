@@ -8,8 +8,12 @@ daemon or network writer is needed. The first pass builds the index incrementall
 ## Search scope
 
 Enter a host, CIDR or partial IP. The search reads indexed database evidence.
-It checks interface hosts, overlapping prefixes, next hops, exact address
-ranges and IPv4 wildcard masks, including masks with non-contiguous bits.
+It checks interface hosts from the latest valid SNMP reading only, along
+with overlapping prefixes, next hops, exact address ranges and IPv4 wildcard
+masks, including masks with non-contiguous bits. Backdated or absent SNMP
+interface bindings cannot fall back to configuration backups. This applies
+to suggestions, search results and automatic duplicate analysis. Route,
+BGP and policy references remain searchable from the latest valid backups.
 Use **References** for ACLs, firewall objects and rules, prefix lists, route
 policies and NAT. BGP includes configured networks and peers as well as
 observed forwarding entries. **Configuration** expands a masked source line
@@ -77,14 +81,15 @@ isolated test databases. To run the separate scale fixture, first migrate
 an empty loopback database whose name starts with `vault_scale_`. Then run
 `python manage.py shell < tests/performance/ip_search_scale.py`.
 The fixture creates 30,000 devices, 90,000 SNMP addresses, 90,000 installed
-routes and 60,000 indexed backup rows. It expects 15,000 backup-only groups,
-one High Risk group and no ownership from the repeated ACL. It measures database
+routes and 60,000 indexed backup rows. It expects the 15,000 backup-only
+interface pairs to be excluded, one High Risk SNMP group and no ownership
+from the repeated ACL. It measures database
 search, grouping and automatic analysis. It does not simulate a fleet of live
 routers or the time to collect and decrypt 30,000 real backups.
 
-### Local test result
+### Historical pre-SNMP-only test result
 
-The isolated PostgreSQL 16 run used the fixture above. The benchmark measured
+The historical run preceded the current SNMP-only interface rule. The isolated PostgreSQL 16 run used the fixture above. The benchmark measured
 the first page of each query three times. The integration suite ran concurrently
 during part of the benchmark. Times include database work and result hydration.
 
@@ -100,3 +105,15 @@ These timings describe the local synthetic run. They do not establish a
 production throughput target. The browser checks cover the IP workflow and
 responsive layouts with simulated API responses. Device collection and
 multi-vendor parsing were tested with fixtures.
+
+
+### SNMP-only interface regression (30,000 synthetic devices)
+
+| Check | Result |
+| --- | --- |
+| Backup-only interface search | 0 matches |
+| Search first page across five sample queries | 0.89–1.47 seconds |
+| Duplicate report, first page | 1.66–1.68 seconds |
+| Automatic background analysis | 1.22 seconds |
+| Published groups | 1 High Risk; all 15,000 backup-only pairs excluded |
+| Targeted regression | 31 integration and 4 Chrome checks passed |
