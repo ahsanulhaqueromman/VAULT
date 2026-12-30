@@ -2120,14 +2120,17 @@ class BrowserSmokeTests(unittest.TestCase):
         rows=[{**base,"state":"installed","interface":"BGP","protocol":"BGP","kind":"bgp","relation":"Covering route"},
               {**base,"state":"backup","interface":"Static · TenGigabitEthernet0/0/21.802","protocol":"Static","outgoing_interface":"TenGigabitEthernet0/0/21.802","kind":"route","relation":"Covering route",
                "details":{"line":"ipv6 route 2001:db8::/64 <hidden>"},"backup_at":"2026-12-28T04:30:00Z"}]
+        broad={**base,"address":"::","prefix_length":0,"state":"backup","protocol":"Prefix List","kind":"reference",
+               "relation":"Policy scope (queried prefix does not match rule)","details":{"name":"DEFAULT","line":"ipv6 prefix-list DEFAULT permit ::/0"},
+               "backup_at":"2026-12-28T04:30:00Z"}
         scopes=[]
         def search(route):
             p=route.request.post_data_json
             if p.get("suggest"):return route.fulfill(json={"ips":[]})
             kind=p.get("kind","all")
-            found=rows if kind=="all" else [r for r in rows if r["kind"]==kind]
+            found=rows if kind=="all" else [broad] if kind=="broad" else [r for r in rows if r["kind"]==kind]
             return route.fulfill(json={"query":p["q"],"kind":kind,"count":len(found),"devices":1,
-                "interfaces":0,"counts":{"all":2,"interface":0,"route":1,"bgp":1},
+                "interfaces":0,"counts":{"all":2,"interface":0,"route":1,"bgp":1,"broad":1},
                 "coverage":{"devices":1,"total":1,"route_devices":1,"backup_route_devices":1},
                 "minutes":35,"rows":found,"page":1,"pages":1,"size":10})
         def duplicates(route):
@@ -2157,6 +2160,13 @@ class BrowserSmokeTests(unittest.TestCase):
         results.locator('[data-ip-kind="bgp"]').click()
         expect(results.locator("tbody tr")).to_have_count(1)
         expect(results.locator(".ip-backup-status")).to_have_count(0)
+        results.get_by_role("button",name="Broad policies 1").click()
+        expect(results.locator("tbody tr")).to_have_count(1)
+        expect(results.locator("tbody tr")).to_contain_text("::/0")
+        expect(results.get_by_text("Whole-address-space references",exact=False)).to_be_visible()
+        results.get_by_role("button",name="All 2",exact=True).click()
+        expect(results.locator("tbody tr")).to_have_count(2)
+        expect(results.locator("tbody tr").filter(has_text="::/0")).to_have_count(0)
         self.page.set_viewport_size({"width":320,"height":840})
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),320)
         self.assert_no_page_errors()

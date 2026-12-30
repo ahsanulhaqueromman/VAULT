@@ -339,6 +339,39 @@ def matching_routes(query, now, minutes):
     return eligible.filter(prefix | hop), live, backup
 
 
+def _prefix_policy_relation(row, requested, net):
+    """Inspect a single explicit IOS-style prefix-list rule, not the whole policy.
+
+    The masked source line is already indexed, so old backups need no reindex.
+    Other grammars are still searchable as scope evidence, not evaluated rules.
+    """
+    from domain.snmp.route_inventory import _words
+
+    words = _words(row.details.get("line", ""))
+    low = [word.lower() for word in words]
+    if len(low) < 5 or low[:2] not in (["ip", "prefix-list"], ["ipv6", "prefix-list"]):
+        return "Policy scope (rule not evaluated)"
+    try:
+        pos = next(i for i, value in enumerate(low[3:], 3) if value in ("permit", "deny"))
+        if ipaddress.ip_network(words[pos + 1], strict=False) != net:
+            return "Policy scope (rule not evaluated)"
+        options = low[pos + 2:]
+        if len(options) % 2 or any(key not in ("ge", "le") for key in options[::2]):
+            return "Policy scope (rule not evaluated)"
+        bounds = {key: int(value) for key, value in zip(options[::2], options[1::2])}
+        minimum = bounds.get("ge", net.prefixlen)
+        maximum = bounds.get("le", net.max_prefixlen if "ge" in bounds else net.prefixlen)
+        if not net.prefixlen <= minimum <= maximum <= net.max_prefixlen:
+            return "Policy scope (rule not evaluated)"
+    except (StopIteration, IndexError, ValueError):
+        return "Policy scope (rule not evaluated)"
+    if requested.subnet_of(net) and minimum <= requested.prefixlen <= maximum:
+        return "Prefix rule matches queried prefix"
+    if requested.overlaps(net) and max(minimum, requested.prefixlen, net.prefixlen) <= maximum:
+        return "Policy scope (more-specific prefixes may match)"
+    return "Policy scope (queried prefix does not match rule)"
+
+
 def serialize_route(row, query):
     snap = row.snapshot
     net = ipaddress.ip_network(row.prefix)
@@ -368,6 +401,10 @@ def serialize_route(row, query):
             if requested.subnet_of(net)
             else "More-specific prefix"
         )
+    if row.protocol == "Prefix List":
+        match = _prefix_policy_relation(row, requested, net)
+    elif row.protocol in REFERENCES and net.prefixlen == 0 and not details.get("last"):
+        match = "Broad policy scope (not address ownership)"
     if row.next_hop and ipaddress.ip_address(row.next_hop) in requested:
         match = "Destination and next hop" if net.overlaps(requested) else "Next hop"
     backup = snap.source == "backup"

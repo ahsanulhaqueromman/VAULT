@@ -42,18 +42,20 @@ const loadIpSearch=(()=>{
         <td data-label="Status / Evidence" class="${backup?"ip-backup-status":""}">${statusCell}${evidence}</td>
       </tr>`;
     }).join("");
-    const empty=r.counts?.default&&kind==="all"?"Only default routes cover this query. Select Default routes to inspect them.":"No matching evidence in the available readings. This does not establish that an IP is free.";
+    const broadOnly=kind==="all"&&(r.counts?.default||r.counts?.broad);
+    const empty=broadOnly?"No address-specific evidence. Inspect Default routes or Broad policies where available. This does not establish that an IP is free.":"No matching evidence in the available readings. This does not establish that an IP is free.";
     const counts=r.counts||{all:r.count,interface:r.count,route:0,bgp:0};
-    const tabs=`<div class="sd-filters ip-kind-filters" role="group" aria-label="Result type">${Object.entries({all:"All",interface:"Interface",route:"Route",bgp:"BGP",reference:"References",...(counts.default?{default:"Default routes"}:{})}).map(([key,name])=>`<button type="button" class="b" data-ip-kind="${key}" aria-pressed="${kind===key}">${name} ${num(counts[key])}</button>`).join("")}</div>`;
+    const tabs=`<div class="sd-filters ip-kind-filters" role="group" aria-label="Result type">${Object.entries({all:"All",interface:"Interface",route:"Route",bgp:"BGP",reference:"References",...(counts.default?{default:"Default routes"}:{}),...(counts.broad?{broad:"Broad policies"}:{})}).map(([key,name])=>`<button type="button" class="b" data-ip-kind="${key}" aria-pressed="${kind===key}">${name} ${num(counts[key])}</button>`).join("")}</div>`;
     const pager=pagerBar("ipSearch",{page:r.page,pages:r.pages,total:r.count,size:r.size},{sizes:[10,20,50,100]})
       .replace('class="pager"','class="pager ip-results-pager" tabindex="-1"')
       .replace('aria-label="Rows per page"','data-ip-size aria-label="Rows per page"')
       .replace('data-pg="'+(r.page-1)+'"','data-ip-page="'+(r.page-1)+'" data-ip-nav="prev"')
       .replace('data-pg="'+(r.page+1)+'"','data-ip-page="'+(r.page+1)+'" data-ip-nav="next"');
     out.innerHTML=`<section class="snmp-results" aria-label="IP search results">
-      <header><div><h2>Search results</h2><span>${num(r.count)} matching results · ${num(r.devices)} router${r.devices===1?"":"s"}</span></div>
+      <header><div><h2>Search results</h2><span>${num(r.count)} ${kind==="broad"?"policy references":"matching results"} · ${num(r.devices)} router${r.devices===1?"":"s"}</span></div>
       <span>SNMP and configuration backups</span></header>
       <div class="ip-results-toolbar">${tabs}<button type="button" class="b ip-mobile-sort" data-ip-sort aria-label="Change IP sort direction">IP ${sortDir===1?"↑ Ascending":"↓ Descending"}</button></div>
+      ${kind==="broad"?'<p class="ip-search-note">Whole-address-space references are shown for inspection only. They do not establish address ownership or effective policy action.</p>':""}
       ${rows?`<div class="snmp-result-table"><table aria-label="Matching IP and route evidence"><thead><tr>
       <th>Router Name</th><th>Interface / Type</th>${sortHeading({k:"address",dir:sortDir},"address","IP / Subnet")}<th>Description</th><th>Status / Evidence</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}`:`<p class="sd-empty">${empty}</p>`}
       <p class="ip-search-note">${num(c.devices)} of ${num(c.total)} devices with IP readings · ${num(c.route_devices)} with recent route readings · ${num(c.backup_route_devices)} with indexed backup routes${c.route_missing!=null?` · ${num(c.route_missing)} without route evidence`:""}${c.route_limited?` · ${num(c.route_limited)} large tables need a separate collector`:""}. ${num(c.indexed)} indexed backups · ${num(c.unsupported)} unreadable or unrecognized. Only installed routes have routing-table evidence.</p>

@@ -230,6 +230,7 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction):
     # A default route covers every host. Keep it accessible without filling
     # thousands of pages ahead of real host hits. Explicit /0 includes all.
     defaults = Q(pk__isnull=True)
+    broad = Q(pk__isnull=True)
     net = query.network or (ip_network(query.address) if query.address else None)
     if net and net.prefixlen:
         defaults = (
@@ -237,6 +238,15 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction):
             & (filters["route"] | Q(protocol="BGP"))
             & (Q(next_hop="") | ~Q(hop_ip__range=(str(net.network_address), str(net.broadcast_address))))
         )
+        # A whole-address-space policy is not an address-specific reference.
+        # Keep it inspectable, but outside the normal search and References.
+        # A bounding /0 for a restricted wildcard/range is not a catch-all.
+        broad = Q(
+            prefix_length=0, family=net.version, start=0,
+            end=(1 << net.max_prefixlen) - 1, fixed_bits__isnull=True,
+        ) & filters["reference"]
+    filters["reference"] &= ~broad
+    filters["broad"] = broad
     filters["route"] &= ~defaults
     filters["bgp"] &= ~defaults
     filters["default"] = defaults
@@ -268,10 +278,10 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction):
     counts = {**route_counts, "interface": route_counts["interface"] + assignment_stats["count"]}
     if kind != "all":
         routes = routes.filter(filters[kind])
-    elif route_counts["default"]:
-        routes = routes.exclude(defaults)
+    elif route_counts["default"] or route_counts["broad"]:
+        routes = routes.exclude(defaults | broad)
     ic = assignment_stats["count"] if kind in ("all", "interface") else 0
-    rc = sum(route_counts.values()) - route_counts["default"] if kind == "all" else route_counts[kind]
+    rc = sum(route_counts.values()) - route_counts["default"] - route_counts["broad"] if kind == "all" else route_counts[kind]
     total = ic + rc
     pages = max(1, (total + size - 1) // size)
     page = min(page, pages)
@@ -425,7 +435,7 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction):
         "size": size,
         "kind": kind,
         "direction": direction,
-        "counts": {**counts, "all": sum(counts.values()) - counts["default"]},
+        "counts": {**counts, "all": sum(counts.values()) - counts["default"] - counts["broad"]},
         "rows": results,
         "coverage": coverage,
     }

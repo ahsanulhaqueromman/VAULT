@@ -18,6 +18,13 @@ where one is available. Times are shown in Bangladesh time.
 The initial list separates default routes into **Default routes** so thousands
 of /0 rows cannot precede an exact hit. An explicit /0 query includes them
 in the normal results. A matching next hop also remains in the normal list.
+Whole-address-space references (such as prefix-list 0.0.0.0/0 and ::/0)
+are separately available in **Broad policies**, outside All and References
+for non-/0 searches. Restricted wildcard/range entries are not treated as
+catch-alls. Explicit IOS-style prefix-list rules distinguish queried-prefix
+matches and more-specific scope using ge/le bounds from the masked indexed
+line; this is individual rule evidence, not full policy evaluation.
+No original backup modifications or reindexing are needed for this change.
 Configured routes and installed entries are separate observations, even for
 identical destinations. The forwarding MIB cannot establish every BGP path or
 prove advertisement to a particular peer. A missing match never proves that

@@ -615,6 +615,37 @@ ip nat inside source static 192.0.2.1 198.51.100.200"""
         self.assertEqual(candidate["address"],"198.51.100.200")
         self.assertIn("NAT",candidate["reason"])
 
+    def test_broad_policy_refs_do_not_displace_address_specific_hits(self):
+        dev = self.save(1, "100.100.0.2")
+        config = """ip prefix-list DEFAULT permit 0.0.0.0/0
+ip prefix-list EVERYTHING permit 0.0.0.0/0 le 32
+ip prefix-list HOSTS permit 0.0.0.0/0 ge 32
+ip prefix-list CAMPUS permit 100.100.0.0/24
+ipv6 prefix-list V6 permit ::/0 le 128
+ipv6 prefix-list V6-CAMPUS permit 2001:db8::/64
+ip route 0.0.0.0 0.0.0.0 192.0.2.254
+"""
+        self.config(dev, config)
+        data = self.search("100.100.0")
+        self.assertEqual(data["count"], 2)
+        self.assertEqual(data["counts"]["all"], 2)
+        self.assertEqual(data["counts"]["reference"], 1)
+        self.assertEqual(data["counts"]["default"], 1)
+        self.assertEqual(data["counts"]["broad"], 3)
+        self.assertEqual([r["address"] for r in data["rows"]], ["100.100.0.0", "100.100.0.2"])
+        self.assertEqual(self.search("100.100.0", kind="reference")["count"], 1)
+        broad = self.search("100.100.0", kind="broad")
+        self.assertEqual(broad["count"], 3)
+        relation = {r["details"]["name"]: r["relation"] for r in broad["rows"]}
+        self.assertIn("does not match", relation["DEFAULT"])
+        self.assertIn("matches queried prefix", relation["EVERYTHING"])
+        self.assertIn("more-specific", relation["HOSTS"])
+        self.assertEqual(self.search("0.0.0.0/0")["counts"]["broad"], 0)
+        self.assertEqual(self.search("0.0.0.0/0", kind="reference")["count"], 4)
+        self.assertEqual(self.search("2001:db8::/64")["count"], 1)
+        self.assertEqual(self.search("2001:db8::/64", kind="broad")["count"], 1)
+        self.assertEqual(self.report()["total"], 0)
+
     def test_verified_port_without_binding_never_confirms_ip(self):
         from infrastructure.devices.models import PortReading
         for i in (1,2):

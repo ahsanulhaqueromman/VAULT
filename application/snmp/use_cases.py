@@ -839,7 +839,7 @@ class SnmpUseCases:
         return now, minutes
 
     def search_ips(self, *, query, page=1, size=10, suggest=False, kind="all", direction="asc"):
-        if type(suggest) is not bool or kind not in ("all","interface","route","bgp","reference","default") or direction not in ("asc","desc"):
+        if type(suggest) is not bool or kind not in ("all","interface","route","bgp","reference","default","broad") or direction not in ("asc","desc"):
             raise ValidationError("Invalid search option")
         if type(page) is not int or not 1 <= page <= 1_000_000 or type(size) is not int or size not in (10, 20, 50, 100):
             raise ValidationError("Invalid IP search page")
