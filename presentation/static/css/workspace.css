@@ -1242,3 +1242,20 @@ body[data-page="backups"]{
 .snmp-result-table td.ip-backup-status{display:table-cell}
 .snmp-result-table :is(small,summary),.sd-state small{line-height:1.45;overflow-wrap:anywhere}
 @media(max-width:760px){.snmp-result-table td.ip-backup-status{display:block}}
+
+/* IP & DAD Search: port state and timestamp are independent columns. */
+.snmp-result-table th:first-child{width:17%}
+.snmp-result-table th:nth-child(2){width:18%}
+.snmp-result-table th:nth-child(3){width:19%}
+.snmp-result-table th:nth-child(4){width:21%}
+.snmp-result-table th:nth-child(5){width:10%}
+.snmp-result-table th:last-child{width:15%}
+.snmp-result-table .ip-port-status .sd-badge{min-width:0;max-width:100%;white-space:normal;padding-inline:7px;text-align:center}
+.snmp-result-table .ip-na{font-size:12px;color:var(--mute)}
+.snmp-result-table .ip-location{font-size:12px;line-height:1.45}
+.snmp-result-table .ip-location b{font-weight:650;color:var(--ink)}
+.snmp-result-table .ip-location small{font-variant-numeric:tabular-nums}
+@media(max-width:760px){
+  .snmp-result-table td.ip-port-status{grid-column:auto}
+  .snmp-result-table td.ip-location{grid-area:auto;grid-column:auto;justify-self:stretch}
+}

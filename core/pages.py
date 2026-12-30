@@ -31,7 +31,7 @@ PAGES = [
     Page("dashboard", "dashboard", "Dashboard", "Overview", "dashboard/index.html", "dashboard"),
     Page("devices", "devices", "Device Inventory", "Network", "devices/index.html", "devices"),
     Page("backups", "backups", "Configuration Backups", "Network", "backups/index.html", "backups"),
-    Page("ip-search", "ip-search", "IP & Subnet Search", "Network", "snmp/ip_search.html", "ip-search",
+    Page("ip-search", "ip-search", "IP & DAD Search", "Network", "snmp/ip_search.html", "ip-search",
          role="operator"),
     Page("reports", "reports", "Change Reports", "Network", "reports/index.html", "reports"),
     Page("racks", "racks", "Rack Elevation", "Data Center", "racks/index.html", "rack-elevation", submenu="Rack Diagram"),

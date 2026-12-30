@@ -19,12 +19,12 @@ const loadIpSearch=(()=>{
       const backup=m.state==="backup";
       const d=m.details||{};
       const when=t=>stamp.format(new Date(t))+" BDT";
-      const statusCell=backup?"<b>Backup Only</b>":m.state==="installed"?"<b>Installed</b>":
-        `<span class="sd-badge ${tone}">${label}</span>${showAddressNote?"<small>"+addressNote+"</small>":""}`;
-      const evidence=(m.port_state?`<small>Port ${status[m.port_state]?.[0]||"Unknown"} · SNMP ${when(m.port_polled_at)}</small>`:"")+
-        (m.polled_at&&!backup?`<small>${m.kind==="interface"||!m.kind?"":"SNMP · "}${when(m.polled_at)}</small>`:"")+
-        (m.stale_at?`<small>Stale SNMP · ${when(m.stale_at)}</small>`:"")+
-        (m.backup_at?`<small>Backup · ${when(m.backup_at)}</small>`:"");
+      const isInterface=m.kind==="interface"||!m.kind;
+      const statusCell=backup||!isInterface?'<span class="ip-na">N/A</span>':
+        `<span class="sd-badge ${tone}">${label}</span>`;
+      const source=backup?"Backup":m.polled_at?"SNMP":m.stale_at?"SNMP (stale)":"";
+      const captured=backup?m.backup_at:m.polled_at||m.stale_at;
+      const location=source?`<b>${source}</b>${captured?`<small>${when(captured)}</small>`:""}`:"—";
       const address=m.address+(d.wildcard?" wildcard "+d.wildcard:d.last?" – "+d.last:m.prefix_length==null?"":"/"+m.prefix_length);
       const isRoute=m.kind==="route"||m.protocol==="BGP";
       const type=m.protocol==="BGP"?(backup?"BGP Prefix":"BGP route"):m.kind==="route"?(m.protocol||"")+" route":m.protocol;
@@ -36,10 +36,11 @@ const loadIpSearch=(()=>{
       const relation=[isRoute?"Destination subnet":"",m.relation].filter(Boolean).join(" · ");
       return `<tr>
         <td><a class="sd-link" href="/devices/${m.device_id}" title="${esc(m.device_ip)}">${esc(m.device)}</a>${m.vendor?`<small>${esc(m.vendor)}</small>`:""}</td>
-        <td data-label="Interface / Type">${reference}${info?`<small>${esc(info)}</small>`:""}</td>
-        <td class="m" data-label="IP / Subnet">${esc(address)}${relation?`<small class="ip-address-role">${esc(relation)}</small>`:""}<small>Context · ${esc(m.context||"Default / unspecified")}</small></td>
+        <td data-label="Interface / Protocol">${reference}${info?`<small>${esc(info)}</small>`:""}</td>
+        <td class="m" data-label="IP / Subnet">${esc(address)}${relation?`<small class="ip-address-role">${esc(relation)}</small>`:""}<small>Context · ${esc(m.context||"Default / unspecified")}</small>${showAddressNote?`<small>${addressNote}</small>`:""}</td>
         <td>${esc(m.description||"—")}${m.snmp_description&&m.snmp_description!==m.description?`<small>SNMP · ${esc(m.snmp_description)}</small>`:""}${detail}</td>
-        <td data-label="Status / Evidence" class="${backup?"ip-backup-status":""}">${statusCell}${evidence}</td>
+        <td data-label="Status" class="ip-port-status">${statusCell}</td>
+        <td data-label="Location" class="ip-location">${location}</td>
       </tr>`;
     }).join("");
     const broadOnly=kind==="all"&&(r.counts?.default||r.counts?.broad);
@@ -52,12 +53,11 @@ const loadIpSearch=(()=>{
       .replace('data-pg="'+(r.page-1)+'"','data-ip-page="'+(r.page-1)+'" data-ip-nav="prev"')
       .replace('data-pg="'+(r.page+1)+'"','data-ip-page="'+(r.page+1)+'" data-ip-nav="next"');
     out.innerHTML=`<section class="snmp-results" aria-label="IP search results">
-      <header><div><h2>Search results</h2><span>${num(r.count)} ${kind==="broad"?"policy references":"matching results"} · ${num(r.devices)} router${r.devices===1?"":"s"}</span></div>
-      <span>SNMP and configuration backups</span></header>
+      <header><div><h2>Search results</h2><span>${num(r.count)} ${kind==="broad"?"policy references":"matching results"} · ${num(r.devices)} router${r.devices===1?"":"s"}</span></div></header>
       <div class="ip-results-toolbar">${tabs}<button type="button" class="b ip-mobile-sort" data-ip-sort aria-label="Change IP sort direction">IP ${sortDir===1?"↑ Ascending":"↓ Descending"}</button></div>
       ${kind==="broad"?'<p class="ip-search-note">Whole-address-space references are shown for inspection only. They do not establish address ownership or effective policy action.</p>':""}
       ${rows?`<div class="snmp-result-table"><table aria-label="Matching IP and route evidence"><thead><tr>
-      <th>Router Name</th><th>Interface / Type</th>${sortHeading({k:"address",dir:sortDir},"address","IP / Subnet")}<th>Description</th><th>Status / Evidence</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}`:`<p class="sd-empty">${empty}</p>`}
+      <th>Router Name</th><th>Interface / Protocol</th>${sortHeading({k:"address",dir:sortDir},"address","IP / Subnet")}<th>Description</th><th>Status</th><th>Location</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}`:`<p class="sd-empty">${empty}</p>`}
       <p class="ip-search-note">${num(c.devices)} of ${num(c.total)} devices with IP readings · ${num(c.route_devices)} with recent route readings · ${num(c.backup_route_devices)} with indexed backup routes${c.route_missing!=null?` · ${num(c.route_missing)} without route evidence`:""}${c.route_limited?` · ${num(c.route_limited)} large tables need a separate collector`:""}. ${num(c.indexed)} indexed backups · ${num(c.unsupported)} unreadable or unrecognized. Only installed routes have routing-table evidence.</p>
     </section>`;
   }

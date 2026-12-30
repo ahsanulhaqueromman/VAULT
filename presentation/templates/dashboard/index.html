@@ -27,9 +27,9 @@
           <span>Search configs</span>
         </a>
         {% if request.user.role != "viewer" %}
-        <a class="b" id="dashIpSearch" href="{% url 'page-ip-search' %}" aria-label="IP and subnet search" title="Find assigned IP addresses and subnets">
+        <a class="b" id="dashIpSearch" href="{% url 'page-ip-search' %}" aria-label="IP &amp; DAD Search" title="Find IP addresses, subnets and duplicate addresses">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4H6v4m6-4h6v4"/></svg>
-          <span>IP/Subnet Search</span>
+          <span>IP &amp; DAD Search</span>
         </a>
         <a class="b" href="{{ page_urls.devices }}" aria-label="Back up devices">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 18a4.5 4.5 0 0 1-1-8.8A8 8 0 0 1 19 8a5 5 0 0 1 0 10M12 21V11m-4 4 4-4 4 4"/></svg>
