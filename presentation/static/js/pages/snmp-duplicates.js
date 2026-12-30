@@ -28,13 +28,17 @@ const loadIpDuplicates=(()=>{
         ${m.backup_at?`<small>Backup · ${stamp.format(new Date(m.backup_at))} BDT</small>`:""}</div>
     </li>`;
   }
+  function groupAddress(g){
+    const context=g.context?.trim();
+    return `<b class="m">${esc(g.address)}</b>${context?`<span>Context · ${esc(context)}</span>`:""}`;
+  }
   function savedGroup(g,index){
     const ignored=Boolean(g.ignore_id);
     const risk={reported:"Device reported duplicate",high:"High Risk",review:"Review"};
     const when=stamp.format(new Date(g.ignored_at||g.last_seen))+" BDT";
     const title=ignored?"Ignored since "+when:"Last seen "+when+" · "+risk[g.previous_risk];
     return `<section class="sd-group">
-      <header><b class="m">${esc(g.address)}</b><span>Context · ${esc(g.context||"Default / unspecified")}</span><strong>${esc(title)}</strong>
+      <header>${groupAddress(g)}<strong>${esc(title)}</strong>
         ${ignored?`<button class="b" type="button" data-sd-action="${index}">Restore</button>`:""}</header>
       <ul>${g.members.map(m=>`<li class="sd-row"><div>${esc(m.device)}<small>${esc(m.device_ip)}</small></div><div class="m">${esc(m.interface)}</div></li>`).join("")}</ul>
     </section>`;
@@ -47,7 +51,7 @@ const loadIpDuplicates=(()=>{
       Object.keys(statuses).filter(k=>totals[k]).map(k=>totals[k]+" "+statuses[k]).join(" · ");
     const risk=g.confirmed>0?"High Risk · device reports duplicate":g.up_agents>=2?"High Risk · "+up:"Review · "+up;
     return `<section class="sd-group${g.confirmed>0?" sd-priority":g.up_agents>=2?" sd-high-risk":""}">
-      <header><b class="m">${esc(g.address)}</b><span>Context · ${esc(g.context||"Default / unspecified")}</span><strong>${risk}</strong>
+      <header>${groupAddress(g)}<strong>${risk}</strong>
         ${pair?`<button class="b" type="button" data-sd-action="${index}">Ignore pair</button>`:""}</header>
       ${g.reason?`<p class="sd-reason">${esc(g.reason)}</p>`:""}
       <ul>${g.members.map(member).join("")}</ul>
@@ -186,7 +190,7 @@ const loadIpDuplicates=(()=>{
       title:restore?"Restore duplicate detection?":"Ignore this router pair?",
       message:restore?"This rule will be removed for everyone. Matching conflicts will appear again.":
         "Hide this IP for these two routers in this context for everyone, including alerts and backup review. A third router or a device-reported duplicate will still appear.",
-      detail:[g.address,g.context||"Default / unspecified",...pair.values()].join(" · "),
+      detail:[g.address,g.context?.trim(),...pair.values()].filter(Boolean).join(" · "),
       confirm:restore?"Restore":"Ignore pair",danger:false,warn:!restore,
       run:()=>api("/api/snmp/duplicate-ips",J("POST",payload))
     });

@@ -33,11 +33,12 @@ const loadIpSearch=(()=>{
       const reference=isInterface||m.kind==="configured"?`<span class="m ip-interface-name">${esc(m.interface||"—")}</span>`:
         `<span class="ip-result-type route-type">${esc(type||"Route")}</span>${m.outgoing_interface?`<small>Out: <span class="m">${esc(m.outgoing_interface)}</span></small>`:""}${m.next_hop?`<small>Next hop: <span class="m">${esc(m.next_hop)}</span></small>`:""}`;
       const detail=d.line?`<details class="ip-config"><summary>Configuration</summary><code><mark>${esc(d.line)}</mark></code></details>`:"";
+      const context=m.context?.trim();
       const relation=[isRoute?"Destination subnet":"",m.relation].filter(Boolean).join(" · ");
       return `<tr>
         <td><a class="sd-link" href="/devices/${m.device_id}" title="${esc(m.device_ip)}">${esc(m.device)}</a>${m.vendor?`<small>${esc(m.vendor)}</small>`:""}</td>
         <td data-label="Interface / Protocol">${reference}${info?`<small>${esc(info)}</small>`:""}</td>
-        <td class="m" data-label="IP / Subnet">${esc(address)}${relation?`<small class="ip-address-role">${esc(relation)}</small>`:""}<small>Context · ${esc(m.context||"Default / unspecified")}</small>${showAddressNote?`<small>${addressNote}</small>`:""}</td>
+        <td class="m" data-label="IP / Subnet">${esc(address)}${relation?`<small class="ip-address-role">${esc(relation)}</small>`:""}${context?`<small>Context · ${esc(context)}</small>`:""}${showAddressNote?`<small>${addressNote}</small>`:""}</td>
         <td>${esc(m.description||"—")}${m.snmp_description&&m.snmp_description!==m.description?`<small>SNMP · ${esc(m.snmp_description)}</small>`:""}${detail}</td>
         <td data-label="Status" class="ip-port-status">${statusCell}</td>
         <td data-label="Location" class="ip-location">${location}</td>

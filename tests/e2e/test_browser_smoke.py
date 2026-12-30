@@ -2084,7 +2084,7 @@ class BrowserSmokeTests(unittest.TestCase):
             groups = [{"address": "10.10.10.1", "context": "", "count": 2, "agents": 2, "up": 2, "up_agents": 2, "members": [member, peer]}]
             current_page=int(params.get("page",["1"])[0])
             size=int(params.get("size",["10"])[0])
-            if current_page==2: groups[0]["address"]="10.10.10.2"
+            if current_page==2: groups[0].update(address="10.10.10.2", context="Campus & Lab")
             route.fulfill(json={"total": 16, "priority": 16, "pages": 2 if size==10 else 1, "page": current_page, "size":size, "minutes": 35,
                                 "coverage": {"devices": 2, "total": 3, "legacy": 0, "addresses": 2},
                                 "groups": [] if params.get("tier") == ["other"] else groups})
@@ -2094,6 +2094,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.page.locator('a[data-tab="ip-search"]').click()
         panel = self.page.locator("#snmpDuplicates")
         expect(panel).to_contain_text("Both ports Up")
+        expect(panel.locator(".sd-group header")).not_to_contain_text("Context")
         expect(panel.locator(".sd-state").first).to_contain_text("28 Dec 2026")
         expect(panel.locator(".sd-state").first).not_to_contain_text("SNMP")
         expect(panel.locator("#snmpDupTitle")).to_have_text("Duplicate Address Detection")
@@ -2106,6 +2107,7 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(panel.locator(".sd-controls #sdPageSize")).to_have_count(0)
         panel.get_by_role("button",name="Next",exact=True).click()
         expect(panel).to_contain_text("10.10.10.2")
+        expect(panel.locator(".sd-group header")).to_contain_text("Context · Campus & Lab")
         expect(panel.locator(".pager[data-pager=snmpDuplicates]")).to_contain_text("Page 2 of 2")
         panel.get_by_role("button",name="Previous",exact=True).click()
         expect(panel).to_contain_text("10.10.10.1")
@@ -2138,7 +2140,7 @@ class BrowserSmokeTests(unittest.TestCase):
             row = {"address":"2001:db8::25", "prefix_length":64, "device":"Edge", "device_id":1,
                    "device_ip":"192.0.2.1", "interface":"Gi0/1", "description":"Campus uplink",
                    "context":"", "state":"up", "polled_at":"2026-12-29T06:43:00Z"}
-            extra=[{**row,"address":"2001:db8::26","state":"down","address_status":"inaccessible"},
+            extra=[{**row,"address":"2001:db8::26","state":"down","address_status":"inaccessible","context":"Campus"},
                    {**row,"address":"2001:db8::27","state":"admin-down","address_status":"inaccessible"},
                    {**row,"address":"2001:db8::28","state":"up","address_status":"duplicate"}]
             route.fulfill(json={"query":request["q"], "coverage":{"devices":1, "total":2}, "minutes":35,
@@ -2153,6 +2155,8 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(results.locator("tbody td").nth(1)).not_to_contain_text("Interface IP")
         expect(results.locator("tbody td").nth(1)).to_contain_text("Gi0/1")
         expect(results.locator("tbody td").nth(2)).to_contain_text("2001:db8::25/64")
+        expect(results.locator("tbody td").nth(2)).not_to_contain_text("Context")
+        expect(results.locator("tbody tr").nth(1)).to_contain_text("Context · Campus")
         expect(results.locator("tbody td").nth(2)).not_to_contain_text("Assigned IP")
         expect(results.locator("tbody td").nth(4).locator(".sd-badge")).to_have_text("Up")
         expect(results.locator("tbody tr").nth(1).locator("td").nth(4).locator(".sd-badge")).to_have_text("Down")
