@@ -22,7 +22,7 @@ const loadIpSearch=(()=>{
       const statusCell=backup?"<b>Backup Only</b>":m.state==="installed"?"<b>Installed</b>":
         `<span class="sd-badge ${tone}">${label}</span>${showAddressNote?"<small>"+addressNote+"</small>":""}`;
       const evidence=(m.port_state?`<small>Port ${status[m.port_state]?.[0]||"Unknown"} · SNMP ${when(m.port_polled_at)}</small>`:"")+
-        (m.polled_at&&!backup?`<small>SNMP · ${when(m.polled_at)}</small>`:"")+
+        (m.polled_at&&!backup?`<small>${m.kind==="interface"||!m.kind?"":"SNMP · "}${when(m.polled_at)}</small>`:"")+
         (m.stale_at?`<small>Stale SNMP · ${when(m.stale_at)}</small>`:"")+
         (m.backup_at?`<small>Backup · ${when(m.backup_at)}</small>`:"");
       const address=m.address+(d.wildcard?" wildcard "+d.wildcard:d.last?" – "+d.last:m.prefix_length==null?"":"/"+m.prefix_length);
