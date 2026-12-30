@@ -19,7 +19,7 @@ const loadIpDuplicates=(()=>{
       <div class="sd-state"><b class="sd-badge ${m.state==="admin-down"?"admin":esc(m.state)}">${statuses[m.state]||"Unknown"}</b>
         ${m.address_status==="duplicate"?'<small>Duplicate address</small>':""}
         ${m.port_state?`<small>Port ${statuses[m.port_state]||"Unknown"} · SNMP ${stamp.format(new Date(m.port_polled_at))} BDT</small>`:""}
-        ${m.polled_at?`<small>SNMP · ${stamp.format(new Date(m.polled_at))} BDT</small>`:""}
+        ${m.polled_at?`<small>${stamp.format(new Date(m.polled_at))} BDT</small>`:""}
         ${m.backup_at?`<small>Backup · ${stamp.format(new Date(m.backup_at))} BDT</small>`:""}</div>
     </li>`;
   }
