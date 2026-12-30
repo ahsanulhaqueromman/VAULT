@@ -4,6 +4,7 @@ Configured BGP announcements are not learned BGP paths. Never infer routes
 from an ACL, peer address, interface IP or an unrecognised command.
 """
 
+import io
 import ipaddress
 import re
 import shlex
@@ -132,6 +133,8 @@ def parse_routes(tables, roots, context="", descriptions=None):
 
 
 def _words(line):
+    if not any(c in line for c in ('"', "'", "\\")):
+        return line.split()
     try:
         return shlex.split(line, comments=False)
     except ValueError:
@@ -144,6 +147,31 @@ def _fact(net, protocol, context="", hop="", interface="", desc=""):
     return RouteFact(str(net), protocol, context[:128], interface[:120], hop[:45], desc[:255])
 
 
+def config_lines(text):
+    """Rewind the verified payload for each pass without copying a list of lines."""
+    if isinstance(text, bytes):
+        with io.TextIOWrapper(io.BytesIO(text), encoding="utf-8-sig", errors="replace") as stream:
+            yield from stream
+    else:
+        with io.StringIO(text, newline=None) as stream:
+            yield from stream
+
+
+def _logical_lines(text):
+    pending = ""
+    for number, raw in enumerate(config_lines(text), 1):
+        raw = raw.rstrip()
+        if not pending and raw.lstrip().startswith(("! ", "# ")):
+            continue
+        if len(raw) + len(pending) > 16384:
+            raise ValueError("Oversized configuration line")
+        if raw.endswith("\\"):
+            pending += raw[:-1] + " "
+            continue
+        yield number, pending + raw
+        pending = ""
+
+
 def configured_routes(text):
     """Parse explicit route destinations and configured BGP network statements.
 
@@ -153,16 +181,6 @@ def configured_routes(text):
     """
     from domain.backups.secret_masking import mask_line
 
-    lines = []
-    pending = ""
-    for raw in text.splitlines():
-        if len(raw) + len(pending) > 16384:
-            raise ValueError("Oversized configuration line")
-        if raw.rstrip().endswith("\\"):
-            pending += raw.rstrip()[:-1] + " "
-            continue
-        lines.append(pending + raw)
-        pending = ""
     bgp = False
     context = ""
     mt = ""
@@ -170,7 +188,7 @@ def configured_routes(text):
     entry = None
     junos = []
     local_as = family = ""
-    for number, raw in enumerate(lines, 1):
+    for number, raw in _logical_lines(text):
         line = raw.strip()
         if not line or line.startswith(("#", "!")):
             continue
@@ -226,7 +244,7 @@ def configured_routes(text):
             continue
         if cmd == "set" and entry is not None and len(w) >= 3:
             if low[1] in ("dst", "dst6", "prefix", "prefix6"):
-                destination_line = line
+                destination_line, destination_number = line, number
             entry[low[1]] = w[2:]
             continue
         if cmd == "next" and entry is not None:
@@ -244,7 +262,7 @@ def configured_routes(text):
                 )
             entry = None
             if fact:
-                line = destination_line
+                line, number = destination_line, destination_number
                 yield located(fact)
             continue
         if cmd == "end" and forti:

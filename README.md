@@ -373,7 +373,8 @@ Re-take them with <a href="docs/screenshots/capture.py">docs/screenshots/capture
 | Network | **Device Inventory** | Add, edit and delete devices; live ping; back up one, a selection or all; assign SNMP profile; filter by online, offline or failed. Each device's page (`/devices/<id>`) has **Configuration Backups** and **Hardware &amp; Ports (SNMP)** tabs |
 | | **Configuration Backups** | Every saved version per device and date: view, compare two versions, download (one or all as zip), Config search |
 | | **Change Reports** | What changed on each device over a period, version by version; export CSV or PDF |
-| Data Center &gt; Rack Diagram | **Rack Elevation** | Interactive front/rear cabinet U-slot elevation diagram with live SNMP health badges and PDF export |
+| Tools | **IP &amp; DAD Search** | Search IP addresses and subnets, review duplicates and manage ignored router pairs |
+| Tools &gt; Rack Diagram | **Rack Elevation** | Interactive front/rear cabinet U-slot elevation diagram with live SNMP health badges and PDF export |
 | | **Sites &amp; Cabinets** | Data center sites, rows/rooms, and rack cabinets with height (U) and power limits |
 | | **Mounted Assets** | Search and manage all rack-mounted devices and hardware assets across cabinets |
 | | **Space &amp; Power** | Rack U capacity and power budget utilization across all sites and cabinets |

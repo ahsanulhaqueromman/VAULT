@@ -140,3 +140,51 @@ interface Vlan9
         self.assertEqual([r.ownership for r in rows if r.ownership], ["shared"])
         (pool,) = [r for r in rows if r.protocol == "NAT"]
         self.assertEqual((pool.details["first"], pool.details["last"]), ("198.51.100.10", "198.51.100.20"))
+
+    def test_malformed_operands_do_not_discard_other_assignments(self):
+        rows = list(inventory("""ip nat pool BAD 10.2.0.2 10.2.0.1 netmask 255.255.255.0
+ip ip-prefix BAD permit 10.0.0.0 99
+interface Vlan2
+ ip address 10.2.0.1/24
+"""))
+        self.assertEqual([row.prefix for row in rows], ["10.2.0.1/32"])
+
+    def test_byte_input_literals_are_not_ownership_or_unknown_command_text(self):
+        from domain.snmp.config_inventory import indexed_inventory
+        text = ("! " + "x" * 20000 + "\r\nntp server 2001:0db8::A\r\n"
+                "custom address=203.0.113.1,203.0.113.2\n"
+                "username test password 192.0.2.1\n"
+                "snmp-server community 192.0.2.2\n"
+                "-----BEGIN PRIVATE KEY-----\n10.0.0.1\n-----END PRIVATE KEY-----\n"
+                "interface Vlan2\n ip address 10.2.0.1/24\n")
+        rows = list(indexed_inventory(text.encode()))
+        self.assertEqual([r.prefix for r in rows], [
+            "10.2.0.1/32", "2001:db8::a/128", "203.0.113.1/32", "203.0.113.2/32"
+        ])
+        self.assertTrue(all(not r.ownership and set(r.details) == {"number"} for r in rows[1:]))
+
+    def test_nested_fortios_ipv6_and_secondary_keep_parent_interface_and_source_line(self):
+        from domain.snmp.config_inventory import indexed_inventory
+        rows = list(indexed_inventory("""config system interface
+ edit "port1"
+ set ip 10.40.0.1 255.255.255.0
+ config secondaryip
+  edit 1
+  set ip 10.50.0.1 255.255.255.0
+  next
+ end
+ config ipv6
+  set ip6-address 2001:db8::1/64
+ end
+ set vrf 4
+ next
+end
+config system snmp community
+ edit 1
+ set name "192.0.2.88"
+ next
+end""", "fortinet"))
+        self.assertEqual([(r.prefix, r.details["number"]) for r in rows], [
+            ("10.40.0.1/32", 3), ("10.50.0.1/32", 6), ("2001:db8::1/128", 10)
+        ])
+        self.assertTrue(all(r.interface == "port1" and r.context == "4" for r in rows))

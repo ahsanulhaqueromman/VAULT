@@ -1,6 +1,6 @@
 # Duplicate IP investigation
 
-Open **Network → IP & Subnet Search** as an operator or administrator.
+Open **Tools → IP & DAD Search** as an operator or administrator.
 The Duplicate IP report covers the fleet and retains its own filter and page
 when you search. Changing the filter never sends a packet. The list shows
 10, 50 or 100 complete groups, each keyed by canonical address and routing
@@ -15,17 +15,44 @@ scope in the key.
   declaration. The second is a candidate requiring investigation.
 - **Review** includes mixed or inactive ports, uncertain context and possible
   static translation ownership. Interface bindings require current IP-MIB
-  confirmation; a backup-only interface never generates a finding.
-- **Backup Only** is reserved for non-interface configuration evidence such
-  as explicit static translation ownership. An Up IF-MIB port alone cannot
-  confirm an IP binding.
+  confirmation for live findings. A port being Up cannot confirm an IP.
+- **Backup review** compares explicit interface assignments from the latest
+  eligible backup of each device. It excludes shared and scoped addresses,
+  policies and routes. A finding here has no effect on live alerts. Check
+  dates and VRFs before acting. **Backup Only** denotes configuration
+  evidence, including possible static NAT ownership in the live Review list.
 - A reading older than the configured inventory interval plus five minutes
-  is excluded from interface search and duplicate analysis. Failed or
+  is excluded from live interface search and active duplicate analysis. Failed or
   incomplete replacement polls clear the prior inventory. Disabled, replaced
   and repointed devices cannot supply current SNMP evidence.
 - **Missing** shows devices without current IP readings and their last poll,
   including disabled, failed, stale and empty readings. Check the indexed
   backup count and recent route coverage separately.
+
+## Missing and intentionally shared addresses
+
+Use the **IP or CIDR** filter inside Duplicate Address Detection to narrow
+the selected report. **Reset** clears it independently of the main search.
+
+**History** keeps one observation per canonical IP, context and scope. The
+worker records live findings and the report records complete live groups
+seen between worker passes. Last seen is the time of comparison, in
+Bangladesh time. A later observation updates the earlier entry. Loss of
+a reading, a failed refresh or an ignored pair does not erase the record.
+History includes active and past findings, with the previous router names,
+management addresses and ports. It has no automatic expiry and starts after
+upgrade. A past finding cannot itself generate an alert.
+
+Use **Ignore pair** on a current two-device candidate or backup review group
+to acknowledge intentional sharing. Verify both routers and the context in
+the confirmation dialog. Operators and administrators can apply this
+fleet-wide rule. It affects active reports, alerts and backup review. IP
+search and History remain available. A third device, another VRF, a
+management address mismatch, a recorded device replacement or an explicit
+device-reported duplicate bypasses suppression. **Ignored → Restore**
+removes the rule. Both actions are audited.
+
+## Comparison rules
 
 The comparison keeps the newest observation of each agent, context and
 interface index, including secondary addresses. Multiple inventory aliases

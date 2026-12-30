@@ -183,6 +183,9 @@ class DjangoSnmpRepository:
     def duplicate_ips(self, **options):
         return ip_report.duplicate_ips(**options)
 
+    def change_ignore(self, **options):
+        return ip_report.change_ignore(**options)
+
     def missing_ip_devices(self, **options):
         return ip_report.missing_devices(**options)
 

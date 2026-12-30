@@ -1,6 +1,7 @@
 """Fleet comparisons of current SNMP address evidence. Never polls a device."""
 
 from datetime import timedelta
+import json
 from ipaddress import ip_address, ip_network
 
 from django.db import connection, transaction
@@ -15,17 +16,18 @@ from django.db.models import (
     IntegerField,
     OuterRef,
     Q,
-    Sum,
     Value,
     When,
 )
 from django.db.models.functions import Cast, Coalesce, Concat
 from django.db.models.fields.json import KeyTextTransform
 
+from domain.shared.errors import Conflict, NotFound
 from domain.snmp.config_inventory import port_key, safe
 from infrastructure.devices.models import Device, Replacement
-from infrastructure.snmp.models import SnmpAddress
+from infrastructure.snmp.models import IpAnalysis, IpConflictIgnore, IpConflictHistory, SnmpAddress
 
+ANALYSIS_LOCK = 0x5641554C544950
 GROUP_SIZE = 10
 MEMBER_SIZE = 10
 
@@ -67,9 +69,9 @@ def _current(since, now):
 
 
 def _coverage(rows):
-    devices = rows.values("device_id").annotate(n=Count("pk"), old=Count("pk", filter=Q(source="ipAddrTable")))
-    coverage = devices.aggregate(
-        devices=Count("*"), addresses=Sum("n", default=0), legacy=Count("old", filter=Q(old__gt=0))
+    coverage = rows.aggregate(
+        devices=Count("device_id", distinct=True), addresses=Count("pk"),
+        legacy=Count("device_id", distinct=True, filter=Q(source="ipAddrTable")),
     )
     coverage["total"] = Device.objects.count()
     return coverage
@@ -131,7 +133,7 @@ def _address_filter(query):
             # PostgreSQL inet ordering respects octets and IPv6 compression.
             match = Q(host_ip__range=(str(query.network.network_address), str(query.network.broadcast_address)))
         if query.suffix:
-            match |= Q(address__endswith="." + ".".join(map(str, query.suffix)))
+            match |= Q(address__endswith=query.suffix_text)
     return match
 
 
@@ -193,7 +195,7 @@ def _port_evidence(items, since, now):
             item["port_state"], item["port_polled_at"] = port
 
 
-def search_ips(since, now, query, page, size, suggest, kind="all", minutes=35, direction="asc"):
+def search_ips(since, now, query, page, size, suggest, kind="all", minutes=35, direction="asc", include_config=False):
     # Counts, sorted keys and their details must describe the same publication.
     # In an existing transaction its caller owns the isolation level.
     standalone = connection.get_autocommit()
@@ -201,30 +203,35 @@ def search_ips(since, now, query, page, size, suggest, kind="all", minutes=35, d
         if standalone:
             with connection.cursor() as cursor:
                 cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        return _search(since, now, query, page, size, suggest, kind, minutes, direction)
+        return _search(since, now, query, page, size, suggest, kind, minutes, direction, include_config)
 
 
-def _search(since, now, query, page, size, suggest, kind, minutes, direction):
+def _search(since, now, query, page, size, suggest, kind, minutes, direction, include_config):
     from infrastructure.snmp.models import RouteEntry
     from infrastructure.snmp.route_report import BGP, REFERENCES, matching_routes, serialize_route
 
     rows = _current(since, now)
     assignments = _latest_assignments(rows, query)
-    if suggest:
-        ips = list(assignments.order_by("address").values_list("address", flat=True).distinct()[:15])
-        if len(ips) < 15 and query.network is not None:
-            routes, _, _ = matching_routes(query, now, minutes)
-            routes = routes.exclude(protocol="Interface IP").filter(
-                start__gte=int(query.network.network_address), end__lte=int(query.network.broadcast_address)
-            )
-            prefixes = routes.order_by("prefix").values_list("prefix", flat=True).distinct()[: 15 - len(ips)]
-            ips.extend(p for p in prefixes if p not in ips)
-        return {"ips": ips}
     routes, live, backup = matching_routes(query, now, minutes)
-    # Interface bindings come exclusively from valid recent IP-MIB readings.
-    routes = routes.exclude(protocol="Interface IP")
+    # Preserve the SNMP-only interface contract for older API clients.
+    if not include_config and kind != "configured":
+        routes = routes.exclude(protocol="Interface IP")
+    if suggest:
+        ips = list(assignments.order_by("host_ip").values_list("address", flat=True).distinct()[:15])
+        if len(ips) < 15 and (query.network or query.suffix or include_config):
+            hosts = routes.filter(protocol__in=("Interface IP", "IP literal")).order_by("start").values_list(
+                "prefix", flat=True
+            ).distinct()[:15]
+            ips.extend(host for prefix in hosts if (host := prefix.split("/")[0]) not in ips)
+            if len(ips) < 15 and query.network:
+                prefixes = routes.exclude(protocol__in=("Interface IP", "IP literal")).filter(
+                    start__gte=int(query.network.network_address), end__lte=int(query.network.broadcast_address),
+                    family=query.network.version,
+                ).order_by("start").values_list("prefix", flat=True).distinct()[:15]
+                ips.extend(p for p in prefixes if p not in ips)
+        return {"ips": ips[:15]}
     filters = {
-        "interface": Q(protocol="Interface IP"),
+        "configured": Q(protocol="Interface IP"),
         "bgp": Q(protocol__in=BGP),
         "reference": Q(protocol__in=REFERENCES),
     }
@@ -233,12 +240,15 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction):
     # thousands of pages ahead of real host hits. Explicit /0 includes all.
     defaults = Q(pk__isnull=True)
     broad = Q(pk__isnull=True)
-    net = query.network or (ip_network(query.address) if query.address else None)
+    net = query.target
     if net and net.prefixlen:
+        hop_match = Q(hop_ip__range=(str(net.network_address), str(net.broadcast_address)))
+        if query.suffix:
+            hop_match |= Q(next_hop__endswith=query.suffix_text)
         defaults = (
             Q(prefix_length=0, family=net.version)
             & (filters["route"] | Q(protocol="BGP"))
-            & (Q(next_hop="") | ~Q(hop_ip__range=(str(net.network_address), str(net.broadcast_address))))
+            & (Q(next_hop="") | ~hop_match)
         )
         # A whole-address-space policy is not an address-specific reference.
         # Keep it inspectable, but outside the normal search and References.
@@ -259,13 +269,16 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction):
         devices=Count("device_id", distinct=True),
         interfaces=Count(interface_key, distinct=True),
     )
-    counts = {**route_counts, "interface": route_counts["interface"] + assignment_stats["count"]}
-    if kind != "all":
+    counts = {**route_counts, "interface": assignment_stats["count"]}
+    if kind == "interface":
+        routes = routes.none()
+    elif kind != "all":
         routes = routes.filter(filters[kind])
     elif route_counts["default"] or route_counts["broad"]:
         routes = routes.exclude(defaults | broad)
     ic = assignment_stats["count"] if kind in ("all", "interface") else 0
-    rc = sum(route_counts.values()) - route_counts["default"] - route_counts["broad"] if kind == "all" else route_counts[kind]
+    regular_routes = sum(route_counts.values()) - route_counts["default"] - route_counts["broad"]
+    rc = regular_routes if kind == "all" else route_counts.get(kind, 0)
     total = ic + rc
     pages = max(1, (total + size - 1) // size)
     page = min(page, pages)
@@ -348,7 +361,9 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction):
         results = [
             hydrated[(k["sort_kind"], k["row_id"])] for k in page_keys if (k["sort_kind"], k["row_id"]) in hydrated
         ]
-    if ic and rc:
+    if total <= size:
+        devices = len({item["device_id"] for item in results})
+    elif ic and rc:
         devices = (
             assignments.order_by()
             .values_list("device_id", flat=True)
@@ -362,23 +377,24 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction):
     coverage = _coverage(rows)
     from infrastructure.snmp.models import RouteSnapshot
 
-    coverage["indexed"] = backup.count()
     coverage["unsupported"] = RouteSnapshot.objects.filter(
         source="backup", status__in=["failed", "no-prefixes"]
     ).count()
-    backup = backup.filter(
-        Exists(RouteEntry.objects.filter(snapshot_id=OuterRef("pk"), protocol__in=("Static", "Aggregate", "BGP")))
-    )
-    route_cov = RouteSnapshot.objects.filter(
-        Q(pk__in=live.values("pk")) | Q(pk__in=backup.values("pk"))
-    ).aggregate(
-        route_devices=Count("device_id", distinct=True, filter=Q(source="snmp")),
-        backup_route_devices=Count("device_id", distinct=True, filter=Q(source="backup")),
-        route_covered=Count("device_id", distinct=True),
-    )
+    # Each side is unique per device. Count coverage in one pass over eligible
+    # snapshots, without repeating the recovery-point and collision checks.
+    route_entries = RouteEntry.objects.filter(snapshot_id=OuterRef("pk"), protocol__in=("Static", "Aggregate", "BGP"))
+    backup_sql, backup_args = backup.values("device_id", has_route=Exists(route_entries)).query.sql_with_params()
+    live_sql, live_args = live.values("device_id").query.sql_with_params()
+    with connection.cursor() as cursor:
+        cursor.execute(f"""
+            SELECT count(b.device_id), count(l.device_id), count(*) FILTER (WHERE b.has_route),
+                   count(*) FILTER (WHERE l.device_id IS NOT NULL OR b.has_route)
+            FROM ({backup_sql}) b FULL JOIN ({live_sql}) l USING (device_id)
+        """, (*backup_args, *live_args))
+        indexed, recent, configured, covered = cursor.fetchone()
     coverage.update(
-        **route_cov,
-        route_missing=max(0, coverage["total"] - route_cov["route_covered"]),
+        indexed=indexed, route_devices=recent, backup_route_devices=configured, route_covered=covered,
+        route_missing=max(0, coverage["total"] - covered),
         route_limited=RouteSnapshot.objects.filter(
             source="snmp", status="limited", device_ip=F("device__ip")
         ).count(),
@@ -386,16 +402,14 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction):
     return {
         "count": total,
         "devices": devices,
-        "interfaces": (assignment_stats["interfaces"] + route_counts["interface"])
-        if kind in ("all", "interface")
-        else 0,
+        "interfaces": assignment_stats["interfaces"] if kind in ("all", "interface") else 0,
         "query": query.text,
         "page": page,
         "pages": pages,
         "size": size,
         "kind": kind,
         "direction": direction,
-        "counts": {**counts, "all": sum(counts.values()) - counts["default"] - counts["broad"]},
+        "counts": {**counts, "all": regular_routes + counts["interface"]},
         "rows": results,
         "coverage": coverage,
     }
@@ -403,7 +417,7 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction):
 
 # Compare narrow ownership rows before fetching any member payloads. The
 # only interpolated SQL comes from the ORM or fixed predicates below.
-_DUPLICATES = """
+_LIVE_EVIDENCE = """
 WITH ranked AS MATERIALIZED (
     SELECT r.*,
            dense_rank() OVER (PARTITION BY agent, context, if_index ORDER BY polled_at DESC, device_id) AS rank,
@@ -431,16 +445,41 @@ WITH ranked AS MATERIALIZED (
     WHERE (a.id IS NOT NULL OR b.ownership='nat')
       AND (coalesce(a.scope,'')='' OR (a.address_status='duplicate' AND NOT a.stale))
       AND (coalesce(b.ownership,'')!='shared' OR (a.address_status='duplicate' AND NOT a.stale))
-), candidates AS MATERIALIZED (
+)
+"""
+
+# Only explicit assignments from eligible recovery points. Compare these in a
+# separate, on-demand report. They must never feed live risk or notifications.
+_BACKUP_EVIDENCE = """
+WITH bindings AS (
+    SELECT DISTINCT ON (dev, address, context, port_key) *
+    FROM ({configured}) c
+    ORDER BY dev, address, context, port_key, (ownership='shared') DESC, id
+), evidence AS (
+    SELECT NULL::bigint AS live_id, id AS backup_id, dev AS device_id,
+           coalesce(pinned,management) AS agent, context, address, '' AS scope,
+           'backup' AS state, NULL::text AS status, matched, ownership, true AS uncertain
+    FROM bindings WHERE ownership='assigned'
+)
+"""
+
+_DUPLICATES = """, grouped AS (
     SELECT address, context, scope, count(*) AS assignments, count(DISTINCT agent) AS agents,
            count(*) FILTER (WHERE state='up') AS up,
            count(DISTINCT agent) FILTER (WHERE state='up' AND NOT uncertain
                AND status IN ('preferred','deprecated','unknown')) AS up_agents,
            count(*) FILTER (WHERE status='duplicate') AS confirmed,
-           bool_or(live_id=%s) AS anchored
+           bool_or(live_id=%s) AS anchored,
+           min(device_id) AS first_id, max(device_id) AS second_id, count(DISTINCT device_id) AS devices
     FROM evidence
     GROUP BY address,context,scope
     HAVING (bool_or(status='duplicate') OR min(agent)<>max(agent)) AND bool_or(matched)
+), candidates AS MATERIALIZED (
+    SELECT g.* FROM grouped g
+    WHERE g.devices<>2 OR g.scope<>'' OR g.confirmed>0 OR NOT EXISTS (
+        SELECT 1 FROM ({ignores}) i
+        WHERE (i.address,i.context,i.first_id,i.second_id)=(g.address,g.context,g.first_id,g.second_id)
+    )
 ), stats AS (
     SELECT count(*) AS total, count(*) FILTER (WHERE confirmed=0 AND up_agents>=2) AS priority,
            count(*) FILTER (WHERE confirmed>0) AS confirmed_total,
@@ -448,6 +487,25 @@ WITH ranked AS MATERIALIZED (
     FROM candidates
 )
 """
+# History stores the last observation, never used as a current owner or alert.
+_HISTORY = """, remembered AS (
+    INSERT INTO snmp_ipconflicthistory AS h (address,context,scope,last_seen,risk,members)
+    SELECT c.address,c.context,c.scope,%s,
+           CASE WHEN c.confirmed>0 THEN 'reported' WHEN c.up_agents>=2 THEN 'high' ELSE 'review' END,
+           jsonb_agg(jsonb_build_object('device_id',r.device_id,'device',coalesce(nullif(d.name,''),d.ip),
+               'device_ip',d.ip,'interface',coalesce(a.interface,b.interface,'')) ORDER BY r.device_id,r.live_id,r.backup_id)
+    FROM candidates c JOIN evidence r USING (address,context,scope)
+    JOIN devices_device d ON d.id=r.device_id
+    LEFT JOIN snmp_snmpaddress a ON a.id=r.live_id
+    LEFT JOIN snmp_routeentry b ON b.id=r.backup_id
+    GROUP BY c.address,c.context,c.scope,c.confirmed,c.up_agents
+    ORDER BY c.address,c.context,c.scope
+    ON CONFLICT (address,context,scope) DO UPDATE
+    SET last_seen=excluded.last_seen,risk=excluded.risk,members=excluded.members
+    WHERE h.last_seen<excluded.last_seen
+)
+"""
+
 # Publish additions, changes and removals in the same database snapshot.
 # Unchanged groups incur no UPDATE, even when successive inventory polls
 # replace every underlying SNMP row with a new primary key.
@@ -468,7 +526,7 @@ SELECT * FROM stats
 """
 
 _DUPLICATE_PAGE = """, selected AS MATERIALIZED (
-    SELECT * FROM candidates WHERE {tier} AND (%s OR anchored)
+    SELECT * FROM candidates WHERE ({tier}) AND (%s OR anchored) AND (%s OR context=%s)
     ORDER BY confirmed DESC, up_agents DESC, up DESC, assignments DESC, address::inet, context, scope
     LIMIT %s OFFSET (SELECT least(%s, greatest(0,(filtered-1)/%s))*%s FROM stats)
 ), peers AS (
@@ -551,17 +609,106 @@ def _explanation(item):
     )
 
 
+def _valid_ignores():
+    replaced = Replacement.objects.filter(detected_at__gt=OuterRef("created_at")).filter(
+        Q(device_id=OuterRef("first_id")) | Q(device_id=OuterRef("second_id"))
+    )
+    return IpConflictIgnore.objects.filter(~Exists(replaced), first_ip=F("first__ip"), second_ip=F("second__ip"))
+
+
+def _saved_report(tier, subnet, page, size, coverage):
+    if tier == "ignored":
+        rows = _valid_ignores().select_related("first", "second").order_by("-created_at", "-pk")
+    else:
+        rows = IpConflictHistory.objects.order_by("-last_seen", "-pk")
+    if subnet:
+        rows = rows.alias(host_ip=Cast("address", GenericIPAddressField())).filter(_address_filter(subnet))
+    total = rows.count()
+    pages = max(1, (total + size - 1) // size)
+    page = min(page, pages)
+    groups = []
+    for row in rows[(page - 1) * size : page * size]:
+        item = dict(address=row.address, context=row.context)
+        if tier == "ignored":
+            members = [dict(device_id=d.pk, device=d.name or d.ip, device_ip=d.ip, interface="")
+                       for d in (row.first, row.second)]
+            item.update(ignore_id=row.pk, ignored_at=row.created_at, members=members)
+        else:
+            item.update(last_seen=row.last_seen, previous_risk=row.risk, members=row.members, scope=row.scope)
+        groups.append(item)
+    return dict(coverage=coverage, total=total, filtered=total, priority=0, confirmed_total=0,
+                size=size, page=page, pages=pages, groups=groups)
+
+
+@transaction.atomic
+def change_ignore(now, *, ignore_id=None, address=None, context="", device_ids=None, since=None, tier="all"):
+    # Serialize rule changes with background publication so stale counts cannot
+    # be republished after the notification cache is invalidated.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [ANALYSIS_LOCK])
+    if ignore_id is not None:
+        rule = IpConflictIgnore.objects.filter(pk=ignore_id).first()
+        if not rule:
+            raise NotFound("This rule no longer exists")
+        rule.delete()
+    else:
+        from domain.snmp.ip_query import parse_address_query
+
+        members = list(Device.objects.select_for_update().filter(pk__in=device_ids).order_by("pk"))
+        if len(members) != 2:
+            raise Conflict("The devices changed. Refresh the report.")
+        report = _compare(since, now, "", tier, 1, None, parse_address_query(address), 1, only_context=context)
+        if not any(
+            g["context"] == context and not g["scope"] and not g["confirmed"]
+            and {m["device_id"] for m in g["members"]} == set(device_ids)
+            for g in report["groups"]
+        ):
+            raise Conflict("This pair changed or a device reported a duplicate. Refresh the report.")
+        first, second = members
+        rule, _ = IpConflictIgnore.objects.update_or_create(
+            address=address, context=context, first=first, second=second,
+            defaults=dict(first_ip=first.ip, second_ip=second.ip, created_at=now),
+        )
+    IpAnalysis.objects.filter(pk=1).delete()
+    return dict(address=rule.address, context=rule.context, devices=[rule.first_id, rule.second_id])
+
+
+def _remember_visible(groups, now):
+    # A short-lived conflict can be seen between two worker passes. Record
+    # complete visible groups after the read-only snapshot. A delayed response
+    # cannot overwrite a later observation. Order keys consistently for writers.
+    observations = [
+        dict(address=g["address"], context=g["context"], scope=g["scope"],
+             risk="reported" if g["confirmed"] else "high" if g["up_agents"] >= 2 else "review",
+             members=[{k: m[k] for k in ("device_id", "device", "device_ip", "interface")} for m in g["members"]])
+        for g in groups
+    ]
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            INSERT INTO snmp_ipconflicthistory AS h (address,context,scope,last_seen,risk,members)
+            SELECT address,context,scope,%s,risk,members FROM jsonb_to_recordset(%s::jsonb)
+                AS r(address text, context text, scope text, risk text, members jsonb)
+            ORDER BY address,context,scope
+            ON CONFLICT (address,context,scope) DO UPDATE
+            SET last_seen=excluded.last_seen,risk=excluded.risk,members=excluded.members
+            WHERE h.last_seen<excluded.last_seen
+        """, [now, json.dumps(observations)])
+
+
 def duplicate_ips(since, now, query, tier, page, group, subnet=None, size=GROUP_SIZE):
     standalone = connection.get_autocommit()
     with transaction.atomic():
         if standalone:
             with connection.cursor() as cursor:
                 cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        return _compare(since, now, query, tier, page, group, subnet, size)
+        report = _compare(since, now, query, tier, page, group, subnet, size)
+    if not group and tier not in ("history", "ignored", "backup") and report["groups"]:
+        _remember_visible(report["groups"], now)
+    return report
 
 
-def _compare(since, now, query, tier, page, group, subnet, size, *, publish=False):
-    from infrastructure.snmp.models import RouteEntry, IpAnalysis
+def _compare(since, now, query, tier, page, group, subnet, size, *, publish=False, only_context=None):
+    from infrastructure.snmp.models import RouteEntry
     from infrastructure.snmp.route_report import _snapshots
 
     _, backup = _snapshots(now, 0)
@@ -569,6 +716,8 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
         coverage = _coverage(_current(since, now))
         coverage["indexed"] = backup.count()
         coverage["analysis_at"] = IpAnalysis.objects.filter(pk=1).values_list("analyzed_at", flat=True).first()
+        if tier in ("history", "ignored"):
+            return _saved_report(tier, subnet, page, size, coverage)
     rows = _current(since, now)
     if subnet:
         rows = _latest_assignments(rows, subnet)
@@ -604,7 +753,10 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
         device_id=OuterRef("snapshot__device_id"), port_key=OuterRef("port_key"),
         address=OuterRef("address"), polled_at__lte=OuterRef("snapshot__captured_at"),
     ).filter(Q(context="") | Q(context=OuterRef("context")))
-    configs = configs.filter(Q(ownership="nat") | Exists(live_binding))
+    if tier == "backup":
+        configs = configs.filter(protocol="Interface IP", ownership__in=("assigned", "shared"))
+    else:
+        configs = configs.filter(Q(ownership="nat") | Exists(live_binding))
     if subnet:
         configs = configs.filter(_address_filter(subnet))
     match = Value(True)
@@ -643,21 +795,28 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
     )
     predicate = {
         "all": "true",
+        "backup": "true",
         "confirmed": "confirmed>0",
         "up": "confirmed=0 AND up_agents>=2",
         "risk": "confirmed>0 OR up_agents>=2",
         "other": "confirmed=0 AND up_agents<2",
     }[tier]
-    sql, params = current.query.sql_with_params()
+    if tier == "backup":
+        evidence, sql, params = _BACKUP_EVIDENCE, "", ()
+    else:
+        evidence = _LIVE_EVIDENCE
+        sql, params = current.query.sql_with_params()
     config_sql, config_params = configs.query.sql_with_params()
+    ignores, ignore_params = _valid_ignores().values("address", "context", "first_id", "second_id").query.sql_with_params()
+    arguments = (*params, *config_params, group, *ignore_params)
     with connection.cursor() as cursor:
-        statement = _DUPLICATES.format(current=sql, configured=config_sql, tier=predicate)
+        statement = (evidence + _DUPLICATES).format(current=sql, configured=config_sql, tier=predicate, ignores=ignores)
         if publish:
-            cursor.execute(statement + _PUBLISH_FINDINGS, (*params, *config_params, group))
+            cursor.execute(statement + _HISTORY + _PUBLISH_FINDINGS, (*arguments, now))
             return dict(zip([f.name for f in cursor.description], cursor.fetchone()))
         cursor.execute(
             statement + _DUPLICATE_PAGE.format(tier=predicate),
-            (*params, *config_params, group, not group, size, 0 if group else page - 1, size, size),
+            (*arguments, not group, only_context is None, only_context, size, 0 if group else page - 1, size, size),
         )
         fields = [column.name for column in cursor.description]
         records = [dict(zip(fields, row)) for row in cursor.fetchall()]
@@ -689,7 +848,10 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
     selected = list(groups.values())
     _port_evidence([m for g in selected for m in g["members"]], since, now)
     for item in selected:
-        item["reason"] = _explanation(item)
+        item["reason"] = (
+            "The same interface IP appears in multiple backups. Verify the dates, VRFs and live assignments."
+            if tier == "backup" else _explanation(item)
+        )
         item["risk"] = "High Risk" if item["confirmed"] or item["up_agents"] >= 2 else "Review"
     pages = max(1, (stats["filtered"] + size - 1) // size)
     # Old clients can still request a member detail page. The report itself
@@ -702,6 +864,7 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
     return {
         "coverage": coverage,
         "total": stats["total"],
+        "filtered": stats["filtered"],
         "priority": stats["priority"],
         "confirmed_total": stats["confirmed_total"],
         "size": size,
@@ -717,10 +880,9 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
 def analysis_tick():
     """Evaluate the entire fleet independently, even when no operator is signed in."""
     from infrastructure.snmp.services import _build_use_cases
-    from infrastructure.snmp.models import IpAnalysis
 
     with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [0x5641554C544950])
+        cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [ANALYSIS_LOCK])
         if not cursor.fetchone()[0]:
             return
     now, minutes = _build_use_cases()._ip_window()

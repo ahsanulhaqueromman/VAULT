@@ -943,7 +943,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(self.page.locator("html").get_attribute("data-theme"), "dark")
         self.assert_no_page_errors()
 
-    def test_dashboard_ip_search_shortcut_opens_network_page(self):
+    def test_dashboard_ip_search_shortcut_opens_tools_page(self):
         self.sign_in(ADMIN_USERNAME,ADMIN_PASSWORD)
         shortcut=self.page.locator("#dashIpSearch")
         expect(shortcut).to_have_attribute("href","/ip-search")
@@ -956,6 +956,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertTrue(self.page.url.endswith("/ip-search"))
         expect(self.page.locator("#cfgForm")).to_be_hidden()
         expect(self.page.locator('a[data-tab="ip-search"]')).to_have_attribute("aria-current","page")
+        expect(self.page.locator("#pageGroup")).to_have_text("Tools")
         expect(self.page.locator("#ip-search h1")).to_have_text("IP & DAD Search")
         self.assert_no_page_errors()
 
@@ -1974,6 +1975,67 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.page.keyboard.press("Escape")
         self.assertFalse(self.page.locator("#repPdf").is_visible())
+        self.assert_no_page_errors()
+
+    def test_dad_ignore_restore_history_and_backup_interface_filter(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        ignored = []
+        when = "2026-12-28T04:30:00Z"
+        members = [dict(device=f"Edge {i}", device_id=i, device_ip=f"192.0.2.{i}",
+                        interface="Gi0/1", state="up", polled_at=when) for i in (1, 2)]
+        group = dict(address="10.1.1.1", context="office", members=members, up=2, count=2, up_agents=2)
+        def report(route):
+            args = parse_qs(urlparse(route.request.url).query)
+            tier = args["tier"][0]
+            if tier == "ignored":
+                groups = [{**group, "ignore_id": 9, "ignored_at": when}] if ignored else []
+            elif tier == "history":
+                groups = [{**group, "last_seen": when, "previous_risk": "high"}]
+            else:
+                groups = [] if ignored else [group]
+            route.fulfill(json=dict(groups=groups, total=len(groups), priority=len(groups), minutes=35,
+                                    page=1, pages=1, coverage=dict(devices=2, total=2, addresses=2)))
+        def change(route):
+            data = route.request.post_data_json
+            if data["action"] == "ignore":
+                ignored.append(data)
+            else:
+                self.assertEqual(data["id"], 9)
+                ignored.clear()
+            route.fulfill(json={"ok": True})
+        def search(route):
+            payload = route.request.post_data_json
+            self.assertTrue(payload["include_config"])
+            row = dict(members[0], kind="configured", state="backup", backup_at=when, address="10.1.1.1",
+                       prefix_length=24, relation="Configured interface")
+            route.fulfill(json=dict(query=payload["q"], count=1, rows=[row], devices=1, size=10, page=1,
+                                    pages=1, coverage=dict(total=2), counts=dict(all=1, configured=1)))
+        self.page.route("**/api/snmp/duplicate-ips?*", report)
+        self.page.route("**/api/snmp/duplicate-ips", change)
+        self.page.route("**/api/snmp/ip-search", search)
+        self.page.goto(f"{BASE_URL}/ip-search")
+        self.page.locator("#ipSearchQ").fill("10.1.1.1")
+        self.page.locator("#ipSearchGo").click()
+        self.page.locator('[data-ip-kind="configured"]').click()
+        expect(self.page.locator(".snmp-results tbody")).to_contain_text("Configured interface")
+        self.page.locator("#sdSubnet").fill("10.1.1.0/24")
+        self.page.locator("#sdSubnet").press("Enter")
+        expect(self.page.locator("#sdSummary")).to_contain_text("10.1.1.0/24")
+        self.page.locator("#sdResults [data-sd-action]").click()
+        self.page.locator("#cfmYes").click()
+        expect(self.page.locator("#sdResults")).to_contain_text("No duplicate IPs")
+        self.assertEqual(ignored[0], dict(action="ignore", address="10.1.1.1", devices=[1, 2],
+                                          context="office", tier="all"))
+        self.page.locator('[data-sd-tier="history"]').click()
+        expect(self.page.locator("#sdResults")).to_contain_text("Last seen")
+        self.page.locator('[data-sd-tier="ignored"]').click()
+        self.page.locator("#sdResults [data-sd-action]").click()
+        self.page.locator("#cfmYes").click()
+        expect(self.page.locator("#sdResults")).to_contain_text("No saved entries")
+        self.page.locator('[data-sd-tier="all"]').click()
+        expect(self.page.locator("#sdResults")).to_contain_text("Both ports Up")
+        self.page.set_viewport_size({"width": 320, "height": 850})
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 320)
         self.assert_no_page_errors()
 
     def test_snmp_duplicate_groups_show_only_device_readings_and_plain_port_names(self):

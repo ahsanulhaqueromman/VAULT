@@ -19,7 +19,7 @@
 {% include "components/_web_app.html" %}
 <link rel="preload" href="{% static 'fonts/inter-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{% static 'css/app.css' %}?v=1373">
-<link rel="stylesheet" href="{% static 'css/workspace.css' %}?v=35">
+<link rel="stylesheet" href="{% static 'css/workspace.css' %}?v=36">
 <script src="{% static 'js/core/transition.js' %}?v=125"></script>
 </head>
 <body class="r-{{ request.user.role }}" data-user-id="{{ request.user.id }}" data-alarm-sound="{% static 'sounds/hardware-alarm.mp3' %}" data-page="{% if denied %}denied{% else %}{{ page.key }}{% endif %}" data-idle-timeout-ms="{{ session_idle_ms|default:900000 }}"{% if session_remember %} data-session-remember="1"{% endif %}{% if device_id %} data-device-id="{{ device_id }}"{% endif %}{% if denied %} data-denied="1"{% endif %}>
@@ -112,8 +112,8 @@
 <script src="{% static 'js/core/backup-jobs.js' %}?v=133" defer></script>
 <script src="{% static 'js/pages/backups.js' %}?v=158" defer></script>
 {% if page.key == 'ip-search' and not denied %}
-<script src="{% static 'js/pages/snmp-duplicates.js' %}?v=4" defer></script>
-<script src="{% static 'js/pages/ip-search.js' %}?v=2" defer></script>
+<script src="{% static 'js/pages/snmp-duplicates.js' %}?v=5" defer></script>
+<script src="{% static 'js/pages/ip-search.js' %}?v=3" defer></script>
 {% endif %}
 <script src="{% static 'js/pages/logs.js' %}?v=131" defer></script>
 <script src="{% static 'js/pages/users.js' %}?v=136" defer></script>

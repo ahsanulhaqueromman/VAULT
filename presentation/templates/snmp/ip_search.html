@@ -20,7 +20,7 @@
         <button class="b" id="ipSearchClear" type="button" hidden>Clear</button>
       </div>
     </div>
-    <p id="ipSearchHelp" class="ip-search-note">IPv4, IPv6 or CIDR · Search one address or the entire subnet.</p>
+    <p id="ipSearchHelp" class="ip-search-note">Search SNMP and the latest indexed backups by IPv4, IPv6, partial IP or CIDR.</p>
   </form>
   <div id="ipSearchOut" aria-live="polite"></div>
   <section class="card" id="snmpDuplicates" aria-labelledby="snmpDupTitle">
@@ -42,10 +42,19 @@
         <button type="button" data-sd-tier="all" aria-pressed="true">All</button>
         <button type="button" data-sd-tier="risk" aria-pressed="false">High Risk</button>
         <button type="button" data-sd-tier="other" aria-pressed="false">Review</button>
+        <button type="button" data-sd-tier="backup" aria-pressed="false">Backup review</button>
+        <button type="button" data-sd-tier="history" aria-pressed="false">History</button>
+        <button type="button" data-sd-tier="ignored" aria-pressed="false">Ignored</button>
       </div>
+      <form id="sdScope">
+        <input type="search" id="sdSubnet" aria-label="Filter duplicates by IP or CIDR" placeholder="IP or CIDR" maxlength="80" autocomplete="off">
+        <button class="b" type="submit">Filter</button>
+        <button class="b" type="reset" hidden>Reset</button>
+      </form>
     </div>
+    <p id="sdLoadError" class="ip-search-note actionable" role="alert" hidden></p>
     <div id="sdResults" tabindex="-1"></div>
-    <p class="ip-search-note">The fleet report is independent of your search. Check VRFs and intentional sharing before acting on a finding.</p>
+    <p class="ip-search-note">History keeps the last observation when readings lapse. Backup review compares configured interfaces only and does not trigger alerts.</p>
   </section>
 </section>
 {% endblock %}

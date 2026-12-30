@@ -691,3 +691,180 @@ ip route 0.0.0.0 0.0.0.0 192.0.2.254
                     self.assertEqual(list(RouteSnapshot.objects.get(device=device,source="backup").entries.values_list("prefix",flat=True)),[f"10.55.0.{i}/32"])
                     self.assertEqual(sum(args[0]==file for args,_ in read.call_args_list),1)
                 self.assertEqual(file.read_bytes(),raw)
+
+    def test_configured_interfaces_and_suffix_matches_are_dated_and_separate(self):
+        device = self.save(1, "10.20.30.7")
+        self.config(device, """interface Vlan10
+ ip address 10.20.30.7/24
+ ip address 10.20.30.9/24 secondary
+ ipv6 address 2001:db8::9/64
+!
+ip route 0.0.0.0 0.0.0.0 10.20.30.9
+ip route 172.16.0.0/16 10.20.30.9
+""")
+        result = self.search("10.20.30.7", include_config=True)
+        self.assertEqual([r["kind"] for r in result["rows"]], ["interface", "configured"])
+        self.assertEqual((result["interfaces"], result["devices"]), (1, 1))
+        self.assertEqual(self.search("10.20.30.9", kind="interface", include_config=True)["count"], 0)
+        self.assertIn("10.20.30.9", self.search(".30.9", include_config=True, suggest=True)["ips"])
+        for q in (".30.9", "30.9", "10.20.30.9"):
+            result = self.search(q, include_config=True)
+            self.assertEqual(result["counts"]["configured"], 1)
+            self.assertEqual(result["counts"]["route"], 2)
+            self.assertEqual(result["count"], 3)
+        row, = self.search("2001:db8::/64", kind="configured")["rows"]
+        self.assertEqual((row["address"], row["prefix_length"], row["state"]), ("2001:db8::9", 64, "backup"))
+        self.assertTrue(row["backup_at"])
+        self.assertIsNone(row["polled_at"])
+
+    def test_backup_review_is_isolated_scoped_and_skips_shared_or_invalid_evidence(self):
+        from infrastructure.snmp.ip_report import analysis_tick
+        from infrastructure.snmp.models import IpConflict
+        for i in (1, 2, 3):
+            device = self.save(i, f"10.88.0.{i}")
+            point = self.config(device, f"""interface Vlan1
+ vrf forwarding {'red' if i == 1 else 'blue'}
+ ip address 10.33.44.7/24
+ ip address 10.33.44.7/24 secondary
+ ipv6 address 2001:db8::7/64
+ standby 1 ip 10.33.44.8
+ ipv6 address fe80::7/64
+!
+ip route 10.55.0.0/16 Null0
+access-list 10 permit host 198.51.100.10
+""")
+        self.assertEqual(self.report()["total"], 0)
+        analysis_tick()
+        self.assertFalse(IpConflict.objects.exists())
+        report = self.report(tier="backup")
+        self.assertEqual((report["total"], report["priority"], report["confirmed_total"]), (2, 0, 0))
+        group, = self.report(tier="backup", subnet="10.33.44.0/24")["groups"]
+        self.assertEqual((group["context"], group["address"], group["count"]), ("blue", "10.33.44.7", 2))
+        self.assertTrue(all(m["backup_at"] and m["state"] == "backup" for m in group["members"]))
+        self.assertEqual(self.report(tier="backup", subnet="2001:db8::7")["total"], 1)
+        self.assertEqual(self.report(tier="backup", subnet=".44.7")["total"], 1)
+        point.state = "mismatch"
+        point.save()
+        self.assertEqual(self.report(tier="backup")["total"], 0)
+
+    def test_upgrade_reindexes_once_and_limits_never_publish_partial_evidence(self):
+        from infrastructure.snmp.route_report import backup_route_tick
+        device = self.save(1)
+        with TemporaryDirectory() as folder, self.settings(BACKUP_DIR=Path(folder)):
+            root = Path(folder) / device.name
+            root.mkdir()
+            point = self.config(device, "interface Gi0/1\n ip address 10.77.0.1/24")
+            snapshot = RouteSnapshot.objects.get(device=device, source="backup")
+            RouteSnapshot.objects.filter(pk=snapshot.pk).update(index_version=0)
+            path = root / point.file
+            path.write_text("ntp server 2001:db8::1\nip helper-address 10.77.0.2\n")
+            with patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as read:
+                backup_route_tick()
+                backup_route_tick()
+                read.assert_called_once_with(path)
+            row, = self.search("10.77.0.2", kind="reference")["rows"]
+            self.assertEqual(row["details"], {"number": 2})
+            self.assertEqual(self.search("2001:db8::1")["count"], 1)
+            with patch("infrastructure.snmp.route_report.MAX_BACKUP_ROUTES", 1):
+                index_backup(point)
+            snapshot.refresh_from_db()
+            self.assertEqual(snapshot.status, "failed")
+            self.assertFalse(snapshot.entries.exists())
+
+    def test_risk_detail_only_returns_the_requested_group(self):
+        for i in (1, 2):
+            device = self.save(i, f"10.33.0.{i}")
+            SnmpAddress.objects.filter(device=device).update(address_status="duplicate")
+        group = self.report(tier="risk")["groups"][1]
+        detail = self.report(tier="risk", group=group["members"][0]["id"])
+        self.assertEqual([g["address"] for g in detail["groups"]], [group["address"]])
+
+    def change_ignore(self, status=200, **data):
+        response = self.client.post(self.url, data, content_type="application/json", secure=True)
+        self.assertEqual(response.status_code, status, response.content)
+        return response.json()
+
+    def test_history_keeps_evidence_when_a_poll_fails_and_after_recovery(self):
+        from infrastructure.snmp.ip_report import analysis_tick
+        from infrastructure.snmp.models import IpAnalysis, IpConflict
+        first = self.save(1)
+        self.save(2)
+        analysis_tick()
+        observed, = self.report(tier="history")["groups"]
+        self.assertEqual(observed["previous_risk"], "high")
+        self.assertEqual([m["device"] for m in observed["members"]], ["Router-1", "Router-2"])
+        self.assertTrue(observed["last_seen"])
+        container.snmp().record_poll_result(first.pk, error="timeout", expected_ip=first.ip)
+        IpAnalysis.objects.all().delete()
+        analysis_tick()
+        self.assertEqual(self.report()["total"], 0)
+        self.assertFalse(IpConflict.objects.exists())
+        self.assertEqual(self.report(tier="history", subnet="10.1.1.0/24")["groups"], [observed])
+        self.save(1)
+        IpAnalysis.objects.all().delete()
+        analysis_tick()
+        self.assertEqual(self.report()["total"], 1)
+        self.assertEqual(self.report(tier="history")["total"], 1)
+
+    def test_ignore_only_exact_router_pair_context_and_ip_and_restore(self):
+        from infrastructure.snmp.ip_report import analysis_tick
+        from infrastructure.snmp.models import IpAnalysis, IpConflict
+        first = self.save(1, context="blue")
+        second = self.save(2, context="blue")
+        analysis_tick()
+        pair = dict(action="ignore", devices=[second.pk, first.pk], context="blue", address="10.1.1.1")
+        self.change_ignore(**pair)
+        self.assertFalse(IpAnalysis.objects.exists())
+        analysis_tick()
+        self.assertFalse(IpConflict.objects.exists())
+        self.assertEqual(self.report()["total"], 0)
+        rule, = self.report(tier="ignored")["groups"]
+        self.assertEqual(rule["address"], "10.1.1.1")
+        for i in (1, 2):
+            self.save(i, context="blue")
+        self.assertEqual(self.report()["total"], 0)
+        third = self.save(3, context="blue")
+        self.assertEqual(self.report()["groups"][0]["count"], 3)
+        self.change_ignore(409, **pair)
+        self.save(3, "10.2.2.2")
+        self.assertEqual(self.report()["total"], 0)
+        SnmpAddress.objects.filter(device=second).update(address_status="duplicate")
+        self.assertEqual(self.report()["confirmed_total"], 1)
+        for i in (1, 2):
+            self.save(i, context="red")
+        self.assertEqual(self.report()["priority"], 1)
+        for i in (1, 2):
+            self.save(i, "10.1.1.2", context="blue")
+        self.assertEqual(self.report()["priority"], 1)
+        for i in (1, 2):
+            self.save(i, context="blue")
+        self.change_ignore(action="restore", id=rule["ignore_id"])
+        self.assertEqual(self.report(tier="ignored")["total"], 0)
+        self.assertEqual(self.report()["priority"], 1)
+        self.change_ignore(400, **{**pair, "devices": [first.pk, first.pk]})
+        self.change_ignore(400, **{**pair, "address": "10.0.0.0/8"})
+        self.change_ignore(409, **{**pair, "devices": [third.pk, second.pk]})
+        self.client.force_login(User.objects.create(username="ignore-viewer", role="viewer"))
+        self.change_ignore(403, **pair)
+
+    def test_backup_ignore_invalidated_by_device_replacement(self):
+        from infrastructure.devices.models import Replacement
+        devices = [self.save(i, f"10.88.0.{i}") for i in (1, 2)]
+        for device in devices:
+            self.config(device, "interface Vlan2\n ipv6 address 2001:db8::9/64")
+        self.change_ignore(action="ignore", tier="backup", address="2001:0db8::9", devices=[d.pk for d in devices])
+        self.assertEqual(self.report(tier="backup")["total"], 0)
+        Replacement.objects.create(device=device, ip=device.ip, previous="A", current="B")
+        self.config(device, "interface Vlan2\n ipv6 address 2001:db8::9/64")
+        self.assertEqual(self.report(tier="ignored")["total"], 0)
+        self.assertEqual(self.report(tier="backup")["total"], 1)
+
+    def test_transient_visible_duplicates_survive_between_worker_passes(self):
+        self.save(1)
+        second = self.save(2)
+        self.assertEqual(self.report()["priority"], 1)
+        container.snmp().record_poll_result(second.pk, error="timeout", expected_ip=second.ip)
+        self.assertEqual(self.report()["total"], 0)
+        observed, = self.report(tier="history")["groups"]
+        self.assertEqual((observed["address"], observed["previous_risk"]), ("10.1.1.1", "high"))
+        self.assertEqual(len(observed["members"]), 2)

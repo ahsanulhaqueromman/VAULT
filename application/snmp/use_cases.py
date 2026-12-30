@@ -838,15 +838,18 @@ class SnmpUseCases:
         now = self.clock()
         return now, minutes
 
-    def search_ips(self, *, query, page=1, size=10, suggest=False, kind="all", direction="asc"):
-        if type(suggest) is not bool or kind not in ("all","interface","route","bgp","reference","default","broad") or direction not in ("asc","desc"):
+    def search_ips(self, *, query, page=1, size=10, suggest=False, kind="all", direction="asc", include_config=False):
+        if (type(suggest) is not bool or type(include_config) is not bool
+                or kind not in ("all", "interface", "configured", "route", "bgp", "reference", "default", "broad")
+                or direction not in ("asc", "desc")):
             raise ValidationError("Invalid search option")
         if type(page) is not int or not 1 <= page <= 1_000_000 or type(size) is not int or size not in (10, 20, 50, 100):
             raise ValidationError("Invalid IP search page")
         parsed = parse_address_query(query)
         now, minutes = self._ip_window()
         report = self.repo.search_ips(since=now-timedelta(minutes=minutes), now=now, query=parsed,
-                                      page=page, size=size, suggest=suggest, kind=kind, minutes=minutes, direction=direction)
+                                      page=page, size=size, suggest=suggest, kind=kind, minutes=minutes, direction=direction,
+                                      include_config=include_config or kind == "configured")
         return {**report, "minutes": minutes}
 
     def duplicate_ips(self, *, query="", tier="all", page=1, group=None, subnet="", size=10):
@@ -857,12 +860,39 @@ class SnmpUseCases:
         except (ValueError, TypeError):
             raise ValidationError("Invalid duplicate report page")
         if (not 1 <= page <= 1_000_000 or (group is not None and not 1 <= group < 2**63)
-                or size not in (10, 50, 100) or tier not in ("all", "confirmed", "up", "risk", "other") or len(query) > 128 or "\x00" in query):
+                or size not in (10, 50, 100) or len(query) > 128 or "\x00" in query
+                or tier not in ("all", "confirmed", "up", "risk", "other", "backup", "history", "ignored")):
             raise ValidationError("Invalid duplicate report filter")
+        if tier in ("backup", "history", "ignored") and group is not None:
+            raise ValidationError("This report has no live group anchor")
+        if tier in ("history", "ignored") and query:
+            raise ValidationError("Use the IP or CIDR filter for saved reports")
         now, minutes = self._ip_window()
         report = self.repo.duplicate_ips(since=now-timedelta(minutes=minutes), now=now, query=query.strip(),
                                          tier=tier, page=page, group=group, size=size, subnet=parse_address_query(subnet) if subnet else None)
         return {**report, "minutes": minutes}
+
+    def change_duplicate_ignore(self, data):
+        now, minutes = self._ip_window()
+        if data.get("action") == "restore":
+            key = data.get("id")
+            if type(key) is not int or not 1 <= key < 2**63:
+                raise ValidationError("Invalid ignore rule")
+            return self.repo.change_ignore(now=now, ignore_id=key)
+        devices = data.get("devices")
+        context = data.get("context", "")
+        tier = data.get("tier", "all")
+        if (data.get("action") != "ignore" or tier not in ("all", "backup")
+                or not isinstance(context, str) or len(context) > 128 or "\x00" in context
+                or not isinstance(devices, list) or len(devices) != 2
+                or any(type(d) is not int or not 1 <= d < 2**63 for d in devices)
+                or devices[0] == devices[1]):
+            raise ValidationError("Choose one address and two distinct devices")
+        address = parse_address_query(data.get("address")).address
+        if address is None:
+            raise ValidationError("Use an exact IP address")
+        return self.repo.change_ignore(now=now, since=now-timedelta(minutes=minutes),
+                                       address=str(address), context=context, device_ids=devices, tier=tier)
 
     def missing_ip_devices(self, *, page=1,size=10):
         try:page,size=int(page),int(size)

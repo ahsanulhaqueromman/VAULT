@@ -13,6 +13,14 @@ class AddressQuery:
     network: ipaddress.IPv4Network | ipaddress.IPv6Network | None = None
     suffix: tuple[int, ...] = ()
 
+    @property
+    def suffix_text(self):
+        return "." + ".".join(map(str, self.suffix)) if self.suffix else ""
+
+    @property
+    def target(self):
+        return self.network or (ipaddress.ip_network(self.address) if self.address else None)
+
 
 def parse_address_query(text):
     error = "Enter a valid IP address, subnet or partial IP"

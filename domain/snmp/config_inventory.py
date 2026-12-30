@@ -6,7 +6,7 @@ from ipaddress import IPv4Address, ip_address, ip_interface, ip_network
 import re
 
 from domain.backups.secret_masking import mask_line
-from domain.snmp.route_inventory import RouteFact, configured_routes, _words
+from domain.snmp.route_inventory import RouteFact, config_lines, configured_routes, _words
 
 # Hide the rest of an ambiguous credential directive, even for administrators.
 _SECRET = re.compile(
@@ -33,6 +33,8 @@ def port_key(value):
 
 
 def safe(value):
+    if not value:
+        return ""
     return _SECRET.sub("<hidden>", mask_line(value.replace("\x00", "")))[:1024]
 
 
@@ -41,7 +43,7 @@ def _commands(text):
     stack = []
     in_pem = False
     pending = ""
-    for number, raw in enumerate(text.splitlines(), 1):
+    for number, raw in enumerate(config_lines(text), 1):
         raw = pending + raw.strip()
         pending = ""
         if "-----BEGIN " in raw and "PRIVATE KEY-----" in raw:
@@ -50,13 +52,13 @@ def _commands(text):
             if "-----END " in raw:
                 in_pem = False
             continue
-        if raw.endswith("\\"):
-            pending = raw[:-1]
-            continue
         if not raw or raw.startswith(("# ", "! ", "/*", "##")):
             continue
         if len(raw) > 16384:
             raise ValueError("Oversized configuration line")
+        if raw.endswith("\\"):
+            pending = raw[:-1]
+            continue
         if stack or ("{" in raw and not raw.startswith(("/", "add ", "set "))):
             for chunk in re.findall(r'(?:"[^"]*"|[^{};"])*[{};]', raw):
                 label = chunk[:-1].strip()
@@ -79,6 +81,14 @@ def _address(token):
 
 
 def _span(token, mask="", *, wildcard=False, last=""):
+    try:
+        return _parse_span(token, mask, wildcard=wildcard, last=last)
+    except ValueError:
+        # A malformed mask/range must not discard unrelated valid commands.
+        return None
+
+
+def _parse_span(token, mask, *, wildcard, last):
     """Index a bounding prefix, retaining exact endpoints and arbitrary wildcard bits."""
     addr = _address(token)
     if not addr:
@@ -118,31 +128,29 @@ def _operands(words, wildcard=False):
             following = words[i + 1] if i + 1 < len(words) else ""
             pair = "." in following and _address(following) and "/" not in word
             is_range = i and words[i - 1].lower() == "range" and _address(following)
-            try:
-                if is_range:
-                    yield i, _span(word, last=following)
-                else:
-                    yield i, _span(word, following if pair else "", wildcard=wildcard)
-            except ValueError:
-                pass
+            span = _span(word, last=following) if is_range else _span(word, following if pair else "", wildcard=wildcard)
+            if span:
+                yield i, span
             i += int(bool(pair or is_range))
         i += 1
 
 
-def inventory(text, vendor=""):
+def inventory(text, vendor="", *, bindings=None):
     """Yield independently searchable occurrences, resolving forward references after parsing."""
-    text = text.replace("\x00", "")
+    if isinstance(text, str):
+        text = text.replace("\x00", "")
     for route in configured_routes(text):
         yield replace(
             route,
             description=safe(route.description),
             details={**route.details, "line": safe(route.details["line"])},
         )
-    bindings = []
+    if bindings is None:
+        bindings = []
     descriptions, contexts, peers, objects = {}, {}, {}, defaultdict(list)
     shared, virtual_ports, references = set(), set(), []
     port = acl = remark = obj = policy = mt = local_as = family = vrf = ""
-    forti, entry = [], {}
+    forti, entry, parents = [], {}, []
     redundancy = ""
     for number, line, original in _commands(text):
         words = _words(line)
@@ -187,6 +195,7 @@ def inventory(text, vendor=""):
                 or ip.ip.is_loopback
                 or ip.ip.is_link_local
                 or ip.ip.is_reserved
+                or (ip.version == 4 and ip.ip.packed[0] == 0)
             ):
                 owner = "scoped"
             bindings.append(
@@ -210,28 +219,39 @@ def inventory(text, vendor=""):
 
         # FortiOS edit/next blocks. Keep object values separate from policy references.
         if cmd == "config":
+            parents.append(entry)
+            entry = {}
             forti.append(" ".join(low[1:]))
             continue
         if forti:
             section = forti[-1]
             if cmd == "end":
                 forti.pop()
+                parent = parents.pop()
+                if section == "ipv6" and entry.get("ip6-address") and parent:
+                    parent.setdefault("_additional", []).append((entry, "ip6-address", "Primary"))
+                entry = parent
             elif cmd == "edit" and len(words) > 1:
                 entry = {"id": words[1]}
             elif cmd == "set" and len(words) > 2:
                 entry[low[1]] = words[2:]
                 entry[low[1] + "_line"] = original
-            elif cmd == "next" and entry and entry.get("status") != ["disable"]:
+                entry[low[1] + "_number"] = number
+            elif cmd == "next" and "id" in entry and entry.get("status") != ["disable"]:
                 name = entry["id"]
                 desc = " ".join(entry.get("comments", entry.get("description", [])))
-                if section == "system interface" and entry.get("ip"):
-                    original = entry["ip_line"]
-                    bind(name, *entry["ip"][:2], desc=desc, context=entry.get("vrf", [""])[0])
+                if section == "secondaryip" and forti[-2:-1] == ["system interface"] and entry.get("ip"):
+                    parents[-1].setdefault("_additional", []).append((entry, "ip", "Secondary"))
+                elif section == "system interface":
+                    addresses = [(entry, "ip", "Primary")] if entry.get("ip") else []
+                    for record, key, role in addresses + entry.get("_additional", []):
+                        original, number = record[key + "_line"], record[key + "_number"]
+                        bind(name, *record[key][:2], desc=desc, context=entry.get("vrf", [""])[0], role=role)
                 elif section.startswith("firewall address"):
                     values = entry.get("subnet", entry.get("ip6", []))
-                    if values and _address(values[0]):
+                    if values and (span := _span(*values[:2])):
                         original = entry.get("subnet_line", entry.get("ip6_line"))
-                        span = _span(*values[:2])
+                        number = entry.get("subnet_number", entry.get("ip6_number"))
                         objects[name].append(span)
                         yield fact(span, "Firewall Rule", desc=desc, name=name, role="Address object")
                 elif section == "firewall addrgrp":
@@ -240,6 +260,7 @@ def inventory(text, vendor=""):
                     for key, role in (("srcaddr", "Source"), ("dstaddr", "Destination")):
                         for value in entry.get(key, []):
                             original = entry[key + "_line"]
+                            number = entry[key + "_number"]
                             yield from reference(
                                 value,
                                 "Firewall Rule",
@@ -253,6 +274,7 @@ def inventory(text, vendor=""):
                         for value in entry.get(key, []):
                             if _address(value):
                                 original = entry[key + "_line"]
+                                number = entry[key + "_number"]
                                 yield fact(
                                     _span(value),
                                     "NAT",
@@ -351,6 +373,7 @@ def inventory(text, vendor=""):
                     if after(keyword):
                         peer[field] = safe(after(keyword))
                 if not _SECRET.search(line):
+                    peer.setdefault("number", number)
                     peer.setdefault("line", safe(original))
             elif "prefix-list" in low and "policy-statement" not in low:
                 for _, span in _operands(words[low.index("prefix-list") + 2 :]):
@@ -446,6 +469,7 @@ def inventory(text, vendor=""):
             if _SECRET.search(line):
                 continue
             peer = peers.setdefault((vrf, words[1]), {})
+            peer.setdefault("number", number)
             if low[2] == "description":
                 peer["description"] = safe(" ".join(words[3:]))
             if after("remote-as") or after("as-number"):
@@ -459,8 +483,8 @@ def inventory(text, vendor=""):
             continue
 
         if cmd == "route" and "asa" in vendor.lower() and len(words) >= 5:
-            if _address(words[2]) and _address(words[4]):
-                route = fact(_span(words[2], words[3]), "Static", interface=words[1])
+            if _address(words[4]) and (span := _span(words[2], words[3])):
+                route = fact(span, "Static", interface=words[1])
                 yield replace(route, next_hop=str(_address(words[4]).ip))
             continue
         if cmd in ("object", "object-group") and len(words) > 2 and low[1] == "network":
@@ -475,7 +499,8 @@ def inventory(text, vendor=""):
                         yield fact(span, "Firewall Rule", name=obj, role="Address object")
             continue
         if low[:3] == ["ip", "nat", "pool"] and len(words) >= 6 and _address(words[4]) and _address(words[5]):
-            yield fact(_span(words[4], last=words[5]), "NAT", name=words[3], role="Pool")
+            if span := _span(words[4], last=words[5]):
+                yield fact(span, "NAT", name=words[3], role="Pool")
             continue
         if "nat" in low[:3] or cmd in ("nat-static", "nat-server"):
             # Only explicit one-to-one inside-source static translations suggest ownership.
@@ -520,6 +545,8 @@ def inventory(text, vendor=""):
                         else ""
                     )
                     span = _span(words[i], mask)
+                    if not span:
+                        continue
                     objects[("prefix", name)].append(span)
                     yield fact(
                         span,
@@ -608,3 +635,58 @@ def inventory(text, vendor=""):
         key = ("prefix", name) if row.details.get("role") in ("prefix-list", "ip-prefix", "ipv6-prefix") else name
         for prefix, extra in resolve(key, set()):
             yield replace(row, prefix=prefix, details={**row.details, **extra, "object": name})
+
+
+# Only expose the canonical token and line number for unclassified commands.
+# No unknown command text, ownership, or inferred network coverage.
+_LITERAL = re.compile(r"(?<![\w.:])([0-9a-fA-F:.]{2,45})(?![\w.:])")
+_SKIP_LITERAL = re.compile(
+    r"(?i)^(?:no|undo|delete|deactivate|inactive:|description|remark|comment)\b"
+    r"|\b(?:auth|priv|key|authentication|securityname|psksecret|disabled=yes)\b"
+)
+
+
+def indexed_inventory(text, vendor="", *, bindings=None):
+    """Supplement parsed commands with literal IP references on other lines."""
+    # One bit per physical line, even on multi-million-line exports.
+    classified = bytearray()
+    for row in inventory(text, vendor, bindings=bindings):
+        number = row.details.get("number", 0)
+        byte, bit = divmod(number, 8)
+        if byte >= len(classified):
+            classified.extend(bytes(byte + 1 - len(classified)))
+        classified[byte] |= 1 << bit
+        yield row
+    forti_secret = 0
+    routeros_secret = False
+    for number, command, _ in _commands(text):
+        lower = command.lower()
+        if lower.startswith("/"):
+            routeros_secret = lower.startswith("/snmp community")
+        if lower == "config system snmp community" or (forti_secret and lower.startswith("config ")):
+            forti_secret += 1
+        if forti_secret:
+            if lower == "end":
+                forti_secret -= 1
+            continue
+        if routeros_secret:
+            continue
+        byte, bit = divmod(number, 8)
+        if byte < len(classified) and classified[byte] & (1 << bit):
+            continue
+        if "." not in command and ":" not in command:
+            continue
+        if _SKIP_LITERAL.search(command) or _SECRET.search(command):
+            continue
+        seen = set()
+        for match in _LITERAL.finditer(mask_line(command)):
+            token = match[1]
+            if "." not in token and ":" not in token:
+                continue
+            try:
+                host = ip_address(token)
+            except ValueError:
+                continue
+            if host not in seen:
+                seen.add(host)
+                yield RouteFact(f"{host}/{host.max_prefixlen}", "IP literal", details={"number": number})

@@ -3,7 +3,7 @@ const loadIpSearch=(()=>{
   const ipSearchForm=$("#ipSearchForm");
   const input=$("#ipSearchQ"), panel=$("#ipSuggestPanel"), list=$("#ipSuggestions");
   const suggestionStatus=$("#ipSuggestStatus");
-  const search=payload=>api("/api/snmp/ip-search",J("POST",payload));
+  const search=payload=>api("/api/snmp/ip-search",J("POST",{...payload,include_config:true}));
   let state=null, seq=0, busy=false, size=10, kind="all", sortDir=1;
   const out=$("#ipSearchOut"), go=$("#ipSearchGo"), clear=$("#ipSearchClear");
   const num=n=>Number(n||0).toLocaleString();
@@ -30,7 +30,7 @@ const loadIpSearch=(()=>{
       const type=m.protocol==="BGP"?(backup?"BGP Prefix":"BGP route"):m.kind==="route"?(m.protocol||"")+" route":m.protocol;
       const info=[d.name,d.rule?"Rule "+d.rule:"",d.action,d.role,d.object,d.local_as?"Local AS "+d.local_as:"",
                   d.remote_as?"Peer AS "+d.remote_as:"",d.family].filter(Boolean).join(" · ");
-      const reference=m.kind==="interface"||!m.kind?`<span class="m ip-interface-name">${esc(m.interface||"—")}</span>`:
+      const reference=isInterface||m.kind==="configured"?`<span class="m ip-interface-name">${esc(m.interface||"—")}</span>`:
         `<span class="ip-result-type route-type">${esc(type||"Route")}</span>${m.outgoing_interface?`<small>Out: <span class="m">${esc(m.outgoing_interface)}</span></small>`:""}${m.next_hop?`<small>Next hop: <span class="m">${esc(m.next_hop)}</span></small>`:""}`;
       const detail=d.line?`<details class="ip-config"><summary>Configuration</summary><code><mark>${esc(d.line)}</mark></code></details>`:"";
       const relation=[isRoute?"Destination subnet":"",m.relation].filter(Boolean).join(" · ");
@@ -46,7 +46,7 @@ const loadIpSearch=(()=>{
     const broadOnly=kind==="all"&&(r.counts?.default||r.counts?.broad);
     const empty=broadOnly?"No address-specific evidence. Inspect Default routes or Broad policies where available. This does not establish that an IP is free.":"No matching evidence in the available readings. This does not establish that an IP is free.";
     const counts=r.counts||{all:r.count,interface:r.count,route:0,bgp:0};
-    const tabs=`<div class="sd-filters ip-kind-filters" role="group" aria-label="Result type">${Object.entries({all:"All",interface:"Interface",route:"Route",bgp:"BGP",reference:"References",...(counts.default?{default:"Default routes"}:{}),...(counts.broad?{broad:"Broad policies"}:{})}).map(([key,name])=>`<button type="button" class="b" data-ip-kind="${key}" aria-pressed="${kind===key}">${name} ${num(counts[key])}</button>`).join("")}</div>`;
+    const tabs=`<div class="sd-filters ip-kind-filters" role="group" aria-label="Result type">${Object.entries({all:"All",interface:"SNMP interfaces",...(counts.configured||kind==="configured"?{configured:"Backup interfaces"}:{}),route:"Route",bgp:"BGP",reference:"References",...(counts.default?{default:"Default routes"}:{}),...(counts.broad?{broad:"Broad policies"}:{})}).map(([key,name])=>`<button type="button" class="b" data-ip-kind="${key}" aria-pressed="${kind===key}">${name} ${num(counts[key])}</button>`).join("")}</div>`;
     const pager=pagerBar("ipSearch",{page:r.page,pages:r.pages,total:r.count,size:r.size},{sizes:[10,20,50,100]})
       .replace('class="pager"','class="pager ip-results-pager" tabindex="-1"')
       .replace('aria-label="Rows per page"','data-ip-size aria-label="Rows per page"')
@@ -55,6 +55,7 @@ const loadIpSearch=(()=>{
     out.innerHTML=`<section class="snmp-results" aria-label="IP search results">
       <header><div><h2>Search results</h2><span>${num(r.count)} ${kind==="broad"?"policy references":"matching results"} · ${num(r.devices)} router${r.devices===1?"":"s"}</span></div></header>
       <div class="ip-results-toolbar">${tabs}<button type="button" class="b ip-mobile-sort" data-ip-sort aria-label="Change IP sort direction">IP ${sortDir===1?"↑ Ascending":"↓ Descending"}</button></div>
+      ${counts.configured&&(kind==="all"||kind==="configured")?'<p class="ip-search-note">Backup interfaces show configured addresses at the backup date. Check SNMP for current assignments.</p>':""}
       ${kind==="broad"?'<p class="ip-search-note">Whole-address-space references are shown for inspection only. They do not establish address ownership or effective policy action.</p>':""}
       ${rows?`<div class="snmp-result-table"><table aria-label="Matching IP and route evidence"><thead><tr>
       <th>Router Name</th><th>Interface / Protocol</th>${sortHeading({k:"address",dir:sortDir},"address","IP / Subnet")}<th>Description</th><th>Status</th><th>Location</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}`:`<p class="sd-empty">${empty}</p>`}
@@ -97,7 +98,7 @@ const loadIpSearch=(()=>{
     }else{
       state=null;
       go.textContent="Searching…";
-      out.innerHTML='<div class="loading-block" role="status"><span class="spin"></span>Searching device readings…</div>';
+      out.innerHTML='<div class="loading-block" role="status"><span class="spin"></span>Searching readings and indexed backups…</div>';
     }
     try{
       const next=await search({q,page,size,kind,direction:sortDir===1?"asc":"desc"});
@@ -165,7 +166,7 @@ const loadIpSearch=(()=>{
         suggestItems=Array.isArray(r.ips)?r.ips.slice(0,15):[];
         list.innerHTML=suggestItems.map((ip,i)=>`<li role="option" aria-selected="false" id="ipSuggest-${i}" data-suggest="${i}">${esc(ip)}</li>`).join("");
         if(!suggestItems.length)return;
-        suggestionStatus.textContent="Observed IPs and prefixes";
+        suggestionStatus.textContent="Recorded IPs and prefixes";
         panel.hidden=false;input.setAttribute("aria-expanded","true");
       }catch(_){if(id===suggestSeq)closeSuggestions()}
     },350);

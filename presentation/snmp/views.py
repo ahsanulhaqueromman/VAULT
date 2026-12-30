@@ -30,12 +30,20 @@ def _busy():
 def ip_search(request):
     data = parse_json(request)
     report = container.snmp().search_ips(query=data.get("q"), page=data.get("page", 1),
-                                         size=data.get("size", 10), suggest=data.get("suggest", False), kind=data.get("kind", "all"), direction=data.get("direction","asc"))
+                                         size=data.get("size", 10), suggest=data.get("suggest", False), kind=data.get("kind", "all"),
+                                         direction=data.get("direction","asc"), include_config=data.get("include_config", False))
     return JsonResponse(report, headers={"Cache-Control": "private, no-store"})
 
 
-@api(GET="operator")
+@api(GET="operator", POST="operator")
 def duplicate_ips(request):
+    if request.method == "POST":
+        data = parse_json(request)
+        rule = container.snmp().change_duplicate_ignore(data)
+        record_audit(request, "snmp.duplicate." + data["action"], rule["address"],
+                     f"context={rule['context']!r} devices={rule['devices']}")
+        clear_notif_cache()
+        return JsonResponse({"ok": True}, headers={"Cache-Control": "private, no-store"})
     report = container.snmp().duplicate_ips(query=request.GET.get("q", ""), tier=request.GET.get("tier", "all"),
                                             page=request.GET.get("page", 1), group=request.GET.get("group"), subnet=request.GET.get("subnet", ""), size=request.GET.get("size", 10))
     return JsonResponse(report, headers={"Cache-Control": "private, no-store"})

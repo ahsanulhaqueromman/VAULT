@@ -178,6 +178,16 @@ for n in range(3):
 
 assert result["total"] == 1 and result["priority"] == 1
 
+# The operator UI asks for configured interfaces separately from SNMP bindings.
+start = perf_counter()
+result = search_ips(window, now, parse_address_query("100.64.0.1"), 1, 10, False, include_config=True)
+assert result["count"] == result["counts"]["configured"] == 2 and result["interfaces"] == 0
+print(f"BACKUP SEARCH {perf_counter() - start:.4f}s matches={result['count']}", flush=True)
+start = perf_counter()
+result = duplicate_ips(window, now, "", "backup", 1, None)
+assert result["total"] == N // 2 and not result["priority"] and not result["confirmed_total"]
+print(f"BACKUP REVIEW {perf_counter() - start:.4f}s groups={result['total']}", flush=True)
+
 from infrastructure.snmp.ip_report import analysis_tick
 from infrastructure.snmp.models import IpConflict
 

@@ -120,6 +120,7 @@ class RouteSnapshot(models.Model):
     """One current routing snapshot per source for a device."""
     device = models.ForeignKey("devices.Device", on_delete=models.CASCADE, related_name="route_snapshots")
     source = models.CharField(max_length=8)
+    index_version = models.PositiveSmallIntegerField(default=0)
     device_ip = models.CharField(max_length=253)
     context = models.CharField(max_length=128, blank=True)
     captured_at = models.DateTimeField()
@@ -176,3 +177,35 @@ class IpConflict(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["address","context","scope"],name="unique_ip_conflict")]
+
+
+class IpConflictHistory(models.Model):
+    """Last observed conflict for each address and routing scope, independent of active alerts."""
+    address = models.CharField(max_length=45)
+    context = models.CharField(max_length=128, blank=True)
+    scope = models.CharField(max_length=160, blank=True)
+    last_seen = models.DateTimeField(db_index=True)
+    risk = models.CharField(max_length=12)
+    members = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["address", "context", "scope"], name="unique_ip_conflict_history")
+        ]
+
+
+class IpConflictIgnore(models.Model):
+    """An intentional address shared by exactly two inventory devices."""
+    address = models.CharField(max_length=45)
+    context = models.CharField(max_length=128, blank=True)
+    first = models.ForeignKey("devices.Device", on_delete=models.CASCADE, related_name="+")
+    second = models.ForeignKey("devices.Device", on_delete=models.CASCADE, related_name="+")
+    first_ip = models.CharField(max_length=253)
+    second_ip = models.CharField(max_length=253)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(first__lt=models.F("second")), name="ordered_ip_ignore_pair"),
+            models.UniqueConstraint(fields=["address", "context", "first", "second"], name="unique_ip_ignore_pair"),
+        ]
