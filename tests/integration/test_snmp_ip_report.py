@@ -868,3 +868,34 @@ access-list 10 permit host 198.51.100.10
         observed, = self.report(tier="history")["groups"]
         self.assertEqual((observed["address"], observed["previous_risk"]), ("10.1.1.1", "high"))
         self.assertEqual(len(observed["members"]), 2)
+
+    def test_dashboard_dad_counts_match_live_filters_and_use_published_summary(self):
+        from infrastructure.snmp.ip_report import analysis_tick
+        from infrastructure.snmp.models import IpAnalysis, IpConflictHistory
+
+        url = "/api/snmp/duplicate-counts"
+        self.assertEqual(self.client.get(url, secure=True).json(), {"all": 0, "risk": 0})
+        first = self.save(1)
+        second = self.save(2)
+        reported = self.save(3, "2001:db8::5")
+        SnmpAddress.objects.filter(device=reported).update(address_status="duplicate")
+        self.save(4, "10.88.0.4", state="down")
+        self.save(5, "10.88.0.4")
+        for dev in (first, second):
+            self.config(dev, "interface Vlan5\n ip address 10.22.0.1/24")
+        response = self.client.get(url, secure=True)
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(response.json(), {"all": 3, "risk": 2})
+        self.assertFalse(IpConflictHistory.objects.exists())
+        self.assertEqual(response.json()["risk"], self.report(tier="risk")["filtered"])
+        self.assertEqual(response.json()["all"], self.report()["total"])
+        analysis_tick()
+        with patch("infrastructure.snmp.ip_report._compare", side_effect=AssertionError):
+            self.assertEqual(self.client.get(url, secure=True).json(), response.json())
+        IpAnalysis.objects.update(analyzed_at=timezone.now()-timedelta(minutes=4), total=99)
+        self.assertEqual(self.client.get(url, secure=True).json(), response.json())
+        self.change_ignore(action="ignore", devices=[first.pk, second.pk], address="10.1.1.1")
+        self.assertEqual(self.client.get(url, secure=True).json(), {"all": 2, "risk": 1})
+        self.client.force_login(User.objects.create(username="dad-dashboard-viewer", role="viewer"))
+        self.assertEqual(self.client.get(url, secure=True).status_code, 403)
+        self.assertNotContains(self.client.get("/dashboard", secure=True), 'id="dashDad"')

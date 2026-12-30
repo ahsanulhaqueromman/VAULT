@@ -943,6 +943,38 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(self.page.locator("html").get_attribute("data-theme"), "dark")
         self.assert_no_page_errors()
 
+    def test_dashboard_dad_counts_and_filtered_links(self):
+        counts = {"all": 19, "risk": 14}
+        self.page.route("**/api/snmp/duplicate-counts", lambda route: route.fulfill(json=counts))
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        expect(self.page.locator("#dashDadRisk strong")).to_have_text("14")
+        expect(self.page.locator("#dashDadAll strong")).to_have_text("19")
+        expect(self.page.locator(".network-head #dashDad")).to_have_count(0)
+        expect(self.page.locator("#kpis .network-stat")).to_have_count(5)
+        expect(self.page.locator("#dashDad .stat-gauge")).to_have_text("74%")
+        expect(self.page.locator("#dashDad .stat-note")).to_have_text("High Risk / All")
+        counts.update(all=4, risk=0)
+        self.page.locator("#dashRefresh").click()
+        expect(self.page.locator("#dashDadRisk strong")).to_have_text("0")
+        expect(self.page.locator("#dashDadAll strong")).to_have_text("4")
+        expect(self.page.locator("#dashDad .stat-gauge")).to_have_text("0%")
+        for tier, link in (("risk", "#dashDadRisk"), ("all", "#dashDadAll")):
+            if tier == "all":
+                self.page.set_viewport_size({"width": 320, "height": 840})
+                self.page.goto(f"{BASE_URL}/dashboard")
+                expect(self.page.locator("#dashDadAll strong")).to_have_text("4")
+                self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 320)
+            with self.page.expect_request(lambda r: "/api/snmp/duplicate-ips?" in r.url) as request:
+                self.page.locator(link).click()
+            self.assertEqual(urlparse(self.page.url).path, "/ip-search")
+            self.assertEqual(parse_qs(urlparse(request.value.url).query)["tier"], [tier])
+            expect(self.page.locator(f'[data-sd-tier="{tier}"]')).to_have_attribute("aria-pressed", "true")
+            expect(self.page.locator("#snmpDupTitle")).to_be_in_viewport()
+        self.page.goto(f"{BASE_URL}/dashboard")
+        self.page.locator("#dashDad .dad-label").click()
+        expect(self.page.locator("#ipSearchQ")).to_be_in_viewport()
+        self.assert_no_page_errors()
+
     def test_dashboard_ip_search_shortcut_opens_tools_page(self):
         self.sign_in(ADMIN_USERNAME,ADMIN_PASSWORD)
         shortcut=self.page.locator("#dashIpSearch")
@@ -2440,6 +2472,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertEqual(self.page.locator('.network-actions a[href="/devices"]').count(), 0)
         self.assertTrue(self.page.locator('.network-actions a[href="/backups#search"]').is_visible())
         self.assertEqual(self.page.locator("#dashIpSearch").count(),0)
+        self.assertEqual(self.page.locator("#dashDad").count(),0)
 
         menu_button = self.page.locator("#menuBtn")
         menu_button.click()

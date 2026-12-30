@@ -13,7 +13,9 @@ const loadIpDuplicates=(()=>{
   const error=$("#sdLoadError");
   const statuses={up:"Up",down:"Down","admin-down":"Admin Down",unknown:"Unknown",backup:"Backup Only",stale:"Stale"};
   const stamp=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
-  let tier="all", seq=0, listPage=1, size=10;
+  let tier=new URLSearchParams(location.search).get("tier")==="risk"?"risk":"all";
+  let seq=0, listPage=1, size=10;
+  filters.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.sdTier===tier)));
   function member(m){
     return `<li class="sd-row">
       <div><a class="sd-link" href="/devices/${m.device_id}">${esc(m.device)}</a><small>${esc(m.device_ip)}</small></div>
@@ -190,5 +192,8 @@ const loadIpDuplicates=(()=>{
     });
     if(ok){toast(restore?"Duplicate detection restored.":"Pair ignored. You can restore it from Ignored.");load(listPage,true)}
   });
-  return load;
+  return async ()=>{
+    await load();
+    if(location.hash==="#snmpDuplicates")root.scrollIntoView({block:"start"});
+  };
 })();

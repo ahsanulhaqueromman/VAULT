@@ -707,12 +707,17 @@ def duplicate_ips(since, now, query, tier, page, group, subnet=None, size=GROUP_
     return report
 
 
-def _compare(since, now, query, tier, page, group, subnet, size, *, publish=False, only_context=None):
+def duplicate_counts(since, now):
+    """Read only the active group totals while the worker summary is unavailable."""
+    return _compare(since, now, "", "all", 1, None, None, GROUP_SIZE, counts_only=True)
+
+
+def _compare(since, now, query, tier, page, group, subnet, size, *, publish=False, only_context=None, counts_only=False):
     from infrastructure.snmp.models import RouteEntry
     from infrastructure.snmp.route_report import _snapshots
 
     _, backup = _snapshots(now, 0)
-    if not publish:
+    if not publish and not counts_only:
         coverage = _coverage(_current(since, now))
         coverage["indexed"] = backup.count()
         coverage["analysis_at"] = IpAnalysis.objects.filter(pk=1).values_list("analyzed_at", flat=True).first()
@@ -811,6 +816,9 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
     arguments = (*params, *config_params, group, *ignore_params)
     with connection.cursor() as cursor:
         statement = (evidence + _DUPLICATES).format(current=sql, configured=config_sql, tier=predicate, ignores=ignores)
+        if counts_only:
+            cursor.execute(statement + " SELECT total, priority, confirmed_total FROM stats", arguments)
+            return dict(zip([f.name for f in cursor.description], cursor.fetchone()))
         if publish:
             cursor.execute(statement + _HISTORY + _PUBLISH_FINDINGS, (*arguments, now))
             return dict(zip([f.name for f in cursor.description], cursor.fetchone()))

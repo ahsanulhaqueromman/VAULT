@@ -42,7 +42,25 @@
         </button>
       </div>
     </header>
-    <div class="kpis" id="kpis" role="group" aria-label="Network status">{% for i in "1234" %}<div class="kpi sk" aria-hidden="true"><small></small><strong></strong></div>{% endfor %}</div>
+    <div class="kpis" id="kpis" role="group" aria-label="Network status">
+      <div id="networkStats">{% for i in "1234" %}<div class="kpi sk" aria-hidden="true"><small></small><strong></strong></div>{% endfor %}</div>
+      {% if request.user.role != "viewer" %}
+      <div class="network-stat dad" id="dashDad" role="group" aria-label="Duplicate Address Detection" aria-busy="true">
+        <span class="stat-icon">{% include "components/icons/ip-search.svg" %}</span>
+        <a class="stat-title dad-label" href="{% url 'page-ip-search' %}" title="Open IP &amp; DAD Search">DAD</a>
+        <svg class="stat-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>
+        <div class="stat-body">
+          <div class="dad-ratio">
+            <a id="dashDadRisk" href="{% url 'page-ip-search' %}?tier=risk#snmpDuplicates" title="View High Risk duplicates"><strong>—</strong><span class="sr-only"> High Risk</span></a>
+            <span class="of">/ <a id="dashDadAll" href="{% url 'page-ip-search' %}?tier=all#snmpDuplicates" title="View all duplicates"><strong>—</strong><span class="sr-only"> All</span></a></span>
+          </div>
+          <span class="stat-note">High Risk / All</span>
+          <small role="status" hidden></small>
+        </div>
+        <span class="stat-gauge" aria-hidden="true" style="--share:0%">—</span>
+      </div>
+      {% endif %}
+    </div>
     <div class="overview-panels">
       <section class="card performance-panel" aria-labelledby="performanceHeading">
         <div class="panel-head">

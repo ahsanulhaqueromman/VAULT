@@ -35,6 +35,11 @@ def ip_search(request):
     return JsonResponse(report, headers={"Cache-Control": "private, no-store"})
 
 
+@api(GET="operator")
+def duplicate_counts(request):
+    return JsonResponse(container.snmp().duplicate_counts(), headers={"Cache-Control": "private, no-store"})
+
+
 @api(GET="operator", POST="operator")
 def duplicate_ips(request):
     if request.method == "POST":

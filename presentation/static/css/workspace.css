@@ -291,6 +291,43 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 .network-stat.inventory .stat-icon{background:rgb(255 255 255 / 16%);box-shadow:inset 0 0 0 1px rgb(255 255 255 / 22%)}
 .network-stat.inventory .stat-arrow,.network-stat.inventory .stat-note{color:#e0ecff}
 
+/* The DAD card refreshes independently of the four network counters. */
+#networkStats{display:contents}
+#kpis:has(#dashDad){grid-template-columns:repeat(5,minmax(0,1fr))}
+.network-stat.dad{--meter:light-dark(#008373,#43d9bd)}
+.network-stat.dad.issue{--meter:var(--bad)}
+.dad a{color:inherit;text-decoration:none}
+.dad-label::after{content:"";position:absolute;inset:0}
+.dad-ratio{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 5px}
+.dad-ratio a{position:relative;display:inline-block;min-width:1ch}
+.dad-ratio a:is(:hover,:focus-visible){color:var(--blue);text-decoration:underline;text-underline-offset:3px}
+.dad-ratio .of strong{font:inherit;letter-spacing:inherit}
+.dad small{color:var(--mute)}
+.dad:has(.dad-label:focus-visible){outline:3px solid var(--blue);outline-offset:2px}
+@container (min-width:851px) and (max-width:1250px){
+  #kpis:has(#dashDad) .network-stat{padding:13px;column-gap:6px}
+  #kpis:has(#dashDad) .stat-icon{width:26px;height:26px;border-radius:8px}
+  #kpis:has(#dashDad) .stat-title{font-size:13px}
+  #kpis:has(#dashDad) .stat-gauge{width:44px;font-size:11px}
+}
+@container (min-width:851px) and (max-width:1020px){
+  #kpis:has(#dashDad){gap:10px}
+  #kpis:has(#dashDad) .network-stat{padding:10px}
+  #kpis:has(#dashDad) .stat-title{font-size:12px;padding-right:0}
+  #kpis:has(#dashDad) :is(.power,.backups) .stat-arrow{display:none}
+  #kpis:has(#dashDad) .stat-gauge{width:40px}
+  #kpis:has(#dashDad) .stat-body>strong,#dashDadRisk strong{font-size:26px}
+  #kpis:has(#dashDad) .of{font-size:14px}
+  #kpis:has(#dashDad) .stat-note{font-size:12px}
+}
+@container (max-width:850px){
+  #kpis:has(#dashDad){grid-template-columns:repeat(2,minmax(0,1fr))}
+  #dashDad{grid-column:1/-1;grid-template-columns:auto minmax(0,1fr) auto}
+  #dashDad .stat-icon,#dashDad .stat-gauge{display:grid}
+  #dashDad .stat-arrow{display:block}
+  #dashDad .stat-title{grid-column:2/-1}
+  #dashDad .stat-body{grid-column:1/3}
+}
 /* Shared section headers */
 .panel-head{padding:11px var(--dash-pad);min-height:56px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,color-mix(in srgb,var(--soft) 45%,var(--panel)),var(--panel))}
 .panel-head h2{display:flex;align-items:center;gap:9px}
@@ -1073,6 +1110,7 @@ body[data-page="backups"]{
 .sd-heading h2{margin:0;font-size:18px;line-height:1.4}
 .sd-meta{margin-block:12px}
 #sdCoverage,.sd-controls>span,.sd-row small,.sd-columns,.sd-empty{color:var(--mute);font-size:12px}
+#snmpDuplicates{scroll-margin-top:76px}
 .sd-controls{margin-bottom:12px}
 #sdScope{display:flex;flex-wrap:wrap;gap:6px;max-width:100%}
 #sdSubnet{min-width:0;width:15em;max-width:100%;flex:1}
