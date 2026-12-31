@@ -312,11 +312,6 @@ class DjangoSnmpRepository:
                     DeviceRow.objects.filter(pk=device.pk).update(last_status="", last_run=None, ports_polled_at=None)
                     transaction.on_commit(lambda: operations.dispatch_replacement(event.pk), robust=True)
                 operations.update_ports(device.pk, device.ip, snapshot.interfaces, cfg.last_poll_at)
-            if snapshot is not None or is_poll or reset_snapshot or not cfg.enabled:
-                coverage = snapshot.ip_coverage if snapshot is not None else {}
-                fallback = "timeout" if is_poll and "timeout" in cfg.last_error.lower() else "unknown"
-                defaults.update(ipv4_coverage=coverage.get("ipv4", fallback),
-                                ipv6_coverage=coverage.get("ipv6", fallback))
             row, _ = DeviceSnmpRow.objects.update_or_create(device_id=cfg.device_id, defaults=defaults)
             if snapshot is not None or is_poll or reset_snapshot or not row.enabled:
                 inventory = snapshot.ip_inventory if snapshot is not None else None

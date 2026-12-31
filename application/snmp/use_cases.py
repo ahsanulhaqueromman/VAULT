@@ -901,13 +901,13 @@ class SnmpUseCases:
         return self.repo.change_ignore(now=now, since=now-timedelta(minutes=minutes),
                                        address=str(address), context=context, device_ids=devices, tier=tier)
 
-    def missing_ip_devices(self, *, page=1,size=10,scope="missing"):
+    def missing_ip_devices(self, *, page=1,size=10):
         try:page,size=int(page),int(size)
         except (TypeError,ValueError):raise ValidationError("Invalid coverage page")
-        if not 1<=page<=1_000_000 or size not in (10,25,50,100) or scope != "missing":
+        if not 1<=page<=1_000_000 or size not in (10,25,50,100):
             raise ValidationError("Invalid coverage page")
         now,minutes=self._ip_window()
-        return {**self.repo.missing_ip_devices(since=now-timedelta(minutes=minutes),now=now,page=page,size=size,scope=scope),
+        return {**self.repo.missing_ip_devices(since=now-timedelta(minutes=minutes),now=now,page=page,size=size),
                 "minutes":minutes}
 
     def duplicate_counts(self):

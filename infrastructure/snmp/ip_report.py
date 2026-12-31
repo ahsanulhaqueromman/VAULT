@@ -69,19 +69,23 @@ def _current(since, now):
 
 
 def _coverage(rows):
-    coverage = rows.aggregate(devices=Count("device_id", distinct=True), addresses=Count("pk"))
+    coverage = rows.aggregate(
+        devices=Count("device_id", distinct=True), addresses=Count("pk"),
+        legacy=Count("device_id", distinct=True, filter=Q(source="ipAddrTable")),
+    )
     coverage["total"] = Device.objects.count()
     return coverage
 
 
-def missing_devices(since, now, page, size, scope="missing"):
-    """Explain which inventory devices lack current IP evidence; no SNMP traffic."""
-    if scope != "missing":
-        raise ValueError("Invalid missing device scope")
+def missing_devices(since, now, page, size):
+    """Explain exactly which inventory devices are absent from current IP evidence.
+
+    The same _current() predicate drives search and the missing complement;
+    no new SNMP traffic, no assumptions about why a table returned no IPs.
+    """
     current = _current(since, now).filter(device_id=OuterRef("pk"))
     replaced = Replacement.objects.filter(device_id=OuterRef("pk"), detected_at__gt=OuterRef("snmp__last_poll_at"))
-    absent = Device.objects.annotate(
-        has_reading=Exists(current),
+    missing = Device.objects.filter(~Exists(current)).annotate(
         reason=Case(
             When(snmp__isnull=True, then=Value("No SNMP poll recorded")),
             When(snmp__enabled=False, then=Value("SNMP polling disabled")),
@@ -98,21 +102,20 @@ def missing_devices(since, now, page, size, scope="missing"):
             default=Value("SNMP poll OK; no current eligible IP-MIB addresses"),
             output_field=CharField(),
         )
-    ).filter(has_reading=False)
-    total = absent.count()
+    )
+    total = missing.count()
     pages = max(1, (total + size - 1) // size)
     page = min(page, pages)
     rows = list(
-        absent.order_by("name", "ip", "pk").values(
-            "id", "name", "ip", "reason", "snmp__last_poll_at"
-        )[(page - 1) * size : page * size]
+        missing.order_by("name", "ip", "pk").values("id", "name", "ip", "reason", "snmp__last_poll_at")[
+            (page - 1) * size : page * size
+        ]
     )
     for row in rows:
         row["last_poll_at"] = row.pop("snmp__last_poll_at")
         row["name"] = row["name"] or row["ip"]
     return {
         "missing": total,
-        "filtered": total,
         "total": Device.objects.count(),
         "page": page,
         "pages": pages,
@@ -567,13 +570,11 @@ ORDER BY confirmed DESC,up_agents DESC,up DESC,assignments DESC,address::inet,co
 
 _NOT_ACTIVE = """NOT EXISTS (SELECT FROM candidates c
     WHERE (c.address,c.context,c.scope)=(h.address,h.context,h.scope))"""
-# A different family on the same router is not evidence that this address disappeared.
-_INCOMPLETE = """(CASE WHEN family(h.address::inet)=4 THEN s.ipv4_coverage ELSE s.ipv6_coverage END) <> 'full'"""
-_MEMBER_MISSING = f"""EXISTS (
+_MEMBER_MISSING = """EXISTS (
     SELECT FROM jsonb_to_recordset(h.members) m(device_id bigint, device_ip text)
     JOIN devices_device d ON d.id=m.device_id AND d.ip=m.device_ip
     JOIN snmp_devicesnmp s ON s.device_id=d.id AND s.enabled
-    WHERE {_INCOMPLETE} OR NOT EXISTS (SELECT FROM ranked r WHERE r.device_id=m.device_id)
+    WHERE NOT EXISTS (SELECT FROM ranked r WHERE r.device_id=m.device_id)
 )"""
 
 # Avoid an extra request and fleet comparison when there is no relevant history.
@@ -604,7 +605,7 @@ def _pending(cursor, statement, arguments, since, now, subnet, page, size, cover
         SELECT h.* FROM ({saved}) h
         CROSS JOIN LATERAL (
             SELECT count(DISTINCT m.device_id) AS devices, min(m.device_id) AS first_id,
-                   max(m.device_id) AS second_id, bool_or(f.device_id IS NULL OR {_INCOMPLETE}) AS missing,
+                   max(m.device_id) AS second_id, bool_or(f.device_id IS NULL) AS missing,
                    bool_and(d.id IS NOT NULL AND coalesce(s.enabled,false)) AS valid
             FROM jsonb_to_recordset(h.members) m(device_id bigint, device_ip text)
             LEFT JOIN devices_device d ON d.id=m.device_id AND d.ip=m.device_ip
@@ -920,12 +921,7 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
         if publish:
             cursor.execute(statement + _HISTORY + _RESOLVE + _PUBLISH_FINDINGS, (*arguments, now, now, now))
             return dict(zip([f.name for f in cursor.description], cursor.fetchone()))
-        check_pending = tier == "all" and not group and (
-            coverage["devices"] < coverage["total"]
-            or _current(since, now).exclude(
-                device__snmp__ipv4_coverage="full", device__snmp__ipv6_coverage="full"
-            ).exists()
-        )
+        check_pending = tier == "all" and not group and coverage["devices"] < coverage["total"]
         cursor.execute(
             statement + _DUPLICATE_PAGE.format(tier=predicate, check_pending=_CHECK_PENDING if check_pending else "false"),
             (*arguments, not group, only_context is None, only_context, size, 0 if group else page - 1, size, size),

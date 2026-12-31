@@ -441,7 +441,7 @@ class UdpSnmpClient:
                 break
         return out
 
-    def _walk_columns(self, sock, addr, pinned_ip, target, roots, repetitions=12, *, fallback_repetitions=None, unavailable=None):
+    def _walk_columns(self, sock, addr, pinned_ip, target, roots, repetitions=12, *, fallback_repetitions=None):
         """Read independent scalar table columns with one bounded GETBULK cursor per root.
 
         SNMP GETBULK returns repetition-major varbinds. Validate each cursor
@@ -473,8 +473,6 @@ class UdpSnmpClient:
                     continue
                 current = cursors[root]
                 if val is codec.END_OF_MIB or val is codec.NO_SUCH:
-                    if unavailable is not None and i in getattr(resp, "no_such_objects", ()):
-                        unavailable.add(root)
                     if val is codec.NO_SUCH and tables[root]:
                         raise OperationFailed("SNMP multi-column walk ended with noSuch after data")
                     del cursors[root]
@@ -1279,77 +1277,71 @@ class UdpSnmpClient:
         # infer state from an alternative when the learned source fails.
         return self._poll_huawei_css_presence(sock, addr, pinned_ip, target)
 
-    def _poll_addresses(self, sock, addr, pinned_ip, target, ports, uptime, coverage=None):
-        """Share the original per-poll budget. An optional family cannot erase a verified one."""
-        if coverage is None:
-            coverage = {}
-        coverage.update(ipv4="unknown", ipv6="unknown")
-        if not ports or type(uptime) is not int:
+    def _poll_addresses(self, sock, addr, pinned_ip, target, ports, uptime):
+        """Best-effort extension to the same inventory poll. No per-port requests."""
+        if not ports or uptime is None:
             return None
         bounded = _OptionalTableSocket(sock, 96, deadline=time.monotonic() + 3)
         bounded.allow_v3_resync = False
-        args = (bounded, addr, pinned_ip, replace(target, retries=0))
-        unavailable = set()
-        end = uptime
-
-        def failure(exc):
-            message = str(exc).lower()
-            if isinstance(exc, TimeoutError) or any(w in message for w in ("timeout", "timed out", "deadline")):
-                return "timeout"
-            return "partial"
-
-        def verify():
-            nonlocal end
-            current = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
-            if type(current) is not int:
-                raise OperationFailed("Missing uptime after address walk")
-            if current < end:
-                coverage.update(ipv4="partial", ipv6="partial")
-                return False
-            end = current
-            return True
-
-        modern = (ips.IP_INDEX, ips.IP_TYPE, ips.IP_STATUS, ips.IP_ROW, ips.IP_PREFIX)
+        target = replace(target, retries=0)
+        args = (bounded, addr, pinned_ip, target)
         try:
-            tables = self._walk_columns(*args, modern, repetitions=8, fallback_repetitions=5,
-                                        unavailable=unavailable)
+            modern = (ips.IP_INDEX, ips.IP_TYPE, ips.IP_STATUS, ips.IP_ROW, ips.IP_PREFIX)
+            # Leave room for the final uptime check on large tables without
+            # increasing the deadline, retries or per-device packet budget.
+            tables = self._walk_columns(*args, modern, repetitions=8, fallback_repetitions=5)
+            source = "ipAddressTable"
+            # A partial modern table must never be bypassed via the legacy one.
+            if not any(tables.values()):
+                tables = self._walk_columns(*args, (ips.V4_INDEX, ips.V4_ADDR, ips.V4_MASK))
+                source = "ipAddrTable"
             addresses = ips.assignments(ports, tables)
             diagnostics = ips.address_diagnostics(ports, tables)
             states = {key: value[1] for key, value in diagnostics.items()}
-            addresses.update({key: value[0] for key, value in diagnostics.items()})
-            status, local_only = ips.modern_coverage(tables, addresses)
-            coverage.update(status)
-            source = "ipAddressTable" if any(tables.values()) else "ipAddrTable"
-            if source == "ipAddressTable" and not verify():
+            addresses.update({key:value[0] for key,value in diagnostics.items()})
+            # Confirm that ifIndexes were not joined across a device restart.
+            end = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
+            if type(end) is not int or end < uptime:
                 return None
-        except (OperationFailed, OSError, ValueError, TypeError) as exc:
-            coverage.update(ipv4=failure(exc), ipv6=failure(exc))
+        except (OperationFailed, OSError, ValueError, TypeError):
             return None
-
+        # Some agents publish the two families in different tables. Never
+        # bypass a partial modern family or its anycast/invalid exclusions.
         legacy_v4, legacy_v6 = {}, {}
-        for family, roots, repetitions in (
-            ("ipv4", (ips.V4_INDEX, ips.V4_ADDR, ips.V4_MASK), 12),
-            ("ipv6", (ips.V6_LOWER, ips.V6_PREFIX, ips.V6_ANYCAST, ips.V6_STATUS), 6),
-        ):
-            supplement = family == "ipv6" and local_only and status[family] == "full"
-            if status[family] != "empty" and not supplement:
-                continue
+        modern_keys = {key for column in tables.values() for key in column} if source == "ipAddressTable" else set()
+        if modern_keys and all(key.startswith(("2.16.", "4.20.")) for key in modern_keys):
             try:
-                table = self._walk_columns(*args, roots, repetitions=repetitions, unavailable=unavailable)
-                extra = ips.assignments(ports, table) if family == "ipv4" else ips.legacy_ipv6(ports, table)
-                result = ips.legacy_coverage(table, extra, family, unavailable)
-                if extra and not verify():
-                    return None
-                if family == "ipv4":
+                v4 = self._walk_columns(*args, (ips.V4_INDEX, ips.V4_ADDR, ips.V4_MASK))
+                extra = ips.assignments(ports, v4)
+                if extra:
+                    after_v4 = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
+                    if type(after_v4) is not int:
+                        raise OperationFailed("Missing uptime after optional table")
+                    if after_v4 < end:
+                        return None
+                    end = after_v4
                     legacy_v4 = extra
-                else:
-                    if supplement:
-                        extra = {k: v for k, v in extra.items() if not ipaddress.ip_address(k[0]).is_link_local}
-                    legacy_v6 = extra
-                addresses.update(extra)
-                coverage[family] = "partial" if supplement and not extra else result
-            except (OperationFailed, OSError, ValueError, TypeError) as exc:
-                coverage[family] = failure(exc)
+                    addresses.update(extra)
+            except (OperationFailed, OSError, ValueError, TypeError):
+                pass  # Optional legacy data must not erase validated IP-MIB data.
+        modern_local = any(key.startswith("4.20.") or ips.link_local_index(key) for key in modern_keys)
+        if not any(key.startswith("2.") and not ips.link_local_index(key) for key in modern_keys):
+            try:
+                v6 = self._walk_columns(*args, (ips.V6_LOWER, ips.V6_PREFIX, ips.V6_ANYCAST, ips.V6_STATUS),
+                                        repetitions=6)
+                extra = ips.legacy_ipv6(ports, v6)
+                if extra:
+                    after_v6 = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
+                    if type(after_v6) is not int:
+                        raise OperationFailed("Missing uptime after optional table")
+                    if after_v6 < end:
+                        return None
+                    end = after_v6
+                    legacy_v6 = {key: value for key, value in extra.items() if key not in addresses
+                                 and not (modern_local and ipaddress.ip_address(key[0]).is_link_local)}
+                    addresses.update(legacy_v6)
+            except (OperationFailed, OSError, ValueError, TypeError):
+                pass  # Optional legacy IPv6 must not erase validated IP-MIB data.
         if not addresses:
             return None
         stack, lag = {}, {}
@@ -1362,7 +1354,6 @@ class UdpSnmpClient:
                     if type(after_lag) is not int:
                         raise OperationFailed("Missing uptime after optional table")
                     if after_lag < end:
-                        coverage.update(ipv4="partial", ipv6="partial")
                         return None
             except (OperationFailed, OSError, ValueError, TypeError):
                 # An incomplete hierarchy must not erase verified IP assignments
@@ -1527,10 +1518,8 @@ class UdpSnmpClient:
             )
             stack_members, stack_table = (self._poll_huawei_stack(sock, addr, pinned_ip, target)
                                            if stack_checked else (None, ""))
-            coverage = {}
-            inventory = self._poll_addresses(sock, addr, pinned_ip, target, ports, uptime_cs, coverage)
             return SnmpSnapshot(
-                ip_inventory=inventory, ip_coverage=coverage,
+                ip_inventory=self._poll_addresses(sock, addr, pinned_ip, target, ports, uptime_cs),
                 stack_checked=stack_checked,
                 stack_members=stack_members,
                 stack_table=stack_table,

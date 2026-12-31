@@ -23,10 +23,7 @@ legacy table. VAULT checks the legacy IPv4 table when the modern table
 contains only IPv6 rows. It also checks the older IPv6 table for global
 addresses when modern IPv6 entries are limited to link-local addresses.
 These checks share the existing poll budget and uptime checks. Missing or
-incomplete SNMP data can still hide a conflict. A timeout in one fallback
-does not discard verified results from the other family. The same 96-packet,
-three-second budget covers the address checks. A partial modern family cannot
-be filled with unverified addresses from its older table.
+incomplete SNMP data can still hide a conflict.
 
 ## Reading the evidence
 
@@ -48,24 +45,17 @@ be filled with unverified addresses from its older table.
   and repointed devices cannot supply current SNMP evidence.
 - **Missing** shows devices without current IP readings and their last poll,
   including disabled, failed, stale and empty readings. Check the indexed
-  backup count separately. Route and BGP search only use the latest valid indexed backup.
-- Per-family IPv4 and IPv6 completeness and legacy source indicators remain
-  internal diagnostic evidence. They are not separate controls on the DAD page.
-  The Missing dialog lists only devices without current IP readings; it reads
-  the database without starting another SNMP poll. An incomplete family cannot
-  prove a last-known duplicate resolved; earlier polls have unknown coverage
-  until the next ordinary inventory poll.
+  backup count and recent route coverage separately.
 
 ## Missing and intentionally shared addresses
 
 Use the **IP or CIDR** filter inside Duplicate Address Detection to narrow
 the selected report. **Reset** clears it independently of the main search.
 
-When readings lapse or a family is incomplete, **All** shows **Verification pending** separately
+When readings lapse, **All** shows **Verification pending** separately
 (`tier=pending`). Last known members and observation times are paged independently.
 These groups never increase live counts or generate alerts. The next full
-analysis retires the warning after fresh readings for that same address
-family rule out the duplicate on the original routers.
+analysis retires the warning after fresh readings rule out the duplicate.
 Ignored pairs, replaced devices and disabled endpoints are excluded.
 
 The history API (`tier=history`) keeps one observation per canonical IP, context and scope. The

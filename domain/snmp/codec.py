@@ -131,7 +131,6 @@ class SnmpResponse:
     error_status: int
     error_index: int
     varbinds: list
-    no_such_objects: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -150,7 +149,6 @@ class SnmpV3Response:
     error_status: int
     error_index: int
     varbinds: list
-    no_such_objects: frozenset[int] = frozenset()
 
 
 def _encode_length(length: int) -> bytes:
@@ -355,7 +353,6 @@ def _parse_pdu_body(pdu_body: bytes) -> tuple:
     error_index = _decode_int(ei_raw, signed=True)
 
     varbinds = []
-    no_such_objects = set()
     v_pos = 0
     while v_pos < len(vb_raw):
         item_tag, item_body, v_pos = _read_tlv(vb_raw, v_pos)
@@ -366,12 +363,8 @@ def _parse_pdu_body(pdu_body: bytes) -> tuple:
             raise SnmpCodecError("VarBind missing OID")
         oid = decode_oid(oid_raw)
         val_tag, val_raw, _ = _read_tlv(item_body, i_pos)
-        # Preserve the existing sentinel for all consumers, but distinguish
-        # inaccessible objects from an absent instance for address coverage.
-        if val_tag == TAG_NO_SUCH_OBJECT:
-            no_such_objects.add(len(varbinds))
         varbinds.append((oid, _decode_value(val_tag, val_raw)))
-    return request_id, error_status, error_index, varbinds, frozenset(no_such_objects)
+    return request_id, error_status, error_index, varbinds
 
 
 def _build_pdu_packet(pdu_tag: int, community: str, request_id: int, field1: int, field2: int, oids) -> bytes:
@@ -430,7 +423,7 @@ def parse_response(packet: bytes) -> SnmpResponse:
     if pdu_tag != TAG_GET_RESPONSE:
         raise SnmpCodecError(f"Unexpected SNMP PDU tag: 0x{pdu_tag:02x}")
 
-    request_id, error_status, error_index, varbinds, no_such_objects = _parse_pdu_body(pdu_body)
+    request_id, error_status, error_index, varbinds = _parse_pdu_body(pdu_body)
     return SnmpResponse(
         version=version,
         community=community,
@@ -438,7 +431,6 @@ def parse_response(packet: bytes) -> SnmpResponse:
         error_status=error_status,
         error_index=error_index,
         varbinds=varbinds,
-        no_such_objects=no_such_objects,
     )
 
 
@@ -764,7 +756,7 @@ def parse_v3_response(
         if pdu_tag not in (TAG_GET_RESPONSE, TAG_REPORT):
             raise SnmpCodecError(f"Unexpected SNMPv3 PDU tag: 0x{pdu_tag:02x}")
 
-        request_id, error_status, error_index, varbinds, no_such_objects = _parse_pdu_body(pdu_body)
+        request_id, error_status, error_index, varbinds = _parse_pdu_body(pdu_body)
     except SnmpCodecError as exc:
         # A wrong privacy key can produce a valid outer SEQUENCE by chance, yet fail
         # while decoding its context, PDU or varbinds. Keep that rejection a privacy error.
@@ -786,5 +778,4 @@ def parse_v3_response(
         error_status=error_status,
         error_index=error_index,
         varbinds=varbinds,
-        no_such_objects=no_such_objects,
     )
