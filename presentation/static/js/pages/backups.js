@@ -245,7 +245,7 @@ window.delFile=async(d,f)=>{if(await confirmAction({title:"Delete this backup fi
 window.delDevBk=async d=>{if(await confirmAction({title:"Delete all versions?",message:"Every saved backup of this device will be removed from disk. This cannot be undone.",detail:d,confirm:"Delete all versions",run:()=>api(`/api/backups/${E(d)}`,{method:"DELETE"})})){toast("Every saved version of this device was removed from disk.",{title:"Backups deleted"});sfx.play("del");afterBkDelete()}};
 /* select devices in the Backups tab, then download their files as a zip or delete them */
 function updBk(){
-  const n=[...selBk].length;$("#bkCount").textContent=n?n+" selected":"";
+  const n=selBk.size;$("#bkCount").textContent=n?n+" selected":"";
   const visible=bkData.filter(d=>d.count>0), control=$("#bkAll");
   const selected=visible.filter(d=>selBk.has(d.name)).length;
   control.disabled=bkLoadedFilter!==bkSelectionKey()||!!bkSelectionEdits;
@@ -253,8 +253,21 @@ function updBk(){
     !!visible.length && selected===visible.length;
   control.indeterminate=!control.checked && selected>0;
   ["#bkDlSel","#bkDlAll","#bkDelSel"].forEach(i=>$(i).disabled=!n);
-  $("#bkBar").hidden=!(bkPage?.unfiltered??bkData.length);
+  $("#bkClearSelection").hidden=!n&&!bkSelectionEdits;
+  $("#bkBar").hidden=!n&&!(bkPage?.unfiltered??bkData.length);
 }
+function syncBackupChecks(){
+  bkSelectedFilter=null;
+  for(const box of document.querySelectorAll("#bkList .bksel")){
+    box.checked=!box.disabled&&selBk.has(box.value);
+  }
+  updBk();
+}
+$o("#bkClearSelection").onclick=()=>{
+  bkSelectionEdits=null;
+  selBk.clear();
+  syncBackupChecks();
+};
 $o("#bkList").addEventListener("change",e=>{
   if(!e.target.classList.contains("bksel"))return;
   bkSelectionEdits?.add(e.target.value);
@@ -268,20 +281,37 @@ $o("#bkAll").onchange=async e=>{
   const edits=new Set();
   bkSelectionEdits=edits;
   control.disabled=true;
+  $("#bkClearSelection").hidden=false;
   try{
     const names=bkPage?.pages>1?(await api("/api/backups?"+bkParams()+"&names=1")).names:
       bkData.filter(d=>d.count>0).map(d=>d.name);
-    if(seq!==bkRequest||bkLoadedFilter!==bkSelectionKey())return;
+    if(bkSelectionEdits!==edits||seq!==bkRequest||bkLoadedFilter!==bkSelectionKey())return;
     bkSelectedFilter=checked&&!edits.size?bkLoadedFilter:null;
     for(const name of names){
       if(!edits.has(name))checked?selBk.add(name):selBk.delete(name);
     }
     renderBackups();
-  }catch(err){if(seq===bkRequest)toast(err.message,{type:"error"})}
+  }catch(err){if(bkSelectionEdits===edits)toast(err.message,{type:"error"})}
   finally{
     if(bkSelectionEdits===edits){bkSelectionEdits=null;updBk()}
   }
 };
+async function pruneUnavailableSelection(submitted){
+  // A filtered page cannot establish whether a folder still exists. Only
+  // fetch the unfiltered name list after a ZIP conflict, never on normal paging.
+  const data=await api("/api/backups?"+pageParams("backups",{names:1}));
+  if(!Array.isArray(data?.names))return false;
+  const available=new Set(data.names);
+  let removed=0;
+  for(const name of submitted){
+    if(!available.has(name)&&selBk.delete(name))removed++;
+  }
+  if(!removed)return false;
+  syncBackupChecks();
+  toast(selBk.size?"Unavailable folders removed from selection. Review the remaining selection and download again.":
+    "The selected folders are no longer available. Selection cleared.",{type:"warning"});
+  return true;
+}
 async function dlZip(all){
   const names=[...selBk];
   if(!names.length)return toast("Tick one or more devices that have saved backups, then download again.",{type:"warning",title:"No backups selected"});
@@ -290,6 +320,7 @@ async function dlZip(all){
   try{
     const r=await fetch("/api/backups/download",{method:"POST",headers:headers(true),body:JSON.stringify({names,all})});
     if(r.status===401){location.href="/login";return}
+    if(r.status===409 && await pruneUnavailableSelection(names))return;
     if(!r.ok){let m="";try{m=(await r.json()).error}catch(e){}throw new Error(displayError(m,"Download failed. Please try again."))}
     const blob=await r.blob();
     if(!blob.size)throw new Error("The server returned an empty ZIP. Check that the selected devices have saved backups.");

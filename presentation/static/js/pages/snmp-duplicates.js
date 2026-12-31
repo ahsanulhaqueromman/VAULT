@@ -75,8 +75,8 @@ const loadIpDuplicates=(()=>{
       const active=["queued","running"].includes(r.status);
       autoStatus.hidden=!active;
       if(active)autoStatus.textContent="Refreshing missing readings in background · "+r.attempted+" polled";
-      if(!start && (r.attempted!==lastProgress||r.status==="complete") && !root.hidden){
-        // The final refresh must survive an open picker or a pending page request.
+      // A retried POST can return the completed job during its cooldown.
+      if(r.status==="complete"||(!start&&r.attempted!==lastProgress)){
         refreshAfterInteraction();
       }
       lastProgress=r.attempted;

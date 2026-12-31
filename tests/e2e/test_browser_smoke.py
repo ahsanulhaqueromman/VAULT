@@ -1367,6 +1367,49 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(self.page.locator('#rkItemFrm [name="start_u"]')).to_have_value("41")
         self.assert_no_page_errors()
 
+    def test_backup_selection_can_recover_when_a_selected_folder_disappears(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        requests = []
+        available = ["Core", "Edge", "Branch"]
+
+        def folders(route):
+            query = parse_qs(urlparse(route.request.url).query)
+            names = [name for name in available if query.get("q", [""])[0] in name]
+            if query.get("names") == ["1"]:
+                return route.fulfill(json={"names": names})
+            rows = [dict(name=name, count=1, latest=dict(file="backup.txt", size=500,
+                         time="2026-01-01 12:00:00")) for name in names]
+            route.fulfill(json=dict(rows=rows, pagination=dict(total=len(rows), unfiltered=len(available),
+                                                                page=1, pages=1, size=10)))
+
+        def download(route):
+            requests.append(route.request.post_data_json["names"])
+            route.fulfill(status=409, json={"error": "A selected backup folder is unavailable."})
+
+        self.page.route("**/api/backups?*", folders)
+        self.page.route("**/api/backups/download", download)
+        self.page.goto(f"{BASE_URL}/backups")
+        self.page.locator('.bksel[value="Core"]').check()
+        self.page.locator('.bksel[value="Edge"]').check()
+        self.page.locator("#bkSearch").fill("Branch")
+        expect(self.page.locator(".bksel")).to_have_count(1)
+        expect(self.page.locator("#bkCount")).to_have_text("2 selected")
+        available.remove("Core")
+        self.page.locator("#bkDlSel").click()
+        expect(self.page.locator("#bkCount")).to_have_text("1 selected")
+        self.assertEqual(requests, [["Core", "Edge"]])
+        self.assertEqual(self.page.evaluate("[...selBk]"), ["Edge"])
+        self.page.locator("#bkSearchClear").click()
+        expect(self.page.locator('.bksel[value="Edge"]')).to_be_checked()
+        self.page.locator("#bkSearch").fill("unmatched")
+        expect(self.page.locator(".bksel")).to_have_count(0)
+        self.page.get_by_role("button", name="Clear selection").click()
+        expect(self.page.locator("#bkCount")).to_be_empty()
+        expect(self.page.locator("#bkDlSel")).to_be_disabled()
+        expect(self.page.locator("#bkDelSel")).to_be_disabled()
+        self.assertEqual(requests, [["Core", "Edge"]])
+        self.assert_no_page_errors()
+
     def test_backup_selection_respects_pending_queries_and_manual_changes(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         row = {"name": "Core", "count": 1,
@@ -1388,14 +1431,20 @@ class BrowserSmokeTests(unittest.TestCase):
                 release({names:["Core","Edge"]});
                 await Promise.resolve();
                 const selected=[...selBk];
+                all.click();
+                $("#bkClearSelection").click();
+                release({names:["Core","Edge"]});
+                await Promise.resolve();
+                const cleared=[...selBk];
+                $(".bksel").click();
                 bkPage.pages=1;
                 $("#bkSearch").value="Other";
                 $("#bkSearch").dispatchEvent(new Event("input"));
                 all.click();
-                return [selected,all.disabled,[...selBk]];
+                return [selected,cleared,all.disabled,[...selBk]];
             } finally {api=original}
         }""")
-        self.assertEqual(result, [["Edge"], True, ["Edge"]])
+        self.assertEqual(result, [["Edge"], [], True, ["Core"]])
         self.assert_no_page_errors()
 
     def test_report_exports_use_one_snapshot_and_wait_for_filters(self):
@@ -2435,6 +2484,36 @@ class BrowserSmokeTests(unittest.TestCase):
             self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), width)
         self.page.locator("#ipSearchClear").click()
         expect(self.page.locator("#snmpDuplicates")).to_be_visible()
+        self.assert_no_page_errors()
+
+    def test_completed_ip_refresh_retry_reloads_report_once(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        self.page.clock.install()
+        requests = []
+        reports = []
+
+        def refresh(route):
+            requests.append(route.request.method)
+            if len(requests) == 1:
+                return route.fulfill(status=503, json={"error": "Response lost"})
+            route.fulfill(json={"status": "complete", "attempted": 1, "examined": 1})
+
+        def report(route):
+            reports.append(route.request.url)
+            route.fulfill(json=dict(total=0, priority=0, page=1, pages=1, minutes=35, groups=[],
+                                    coverage=dict(devices=min(2, len(requests) + 1), total=2, addresses=8)))
+
+        self.page.route("**/api/snmp/ip-refresh", refresh)
+        self.page.route("**/api/snmp/duplicate-ips?*", report)
+        self.page.goto(f"{BASE_URL}/ip-search")
+        expect(self.page.locator("#sdRefreshStatus")).to_contain_text("Retrying")
+        expect(self.page.locator("#sdCoverage")).to_contain_text("Missing 1")
+        self.page.clock.fast_forward(5100)
+        expect(self.page.locator("#sdCoverage")).to_contain_text("2 of 2 devices")
+        expect(self.page.locator("#sdRefreshStatus")).to_be_hidden()
+        self.page.clock.fast_forward(25000)
+        self.assertEqual(requests, ["POST", "POST"])
+        self.assertEqual(len(reports), 2)
         self.assert_no_page_errors()
 
     def test_missing_ip_device_coverage_drilldown(self):
