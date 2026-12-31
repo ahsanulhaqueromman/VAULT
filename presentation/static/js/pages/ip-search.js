@@ -29,12 +29,12 @@ const loadIpSearch=(()=>{
       const address=m.address+(m.prefix_length==null?"":"/"+m.prefix_length);
       const type=m.kind==="route"?"Static Router":m.protocol==="BGP"?"BGP Prefix":m.protocol;
       const protocol=isInterface?`<span class="m ip-interface-name">${esc(m.interface||"—")}</span>`:
-        `<span class="ip-result-type route-type">${esc(type||"—")}</span>${m.outgoing_interface?`<small>Out: <span class="m">${esc(m.outgoing_interface)}</span></small>`:""}`;
-      const context=m.context?.trim();
+        `<span class="ip-result-type route-type">${esc(type||"—")}</span>`;
+      const subnetMatch=isInterface&&m.subnet_match? `<small>Subnet match · ${esc(m.subnet_match)}</small>`:"";
       return `<tr>
         <td><a class="sd-link" href="/devices/${m.device_id}" title="${esc(m.device_ip)}">${esc(m.device)}</a></td>
         <td data-label="Interface / Protocol">${protocol}</td>
-        <td class="m" data-label="IP / Subnet">${esc(address)}${context?`<small>Context · ${esc(context)}</small>`:""}${showAddressNote?`<small>${addressNote}</small>`:""}</td>
+        <td class="m" data-label="IP / Subnet">${esc(address)}${subnetMatch}${showAddressNote?`<small>${addressNote}</small>`:""}</td>
         <td>${esc(m.description||"—")}${m.snmp_description&&m.snmp_description!==m.description?`<small>SNMP · ${esc(m.snmp_description)}</small>`:""}</td>
         <td data-label="Status" class="ip-port-status">${statusCell}</td>
         <td data-label="Location" class="ip-location">${location}</td>

@@ -143,7 +143,7 @@ def _address_filter(query):
     return match
 
 
-def _latest_assignments(rows, query):
+def _latest_assignments(rows, query, *, include_subnets=False):
     # Other inventory names for the same pinned interface can carry an
     # older address. Compare poll times before narrowing to the searched IP.
     newer = rows.filter(
@@ -152,9 +152,26 @@ def _latest_assignments(rows, query):
         Q(polled_at__gt=OuterRef("polled_at"))
         | Q(polled_at=OuterRef("polled_at"), device_id__lt=OuterRef("device_id"))
     )
-    return rows.alias(host_ip=Cast("address", GenericIPAddressField())).filter(
-        _address_filter(query), ~Exists(newer)
-    )
+    rows = rows.alias(host_ip=Cast("address", GenericIPAddressField()))
+    match = _address_filter(query)
+    # Only explicit address/CIDR searches expand to connected interface
+    # subnets; partial text searches and DAD retain their original host matching.
+    if include_subnets and (query.address or "/" in query.text) and query.target:
+        from infrastructure.snmp.route_report import InetOverlap
+
+        # Missing, /0, or invalid masks never imply address ownership.
+        valid = Q(prefix_length__range=(1, 32)) | (
+            Q(prefix_length__range=(33, 128)) & Q(address__contains=":")
+        )
+        rows = rows.alias(
+            interface_net=Case(
+                When(valid, then=Func(F("host_ip"), F("prefix_length"),
+                                      function="set_masklen", output_field=GenericIPAddressField())),
+                default=Value(None), output_field=GenericIPAddressField(),
+            )
+        )
+        match |= Q(InetOverlap(F("interface_net"), Cast(Value(str(query.target)), GenericIPAddressField())))
+    return rows.filter(match, ~Exists(newer))
 
 
 def _port_evidence(items, since, now):
@@ -253,16 +270,33 @@ def _evidence_filters(query):
 
 
 def _destination_order(query):
-    """For two-ended partial queries, show prefix hits before suffix-only hits."""
-    route_priority = Case(When(protocol="Static", then=1), default=2)
+    """Rank direct hits first; sort every group by numeric IP regardless of source."""
+    if query.address:
+        # Exact host hits across interfaces, routes and BGP precede covering subnets.
+        target = query.target
+        host_priority = Case(When(address=str(query.address), then=0), default=1)
+        route_priority = Case(
+            When(start=int(target.network_address), end=int(target.broadcast_address),
+                 family=target.version, then=0), default=1
+        )
+        return host_priority, route_priority
+    if query.network and "/" in query.text:
+        net = query.network
+        hosts = Case(When(host_ip__range=(str(net.network_address), str(net.broadcast_address)), then=0), default=1)
+        destinations = Case(
+            When(start__gte=int(net.network_address), end__lte=int(net.broadcast_address),
+                 family=net.version, then=0), default=1
+        )
+        return hosts, destinations
     if not (query.network and query.suffix):
-        return Value(0), route_priority
+        return Value(0), Value(0)
+    # For two-ended partial text, prefix hits still precede suffix-only hits.
     net = query.network
-    hosts = Case(When(host_ip__range=(str(net.network_address), str(net.broadcast_address)), then=0), default=3)
+    hosts = Case(When(host_ip__range=(str(net.network_address), str(net.broadcast_address)), then=0), default=1)
     destinations = Case(
-        When(start__lte=int(net.broadcast_address), end__gte=int(net.network_address), then=0), default=3
+        When(start__lte=int(net.broadcast_address), end__gte=int(net.network_address), then=0), default=1
     )
-    return hosts, destinations + route_priority
+    return hosts, destinations
 
 
 def _search(since, now, query, page, size, suggest, kind, direction, include_config, destinations_only):
@@ -270,7 +304,7 @@ def _search(since, now, query, page, size, suggest, kind, direction, include_con
     from infrastructure.snmp.route_report import BGP, matching_routes, serialize_route
 
     rows = _current(since, now)
-    assignments = _latest_assignments(rows, query)
+    assignments = _latest_assignments(rows, query, include_subnets=destinations_only and not suggest)
     routes, backup = matching_routes(query, now, destinations_only=destinations_only)
     host_order, route_order = _destination_order(query) if destinations_only else (Value(0), Value(0))
     # Preserve the SNMP-only interface contract for older API clients.
@@ -400,6 +434,16 @@ def _search(since, now, query, page, size, suggest, kind, direction, include_con
             vendor = item.pop("device__device_type")
             if not destinations_only:
                 item["vendor"] = vendor
+            else:
+                # Do not send context diagnostics in the compact search UI.
+                item.pop("context", None)
+                if (query.address or "/" in query.text) and query.target:
+                    host_address = ip_address(item["address"])
+                    if (host_address.version == query.target.version and host_address not in query.target
+                            and item["prefix_length"]):
+                        # Only a genuine overlapping subnet can reach this branch.
+                        item["subnet_match"] = str(ip_network(
+                            (host_address, item["prefix_length"]), strict=False))
             item["description"] = safe(item["description"])
             hydrated[(0, item.pop("id"))] = item
         route_page = RouteEntry.objects.filter(pk__in=rid).select_related("snapshot__device")

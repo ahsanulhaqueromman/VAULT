@@ -400,13 +400,14 @@ router bgp 64512
         opts = dict(destinations_only=True, direction="relevance")
         data = self.search("100.100", **opts)
         self.assertEqual(data["counts"], dict(all=4, interface=2, route=1, bgp=1))
-        self.assertEqual([r["kind"] for r in data["rows"]], ["interface", "route", "bgp", "interface"])
-        self.assertEqual(data["rows"][0]["address"], "100.100.0.18")
+        self.assertEqual([r["kind"] for r in data["rows"]], ["route", "bgp", "interface", "interface"])
+        self.assertEqual(data["rows"][0]["address"], "100.100.0.0")
         self.assertTrue(all(not {"next_hop", "details", "relation", "vendor"}.intersection(r) for r in data["rows"]))
         for kind, protocol in (("route", "Static"), ("bgp", "BGP")):
             result = self.search("100.100.", kind=kind, **opts)
             self.assertEqual([r["protocol"] for r in result["rows"]], [protocol])
             self.assertEqual(result["devices"], 1)
+            self.assertTrue(all(not {"interface", "outgoing_interface"}.intersection(r) for r in result["rows"]))
         covering = self.search("100.100.0.1", kind="route", **opts)["rows"][0]
         self.assertEqual((covering["address"], covering["prefix_length"]), ("100.100.0.0", 24))
         self.assertNotIn("relation", covering)
@@ -426,10 +427,57 @@ router bgp 64512
         first = self.search("10", **options)
         second = self.search("10", page=2, **options)
         self.assertEqual((first["count"], first["pages"], first["devices"]), (13, 2, 1))
-        expected = ["10.10.10.99"] + [f"10.10.10.{i}" for i in range(1, 13)]
+        expected = [f"10.10.10.{i}" for i in range(1, 13)] + ["10.10.10.99"]
         self.assertEqual([r["address"] for r in first["rows"] + second["rows"]], expected)
         asc = self.search("10", destinations_only=True, direction="asc")
         self.assertEqual(asc["rows"][0]["address"], "10.10.10.1")
+
+    def test_compact_search_matches_interface_subnets_across_ipv4_and_ipv6(self):
+        # Different agents sharing a subnet are not duplicate address assignments.
+        a = self.save(1, "10.10.10.1", "down", context="SERVICE-DATA")
+        b = self.save(2, "10.10.10.2", "up")
+        unrelated = self.save(3, "10.10.11.1")
+        unknown = self.save(4, "10.10.10.9")
+        v6 = self.save(5, "2001:db8:1::1")
+        wide = self.save(6, "198.51.100.1")
+        SnmpAddress.objects.filter(device__in=[a,b,unrelated]).update(prefix_length=24)
+        SnmpAddress.objects.filter(device=v6).update(prefix_length=64)
+        SnmpAddress.objects.filter(device=wide).update(prefix_length=0)
+        self.config(a, """ip route 0.0.0.0 0.0.0.0 192.0.2.15
+ipv6 route ::/0 2001:db8:fe::1
+ip route 10.10.10.2 255.255.255.255 192.0.2.15
+ip route 10.10.10.0 255.255.255.0 192.0.2.15
+router bgp 64512
+ address-family ipv4
+  network 10.10.10.0 mask 255.255.255.0
+ address-family ipv6
+  network 2001:db8:1::/64""")
+        opt = dict(destinations_only=True, direction="relevance")
+        result = self.search("10.10.10.2", **opt)
+        self.assertEqual((result["counts"]["interface"], result["counts"]["route"], result["counts"]["bgp"]), (2, 2, 1))
+        self.assertEqual([r["address"] for r in result["rows"]],
+                         ["10.10.10.2","10.10.10.2","10.10.10.0","10.10.10.0","10.10.10.1"])
+        self.assertEqual(result["rows"][0]["device_id"], b.pk)
+        self.assertNotIn("subnet_match", result["rows"][0])
+        related = result["rows"][-1]
+        self.assertEqual((related["device_id"], related["subnet_match"], related["state"]),
+                         (a.pk, "10.10.10.0/24", "down"))
+        self.assertNotIn("context", related)
+        self.assertEqual(self.search("10.10.10.128/25",kind="interface",**opt)["count"], 2)
+        self.assertEqual(self.search("10.10.10.9",kind="interface",**opt)["count"], 3)
+        self.assertEqual(self.search("10.10.12.2",**opt)["count"], 0)
+        related6 = self.search("2001:db8:1::2",kind="interface",**opt)["rows"]
+        self.assertEqual([(r["address"],r["subnet_match"]) for r in related6],
+                         [("2001:db8:1::1","2001:db8:1::/64")])
+        self.assertEqual(self.search("2001:db8:1:0:ab00::/72",kind="interface",**opt)["count"],1)
+        self.assertEqual(self.search("2001:db8:2::1",**opt)["count"],0)
+        self.assertEqual(self.search("10.10.",kind="interface",**opt)["count"],4)
+        asc = self.search("10",**opt)["rows"]
+        from ipaddress import ip_address
+        self.assertEqual([ip_address(r["address"]) for r in asc],
+                         sorted(ip_address(r["address"]) for r in asc))
+        self.assertEqual(self.search("10.10.10.2",kind="interface")["count"],1)
+        self.assertEqual(self.report()["total"],0)
 
     def test_search_single_address_cidr_and_partial_queries(self):
         first = self.save(1, "198.51.100.25", "down")

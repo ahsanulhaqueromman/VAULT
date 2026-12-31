@@ -20,7 +20,7 @@
         <button class="b" id="ipSearchClear" type="button" hidden>Clear</button>
       </div>
     </div>
-    <p id="ipSearchHelp" class="ip-search-note">Search by IPv4, IPv6, partial IP or CIDR. Interfaces come from SNMP. Static routes and BGP come from the latest valid indexed backups.</p>
+    <p id="ipSearchHelp" class="ip-search-note">Search by IPv4, IPv6, partial IP or CIDR. Full IP and CIDR searches include overlapping interface subnets. Interfaces come from SNMP; static routes and BGP from the latest valid indexed backups.</p>
   </form>
   <div id="ipSearchOut" aria-live="polite"></div>
   <section class="card" id="snmpDuplicates" aria-labelledby="snmpDupTitle">

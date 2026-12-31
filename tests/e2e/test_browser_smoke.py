@@ -2545,7 +2545,7 @@ class BrowserSmokeTests(unittest.TestCase):
             row = {"address":"2001:db8::25", "prefix_length":64, "device":"Edge", "device_id":1,
                    "device_ip":"192.0.2.1", "interface":"Gi0/1", "description":"Campus uplink",
                    "context":"", "state":"up", "polled_at":"2026-12-29T06:43:00Z"}
-            extra=[{**row,"address":"2001:db8::26","state":"down","address_status":"inaccessible","context":"Campus"},
+            extra=[{**row,"address":"2001:db8::26","state":"down","address_status":"inaccessible","context":"Campus","subnet_match":"2001:db8::/64"},
                    {**row,"address":"2001:db8::27","state":"admin-down","address_status":"inaccessible"},
                    {**row,"address":"2001:db8::28","state":"up","address_status":"duplicate"}]
             route.fulfill(json={"query":request["q"], "coverage":{"devices":1, "total":2}, "minutes":35,
@@ -2561,7 +2561,8 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(results.locator("tbody td").nth(1)).to_contain_text("Gi0/1")
         expect(results.locator("tbody td").nth(2)).to_contain_text("2001:db8::25/64")
         expect(results.locator("tbody td").nth(2)).not_to_contain_text("Context")
-        expect(results.locator("tbody tr").nth(1)).to_contain_text("Context · Campus")
+        expect(results.locator("tbody tr").nth(1)).not_to_contain_text("Context · Campus")
+        expect(results.locator("tbody tr").nth(1)).to_contain_text("Subnet match · 2001:db8::/64")
         expect(results.locator("tbody td").nth(2)).not_to_contain_text("Assigned IP")
         expect(results.locator("tbody td").nth(4).locator(".sd-badge")).to_have_text("Up")
         expect(results.locator("tbody tr").nth(1).locator("td").nth(4).locator(".sd-badge")).to_have_text("Down")
@@ -2672,7 +2673,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.sign_in(ADMIN_USERNAME,ADMIN_PASSWORD)
         base={"device_id":1,"device":"Fixture router","device_ip":"192.0.2.1","context":"",
               "address":"2001:db8::","prefix_length":64,"description":"Fixture route description","vendor":"cisco_ios","backup_at":"2026-12-28T04:30:00Z"}
-        rows=[{**base,"state":"backup","interface":"BGP","protocol":"BGP Neighbor","kind":"bgp","relation":"More-specific prefix",
+        rows=[{**base,"state":"backup","interface":"BGP","outgoing_interface":"Vlanif100","context":"SERVICE-DATA","protocol":"BGP Neighbor","kind":"bgp","relation":"More-specific prefix",
                "details":{"local_as":63961,"remote_as":63961,"family":"ipv6"}},
               {**base,"state":"backup","interface":"Static · TenGigabitEthernet0/0/21.802","protocol":"Static","outgoing_interface":"TenGigabitEthernet0/0/21.802","kind":"route","relation":"Covering route",
                "details":{"line":"ipv6 route 2001:db8::/64 <hidden>"},"backup_at":"2026-12-28T04:30:00Z"}]
@@ -2704,7 +2705,10 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(results.locator("tbody tr").nth(1).locator(".ip-location")).to_contain_text("28 Dec 2026, 10:30 AM BDT")
         expect(results.locator("tbody tr").nth(1).locator(".ip-port-status")).to_have_text("N/A")
         expect(results.locator("tbody tr").nth(1).locator(".ip-result-type")).to_have_text("Static Router")
-        expect(results.locator("tbody tr").nth(1)).to_contain_text("Out: TenGigabitEthernet0/0/21.802")
+        expect(results.locator("tbody tr").nth(1)).not_to_contain_text("TenGigabitEthernet0/0/21.802")
+        expect(results.locator("tbody tr").first).not_to_contain_text("Vlanif100")
+        expect(results.locator("tbody")).not_to_contain_text("SERVICE-DATA")
+        expect(results.locator("tbody")).not_to_contain_text("Out:")
         expect(results.locator("tbody tr").nth(1)).to_contain_text("2001:db8::/64")
         expect(results.locator("tbody tr").first).to_contain_text("BGP Neighbor")
         expect(results.locator("tbody tr").first).to_contain_text("Fixture route description")
