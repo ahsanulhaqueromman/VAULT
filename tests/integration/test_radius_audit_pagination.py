@@ -35,6 +35,35 @@ class RadiusAuditPagingTests(TestCase):
             p.start()
             self.addCleanup(p.stop)
 
+    def test_report_counts_entire_period_across_pruning_without_revealing_viewer_names(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from infrastructure.radius import services
+
+        end = timezone.now().replace(second=0, microsecond=0)
+        with connection.cursor() as cur:
+            cur.execute("""CREATE TEMP TABLE radius_rejected_minute (
+                minute timestamptz PRIMARY KEY, attempts bigint NOT NULL, checkpoint boolean NOT NULL) ON COMMIT DROP""")
+            cur.execute("""INSERT INTO radpostauth (id,username,reply,authdate) VALUES
+                (30001,'alice','Access-Accept',now()-interval '5 days'),
+                (30002,'alice','Access-Reject',now()-interval '6 days'),
+                (30003,'bob','Access-Reject',now()-interval '20 days')""")
+        with patch.object(services, "DB", "default"), patch("infrastructure.scheduling.selectors.retention_cutoff", return_value=None):
+            self.assertEqual(services.prune_old_logins(end), 2)
+            self.assertEqual(services.prune_old_logins(end), 0)
+        weekly = selectors.report_logins(end - timedelta(days=7), end, True)
+        self.assertEqual(weekly["names"], ["alice", "even-user", "odd-user"])
+        self.assertEqual((weekly["accepted"], weekly["rejected"]), (20001, 10001))
+        monthly = selectors.report_logins(end - timedelta(days=30), end, False)
+        self.assertEqual((monthly["names"], monthly["accepted_users"], monthly["rejected"]), ([], 3, 10002))
+        self.assertFalse(monthly["complete"])
+        with connection.cursor() as cur:
+            cur.execute("UPDATE radius_rejected_minute SET checkpoint=true WHERE attempts>0")
+        self.assertTrue(selectors.report_logins(end - timedelta(days=7), end, False)["complete"])
+        from infrastructure.backups.summary_report import build_pdf
+        pdf, _ = build_pdf("monthly", show_users=False)
+        self.assertTrue(pdf.startswith(b"%PDF"))
+
     def page(self, **params):
         r = self.client.get("/api/radius/audit", params)
         self.assertEqual(r.status_code, 200)

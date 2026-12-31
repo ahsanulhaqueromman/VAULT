@@ -328,8 +328,11 @@ def route_poll_tick():
     with ThreadPoolExecutor(
         max_workers=min(settings.ROUTE_WORKERS, len(targets)), thread_name_prefix="vault-route"
     ) as pool:
-        for device_id, target, began, status, rows in pool.map(read, targets):
-            publish(device_id, target.ip, "snmp", status, rows, began, context=target.context_name)
+        # Bound completed snapshots waiting for database publication to one worker batch.
+        width = settings.ROUTE_WORKERS
+        for start in range(0, len(targets), width):
+            for device_id, target, began, status, rows in pool.map(read, targets[start:start + width]):
+                publish(device_id, target.ip, "snmp", status, rows, began, context=target.context_name)
 
 
 def _snapshots(now, minutes):

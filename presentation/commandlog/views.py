@@ -250,7 +250,12 @@ def session_report_export(request):
     actions = request.GET.get("group") in ("action", "command_sessions")
     user = request.GET.get("user", "").strip()[:64]
     device = request.GET.get("device", "").strip()[:45]
-    coverage = "Sources available" if report.coverage.get("complete") else "Partial: " + ", ".join(report.coverage.get("unavailable", ()))
+    issues = list(report.coverage.get("unavailable", ()))
+    if report.coverage.get("truncated"):
+        issues.append("Result limit reached")
+    if dropped := report.coverage.get("dropped"):
+        issues.append(f"{dropped} syslog messages dropped across the receiver")
+    coverage = "Sources available" if report.coverage.get("complete") else "Partial: " + ", ".join(issues)
     class Echo:
         def write(self, value):
             return value

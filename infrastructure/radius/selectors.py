@@ -333,6 +333,32 @@ def _db_clock(moment):
     return moment.astimezone(dt_tz.utc).replace(tzinfo=None) + timedelta(seconds=_LOGIN_COLS.get("offset", 0))
 
 
+def report_logins(since, until, show_users):
+    """Read raw logins and expired rejection counts in one consistent, minute-aligned snapshot."""
+    from django.db import connections
+    _login_columns()
+    start, end = _db_clock(since), _db_clock(until)
+    with connections[DB].cursor() as cursor:
+        cursor.execute("""
+            WITH accepted AS (
+                SELECT username, count(*) AS n FROM radpostauth
+                WHERE authdate >= %s AND authdate < %s AND reply = 'Access-Accept'
+                GROUP BY username
+            )
+            SELECT coalesce(sum(n), 0)::bigint, count(*) FILTER (WHERE username <> ''),
+                   ARRAY(SELECT username FROM accepted WHERE username <> '' ORDER BY username LIMIT %s),
+                   (SELECT count(*) FROM radpostauth WHERE authdate >= %s AND authdate < %s
+                    AND reply IS DISTINCT FROM 'Access-Accept') +
+                   (SELECT coalesce(sum(attempts), 0)::bigint FROM radius_rejected_minute
+                    WHERE minute >= %s AND minute < %s),
+                   EXISTS(SELECT FROM radius_rejected_minute WHERE minute <= %s AND checkpoint)
+            FROM accepted
+        """, [start, end, 100 if show_users else 0, start, end, start, end, start])
+        accepted, distinct, names, rejected, complete = cursor.fetchone()
+    return {"accepted": accepted, "accepted_users": distinct, "names": names, "rejected": rejected,
+            "total": accepted + rejected, "complete": complete}
+
+
 def recent_logins(q="", limit=20000, since=None, until=None, result="", *, page=None, anchor=None):
     """Newest logins first: username, result, time and - when recorded - the device (IP, name).
     `q` matches the username, the device IP, or a device name from NAS Clients / Device Inventory;

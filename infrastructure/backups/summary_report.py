@@ -12,30 +12,26 @@ from domain.backups.rules import SUMMARY_PERIODS as PERIODS   # label -> days ba
 logger = logging.getLogger("dbms")
 
 
-def build_summary(period):
+def build_summary(period, show_users=True):
     """Everything the report shows, gathered fresh for the chosen period ("weekly" = last 7 days,
     "monthly" = last 30 days, both ending now)."""
     from infrastructure.backups import selectors as backups
     from infrastructure.backups import change_reports
     from infrastructure.devices import queries as devices
-    from infrastructure.radius.selectors import login_summary, recent_logins
+    from infrastructure.radius.selectors import report_logins
 
     days = PERIODS.get(period, 7)
-    end = timezone.localtime()
+    end = timezone.localtime().replace(second=0, microsecond=0)
     start = end - timezone.timedelta(days=days)
     changes = change_reports.change_report(start=start, end=end)
     backup_counts = backups.backup_counts_between(start, end)
     try:
-        logins = login_summary(since=start, until=end)
-        login_rows, _ = recent_logins(since=start, until=end, limit=20000)
+        logins = report_logins(start, end, show_users)
     except DatabaseError:
         # RADIUS is a separate database: when it is down the backup part of the report is still worth having.
         logger.exception("RADIUS database not reachable while building the summary report")
-        logins, login_rows = {"total": None, "accepted": None, "rejected": None, "accepted_users": None}, []
-    accepted_users = sorted({r["username"] for r in login_rows if r["reply"] == "Access-Accept" and r["username"]})
-    accepted_users_count = logins.get("accepted_users")
-    if accepted_users_count is None:
-        accepted_users_count = len(accepted_users)
+        logins = {"total": None, "accepted": None, "rejected": None, "accepted_users": None,
+                  "names": [], "complete": False}
     top_changed = sorted((r for r in changes["devices"] if r["changes"]), key=lambda r: -r["changes"])[:10]
     return {
         "period": period, "days": days, "start": start, "end": end,
@@ -51,8 +47,8 @@ def build_summary(period):
         "backups_unchanged": backup_counts.get("UNCHANGED", 0),
         "backups_failed": backup_counts.get("FAILED", 0),
         "logins_total": logins["total"], "logins_accepted": logins["accepted"],
-        "logins_rejected": logins["rejected"], "login_users": accepted_users,
-        "login_users_count": max(accepted_users_count, len(accepted_users)),
+        "logins_rejected": logins["rejected"], "login_users": logins["names"],
+        "login_users_count": logins["accepted_users"], "rejections_complete": logins["complete"],
     }
 
 
@@ -87,7 +83,7 @@ def build_pdf(period, show_users=True):
     def c(hex_):
         return colors.HexColor(hex_)
 
-    s = build_summary(period)
+    s = build_summary(period, show_users)
     title = "Weekly" if s["period"] == "weekly" else "Monthly"
     base = getSampleStyleSheet()
     h2 = ParagraphStyle("h2", parent=base["Heading2"], textColor=c(_INK), spaceBefore=0, spaceAfter=6,
@@ -189,6 +185,8 @@ def build_pdf(period, show_users=True):
                    ("Rejected", "-", _MUTE, _NEUTRAL_BG),
                    ("Different users", "-", _MUTE, _NEUTRAL_BG)]))]
 
+    if s["logins_total"] is not None and not s["rejections_complete"]:
+        story += [Paragraph("Partial rejection count. Older records purged before counting began are unavailable.", normal)]
     if s["top_changed"]:
         story += [Spacer(1, 7 * mm), Paragraph("Most-changed devices", h2),
                   striped_table(["Device", "Changes"],

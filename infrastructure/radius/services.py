@@ -68,11 +68,39 @@ def prune_old_logins(now=None):
 
     now = now or timezone.now()
     cutoff = retention_cutoff(now)
-    slices = [RadPostAuth.objects.exclude(reply="Access-Accept").filter(authdate__lt=now - selectors.REJECTED_KEEP)]
+    slices = []
     if cutoff is not None:                   # Forever: accepted logins are never deleted
         slices.append(RadPostAuth.objects.filter(reply="Access-Accept", authdate__lt=cutoff))
     removed = 0
     try:
+        selectors._login_columns()
+        expiry = selectors._db_clock(now - selectors.REJECTED_KEEP)
+        with connections[DB].cursor() as cursor:
+            # The delete and tally share one statement and snapshot, even with multiple workers.
+            while True:
+                cursor.execute("""
+                    WITH batch AS (
+                        SELECT id FROM radpostauth WHERE reply IS DISTINCT FROM 'Access-Accept'
+                          AND authdate < %s LIMIT 5000 FOR UPDATE SKIP LOCKED
+                    ), removed AS (
+                        DELETE FROM radpostauth p USING batch b WHERE p.id=b.id RETURNING p.authdate
+                    ), saved AS (
+                        INSERT INTO radius_rejected_minute (minute, attempts, checkpoint)
+                        SELECT date_trunc('minute', authdate), count(*), false FROM removed GROUP BY 1 ORDER BY 1
+                        ON CONFLICT (minute) DO UPDATE SET attempts =
+                            radius_rejected_minute.attempts + excluded.attempts
+                    ) SELECT count(*) FROM removed
+                """, [expiry])
+                count = cursor.fetchone()[0]
+                removed += count
+                if count < 5000:
+                    break
+            # Mark the first fully covered minute even during quiet periods.
+            cursor.execute("""INSERT INTO radius_rejected_minute (minute, attempts, checkpoint)
+                VALUES (date_trunc('minute', %s::timestamp) + interval '1 minute', 0, true)
+                ON CONFLICT (minute) DO UPDATE SET checkpoint=true""", [expiry])
+            cursor.execute("DELETE FROM radius_rejected_minute WHERE minute < %s",
+                           [expiry - timezone.timedelta(days=30)])
         for rows in slices:
             while True:
                 ids = list(rows.values_list("id", flat=True)[:5000])

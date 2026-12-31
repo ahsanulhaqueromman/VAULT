@@ -123,3 +123,13 @@ class AuditLog(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class RejectedMinute(models.Model):
+    """Anonymous counts only. Never retain identifiers after raw rejection expiry."""
+    minute = models.DateTimeField(primary_key=True)
+    attempts = models.PositiveBigIntegerField(default=0)
+    checkpoint = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "radius_rejected_minute"

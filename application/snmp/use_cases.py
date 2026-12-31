@@ -868,11 +868,11 @@ class SnmpUseCases:
             raise ValidationError("Invalid duplicate report page")
         if (not 1 <= page <= 1_000_000 or (group is not None and not 1 <= group < 2**63)
                 or size not in (10, 50, 100) or len(query) > 128 or "\x00" in query
-                or tier not in ("all", "confirmed", "up", "risk", "other", "backup", "history", "ignored")):
+                or tier not in ("all", "confirmed", "up", "risk", "other", "backup", "history", "pending", "ignored")):
             raise ValidationError("Invalid duplicate report filter")
-        if tier in ("backup", "history", "ignored") and group is not None:
+        if tier in ("backup", "history", "pending", "ignored") and group is not None:
             raise ValidationError("This report has no live group anchor")
-        if tier in ("history", "ignored") and query:
+        if tier in ("history", "pending", "ignored") and query:
             raise ValidationError("Use the IP or CIDR filter for saved reports")
         now, minutes = self._ip_window()
         report = self.repo.duplicate_ips(since=now-timedelta(minutes=minutes), now=now, query=query.strip(),

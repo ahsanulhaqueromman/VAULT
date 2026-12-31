@@ -11,7 +11,7 @@ from domain.commandlog import hardware_alarms
 from infrastructure.radius import services as radius
 from infrastructure.scheduling.selectors import get_setting, retention_cutoff
 
-from infrastructure.commandlog.models import BreakGlassLogin, CommandEvent, HardwareAlarm, ReceiverState, SyslogSource
+from infrastructure.commandlog.models import BreakGlassLogin, CommandEvent, HardwareAlarm, ReceiverState, SyslogLoss, SyslogSource
 from domain.commandlog.rules import REJECTED_FOR
 from domain.commandlog.syslog_parsers import redact_command
 
@@ -182,11 +182,14 @@ def acknowledge_break_glass(row_id, username, now=None):
     return {"device_ip": row.device_ip, "username": row.username}
 
 
+@transaction.atomic
 def heartbeat(port, rejected=0, rejected_ip="", dropped=0, started=False, now=None):
     """The receiver is alive; add the messages it refused since the last heartbeat."""
     now = now or timezone.now()
     row, _ = ReceiverState.objects.get_or_create(pk=1)
     changes = {"heartbeat": now, "port": port, "dropped": F("dropped") + dropped}
+    if dropped:
+        SyslogLoss.objects.create(recorded_at=now, dropped=dropped)
     if rejected:
         # count refused messages per spell: after a quiet day the count starts again (domain/commandlog/rules.py REJECTED_FOR)
         fresh = row.rejected_at is None or now - row.rejected_at > REJECTED_FOR
@@ -224,6 +227,7 @@ def prune_old_events(now=None):
         if not ids:
             break
         removed += CommandEvent.objects.filter(id__in=ids).delete()[0]
+    removed += SyslogLoss.objects.filter(recorded_at__lt=cutoff).delete()[0]
     removed += HardwareAlarm.objects.filter(cleared_at__lt=cutoff).delete()[0]   # closed alarms; open ones stay
     removed += BreakGlassLogin.objects.filter(acknowledged_at__lt=cutoff).delete()[0]   # acknowledged break-glass
     if removed:

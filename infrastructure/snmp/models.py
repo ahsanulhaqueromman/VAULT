@@ -186,6 +186,7 @@ class IpConflictHistory(models.Model):
     context = models.CharField(max_length=128, blank=True)
     scope = models.CharField(max_length=160, blank=True)
     last_seen = models.DateTimeField(db_index=True)
+    resolved_at = models.DateTimeField(null=True)
     risk = models.CharField(max_length=12)
     members = models.JSONField()
 

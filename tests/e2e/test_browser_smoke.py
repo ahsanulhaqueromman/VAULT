@@ -2249,6 +2249,29 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertFalse(self.page.locator("#repPdf").is_visible())
         self.assert_no_page_errors()
 
+    def test_dad_unverified_duplicate_is_separate_from_live_counts(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        report = dict(total=0, priority=0, minutes=20, page=1, pages=1, size=10,
+                      coverage=dict(devices=1, total=2, addresses=1), groups=[])
+
+        def respond(route):
+            data = report
+            if "tier=pending" in route.request.url:
+                data = {**report, "total": 1, "groups": [dict(address="192.0.2.9", context="blue",
+                    last_seen="2026-01-01T12:00:00Z",
+                    members=[dict(device="Edge-1", device_ip="192.0.2.1", interface="Gi0/1")])]}
+            route.fulfill(json=data)
+
+        self.page.route("**/api/snmp/ip-refresh", lambda r: r.fulfill(json={"status": "idle"}))
+        self.page.route("**/api/snmp/duplicate-ips?*", respond)
+        self.page.goto(f"{BASE_URL}/ip-search")
+        expect(self.page.locator("#sdPending")).to_contain_text("Verification pending")
+        expect(self.page.locator("#sdPending")).to_contain_text("Edge-1")
+        expect(self.page.locator("#sdSummary")).to_contain_text("0 duplicate IPs")
+        self.page.locator('[data-sd-tier="other"]').click()
+        expect(self.page.locator("#sdPending")).to_have_count(0)
+        self.assert_no_page_errors()
+
     def test_dad_new_filter_clears_previous_results_and_pager_while_pending(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         pending = []

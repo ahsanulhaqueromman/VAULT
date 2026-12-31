@@ -414,6 +414,7 @@ class UseCaseTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in att["offline"]], [9, 8, 7, 6, 5, 2])
         self.assertEqual(att["offline"][0]["ts"], NOW - timedelta(minutes=1))
         self.assertEqual(att["offline"][-1]["ts"], NOW - timedelta(minutes=5))
+        self.assertEqual(att["offline"][0]["down_s"], 60)
 
     def test_logins_without_radius_only_for_administrators(self):
         bg = make().dashboard(show_internals=True)["break_glass"]

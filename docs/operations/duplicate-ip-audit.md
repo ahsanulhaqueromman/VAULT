@@ -52,6 +52,12 @@ incomplete SNMP data can still hide a conflict.
 Use the **IP or CIDR** filter inside Duplicate Address Detection to narrow
 the selected report. **Reset** clears it independently of the main search.
 
+When readings lapse, **All** shows **Verification pending** separately
+(`tier=pending`). Last known members and observation times are paged independently.
+These groups never increase live counts or generate alerts. The next full
+analysis retires the warning after fresh readings rule out the duplicate.
+Ignored pairs, replaced devices and disabled endpoints are excluded.
+
 The history API (`tier=history`) keeps one observation per canonical IP, context and scope. The
 worker records live findings and the report records complete live groups
 seen between worker passes. Last seen is the time of comparison, in

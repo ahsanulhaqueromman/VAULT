@@ -1,7 +1,7 @@
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connections
 
-from infrastructure.radius.models import AuditLog, NasRole, UserDevice, UserGrant
+from infrastructure.radius.models import AuditLog, NasRole, RejectedMinute, UserDevice, UserGrant
 from infrastructure.radius.repositories import DB
 from infrastructure.radius.services import ensure_all_device_markers, seed_groups
 
@@ -18,7 +18,7 @@ class Command(BaseCommand):
     def handle(self, *args, **opts):
         connection = connections[DB]
         existing = connection.introspection.table_names()
-        for model in (AuditLog, UserDevice, NasRole, UserGrant):
+        for model in (AuditLog, UserDevice, NasRole, UserGrant, RejectedMinute):
             table = model._meta.db_table
             if table in existing:
                 self.stdout.write(f"{table}: already there.")

@@ -128,7 +128,10 @@ function cmdCoverageNote(data){
   if(!data)return "";
   if(!data.coverage)return "";
   if(data.coverage.complete)return "";
-  return `<div class="rad-note cmd-coverage"><b>Partial session history.</b> ${esc((data.coverage.unavailable||[]).join(", ")||"One or more sources could not be fully read.")} Refresh after the source is available.</div>`;
+  const issues=[...(data.coverage.unavailable||[])];
+  if(data.coverage.truncated)issues.push("Result limit reached.");
+  if(data.coverage.dropped)issues.push(`The receiver reported ${Number(data.coverage.dropped).toLocaleString()} dropped syslog messages across all devices in this period.`);
+  return `<div class="rad-note cmd-coverage"><b>Partial session history.</b> ${esc(issues.join(" ")||"One or more sources could not be fully read.")}</div>`;
 }
 function renderCmdStatus(){
   const r=cmdData.receiver||{},box=$("#cmdStatus");
@@ -613,7 +616,7 @@ $o("#cmdPdf").onclick=async()=>{
     <h2>Summary</h2>
     <table><thead><tr><th>#</th><th>User</th><th>Device</th><th>Login</th><th>Logout</th><th class="c">Duration</th><th class="c">Status</th><th class="c">Changes</th><th class="c">Commands</th></tr></thead><tbody>${rows}</tbody></table>
     ${details?`<h2>Session details</h2>${details}`:""}
-    <p class="note">${data.coverage?.complete===false?"Partial session history. ":""}One card per login (a new login after a logout is a new session). Read from the devices' own syslog and RADIUS logins/accounting; a device without command logging turned on shows logins only. Period, search and filter follow what was chosen on the Session Log page.</p>
+    <p class="note">${data.coverage?.complete===false?"Partial session history. ":""}${data.coverage?.dropped?n(data.coverage.dropped)+" syslog messages dropped across the receiver. ":""}One card per login (a new login after a logout is a new session). Read from the devices' own syslog and RADIUS logins/accounting; a device without command logging turned on shows logins only. Period, search and filter follow what was chosen on the Session Log page.</p>
     </body></html>`;
     cmdPrint(html);
   }catch(e){toast(e.message,{type:"error",title:"Could not build the report"})}

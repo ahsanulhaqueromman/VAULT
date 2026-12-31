@@ -19,6 +19,7 @@ from infrastructure.snmp import v3_crypto
 
 MAX_UDP_PACKET = 65507
 MAX_WALK_ROWS = 5000
+MAX_ROUTE_ROWS = 10_000
 _CPU_OID_LOCK = threading.Lock()
 _CPU_OID_CACHE = {}          # (vendor, pinned_ip, port) -> (mono_ts, oid, mode, is_idle)
 _CPU_OID_CACHE_TTL = 21600   # 6 hours
@@ -441,7 +442,7 @@ class UdpSnmpClient:
                 break
         return out
 
-    def _walk_columns(self, sock, addr, pinned_ip, target, roots, repetitions=12, *, fallback_repetitions=None):
+    def _walk_columns(self, sock, addr, pinned_ip, target, roots, repetitions=12, *, fallback_repetitions=None, row_limit=None):
         """Read independent scalar table columns with one bounded GETBULK cursor per root.
 
         SNMP GETBULK returns repetition-major varbinds. Validate each cursor
@@ -454,6 +455,9 @@ class UdpSnmpClient:
         # allowance for every cursor. Individual fallback walks keep that allowance.
         batch_target = replace(target, retries=0)
         while cursors:
+            if row_limit is not None and max(map(len, tables.values())) >= 1000:
+                # Pace the extended route walk without slowing normal hardware polls.
+                time.sleep(0.02)
             active = list(cursors)
             width = len(active)
             resp = self._pdu_request(
@@ -486,7 +490,9 @@ class UdpSnmpClient:
                 suffix = oid[len(prefix):]
                 tables[root][suffix] = val
                 cursors[root] = oid
-                if len(tables[root]) >= MAX_WALK_ROWS:
+                if row_limit is not None and len(tables[root]) > row_limit:
+                    raise OverflowError("Route row budget exhausted")
+                if row_limit is None and len(tables[root]) >= MAX_WALK_ROWS:
                     raise OperationFailed("SNMP multi-column walk reached its safety limit")
         return tables
 
@@ -1389,27 +1395,34 @@ class UdpSnmpClient:
                 # A missing scalar is not proof the table is empty. Probe the
                 # standardized modern table within the same datagram budget.
                 roots, count_oid, count = ri.MODERN, ri.MODERN_COUNT, None
-            if count is not None and count > 1000:
-                return "limited", ()
-            tables = self._walk_columns(*args, roots, repetitions=12)
-            if not any(tables.values()):
-                if roots == ri.MODERN and count is None:
-                    roots, count_oid = ri.LEGACY, ri.LEGACY_COUNT
-                    count = legacy if type(legacy) is int else None
-                    if count is not None and count > 1000:
-                        return "limited", ()
-                    tables = self._walk_columns(*args, roots, repetitions=12)
-                if not any(tables.values()):
+            # Only this independent background collector can extend the walk.
+            # Include retries/discovery and the final uptime check in its budget.
+            if count is None or count > 1000:
+                bounded.remaining += 2200 - 128
+                bounded.deadline += 54
+            while True:
+                if count is not None and count > MAX_ROUTE_ROWS:
+                    return "limited", ()
+                tables = self._walk_columns(*args, roots, repetitions=12, fallback_repetitions=5,
+                                            row_limit=MAX_ROUTE_ROWS)
+                if any(tables.values()):
+                    break
+                if roots != ri.MODERN or count is not None:
                     return "unsupported" if count is None else "incomplete", ()
-            if len(tables.get(roots[1], {})) > 1000:
-                return "limited", ()
+                roots, count_oid = ri.LEGACY, ri.LEGACY_COUNT
+                count = legacy if type(legacy) is int else None
             rows = ri.parse_routes(tables, roots, target.context_name, descriptions)
             after = self._get(*args, [count_oid, mib.OID_SYS_UPTIME])
             end = after.get(mib.OID_SYS_UPTIME)
             end_count = after.get(count_oid)
-            if type(end) is not int or end < before or (count is not None and (end_count != count or len(rows) != count)):
+            walked = len(tables[roots[1]])
+            if (type(end) is not int or end < before
+                    or (count is not None and (end_count != count or walked != count))
+                    or (type(end_count) is int and walked != end_count)):
                 return "incomplete", ()
             return ("ready" if roots == ri.MODERN else "ipv4-only"), tuple(rows)
+        except OverflowError:
+            return "limited", ()
         except (OperationFailed, OSError, ValueError, TypeError, IndexError):
             return "incomplete", ()
         finally:

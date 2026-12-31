@@ -142,3 +142,9 @@ class SessionReportEvent(models.Model):
     class Meta:
         indexes = [models.Index(fields=["report", "-occurred_at", "-id"], name="cmdreport_action_page")]
         constraints = [models.UniqueConstraint(fields=["row", "position"], name="cmdreport_event_position")]
+
+
+class SyslogLoss(models.Model):
+    """Receiver-wide loss observed at heartbeat, independent of banner dismissal."""
+    recorded_at = models.DateTimeField(db_index=True)
+    dropped = models.PositiveBigIntegerField()

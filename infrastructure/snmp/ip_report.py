@@ -466,7 +466,7 @@ WITH ranked AS MATERIALIZED (
     FROM ({configured}) c
     ORDER BY dev, address, context, port_key, (ownership='shared') DESC, id
 ), evidence AS (
-    SELECT a.id AS live_id, b.id AS backup_id, coalesce(a.device_id,b.dev) AS device_id,
+    SELECT a.id AS live_id, b.id AS backup_id, coalesce(a.port_key,b.port_key) AS member_port, a.if_index, coalesce(a.device_id,b.dev) AS device_id,
            coalesce(a.agent,b.pinned,b.management) AS agent, coalesce(b.context,a.context) AS context,
            coalesce(a.address,b.address) AS address, coalesce(a.scope,'') AS scope,
            CASE WHEN a.id IS NULL THEN 'backup' WHEN a.stale THEN 'stale' ELSE a.state END AS state,
@@ -494,7 +494,7 @@ WITH bindings AS (
     FROM ({configured}) c
     ORDER BY dev, address, context, port_key, (ownership='shared') DESC, id
 ), evidence AS (
-    SELECT NULL::bigint AS live_id, id AS backup_id, dev AS device_id,
+    SELECT NULL::bigint AS live_id, id AS backup_id, port_key AS member_port, NULL::integer AS if_index, dev AS device_id,
            coalesce(pinned,management) AS agent, context, address, '' AS scope,
            'backup' AS state, NULL::text AS status, matched, ownership, true AS uncertain
     FROM bindings WHERE ownership='assigned'
@@ -507,6 +507,7 @@ _DUPLICATES = """, grouped AS (
            count(DISTINCT agent) FILTER (WHERE state='up' AND NOT uncertain
                AND status IN ('preferred','deprecated','unknown')) AS up_agents,
            count(*) FILTER (WHERE status='duplicate') AS confirmed,
+           bit_xor(hashtextextended(ROW(device_id,agent,if_index,member_port,state,status)::text,1)) AS membership,
            bool_or(live_id=%s) AS anchored,
            min(device_id) AS first_id, max(device_id) AS second_id, count(DISTINCT device_id) AS devices
     FROM evidence
@@ -524,7 +525,7 @@ _DUPLICATES = """, grouped AS (
            count(*) FILTER (WHERE {tier}) AS filtered,
            -- Detect changes to group membership or rank between page requests.
            -- Exclude poll timestamps so a routine poll does not invalidate the list.
-           bit_xor(hashtextextended(ROW(address,context,scope,confirmed,up_agents,up,assignments)::text,0))
+           bit_xor(hashtextextended(ROW(address,context,scope,confirmed,up_agents,up,assignments,membership)::text,0))
                FILTER (WHERE {tier}) AS revision
     FROM candidates
 )
@@ -543,7 +544,7 @@ _HISTORY = """, remembered AS (
     GROUP BY c.address,c.context,c.scope,c.confirmed,c.up_agents
     ORDER BY c.address,c.context,c.scope
     ON CONFLICT (address,context,scope) DO UPDATE
-    SET last_seen=excluded.last_seen,risk=excluded.risk,members=excluded.members
+    SET last_seen=excluded.last_seen,risk=excluded.risk,members=excluded.members,resolved_at=NULL
     WHERE h.last_seen<excluded.last_seen
 )
 """
@@ -582,6 +583,65 @@ SELECT stats.*,p.* FROM stats LEFT JOIN peers p ON true
 ORDER BY confirmed DESC,up_agents DESC,up DESC,assignments DESC,address::inet,context,scope,
          port_no,(status='duplicate') DESC NULLS LAST,(state='up') DESC,device_id,live_id,backup_id
 """
+
+
+# A missing poll is not evidence of resolution. Only retire a previous
+# observation once all original endpoints have readings, or leave inventory.
+# The worker always compares the whole fleet, so ranked is unfiltered here.
+_RESOLVE = """, resolved AS (
+    UPDATE snmp_ipconflicthistory h SET resolved_at=%s
+    WHERE h.resolved_at IS NULL AND h.last_seen < %s
+      AND NOT EXISTS (SELECT FROM candidates c
+          WHERE (c.address,c.context,c.scope)=(h.address,h.context,h.scope))
+      AND NOT EXISTS (
+          SELECT FROM jsonb_to_recordset(h.members) m(device_id bigint, device_ip text)
+          JOIN devices_device d ON d.id=m.device_id AND d.ip=m.device_ip
+          JOIN snmp_devicesnmp s ON s.device_id=d.id AND s.enabled
+          WHERE NOT EXISTS (SELECT FROM ranked r WHERE r.device_id=m.device_id)
+      )
+)
+"""
+
+
+def _pending(cursor, statement, arguments, since, now, subnet, page, size, coverage, ignores, ignore_params):
+    """Page unverified observations independently of all active counts and notifications."""
+    history = IpConflictHistory.objects.filter(resolved_at__isnull=True)
+    if subnet:
+        history = history.alias(host_ip=Cast("address", GenericIPAddressField())).filter(_address_filter(subnet))
+    saved, saved_args = history.query.sql_with_params()
+    fresh, fresh_args = _current(since, now).values("device_id").distinct().query.sql_with_params()
+    cursor.execute(statement + f""", fresh AS MATERIALIZED ({fresh}), pending AS MATERIALIZED (
+        SELECT h.* FROM ({saved}) h
+        CROSS JOIN LATERAL (
+            SELECT count(DISTINCT m.device_id) AS devices, min(m.device_id) AS first_id,
+                   max(m.device_id) AS second_id, bool_or(f.device_id IS NULL) AS missing,
+                   bool_and(d.id IS NOT NULL AND coalesce(s.enabled,false)) AS valid
+            FROM jsonb_to_recordset(h.members) m(device_id bigint, device_ip text)
+            LEFT JOIN devices_device d ON d.id=m.device_id AND d.ip=m.device_ip
+            LEFT JOIN snmp_devicesnmp s ON s.device_id=d.id
+            LEFT JOIN fresh f ON f.device_id=m.device_id
+        ) p
+        WHERE p.valid AND p.missing
+          AND NOT EXISTS (SELECT FROM candidates c
+              WHERE (c.address,c.context,c.scope)=(h.address,h.context,h.scope))
+          AND NOT EXISTS (SELECT FROM devices_replacement x
+              WHERE x.detected_at>h.last_seen AND h.members @> jsonb_build_array(jsonb_build_object('device_id',x.device_id)))
+          AND (p.devices<>2 OR h.scope<>'' OR h.risk='reported' OR NOT EXISTS (
+              SELECT FROM ({ignores}) i
+              WHERE (i.address,i.context,i.first_id,i.second_id)=(h.address,h.context,p.first_id,p.second_id)))
+    ), totals AS (SELECT count(*) AS n FROM pending)
+    SELECT n,address,context,scope,last_seen,risk,members::text FROM totals LEFT JOIN (
+        SELECT * FROM pending ORDER BY last_seen DESC,id DESC
+        LIMIT %s OFFSET (SELECT least(%s,greatest(0,(n-1)/%s))*%s FROM totals)
+    ) entries ON true ORDER BY last_seen DESC,id DESC
+    """, (*arguments, *fresh_args, *saved_args, *ignore_params, size, page-1, size, size))
+    rows = cursor.fetchall()
+    total = rows[0][0]
+    pages = max(1, (total + size - 1) // size)
+    groups = [dict(address=a, context=c, scope=s, last_seen=t, previous_risk=r, members=json.loads(m))
+              for _, a, c, s, t, r, m in rows if a]
+    return dict(coverage=coverage, total=total, filtered=total, priority=0, confirmed_total=0,
+                size=size, page=min(page, pages), pages=pages, groups=groups)
 
 
 def _duplicate_match(query):
@@ -732,7 +792,7 @@ def _remember_visible(groups, now):
                 AS r(address text, context text, scope text, risk text, members jsonb)
             ORDER BY address,context,scope
             ON CONFLICT (address,context,scope) DO UPDATE
-            SET last_seen=excluded.last_seen,risk=excluded.risk,members=excluded.members
+            SET last_seen=excluded.last_seen,risk=excluded.risk,members=excluded.members,resolved_at=NULL
             WHERE h.last_seen<excluded.last_seen
         """, [now, json.dumps(observations)])
 
@@ -744,7 +804,7 @@ def duplicate_ips(since, now, query, tier, page, group, subnet=None, size=GROUP_
             with connection.cursor() as cursor:
                 cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         report = _compare(since, now, query, tier, page, group, subnet, size)
-    if not group and tier not in ("history", "ignored", "backup") and report["groups"]:
+    if not group and tier not in ("history", "pending", "ignored", "backup") and report["groups"]:
         _remember_visible(report["groups"], now)
     return report
 
@@ -847,6 +907,7 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
     predicate = {
         "all": "true",
         "backup": "true",
+        "pending": "true",
         "confirmed": "confirmed>0",
         "up": "confirmed=0 AND up_agents>=2",
         "risk": "confirmed>0 OR up_agents>=2",
@@ -862,11 +923,13 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
     arguments = (*params, *config_params, group, *ignore_params)
     with connection.cursor() as cursor:
         statement = (evidence + _DUPLICATES).format(current=sql, configured=config_sql, tier=predicate, ignores=ignores)
+        if tier == "pending":
+            return _pending(cursor, statement, arguments, since, now, subnet, page, size, coverage, ignores, ignore_params)
         if counts_only:
             cursor.execute(statement + " SELECT total, priority, confirmed_total FROM stats", arguments)
             return dict(zip([f.name for f in cursor.description], cursor.fetchone()))
         if publish:
-            cursor.execute(statement + _HISTORY + _PUBLISH_FINDINGS, (*arguments, now))
+            cursor.execute(statement + _HISTORY + _RESOLVE + _PUBLISH_FINDINGS, (*arguments, now, now, now))
             return dict(zip([f.name for f in cursor.description], cursor.fetchone()))
         cursor.execute(
             statement + _DUPLICATE_PAGE.format(tier=predicate),

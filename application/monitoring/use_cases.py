@@ -76,9 +76,12 @@ class DashboardUseCases:
                 fails, since, now = self.pings.fail_sweeps(), self.pings.down_since(), self.clock()
                 # Prefer the actual transition time. Older caches may only have the failed sweep count.
                 for d in down_devs:
-                    duration = rules.down_for(fails.get(d.id, 0), self.ping_seconds)
-                    started = (datetime.fromtimestamp(since[d.id], now.tzinfo) if d.id in since else
-                               now - timedelta(seconds=duration) if duration else None)
+                    if d.id in since:
+                        started = datetime.fromtimestamp(since[d.id], now.tzinfo)
+                        duration = max(0, int((now - started).total_seconds()))
+                    else:
+                        duration = rules.down_for(fails.get(d.id, 0), self.ping_seconds)
+                        started = now - timedelta(seconds=duration) if duration else None
                     offline.append({"id": d.id, "name": d.name, "ip": d.ip, "down_s": duration, "ts": started})
                 offline.sort(key=lambda r: (r["ts"] is not None, r["ts"], r["id"]), reverse=True)
                 offline = offline[:rules.SHOW]

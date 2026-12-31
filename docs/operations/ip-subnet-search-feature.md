@@ -84,8 +84,10 @@ Do not infer ownership from free text.
   Recent attempts remain subject to the existing retry interval. Disabled
   polling stays disabled. The optional address walk has a three-second,
   96-datagram limit.
-- Read-only IP-FORWARD-MIB collection has a six-second, 128-datagram budget
-  per device and a 1,000-route ceiling. Larger, unavailable or incomplete
+- Read-only IP-FORWARD-MIB collection allows six seconds and 128 datagrams
+  for known tables up to 1,000 routes. Larger or uncounted tables use paced
+  GETBULK pages with a 60-second, 2,200-datagram and 10,000-row ceiling per
+  device. Oversized, unavailable or incomplete
   tables do not count as full route evidence. The legacy table is IPv4 only.
   Defaults are `DBMS_ROUTE_WORKERS=8`, `DBMS_ROUTE_BATCH=64` and
   `DBMS_ROUTE_POLL_MINUTES=360`. Failed attempts wait at least 15 minutes.

@@ -26,6 +26,7 @@ from infrastructure.commandlog.models import (
     SessionReport,
     SessionReportEvent,
     SessionReportRow,
+    SyslogLoss,
 )
 
 PAGE_SIZES = (10, 25, 50, 100)
@@ -451,10 +452,14 @@ def build(report, session_log, *, since, until, now, q="", device="", include_op
                 row.update(no=seen[key], of=counts[key])
             for start in range(0, len(rows), 500):
                 append(report, rows[start : start + 500])
-        finish(
-            report,
-            {"complete": not unavailable and not truncated, "unavailable": sorted(unavailable), "truncated": truncated},
-        )
+        losses = SyslogLoss.objects.filter(recorded_at__lt=until or now)
+        if since:
+            losses = losses.filter(recorded_at__gte=since)
+        dropped = losses.aggregate(n=Sum("dropped", default=0))["n"]
+        finish(report, {
+            "complete": not (unavailable or truncated or dropped),
+            "unavailable": sorted(unavailable), "truncated": truncated, "dropped": dropped,
+        })
     except Exception:
         fail(report)
         raise

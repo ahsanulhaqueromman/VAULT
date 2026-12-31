@@ -94,6 +94,27 @@ const loadIpDuplicates=(()=>{
       retryDelay=Math.min(60000,retryDelay*2);
     }
   }
+  async function loadPending(container,page=1){
+    const id=seq;
+    const params=new URLSearchParams({tier:"pending",page,size:10});
+    if(subnet)params.set("subnet",subnet);
+    container.inert=true;
+    try{
+      const r=await api("/api/snmp/duplicate-ips?"+params);
+      if(id!==seq||!container.isConnected)return;
+      if(!r.total){container.remove();return}
+      container.innerHTML=`<p class="sd-reason"><b>Verification pending · ${Number(r.total).toLocaleString()}</b> Missing IP readings. Last known duplicates are excluded from live counts and alerts.</p>`+
+        r.groups.map(g=>`<section class="sd-group">
+          <header>${groupAddress(g)}<strong>Last seen ${stamp.format(new Date(g.last_seen))} BDT</strong></header>
+          <ul>${g.members.map(m=>`<li class="sd-row"><div>${esc(m.device)}<small>${esc(m.device_ip)}</small></div><div class="m">${esc(m.interface)}</div></li>`).join("")}</ul>
+        </section>`).join("")+
+        (r.pages>1?`<button type="button" class="b" data-pending-page="${r.page-1}" ${r.page===1?"disabled":""}>Previous</button>
+          Page ${r.page} of ${r.pages}
+          <button type="button" class="b" data-pending-page="${r.page+1}" ${r.page===r.pages?"disabled":""}>Next</button>`:"");
+    }catch(e){
+      if(id===seq)container.innerHTML='<p class="sd-reason">Could not check last known duplicates. Use Refresh to retry.</p>';
+    }finally{container.inert=false}
+  }
   function render(r){
     const c=r.coverage;
     const highRisk=r.priority+(r.confirmed_total||0);
@@ -122,6 +143,13 @@ const loadIpDuplicates=(()=>{
     }
     results.innerHTML=(r.groups.length?`<div class="sd-row sd-columns"><span>Router</span><span>Port</span><span>Description</span><span>Port state</span></div>${r.groups.map(section).join("")}${pager}`:
       `<p class="sd-empty">${empty}</p>`);
+    if(tier==="all"&&missing){
+      const pending=document.createElement("div");
+      pending.id="sdPending";
+      pending.setAttribute("aria-live","polite");
+      results.prepend(pending);
+      loadPending(pending);
+    }
   }
   async function load(page=1,focus=false){
     if(root.hidden){refresh.disabled=false;results.inert=false;results.removeAttribute("aria-busy");return}
@@ -239,6 +267,7 @@ const loadIpDuplicates=(()=>{
   results.addEventListener("click",async e=>{
     const b=e.target.closest("button");
     if(!b||b.disabled||refresh.disabled||!displayed)return;
+    if(b.dataset.pendingPage)loadPending(b.closest("#sdPending"),Number(b.dataset.pendingPage));
     if(b.dataset.pg)load(Number(b.dataset.pg),true);
     if(!b.hasAttribute("data-sd-action"))return;
     const g=displayed.groups[Number(b.dataset.sdAction)], restore=Boolean(g.ignore_id);

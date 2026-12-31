@@ -962,6 +962,26 @@ access-list 10 permit host 198.51.100.10
         self.assertEqual(response.status_code, status, response.content)
         return response.json()
 
+    def test_same_size_membership_change_invalidates_paging(self):
+        self.save(1)
+        second = self.save(2)
+        first = self.report()
+        self.save(2)
+        self.assertEqual(self.report()["revision"], first["revision"])
+        container.snmp().record_poll_result(second.pk, error="timeout", expected_ip=second.ip)
+        self.save(3)
+        self.assertNotEqual(self.report()["revision"], first["revision"])
+
+    def test_verified_resolution_stays_closed_on_later_timeout(self):
+        from infrastructure.snmp.ip_report import analysis_tick
+        self.save(1)
+        self.save(2)
+        self.assertEqual(self.report()["total"], 1)
+        device = self.save(2, address="10.1.1.3")
+        analysis_tick()
+        container.snmp().record_poll_result(device.pk, error="timeout", expected_ip=device.ip)
+        self.assertEqual(self.report(tier="pending")["total"], 0)
+
     def test_history_keeps_evidence_when_a_poll_fails_and_after_recovery(self):
         from infrastructure.snmp.ip_report import analysis_tick
         from infrastructure.snmp.models import IpAnalysis, IpConflict
@@ -978,11 +998,14 @@ access-list 10 permit host 198.51.100.10
         self.assertEqual(self.report()["total"], 0)
         self.assertFalse(IpConflict.objects.exists())
         self.assertEqual(self.report(tier="history", subnet="10.1.1.0/24")["groups"], [observed])
+        self.assertEqual(self.report(tier="pending", subnet="10.1.1.0/24")["groups"], [observed])
+        self.assertEqual(self.report(tier="pending", subnet="10.2.2.0/24")["total"], 0)
         self.save(1)
         IpAnalysis.objects.all().delete()
         analysis_tick()
         self.assertEqual(self.report()["total"], 1)
         self.assertEqual(self.report(tier="history")["total"], 1)
+        self.assertEqual(self.report(tier="pending")["total"], 0)
 
     def test_ignore_only_exact_router_pair_context_and_ip_and_restore(self):
         from infrastructure.snmp.ip_report import analysis_tick

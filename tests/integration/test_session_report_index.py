@@ -304,6 +304,22 @@ class SessionReportIndexTests(TestCase):
         self.assertTrue(all(row["username"] == "Bob" for row in changed["sessions"]))
         self.assertTrue(first["coverage"]["complete"])
 
+    def test_receiver_loss_is_scoped_to_report_even_after_dismissal(self):
+        from types import SimpleNamespace
+        from infrastructure.commandlog import services
+
+        now = timezone.now()
+        services.heartbeat(514, dropped=7, now=now - timedelta(minutes=5))
+        services.heartbeat(514, dropped=3, now=now - timedelta(days=2))
+        services.dismiss_note("dropped")
+        for hours, expected in [(24, 7), (0, 0)]:
+            report = report_index.begin(1, f"loss-{hours}", {})
+            report_index.build(report, SimpleNamespace(report_batches=lambda **kwargs: []),
+                               since=now - timedelta(hours=hours), until=now, now=now)
+            report.refresh_from_db()
+            self.assertEqual(report.coverage["dropped"], expected)
+            self.assertEqual(report.coverage["complete"], not expected)
+
     def test_expiring_derived_index_does_not_delete_audit_data(self):
         now = timezone.now()
         event = CommandEvent.objects.create(kind="login-failed", username="attacker", device_ip="192.0.2.10")
