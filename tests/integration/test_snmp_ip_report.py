@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.core.management import get_commands
+from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
 
@@ -12,7 +13,10 @@ from domain.snmp.entities import SnmpSnapshot
 from domain.snmp.ip_inventory import AddressInventory
 from infrastructure.accounts.models import User
 from infrastructure.devices.models import Device
-from infrastructure.snmp.models import DeviceSnmp, SnmpAddress
+from infrastructure.snmp.models import DeviceSnmp, SnmpAddress, RouteSnapshot
+from infrastructure.backups.models import RecoveryPoint
+from domain.snmp.route_inventory import RouteFact
+from infrastructure.snmp.route_report import index_backup, publish, route_poll_tick
 
 
 class SnmpReportTests(TestCase):
@@ -21,7 +25,7 @@ class SnmpReportTests(TestCase):
     def setUp(self):
         self.client.force_login(User.objects.create(username="ip-reader", role="operator"))
 
-    def test_saved_configurations_are_only_available_to_file_search(self):
+    def test_unbound_configurations_are_only_available_to_file_search(self):
         for path in ("search", "suggestions", "duplicates"):
             request = self.client.get if path == "duplicates" else self.client.post
             self.assertEqual(request(f"/api/config-ip-{path}", secure=True).status_code, 404)
@@ -111,11 +115,264 @@ class SnmpReportTests(TestCase):
         container.snmp().record_poll_result(first.pk, snapshot=SnmpSnapshot(), expected_ip=first.ip)
         self.assertEqual(self.report()["total"], 0)
 
+    def test_multiple_interfaces_and_inventory_aliases_do_not_hide_peers(self):
+        for ip in ("10.1.1.1", "2001:db8::20"):
+            with self.subTest(ip=ip):
+                first = self.save(1, ip)
+                second = self.save(2, ip, state="down")
+                # One real router has two distinct interface assignments.
+                row = SnmpAddress.objects.get(device=first)
+                row.pk = None
+                row.if_index = 124
+                row.interface = "Loopback124"
+                row.save(force_insert=True)
+                # An inventory alias of the first router repeats ifIndex 123.
+                self.save(3, ip, agent=first.ip)
+                report = self.report()
+                self.assertEqual((report["total"], report["priority"]), (1, 0))
+                group = report["groups"][0]
+                self.assertEqual((group["agents"], group["count"], group["up"], group["up_agents"]), (2, 3, 2, 1))
+                self.assertEqual(len(group["members"]), 3)
+                # Filtering by an alias name still finds the complete group.
+                self.assertEqual(self.report(q="Router-1")["total"], 1)
+                self.assertEqual(self.report(q="Router-3")["total"], 1)
+                self.assertEqual(self.report(tier="up")["total"], 1)
+                self.assertEqual(self.report(tier="up")["groups"], [])
+                # A second real Up router makes this a priority candidate.
+                self.save(2, ip)
+                prioritized = self.report(tier="up")
+                self.assertEqual(prioritized["priority"], 1)
+                self.assertEqual(prioritized["groups"][0]["up_agents"], 2)
+                self.assertEqual(prioritized["groups"][0]["count"], 3)
+
+    def test_alias_address_changes_are_applied_before_ip_and_subnet_filters(self):
+        first = self.save(1, "10.0.0.1")
+        self.save(2, "10.0.0.1")
+        alias = self.save(3, "10.1.0.1", agent=first.ip)
+        self.assertEqual(self.report()["total"], 0)
+        self.assertEqual(self.report(subnet="10.0.0.0/24")["total"], 0)
+        self.assertEqual(self.search("10.0.0.1")["count"], 1)
+        self.save(2, "10.1.0.1")
+        self.assertEqual(self.search("10.0.0.", suggest=True)["ips"], [])
+        # A secondary address in the newest reading must survive the alias filter.
+        row = SnmpAddress.objects.get(device=alias)
+        row.pk = None
+        row.address = "10.1.0.2"
+        row.save(force_insert=True)
+        scope = self.search("10.1.0.0/24")
+        self.assertEqual((scope["count"], scope["devices"], scope["interfaces"]), (3, 2, 2))
+        self.assertEqual(self.report(q="Router-1")["total"], 1)
+        self.assertEqual(self.report(subnet="10.1.0.1")["priority"], 1)
+        for query in ("Router-1", first.ip):
+            scoped = self.report(q=query, subnet="10.1.0.0/24")
+            self.assertEqual([g["address"] for g in scoped["groups"]], ["10.1.0.1"])
+            self.assertEqual(self.report(q=query, subnet="10.0.0.0/24")["total"], 0)
+
+    def test_duplicate_filter_canonical_hosts_and_networks(self):
+        for i, address in enumerate(("10.1.1.1", "10.1.1.10", "2001:db8::1", "2001:db8::10")):
+            self.save(2*i+1, address)
+            self.save(2*i+2, address)
+        for q, address in (("10.1.1.1", "10.1.1.1"), ("2001:0db8::0001", "2001:db8::1")):
+            self.assertEqual([g["address"] for g in self.report(q=q)["groups"]], [address])
+        self.assertEqual(self.report(q="2001:db8::/64")["total"], 2)
+        self.assertEqual(self.report(q="Port-channel10")["total"], 4)
+
+    def test_group_preview_includes_distinct_routers_before_secondary_ports(self):
+        first = self.save(1)
+        self.save(2, state="down")
+        row = SnmpAddress.objects.get(device=first)
+        for i in range(11):
+            row.pk = None
+            row.if_index += 1
+            row.save(force_insert=True)
+        group = self.report()["groups"][0]
+        self.assertEqual(group["up_agents"], 1)
+        self.assertEqual([m["device"] for m in group["members"][:2]], ["Router-1", "Router-2"])
+        more = self.report(group=group["members"][0]["id"], page=99)
+        self.assertEqual(more["page"], 2)
+        members = group["members"] + more["groups"][0]["members"]
+        self.assertEqual(len({m["id"] for m in members}), 13)
+
+    def test_index_uses_checked_bytes_once_and_drops_mismatched_backup(self):
+        device = self.save(1)
+        now = timezone.now()
+        with TemporaryDirectory() as folder, self.settings(BACKUP_DIR=Path(folder)):
+            root = Path(folder) / "Router-1"
+            root.mkdir()
+            file = root / "config.txt"
+            file.write_text("ip route 198.51.100.0 255.255.255.0 Null0 name Customer 192.0.2.8\n")
+            point = RecoveryPoint.objects.create(device=device, ip=device.ip, folder=root.name, file=file.name,
+                                                 captured_at=now, collected_at=now, state="unverified")
+            with patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as read:
+                index_backup(point)
+                read.assert_called_once_with(file)
+            result = self.search("198.51.100.20")
+            self.assertEqual(result["rows"][0]["next_hop"], "")
+            self.assertEqual(result["rows"][0]["state"], "backup")
+            self.assertEqual(result["rows"][0]["relation"], "Covering route")
+            file.with_suffix(".txt.sha256").write_text("0"*64 + "  config.txt\n")
+            index_backup(point)
+            self.assertEqual(self.search("198.51.100.20")["count"], 0)
+
+    def test_risk_group_paging_preserves_every_match(self):
+        for n in range(1, 12):
+            self.save(n*2-1, f"10.0.0.{n}")
+            self.save(n*2, f"10.0.0.{n}")
+        first=self.report(tier="risk",page=1,size=10)
+        second=self.report(tier="risk",page=2,size=10)
+        self.assertEqual((first["total"],first["pages"],second["page"],first["size"]),(11,2,2,10))
+        self.assertEqual(len(first["groups"]),10)
+        self.assertEqual(len(second["groups"]),1)
+        self.assertEqual({g["address"] for g in first["groups"]+second["groups"]},
+                         {f"10.0.0.{n}" for n in range(1,12)})
+        for size in (50,100):
+            report=self.report(tier="risk",size=size)
+            self.assertEqual((report["size"],report["pages"],len(report["groups"])),(size,1,11))
+        self.assertEqual(self.client.get(self.url,{"size":1000},secure=True).status_code,400)
+
+    def test_complete_duplicate_and_search_pages_across_sizes_and_tiers(self):
+        # One poll per device, including secondary addresses and mixed risk levels.
+        addresses = [f"10.22.0.{i}" for i in range(1, 114)]
+        for router in (1, 2):
+            device = self.save(router)
+            row = SnmpAddress.objects.get(device=device)
+            copies = []
+            for i, address in enumerate(addresses):
+                copies.append(SnmpAddress(device=device, device_ip=device.ip, agent=device.ip,
+                    polled_at=row.polled_at, source=row.source, interface="Vlan1", if_index=1,
+                    address=address, state="down" if router==2 and i%3==0 else "up",
+                    address_status="duplicate" if i==0 and router==1 else "preferred"))
+            row.delete()
+            SnmpAddress.objects.bulk_create(copies)
+        risk = {a for i, a in enumerate(addresses) if i==0 or i%3}
+        for tier, expected in (("all", set(addresses)), ("risk", risk), ("other", set(addresses)-risk),
+                               ("history", set(addresses))):
+            for size in (10, 50, 100):
+                seen = []
+                for page in range(1, (len(expected)+size-1)//size+1):
+                    result = self.report(tier=tier, subnet="10.22.0.0/24", page=page, size=size)
+                    self.assertEqual(result["filtered"], len(expected))
+                    self.assertEqual(result["page"], page)
+                    self.assertTrue(all(len(g["members"]) == 2 for g in result["groups"]))
+                    seen.extend(g["address"] for g in result["groups"])
+                self.assertCountEqual(seen, expected)
+        for size in (10, 20, 50, 100):
+            seen = []
+            for page in range(1, (226+size-1)//size+1):
+                data = self.search("10.22.0.0/24", page=page, size=size, include_config=True)
+                seen.extend((r["address"], r["device_ip"]) for r in data["rows"])
+            self.assertCountEqual(seen, [(a, f"192.0.2.{n}") for a in addresses for n in (1, 2)])
+        self.assertEqual(self.report(page=999, size=50)["page"], 3)
+        first = self.report(page=1)
+        self.assertEqual(first["revision"], self.report(page=2)["revision"])
+        # A group can move even when the total number of duplicates stays constant.
+        SnmpAddress.objects.filter(device=device, address=addresses[1]).update(state="down")
+        second = self.report(page=2)
+        self.assertEqual(first["total"], second["total"])
+        self.assertNotEqual(first["revision"], second["revision"])
+
+    def test_auto_refresh_coalesces_and_skips_fresh_disabled_and_recent_failures(self):
+        from infrastructure.snmp import ip_refresh
+        from infrastructure.scheduling.services import put_settings
+        put_settings({"snmp_poll_on":"1","snmp_poll_minutes":"30"})
+        fresh=self.save(1)
+        stale=self.save(2)
+        disabled=self.save(3)
+        failed=self.save(4)
+        never=Device.objects.create(ip="192.0.2.5",name="Never",device_type="cisco_ios")
+        old=timezone.now()-timedelta(minutes=80)
+        DeviceSnmp.objects.filter(device__in=[stale,disabled]).update(last_poll_at=old)
+        SnmpAddress.objects.filter(device__in=[stale,disabled]).update(polled_at=old)
+        DeviceSnmp.objects.filter(device=disabled).update(enabled=False)
+        DeviceSnmp.objects.filter(device=failed).update(last_status="ERROR")
+        self.assertEqual(self.client.post("/api/snmp/ip-refresh",{},content_type="application/json",secure=True).json()["status"],"queued")
+        first_state=ip_refresh._state()
+        self.assertEqual(self.client.post("/api/snmp/ip-refresh",{},content_type="application/json",secure=True).json()["status"],"queued")
+        self.assertEqual(ip_refresh._state()["requested"],first_state["requested"])
+        with patch.object(ip_refresh,"_BATCH",1):
+            item=ip_refresh.claim_batch(timezone.now(),35,30)
+            self.assertEqual(item["ids"],[stale.pk])
+            self.assertIsNone(ip_refresh.claim_batch(timezone.now(),35,30))
+            ip_refresh.finish_batch(item,1,True)
+            second=ip_refresh.claim_batch(timezone.now(),35,30)
+            self.assertEqual(second["ids"],[never.pk])
+            ip_refresh.finish_batch(second,0,True)
+        self.assertEqual(ip_refresh.status(),{"status":"complete","attempted":1,"examined":2})
+        self.assertEqual(self.client.post("/api/snmp/ip-refresh",{},content_type="application/json",secure=True).json()["status"],"complete")
+        self.client.force_login(User.objects.create(username="refresh-viewer",role="viewer"))
+        self.assertEqual(self.client.post("/api/snmp/ip-refresh",{},content_type="application/json",secure=True).status_code,403)
+
+    def test_regular_sweep_finishes_pending_refresh_but_not_newer_requests(self):
+        from unittest.mock import Mock
+        from infrastructure.snmp import ip_refresh, services
+        from infrastructure.scheduling.services import put_settings
+
+        put_settings({"snmp_poll_on": "1", "snmp_poll_last": "0", "snmp_poll_minutes": "30"})
+        ip_refresh.request()
+        state = ip_refresh._state()
+        ip_refresh.finish_sweep(state["requested"] - 1, 1)
+        self.assertTrue(ip_refresh.pending())
+        uc = Mock()
+        uc.due_targets.return_value = []
+        with patch.object(services, "_build_use_cases", return_value=uc), patch.object(services.connections, "close_all"):
+            services.snmp_poll_tick()
+        self.assertEqual(ip_refresh.status()["status"], "complete")
+        uc.due_targets.assert_called_once_with()
+
+    def test_live_port_counts_and_readings_rollback_together(self):
+        from infrastructure.snmp.repositories import DjangoSnmpRepository
+        device = self.save(1)
+        def update(*args, **kwargs):
+            DeviceSnmp.objects.filter(device=device).update(sys_name="intermediate")
+            return True
+        with patch("infrastructure.snmp.repositories.operations.update_ports", side_effect=update):
+            with self.assertRaises(ValueError):
+                DjangoSnmpRepository().save_live_ports(device.pk, device.ip, [], timezone.now(), ("bad", 1, 1))
+        self.assertNotEqual(DeviceSnmp.objects.get(device=device).sys_name, "intermediate")
+
+    def test_auto_refresh_disabled_respects_global_setting(self):
+        from infrastructure.snmp import ip_refresh
+        from infrastructure.scheduling.services import put_settings
+        put_settings({"snmp_poll_on":"0"})
+        self.assertEqual(self.client.post("/api/snmp/ip-refresh",{},content_type="application/json",secure=True).json()["status"],"disabled")
+        self.assertFalse(ip_refresh.pending())
+
+    def test_auto_refresh_uses_existing_bounded_worker_without_forcing_fresh_poll(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        import time
+        from infrastructure.snmp import ip_refresh, services
+        from infrastructure.scheduling.services import put_settings
+        self.save(1)
+        stale=self.save(2)
+        old=timezone.now()-timedelta(minutes=80)
+        DeviceSnmp.objects.filter(device=stale).update(last_poll_at=old)
+        SnmpAddress.objects.filter(device=stale).update(polled_at=old)
+        put_settings({"snmp_poll_on":"1","snmp_poll_minutes":"30","snmp_poll_last":str(time.time())})
+        ip_refresh.request()
+        uc=Mock()
+        uc._ip_window.return_value=(timezone.now(),35)
+        target=SimpleNamespace(ip=stale.ip)
+        uc.due_targets.return_value=[(stale.pk,target)]
+        uc.repo.list_device_snmp.return_value={}
+        uc.record_poll_result.return_value=SimpleNamespace(sys_name="fixture",psu_alert_open=False,
+             slot_alert_open=False,temp_alert_open=False,cpu_alert_open=False,reboot_open=False)
+        with self.settings(SNMP_WORKERS=64), patch.object(services,"_build_use_cases",return_value=uc), \
+             patch.object(services,"batch_policy"), patch.object(services,"UdpSnmpClient"), \
+             patch.object(services.device_queries,"maintenance_ids",return_value=set()), \
+             patch.object(services,"close_old_connections"),patch.object(services.connections,"close_all"), \
+             patch.object(services,"_poll_results",return_value=[(stale.pk,None,"timeout")]) as poll:
+            services.snmp_poll_tick()
+        uc.due_targets.assert_called_once_with([stale.pk])
+        self.assertLessEqual(poll.call_args.args[2],5)
+        uc.record_poll_result.assert_called_once_with(stale.pk,snapshot=None,error="timeout",expected_ip=stale.ip)
+        self.assertEqual(ip_refresh.status()["status"],"complete")
+
     def test_member_paging_and_access(self):
         for n in range(1, 13):
             self.save(n)
         result = self.report()["groups"][0]
-        self.assertEqual(len(result["members"]), 10)
+        self.assertEqual(len(result["members"]), 12)
         detail = self.report(group=result["members"][0]["id"], page=2)
         self.assertEqual(len(detail["groups"][0]["members"]), 2)
         self.assertEqual(self.client.get(self.url, {"tier":"bad"}, secure=True).status_code, 400)
@@ -129,6 +386,55 @@ class SnmpReportTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertIn("no-store", response["Cache-Control"])
         return response.json()
+
+    def test_destination_search_only_includes_interfaces_static_and_bgp(self):
+        device = self.save(1, "100.100.0.18")
+        self.save(2, "10.10.100.100")
+        self.config(device, """ip prefix-list BOGON deny 100.64.0.0/10 le 32
+ip route 0.0.0.0 0.0.0.0 10.252.0.145
+ip route 192.0.2.0 255.255.255.0 100.100.0.1
+ip route 100.100.0.0 255.255.255.0 100.100.0.1
+ntp server 100.100.9.9""")
+        publish(device.pk, device.ip, "snmp", "ready", [
+            RouteFact("100.100.0.16/30", "Connected"),
+            RouteFact("100.100.0.0/16", "BGP"),
+            RouteFact("0.0.0.0/0", "Static", next_hop="10.252.0.145"),
+            RouteFact("0.0.0.0/0", "BGP"),
+            RouteFact("::/0", "Static", next_hop="2001:db8::1"),
+            RouteFact("2001:db8::/48", "Aggregate"),
+        ], timezone.now())
+        opts = dict(destinations_only=True, direction="relevance")
+        data = self.search("100.100", **opts)
+        self.assertEqual(data["counts"], dict(all=4, interface=2, route=1, bgp=1))
+        self.assertEqual([r["kind"] for r in data["rows"]], ["interface", "route", "bgp", "interface"])
+        self.assertEqual(data["rows"][0]["address"], "100.100.0.18")
+        self.assertTrue(all("next_hop" not in r for r in data["rows"]))
+        for kind, protocol in (("route", "Static"), ("bgp", "BGP")):
+            result = self.search("100.100.", kind=kind, **opts)
+            self.assertEqual([r["protocol"] for r in result["rows"]], [protocol])
+            self.assertEqual(result["devices"], 1)
+        self.assertEqual(self.search("100.100.0.1", kind="route", **opts)["rows"][0]["relation"], "Covering route")
+        self.assertEqual(self.search(".0.1", **opts)["count"], 0)
+        self.assertEqual(self.search("10", **opts)["count"], 1)
+        self.assertEqual(self.search("2001:db8::1", **opts)["count"], 0)
+        self.assertEqual(self.search("::/0", **opts)["count"], 0)
+        self.assertEqual(self.search("0.0.0.0/0", kind="route", **opts)["count"], 2)
+        self.assertEqual(self.search("10", suggest=True, **opts)["ips"], ["10.10.100.100"])
+        self.assertEqual(set(self.search("100.100.", suggest=True, **opts)["ips"]),
+                         {"100.100.0.18", "100.100.0.0/24", "100.100.0.0/16"})
+
+    def test_destination_priority_precedes_pagination_and_allows_ip_sort(self):
+        device = self.save(1, "10.10.10.99")
+        publish(device.pk, device.ip, "snmp", "ready",
+                [RouteFact(f"10.10.10.{i}/32", "Static") for i in range(1, 13)], timezone.now())
+        options = dict(destinations_only=True, direction="relevance")
+        first = self.search("10", **options)
+        second = self.search("10", page=2, **options)
+        self.assertEqual((first["count"], first["pages"], first["devices"]), (13, 2, 1))
+        expected = ["10.10.10.99"] + [f"10.10.10.{i}" for i in range(1, 13)]
+        self.assertEqual([r["address"] for r in first["rows"] + second["rows"]], expected)
+        asc = self.search("10", destinations_only=True, direction="asc")
+        self.assertEqual(asc["rows"][0]["address"], "10.10.10.1")
 
     def test_search_single_address_cidr_and_partial_queries(self):
         first = self.save(1, "198.51.100.25", "down")
@@ -155,20 +461,619 @@ class SnmpReportTests(TestCase):
         DeviceSnmp.objects.filter(device=first).update(enabled=False)
         self.assertEqual(self.search("198.51.100.25")["count"], 1)
 
+    def test_ip_numeric_sort_across_mixed_sources_and_pages(self):
+        octets=[10,2,100,1,3,11,9,4,5,6,7,8]
+        devices=[self.save(i,f"100.100.0.{octet}") for i,octet in enumerate(octets,1)]
+        publish(devices[0].pk,devices[0].ip,"snmp","ready",[
+            RouteFact("100.100.0.0/25","BGP"),RouteFact("100.100.0.128/25","Static")],timezone.now())
+        expected=[f"100.100.0.{n}" for n in sorted([0,*octets,128])]
+        for direction,order in (("asc",expected),("desc",list(reversed(expected)))):
+            first=self.search("100.100.0",direction=direction)
+            second=self.search("100.100.0",direction=direction,page=2)
+            self.assertEqual(first["direction"],direction)
+            self.assertEqual([r["address"] for r in first["rows"]+second["rows"]],order)
+        self.assertEqual([r["address"] for r in self.search("100.100.0")["rows"]],expected[:10])
+        for i,addr in enumerate(["2001:db8::10","2001:db8::2","2001:db8::1"],20):
+            self.save(i,addr)
+        self.assertEqual([r["address"] for r in self.search("2001:db8::/64")["rows"]],
+                         ["2001:db8::1","2001:db8::2","2001:db8::10"])
+        self.assertEqual([r["address"] for r in self.search("2001:db8::/64",direction="desc")["rows"]],
+                         ["2001:db8::10","2001:db8::2","2001:db8::1"])
+        self.assertEqual(self.client.post("/api/snmp/ip-search",{"q":"100.100.0","direction":"bad"},
+            content_type="application/json",secure=True).status_code,400)
+
     def test_link_local_ipv6_only_appears_in_search(self):
         self.save(1, "fe80::1")
         self.save(2, "fe80::1")
         self.assertEqual(self.search("fe80::/10")["devices"], 2)
         self.assertEqual(self.report()["total"], 0)
 
+    def test_confirmed_device_report_and_cidr_scope(self):
+        a=self.save(1,"2001:db8::1")
+        SnmpAddress.objects.filter(device=a).update(address_status="duplicate")
+        self.save(2,"10.0.0.1")
+        self.save(3,"10.0.0.1")
+        report=self.report()
+        self.assertEqual((report["total"],report["confirmed_total"],report["priority"]),(2,1,1))
+        self.assertEqual(report["groups"][0]["address"],"2001:db8::1")
+        self.assertEqual(self.report(subnet="2001:db8::/64")["groups"][0]["confirmed"],1)
+        self.assertEqual(self.report(subnet="10.0.0.0/24")["confirmed_total"],0)
+        self.assertEqual(self.search("2001:db8::1")["rows"][0]["address_status"],"duplicate")
+        self.assertEqual(self.report(tier="confirmed")["groups"][0]["address"],"2001:db8::1")
+        self.assertEqual({g["address"] for g in self.report(tier="risk")["groups"]},{"2001:db8::1","10.0.0.1"})
+        self.assertEqual(self.report(tier="other")["groups"],[])
+        cache.clear()
+        items=self.client.get("/api/notifications",secure=True).json()["items"]
+        self.assertTrue(any(i["key"]=="ip-duplicate-confirmed" and i["page"]=="ip-search" for i in items))
+        self.client.force_login(User.objects.create(username="dad-viewer",role="viewer"))
+        items=self.client.get("/api/notifications",secure=True).json()["items"]
+        self.assertFalse(any(i.get("key","").startswith("ip-duplicate-") for i in items))
+
+    def test_duplicate_link_local_is_only_device_reported_and_scoped(self):
+        first=self.save(1,"fe80::1")
+        second=self.save(2,"fe80::1")
+        self.assertEqual(self.report()["total"],0)
+        SnmpAddress.objects.filter(device=first).update(address_status="duplicate")
+        SnmpAddress.objects.filter(device=second).update(address_status="duplicate")
+        result=self.report(tier="confirmed")
+        self.assertEqual(result["confirmed_total"],2)
+        self.assertTrue(all(g["count"]==1 for g in result["groups"]))
+
+    def test_compressed_backup_is_searchable_for_static_and_bgp_prefixes(self):
+        from infrastructure.backups import envelope
+        device=self.save(1,"198.51.100.1")
+        now=timezone.now()
+        with TemporaryDirectory() as folder,self.settings(BACKUP_DIR=Path(folder),
+                FERNET_KEY_FILE=Path(folder)/"fixture.key", BACKUP_COMPRESSION=True):
+            root=Path(folder)/"Router-1"
+            root.mkdir()
+            file=root/"config.txt"
+            config=("! synthetic filler\n"*150+
+                    "ip route 198.51.100.0 255.255.255.0 192.0.2.1 name Customer\n"
+                    "router bgp 64512\n address-family ipv4\n  network 203.0.113.0 mask 255.255.255.0\n")
+            raw=envelope.seal(config.encode())
+            self.assertTrue(raw.startswith(envelope.COMPRESSED_MAGIC))
+            file.write_bytes(raw)
+            point=RecoveryPoint.objects.create(device=device,ip=device.ip,folder=root.name,file=file.name,
+                        captured_at=now,collected_at=now,state="unverified")
+            index_backup(point)
+            self.assertEqual(self.search("198.51.100.0/24",kind="route")["rows"][0]["description"],"Customer")
+            self.assertEqual(self.search("203.0.113.0/24",kind="bgp")["rows"][0]["state"],"backup")
+
+    def test_configured_and_installed_routes_keep_separate_evidence(self):
+        device=self.save(1,"198.51.100.1")
+        now=timezone.now()
+        with TemporaryDirectory() as folder,self.settings(BACKUP_DIR=Path(folder)):
+            root=Path(folder)/"Router-1"
+            root.mkdir()
+            file=root/"config.txt"
+            file.write_text("interface Vlan10\n ip address 203.0.113.6 255.255.255.0\n"
+                "ip route 198.51.100.0 255.255.255.0 192.0.2.1 name Saved\n"
+                "ipv6 route 2001:db8::/48 2001:db8:1::1\n"
+                "router bgp 64512\n address-family ipv4\n  network 203.0.113.0 mask 255.255.255.0\n")
+            point=RecoveryPoint.objects.create(device=device,ip=device.ip,folder=root.name,file=file.name,
+                        captured_at=now,collected_at=now,state="unverified")
+            index_backup(point)
+            v4=self.search("198.51.100.0/24")
+            self.assertEqual(v4["count"],2)
+            self.assertEqual(v4["rows"][0]["state"],"backup")
+            self.assertEqual(v4["rows"][0]["protocol"],"Static")
+            self.assertEqual(v4["rows"][0]["outgoing_interface"],"")
+            self.assertIsNotNone(v4["rows"][0]["backup_at"])
+            self.assertEqual(self.search("203.0.113.6",kind="interface")["count"],0)
+            self.assertEqual(self.search("203.0.113.6",kind="bgp")["count"],1)
+            self.assertEqual(self.search("2001:db8::10")["rows"][0]["state"],"backup")
+            publish(device.pk,device.ip,"snmp","ready",[RouteFact("198.51.100.0/24","Static"),RouteFact("0.0.0.0/0","Static")],timezone.now())
+            data=self.search("198.51.100.0/24")
+            self.assertEqual([r["state"] for r in data["rows"]],["installed","backup","up"])
+            self.assertEqual(self.search("0.0.0.0/0",kind="route")["count"],3)
+            self.assertEqual(data["rows"][0]["relation"],"Exact prefix")
+            self.assertEqual(data["coverage"]["route_missing"],0)
+            self.assertEqual(data["counts"]["default"],1)
+            self.assertEqual(self.search("198.51.100.1",kind="default")["rows"][0]["prefix_length"],0)
+            publish(device.pk,device.ip,"snmp","limited",[],timezone.now())
+            self.assertEqual(self.search("198.51.100.0/24",kind="route")["rows"][0]["state"],"backup")
+            point.state="missing";point.save()
+            self.assertEqual(self.search("198.51.100.0/24",kind="route")["count"],0)
+
+    def test_backup_with_only_interface_config_does_not_count_as_route_evidence(self):
+        device=self.save(1)
+        now=timezone.now()
+        with TemporaryDirectory() as folder,self.settings(BACKUP_DIR=Path(folder)):
+            root=Path(folder)/"Router-1"
+            root.mkdir()
+            file=root/"config.txt"
+            file.write_text("interface Gi0/1\n ip address 198.51.100.3 255.255.255.0\n")
+            point=RecoveryPoint.objects.create(device=device,ip=device.ip,folder=root.name,file=file.name,
+                    captured_at=now,collected_at=now,state="unverified")
+            index_backup(point)
+            self.assertEqual(RouteSnapshot.objects.get(device=device,source="backup").status,"ready")
+            result=self.search("198.51.100.3")
+            self.assertEqual(result["count"],0)
+            self.assertEqual(result["coverage"]["backup_route_devices"],0)
+
+    def test_route_tick_marks_unavailable_profile_without_polling_other_devices(self):
+        device=self.save(1)
+        with patch("infrastructure.scheduling.selectors.get_setting",return_value="1"), \
+             patch("infrastructure.snmp.services._build_use_cases") as uc:
+            uc.return_value.due_targets.return_value=[]
+            route_poll_tick()
+            first=RouteSnapshot.objects.get(device=device,source="snmp")
+            self.assertEqual(first.status,"no-profile")
+            self.assertFalse(first.entries.exists())
+            uc.return_value.due_targets.reset_mock()
+            route_poll_tick()
+            uc.return_value.due_targets.assert_not_called()
+            RouteSnapshot.objects.filter(pk=first.pk).update(checked_at=timezone.now()-timedelta(minutes=16))
+            route_poll_tick()
+            uc.return_value.due_targets.assert_called_once_with([device.pk])
+
+    def test_missing_devices_are_exact_complement_and_explain_status(self):
+        self.save(1)
+        disabled=self.save(2)
+        DeviceSnmp.objects.filter(device=disabled).update(enabled=False)
+        stale=self.save(3)
+        old=timezone.now()-timedelta(days=1)
+        Device.objects.filter(pk=stale.pk).update(created_at=old-timedelta(days=1))
+        DeviceSnmp.objects.filter(device=stale).update(last_poll_at=old)
+        SnmpAddress.objects.filter(device=stale).update(polled_at=old)
+        empty=self.save(4)
+        container.snmp().record_poll_result(empty.pk,snapshot=SnmpSnapshot(),expected_ip=empty.ip)
+        failed=self.save(5)
+        container.snmp().record_poll_result(failed.pk,error="timeout",expected_ip=failed.ip)
+        Device.objects.create(ip="192.0.2.6",name="No poll")
+        coverage=self.client.get("/api/snmp/ip-coverage",secure=True).json()
+        self.assertEqual((coverage["missing"],coverage["total"]),(5,6))
+        reasons={row["name"]:row["reason"] for row in coverage["rows"]}
+        self.assertEqual(reasons["Router-2"],"SNMP polling disabled")
+        self.assertEqual(reasons["Router-3"],"IP reading outside freshness window")
+        self.assertEqual(reasons["Router-4"],"SNMP poll OK; no current eligible IP-MIB addresses")
+        self.assertEqual(reasons["Router-5"],"Latest SNMP poll unsuccessful")
+        self.assertEqual(reasons["No poll"],"No SNMP poll recorded")
+        self.assertEqual(coverage["missing"],self.report()["coverage"]["total"]-self.report()["coverage"]["devices"])
+        self.client.force_login(User.objects.create(username="coverage-viewer",role="viewer"))
+        self.assertEqual(self.client.get("/api/snmp/ip-coverage",secure=True).status_code,403)
+
     def test_search_pagination_validation_and_visibility(self):
         for n in range(1, 13):
             self.save(n, state="up" if n>10 else "down")
         self.assertEqual([r["state"] for r in self.search("10.1.1.1")["rows"][:2]], ["up", "up"])
         self.assertEqual(len(self.search("10.1.1.1", page=2)["rows"]), 2)
+        self.assertEqual(len(self.search("10.1.1.1", size=20)["rows"]),12)
         def post(data):
             return self.client.post("/api/snmp/ip-search", data, content_type="application/json", secure=True)
         for data in ({"q":"999.2.3.4"}, {"q":"10.0.0.1/34"}, {"q":"::1","size":101}, {"q":"::1","page":0}):
             self.assertEqual(post(data).status_code, 400)
         self.client.force_login(User.objects.create(username="viewer", role="viewer"))
         self.assertEqual(post({"q":"10.1.1.1"}).status_code, 403)
+
+    def config(self, device, text):
+        from domain.snmp.config_inventory import inventory
+        now = timezone.now()
+        point, _ = RecoveryPoint.objects.update_or_create(device=device,defaults=dict(ip=device.ip,folder=device.name,
+            file="config.txt",collected_at=now,captured_at=now,state="verified"))
+        publish(device.pk,device.ip,"backup","ready",list(inventory(text,device.device_type)),
+                now,folder=point.folder,file=point.file)
+        return point
+
+    def test_background_ignores_backup_only_and_old_snmp_assignments(self):
+        from infrastructure.snmp.ip_report import analysis_tick
+        from infrastructure.snmp.models import IpAnalysis, IpConflict
+        first, second = self.save(1,"100.100.1.66",state="down"), self.save(2,"10.0.1.2")
+        config = "interface Port-channel10\n description Old backup\n ip address 100.100.1.66/24"
+        for device in (first,second):
+            self.config(device,config)
+        # Reproduce the false pair: old backup and a newer SNMP poll with another IP.
+        old = timezone.now()-timedelta(hours=2)
+        for device in (first,second):
+            Device.objects.filter(pk=device.pk).update(created_at=old-timedelta(days=1))
+        RecoveryPoint.objects.update(captured_at=old,collected_at=old)
+        RouteSnapshot.objects.filter(source="backup").update(captured_at=old)
+        analysis_tick()
+        self.assertEqual(IpAnalysis.objects.get().total,0)
+        self.assertFalse(IpConflict.objects.exists())
+        result = self.search("100.100.1.66",kind="interface")
+        self.assertEqual(result["count"],1)
+        self.assertEqual(result["rows"][0]["device_id"],first.pk)
+        self.assertEqual(result["rows"][0]["state"],"down")
+        self.assertEqual(result["rows"][0]["description"],"Uplink-1")
+        # Even a newer config cannot manufacture an interface binding absent in SNMP.
+        self.config(second,config)
+        self.assertEqual(self.report()["total"],0)
+        self.assertEqual(self.search("100.100.1.66")["count"],1)
+        self.save(2,"100.100.1.66",state="down")
+        self.assertEqual(self.report(tier="other")["groups"][0]["count"],2)
+        IpAnalysis.objects.update(analyzed_at=old)
+        analysis_tick()
+        self.assertEqual(IpConflict.objects.get().address,"100.100.1.66")
+        DeviceSnmp.objects.filter(device=second).update(last_poll_at=old)
+        SnmpAddress.objects.filter(device=second).update(polled_at=old)
+        self.assertEqual(self.report()["total"],0)
+        self.assertEqual(self.search("100.100.1.66")["count"],1)
+        IpAnalysis.objects.update(analyzed_at=old)
+        analysis_tick()
+        self.assertFalse(IpConflict.objects.exists())
+
+    def test_port_and_vrf_correlation_excludes_virtual_assignments(self):
+        for number,context,state in [(1,"blue","up"),(2,"red","up")]:
+            device = self.save(number,state=state)
+            self.config(device, f"interface Po10\n vrf forwarding {context}\n ip address 10.1.1.1 255.255.255.0")
+        self.assertEqual(self.report()["total"],0)
+        result = self.search("10.1.1.1")
+        self.assertEqual(result["count"],2)
+        self.assertEqual({r["context"] for r in result["rows"]},{""})
+        self.assertTrue(all(r["polled_at"] and not r.get("backup_at") and r["state"]=="up" for r in result["rows"]))
+        self.config(device, "interface Po10\n vrf forwarding blue\n ip address 10.1.1.1/24")
+        self.assertEqual(self.report()["priority"],1)
+        self.save(2,state="admin-down")
+        self.config(device, "interface Po10\n vrf forwarding blue\n ip address 10.1.1.1/24")
+        self.assertEqual(self.report(tier="other")["groups"][0]["members"][1]["state"],"admin-down")
+        self.config(device, "interface Po10\n vrf forwarding blue\n standby 1 ip 10.1.1.1")
+        self.assertEqual(self.report()["total"],0)
+
+    def test_search_wildcard_range_bgp_policy_next_hop_and_nat(self):
+        cfg = """ip access-list extended EDU
+ 5 remark Lab computers
+ 10 permit tcp 10.0.0.0 0.0.5.255 host 198.51.100.3 eq 443
+!
+object network STUDENTS
+ range 203.0.113.10 203.0.113.28
+!
+access-list CAMPUS extended permit ip object STUDENTS any
+ip prefix-list ALLOW permit 192.0.2.0/24
+route-map OUT permit 10
+ match ip address prefix-list ALLOW
+!
+router bgp 64500
+ neighbor 192.0.2.1 remote-as 64501
+ neighbor 192.0.2.1 description Transit
+ network 192.0.2.0 mask 255.255.255.0
+!
+ip route 172.20.0.0 255.255.0.0 192.0.2.1 name Transit route
+ip nat inside source static 192.0.2.1 198.51.100.200"""
+        for i in (1,2):
+            self.config(self.save(i,f"10.88.0.{i}"),cfg)
+        rows = self.search("192.0.2.1",size=50)["rows"]
+        self.assertEqual({r["protocol"] for r in rows},{"BGP Neighbor","BGP","Prefix List","Route Policy","Static","NAT"})
+        self.assertEqual(next(r["relation"] for r in rows if r["protocol"]=="Static"),"Next hop")
+        self.assertEqual(self.search("10.0.4.5")["count"],2)
+        self.assertEqual(self.search("10.0.2.5")["count"],0)
+        self.assertEqual(self.search("10.0.4.0/23")["rows"][0]["description"],"Lab computers")
+        self.assertEqual(self.search("203.0.113.28")["count"],4)
+        self.assertEqual(self.search("203.0.113.29")["count"],0)
+        self.assertEqual(self.report()["total"],1)
+        candidate, = self.report(tier="other")["groups"]
+        self.assertEqual(candidate["address"],"198.51.100.200")
+        self.assertIn("NAT",candidate["reason"])
+
+    def test_broad_policy_refs_do_not_displace_address_specific_hits(self):
+        dev = self.save(1, "100.100.0.2")
+        config = """ip prefix-list DEFAULT permit 0.0.0.0/0
+ip prefix-list EVERYTHING permit 0.0.0.0/0 le 32
+ip prefix-list HOSTS permit 0.0.0.0/0 ge 32
+ip prefix-list CAMPUS permit 100.100.0.0/24
+ipv6 prefix-list V6 permit ::/0 le 128
+ipv6 prefix-list V6-CAMPUS permit 2001:db8::/64
+ip route 0.0.0.0 0.0.0.0 192.0.2.254
+"""
+        self.config(dev, config)
+        data = self.search("100.100.0")
+        self.assertEqual(data["count"], 2)
+        self.assertEqual(data["counts"]["all"], 2)
+        self.assertEqual(data["counts"]["reference"], 1)
+        self.assertEqual(data["counts"]["default"], 1)
+        self.assertEqual(data["counts"]["broad"], 3)
+        self.assertEqual([r["address"] for r in data["rows"]], ["100.100.0.0", "100.100.0.2"])
+        self.assertEqual(self.search("100.100.0", kind="reference")["count"], 1)
+        broad = self.search("100.100.0", kind="broad")
+        self.assertEqual(broad["count"], 3)
+        relation = {r["details"]["name"]: r["relation"] for r in broad["rows"]}
+        self.assertIn("does not match", relation["DEFAULT"])
+        self.assertIn("matches queried prefix", relation["EVERYTHING"])
+        self.assertIn("more-specific", relation["HOSTS"])
+        self.assertEqual(self.search("0.0.0.0/0")["counts"]["broad"], 0)
+        self.assertEqual(self.search("0.0.0.0/0", kind="reference")["count"], 4)
+        self.assertEqual(self.search("2001:db8::/64")["count"], 1)
+        self.assertEqual(self.search("2001:db8::/64", kind="broad")["count"], 1)
+        self.assertEqual(self.report()["total"], 0)
+
+    def test_verified_port_without_binding_never_confirms_ip(self):
+        from infrastructure.devices.models import PortReading
+        for i in (1,2):
+            dev = self.save(i, f"10.44.0.{i}")
+            self.config(dev, "interface GigabitEthernet0/1\n ip address 10.77.0.1 255.255.255.0")
+            now = timezone.now()
+            Device.objects.filter(pk=dev.pk).update(ports_polled_at=now)
+            PortReading.objects.create(device=dev,index=22,name="Gi0/1",admin="down",oper="down",polled_at=now)
+        self.assertEqual(self.search("10.77.0.1")["count"],0)
+        self.assertEqual(self.search("10.77.0",suggest=True)["ips"],[])
+        self.assertEqual(self.report()["total"],0)
+
+    def test_worker_indexes_latest_only_once_and_never_changes_bytes(self):
+        import gzip
+        from infrastructure.backups import envelope
+        from infrastructure.snmp.route_report import backup_route_tick
+        device=self.save(1)
+        with TemporaryDirectory() as folder,self.settings(BACKUP_DIR=Path(folder),
+                FERNET_KEY_FILE=Path(folder)/"fixture.key", BACKUP_COMPRESSION=False):
+            root=Path(folder)/device.name
+            root.mkdir()
+            for i, encode in enumerate((gzip.compress,envelope.seal),1):
+                config=f"interface Lo0\n ip address 10.55.0.{i}/32\n description Lab\n"
+                file=root/f"config-{i}.txt"
+                raw=encode(config.encode())
+                file.write_bytes(raw)
+                now=timezone.now()
+                RecoveryPoint.objects.update_or_create(device=device,defaults=dict(ip=device.ip,folder=root.name,
+                    file=file.name,captured_at=now,collected_at=now,state="unverified"))
+                with patch.object(Path,"read_bytes",autospec=True,side_effect=Path.read_bytes) as read:
+                    backup_route_tick()
+                    backup_route_tick()
+                    self.assertEqual(self.search("10.55.0.0/24")["count"],0)
+                    self.assertEqual(list(RouteSnapshot.objects.get(device=device,source="backup").entries.values_list("prefix",flat=True)),[f"10.55.0.{i}/32"])
+                    self.assertEqual(sum(args[0]==file for args,_ in read.call_args_list),1)
+                self.assertEqual(file.read_bytes(),raw)
+
+    def test_configured_interfaces_and_suffix_matches_are_dated_and_separate(self):
+        device = self.save(1, "10.20.30.7")
+        self.config(device, """interface Vlan10
+ ip address 10.20.30.7/24
+ ip address 10.20.30.9/24 secondary
+ ipv6 address 2001:db8::9/64
+!
+ip route 0.0.0.0 0.0.0.0 10.20.30.9
+ip route 172.16.0.0/16 10.20.30.9
+""")
+        visible = self.search("10.20.30.7", include_config=False)
+        self.assertEqual([r["kind"] for r in visible["rows"]], ["interface"])
+        self.assertEqual((visible["count"], visible["counts"]["all"], visible["counts"]["interface"]), (1, 1, 1))
+        self.assertEqual(self.search("2001:db8::9", include_config=False, suggest=True)["ips"], [])
+        result = self.search("10.20.30.7", include_config=True)
+        self.assertEqual([r["kind"] for r in result["rows"]], ["interface", "configured"])
+        self.assertEqual((result["interfaces"], result["devices"]), (1, 1))
+        self.assertEqual(self.search("10.20.30.9", kind="interface", include_config=True)["count"], 0)
+        self.assertIn("10.20.30.9", self.search(".30.9", include_config=True, suggest=True)["ips"])
+        for q in (".30.9", "30.9", "10.20.30.9"):
+            result = self.search(q, include_config=True)
+            self.assertEqual(result["counts"]["configured"], 1)
+            self.assertEqual(result["counts"]["route"], 2)
+            self.assertEqual(result["count"], 3)
+        row, = self.search("2001:db8::/64", kind="configured")["rows"]
+        self.assertEqual((row["address"], row["prefix_length"], row["state"]), ("2001:db8::9", 64, "backup"))
+        self.assertTrue(row["backup_at"])
+        self.assertIsNone(row["polled_at"])
+
+    def test_backup_review_is_isolated_scoped_and_skips_shared_or_invalid_evidence(self):
+        from infrastructure.snmp.ip_report import analysis_tick
+        from infrastructure.snmp.models import IpConflict
+        for i in (1, 2, 3):
+            device = self.save(i, f"10.88.0.{i}")
+            point = self.config(device, f"""interface Vlan1
+ vrf forwarding {'red' if i == 1 else 'blue'}
+ ip address 10.33.44.7/24
+ ip address 10.33.44.7/24 secondary
+ ipv6 address 2001:db8::7/64
+ standby 1 ip 10.33.44.8
+ ipv6 address fe80::7/64
+!
+ip route 10.55.0.0/16 Null0
+access-list 10 permit host 198.51.100.10
+""")
+        self.assertEqual(self.report()["total"], 0)
+        analysis_tick()
+        self.assertFalse(IpConflict.objects.exists())
+        report = self.report(tier="backup")
+        self.assertEqual((report["total"], report["priority"], report["confirmed_total"]), (2, 0, 0))
+        group, = self.report(tier="backup", subnet="10.33.44.0/24")["groups"]
+        self.assertEqual((group["context"], group["address"], group["count"]), ("blue", "10.33.44.7", 2))
+        self.assertTrue(all(m["backup_at"] and m["state"] == "backup" for m in group["members"]))
+        self.assertEqual(self.report(tier="backup", subnet="2001:db8::7")["total"], 1)
+        self.assertEqual(self.report(tier="backup", subnet=".44.7")["total"], 1)
+        point.state = "mismatch"
+        point.save()
+        self.assertEqual(self.report(tier="backup")["total"], 0)
+
+    def test_scoped_ipv6_gateway_indexes_as_address_and_outgoing_port(self):
+        device = self.save(1)
+        with TemporaryDirectory() as folder, self.settings(BACKUP_DIR=Path(folder)):
+            point = self.config(device, "")
+            root = Path(folder) / device.name
+            root.mkdir()
+            (root / point.file).write_text("/ipv6 route\nadd dst-address=2001:db8:1::/64 gateway=fe80::1%ether1\n")
+            index_backup(point)
+        row, = self.search("fe80::1", kind="route")["rows"]
+        self.assertEqual((row["next_hop"], row["outgoing_interface"]), ("fe80::1", "ether1"))
+
+    def test_failed_publication_backs_off_and_does_not_overwrite_a_new_point(self):
+        from infrastructure.snmp import route_report
+        devices = [self.save(n) for n in (1, 2)]
+        points = [self.config(device, "") for device in devices]
+        RouteSnapshot.objects.filter(source="backup").update(index_version=0)
+        with TemporaryDirectory() as folder, self.settings(BACKUP_DIR=Path(folder)):
+            for point in points:
+                root = Path(folder) / point.folder
+                root.mkdir()
+                (root / point.file).write_text("interface Lo0\n ip address 10.77.22.1/32\n")
+            with patch.object(route_report, "BACKUP_BATCH", 1):
+                with patch.object(route_report, "publish", side_effect=ValueError("bad copy")):
+                    route_report.backup_route_tick()
+                route_report.backup_route_tick()
+        snapshots = RouteSnapshot.objects.filter(source="backup").order_by("device_id")
+        self.assertEqual(list(snapshots.values_list("status", flat=True)), ["failed", "ready"])
+        RecoveryPoint.objects.filter(pk=points[1].pk).update(file="different.txt")
+        route_report._record_index_failure(points[1])
+        self.assertEqual(snapshots.last().status, "ready")
+
+    def test_duplicate_at_end_of_large_compressed_backup_is_searchable(self):
+        import gzip
+
+        with TemporaryDirectory() as folder, self.settings(BACKUP_DIR=Path(folder)):
+            for n in (1, 2):
+                device = self.save(n)
+                root = Path(folder) / device.name
+                root.mkdir()
+                point = self.config(device, "")
+                path = root / point.file
+                with gzip.open(path, "wb") as stream:
+                    stream.write(b"hostname test-router\n")
+                    if n == 2:
+                        stream.write((b"!" + b"x" * 1022 + b"\n") * 12288)
+                    stream.write(b"interface Gi0/1\n ip address 10.77.99.7 255.255.255.0\n")
+                index_backup(point)
+            self.assertEqual(self.search("10.77.99.7", kind="configured")["count"], 2)
+            report = self.report(tier="backup", subnet="10.77.99.0/24")
+            self.assertEqual([(g["address"], g["count"]) for g in report["groups"]], [("10.77.99.7", 2)])
+            self.assertEqual(self.report(subnet="10.77.99.0/24")["total"], 0)
+
+    def test_upgrade_reindexes_once_and_limits_never_publish_partial_evidence(self):
+        from infrastructure.snmp.route_report import backup_route_tick
+        device = self.save(1)
+        with TemporaryDirectory() as folder, self.settings(BACKUP_DIR=Path(folder)):
+            root = Path(folder) / device.name
+            root.mkdir()
+            point = self.config(device, "interface Gi0/1\n ip address 10.77.0.1/24")
+            snapshot = RouteSnapshot.objects.get(device=device, source="backup")
+            RouteSnapshot.objects.filter(pk=snapshot.pk).update(index_version=0)
+            path = root / point.file
+            path.write_text("ntp server 2001:db8::1\nip helper-address 10.77.0.2\n")
+            with patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as read:
+                backup_route_tick()
+                backup_route_tick()
+                read.assert_called_once_with(path)
+            row, = self.search("10.77.0.2", kind="reference")["rows"]
+            self.assertEqual(row["details"], {"number": 2})
+            self.assertEqual(self.search("2001:db8::1")["count"], 1)
+            with patch("infrastructure.snmp.route_report.MAX_BACKUP_ROUTES", 1):
+                index_backup(point)
+            snapshot.refresh_from_db()
+            self.assertEqual(snapshot.status, "failed")
+            self.assertFalse(snapshot.entries.exists())
+
+    def test_risk_detail_only_returns_the_requested_group(self):
+        for i in (1, 2):
+            device = self.save(i, f"10.33.0.{i}")
+            SnmpAddress.objects.filter(device=device).update(address_status="duplicate")
+        group = self.report(tier="risk")["groups"][1]
+        detail = self.report(tier="risk", group=group["members"][0]["id"])
+        self.assertEqual([g["address"] for g in detail["groups"]], [group["address"]])
+
+    def change_ignore(self, status=200, **data):
+        response = self.client.post(self.url, data, content_type="application/json", secure=True)
+        self.assertEqual(response.status_code, status, response.content)
+        return response.json()
+
+    def test_history_keeps_evidence_when_a_poll_fails_and_after_recovery(self):
+        from infrastructure.snmp.ip_report import analysis_tick
+        from infrastructure.snmp.models import IpAnalysis, IpConflict
+        first = self.save(1)
+        self.save(2)
+        analysis_tick()
+        observed, = self.report(tier="history")["groups"]
+        self.assertEqual(observed["previous_risk"], "high")
+        self.assertEqual([m["device"] for m in observed["members"]], ["Router-1", "Router-2"])
+        self.assertTrue(observed["last_seen"])
+        container.snmp().record_poll_result(first.pk, error="timeout", expected_ip=first.ip)
+        IpAnalysis.objects.all().delete()
+        analysis_tick()
+        self.assertEqual(self.report()["total"], 0)
+        self.assertFalse(IpConflict.objects.exists())
+        self.assertEqual(self.report(tier="history", subnet="10.1.1.0/24")["groups"], [observed])
+        self.save(1)
+        IpAnalysis.objects.all().delete()
+        analysis_tick()
+        self.assertEqual(self.report()["total"], 1)
+        self.assertEqual(self.report(tier="history")["total"], 1)
+
+    def test_ignore_only_exact_router_pair_context_and_ip_and_restore(self):
+        from infrastructure.snmp.ip_report import analysis_tick
+        from infrastructure.snmp.models import IpAnalysis, IpConflict
+        first = self.save(1, context="blue")
+        second = self.save(2, context="blue")
+        analysis_tick()
+        pair = dict(action="ignore", devices=[second.pk, first.pk], context="blue", address="10.1.1.1")
+        self.change_ignore(**pair)
+        self.assertFalse(IpAnalysis.objects.exists())
+        analysis_tick()
+        self.assertFalse(IpConflict.objects.exists())
+        self.assertEqual(self.report()["total"], 0)
+        rule, = self.report(tier="ignored")["groups"]
+        self.assertEqual(rule["address"], "10.1.1.1")
+        for i in (1, 2):
+            self.save(i, context="blue")
+        self.assertEqual(self.report()["total"], 0)
+        third = self.save(3, context="blue")
+        self.assertEqual(self.report()["groups"][0]["count"], 3)
+        self.change_ignore(409, **pair)
+        self.save(3, "10.2.2.2")
+        self.assertEqual(self.report()["total"], 0)
+        SnmpAddress.objects.filter(device=second).update(address_status="duplicate")
+        self.assertEqual(self.report()["confirmed_total"], 1)
+        for i in (1, 2):
+            self.save(i, context="red")
+        self.assertEqual(self.report()["priority"], 1)
+        for i in (1, 2):
+            self.save(i, "10.1.1.2", context="blue")
+        self.assertEqual(self.report()["priority"], 1)
+        for i in (1, 2):
+            self.save(i, context="blue")
+        self.change_ignore(action="restore", id=rule["ignore_id"])
+        self.assertEqual(self.report(tier="ignored")["total"], 0)
+        self.assertEqual(self.report()["priority"], 1)
+        self.change_ignore(400, **{**pair, "devices": [first.pk, first.pk]})
+        self.change_ignore(400, **{**pair, "address": "10.0.0.0/8"})
+        self.change_ignore(409, **{**pair, "devices": [third.pk, second.pk]})
+        self.client.force_login(User.objects.create(username="ignore-viewer", role="viewer"))
+        self.change_ignore(403, **pair)
+
+    def test_backup_ignore_invalidated_by_device_replacement(self):
+        from infrastructure.devices.models import Replacement
+        devices = [self.save(i, f"10.88.0.{i}") for i in (1, 2)]
+        for device in devices:
+            self.config(device, "interface Vlan2\n ipv6 address 2001:db8::9/64")
+        self.change_ignore(action="ignore", tier="backup", address="2001:0db8::9", devices=[d.pk for d in devices])
+        self.assertEqual(self.report(tier="backup")["total"], 0)
+        Replacement.objects.create(device=device, ip=device.ip, previous="A", current="B")
+        self.config(device, "interface Vlan2\n ipv6 address 2001:db8::9/64")
+        self.assertEqual(self.report(tier="ignored")["total"], 0)
+        self.assertEqual(self.report(tier="backup")["total"], 1)
+
+    def test_transient_visible_duplicates_survive_between_worker_passes(self):
+        self.save(1)
+        second = self.save(2)
+        self.assertEqual(self.report()["priority"], 1)
+        container.snmp().record_poll_result(second.pk, error="timeout", expected_ip=second.ip)
+        self.assertEqual(self.report()["total"], 0)
+        observed, = self.report(tier="history")["groups"]
+        self.assertEqual((observed["address"], observed["previous_risk"]), ("10.1.1.1", "high"))
+        self.assertEqual(len(observed["members"]), 2)
+
+    def test_dashboard_dad_counts_match_live_filters_and_use_published_summary(self):
+        from infrastructure.snmp.ip_report import analysis_tick
+        from infrastructure.snmp.models import IpAnalysis, IpConflictHistory
+
+        url = "/api/snmp/duplicate-counts"
+        self.assertEqual(self.client.get(url, secure=True).json(), {"all": 0, "risk": 0})
+        first = self.save(1)
+        second = self.save(2)
+        reported = self.save(3, "2001:db8::5")
+        SnmpAddress.objects.filter(device=reported).update(address_status="duplicate")
+        self.save(4, "10.88.0.4", state="down")
+        self.save(5, "10.88.0.4")
+        for dev in (first, second):
+            self.config(dev, "interface Vlan5\n ip address 10.22.0.1/24")
+        response = self.client.get(url, secure=True)
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(response.json(), {"all": 3, "risk": 2})
+        self.assertFalse(IpConflictHistory.objects.exists())
+        self.assertEqual(response.json()["risk"], self.report(tier="risk")["filtered"])
+        self.assertEqual(response.json()["all"], self.report()["total"])
+        analysis_tick()
+        with patch("infrastructure.snmp.ip_report._compare", side_effect=AssertionError):
+            self.assertEqual(self.client.get(url, secure=True).json(), response.json())
+        IpAnalysis.objects.update(analyzed_at=timezone.now()-timedelta(minutes=4), total=99)
+        self.assertEqual(self.client.get(url, secure=True).json(), response.json())
+        self.change_ignore(action="ignore", devices=[first.pk, second.pk], address="10.1.1.1")
+        self.assertEqual(self.client.get(url, secure=True).json(), {"all": 2, "risk": 1})
+        self.client.force_login(User.objects.create(username="dad-dashboard-viewer", role="viewer"))
+        self.assertEqual(self.client.get(url, secure=True).status_code, 403)
+        self.assertNotContains(self.client.get("/dashboard", secure=True), 'id="dashDad"')

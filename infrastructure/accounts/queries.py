@@ -91,16 +91,19 @@ class DjangoAccountQueries:
         events = self.audit.last_signins(u.username for u in users)
         return [self.user_row(u, online, first, events.get(u.username)) for u in users]
 
-    def signin_history(self, account="", result="", q="", limit=500):
+    def signin_history(self, account="", result="", q="", limit=500, *, paging=None):
         """Rows for the Sign-in history table. result = "Signed in" | "Failed" | "Signed out" | ""."""
         out = []
-        for e, label in self.audit.signin_history(account, result, q, limit):
+        entries = self.audit.signin_history(account, result, q, limit, paging=paging)
+        if paging:
+            entries, meta = entries
+        for e, label in entries:
             reason, _, browser = (e.detail or "").partition(" · ")
             out.append({"id": e.id, "ts": fmt_dt(e.ts), "account": e.target or e.username, "result": label,
                         "occurrences": e.occurrences,
                         "reason": reason if e.action in ("login.failed", "login.blocked") else ("Inactivity" if "inactivity" in reason else ""),
                         "ip": e.remote_addr or "", "browser": browser})
-        return out
+        return (out, meta) if paging else out
 
     def signin_summary(self):
         return self.audit.signin_summary()

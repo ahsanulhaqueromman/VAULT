@@ -28,6 +28,12 @@ class DjangoAuditStore:
     def recent(self, limit, exclude_actions):
         return [_entry(r) for r in AuditEvent.objects.exclude(action__in=list(exclude_actions))[:limit]]
 
+    def recent_window(self, exclude_actions, window):
+        rows = AuditEvent.objects.exclude(action__in=exclude_actions).order_by("-ts", "-pk")
+        if window is None:
+            return rows.count()
+        return [_entry(row) for row in rows[window]]
+
     def last_of(self, username, action):
         row = AuditEvent.objects.filter(username=username, action=action).order_by("-id").first()
         return _entry(row) if row else None
@@ -38,13 +44,17 @@ class DjangoAuditStore:
                 .order_by("username", "-id").distinct("username"))
         return {row.username: _entry(row) for row in rows}
 
-    def find(self, actions, account, q, limit):
+    def find(self, actions, account, q, limit, *, paging=None):
         rows = AuditEvent.objects.filter(action__in=list(actions))
         if account:
             rows = rows.filter(target__iexact=account)
         if q:
             rows = rows.filter(Q(target__icontains=q) | Q(remote_addr__icontains=q) | Q(detail__icontains=q))
-        return [_entry(r) for r in rows.order_by("-id")[:limit]]
+        rows = rows.order_by("-id")
+        if paging:
+            window, pagination = paging.window(rows.count())
+            return [_entry(r) for r in rows[window]], pagination
+        return [_entry(r) for r in rows[:limit]]
 
     def counts_since(self, hours, actions, distinct_action):
         recent = AuditEvent.objects.filter(action__in=list(actions), ts__gte=timezone.now() - timedelta(hours=hours))

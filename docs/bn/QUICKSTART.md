@@ -114,7 +114,8 @@ https://<server-address>/
 ## ৭. এরপর কী
 
 - **SNMPv2c হেলথ ও পোর্ট মনিটরিং:** **System Settings**-এ গিয়ে একটি Default **SNMPv2c profile** (read-only community) যোগ করুন এবং প্রতিটি ভেন্ডরের কপি-রেডি SNMPv2c কমান্ড দেখতে **Device Setup** ব্যবহার করুন। যেকোনো ডিভাইস পেজ (`/devices/<id>`) থেকে **Hardware &amp; Ports (SNMP)** ট্যাবে PSU, CPU এবং লাইভ পোর্ট দেখতে ও র‍্যাকে Sync করতে পারবেন।
-- **Rack Diagram (DCIM):** বাম মেনুর **Data Center &gt; Rack Diagram** থেকে সাইট, ক্যাবিনেট ও U-slot র‍্যাক এলিভেশন সাজান।
+- **Tools &gt; IP &amp; DAD Search** থেকে IP খুঁজুন এবং ডুপ্লিকেট IP দেখুন।
+- **Tools &gt; Rack Diagram** থেকে সাইট, ক্যাবিনেট ও U-slot র‍্যাক এলিভেশন সাজান।
 - RADIUS ব্যবহার করতে প্রতিটি ডিভাইস **NAS** পেজে যোগ করুন, তারপর **Device Setup** পেজের কমান্ডগুলো ডিভাইসে
   দিন। ডিভাইসে লগইনের অ্যাকাউন্ট তৈরি হয় **Users** পেজে (RADIUS / AAA মেনু)।
 - সমস্যা হলে: [TROUBLESHOOTING.md](../operations/TROUBLESHOOTING.md)।

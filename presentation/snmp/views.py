@@ -30,15 +30,44 @@ def _busy():
 def ip_search(request):
     data = parse_json(request)
     report = container.snmp().search_ips(query=data.get("q"), page=data.get("page", 1),
-                                         size=data.get("size", 10), suggest=data.get("suggest", False))
+                                         size=data.get("size", 10), suggest=data.get("suggest", False), kind=data.get("kind", "all"),
+                                         direction=data.get("direction","asc"), include_config=data.get("include_config", False),
+                                         destinations_only=data.get("destinations_only", False))
     return JsonResponse(report, headers={"Cache-Control": "private, no-store"})
 
 
 @api(GET="operator")
+def duplicate_counts(request):
+    return JsonResponse(container.snmp().duplicate_counts(), headers={"Cache-Control": "private, no-store"})
+
+
+@api(GET="operator", POST="operator")
 def duplicate_ips(request):
+    if request.method == "POST":
+        data = parse_json(request)
+        rule = container.snmp().change_duplicate_ignore(data)
+        record_audit(request, "snmp.duplicate." + data["action"], rule["address"],
+                     f"context={rule['context']!r} devices={rule['devices']}")
+        clear_notif_cache()
+        return JsonResponse({"ok": True}, headers={"Cache-Control": "private, no-store"})
     report = container.snmp().duplicate_ips(query=request.GET.get("q", ""), tier=request.GET.get("tier", "all"),
-                                            page=request.GET.get("page", 1), group=request.GET.get("group"))
+                                            page=request.GET.get("page", 1), group=request.GET.get("group"), subnet=request.GET.get("subnet", ""), size=request.GET.get("size", 10))
     return JsonResponse(report, headers={"Cache-Control": "private, no-store"})
+
+
+@api(GET="operator", POST="operator")
+def ip_refresh(request):
+    """Queue a shared freshness refresh or read its progress; never poll in HTTP."""
+    refresh = container.ip_refresh()
+    result = refresh.request() if request.method == "POST" else refresh.status()
+    return JsonResponse(result, headers={"Cache-Control": "private, no-store"})
+
+
+@api(GET="operator")
+def missing_ip_devices(request):
+    """Missing complement of fleet IP address coverage, read-only."""
+    data=container.snmp().missing_ip_devices(page=request.GET.get("page",1),size=request.GET.get("size",10))
+    return JsonResponse(data,headers={"Cache-Control":"private, no-store"})
 
 
 @api(GET="viewer")

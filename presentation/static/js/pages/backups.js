@@ -20,14 +20,29 @@ function bkRow(d,f,prev,latest){
 let bkData=[],selBk=new Set(),targetBackupDevice=null;
 /* bkFocus = folder name of the ONE device opened from the Devices list (null = show every device) */
 let bkFocus=null;
-const bkVisible=()=>{const q=($("#bkSearch")?.value||"").trim().toLocaleLowerCase();
-  return bkData.filter(d=>(!bkFocus||(d.count&&d.name===bkFocus))&&(!q||String(d.name||"").toLocaleLowerCase().includes(q)||String(d.device_ip||"").toLocaleLowerCase().includes(q)||String(d.latest?.time||"").toLocaleLowerCase().includes(q)))};
+let bkPage=null,bkRequest=0,bkTimer,bkSelectedFilter=null;
+let bkLoadedFilter=null,bkSelectionEdits=null;
+function invalidateBackupSelection(){
+  bkLoadedFilter=null;
+  bkSelectionEdits=null;
+  $("#bkAll").disabled=true;
+}
+const bkSelectionKey=()=>JSON.stringify([bkFocus,$("#bkSearch")?.value.trim()]);
+const bkParams=()=>pageParams("backups",{q:($("#bkSearch")?.value||"").trim(),focus:bkFocus||""});
 async function loadBackups(){
+  clearTimeout(bkTimer);
+  const seq=++bkRequest,filter=bkSelectionKey();
+  invalidateBackupSelection();
   try{
-    bkData=await api("/api/backups");
-    [...selBk].forEach(n=>{if(!bkData.some(d=>d.name===n&&d.count>0))selBk.delete(n)});
+    const data=await api("/api/backups?"+bkParams());
+    if(seq!==bkRequest)return;
+    bkPage=data.pagination;
+    bkData=data.rows||data;
+    if(bkFocus&&!bkData.length){bkFocus=null;return loadBackups()}
+    bkLoadedFilter=filter;
     renderBackups();
   }catch(err){
+    if(seq!==bkRequest)return;
     $("#bkList").innerHTML=errorState("Could not load the backups",err);
   }
 }
@@ -82,8 +97,7 @@ async function renderDeviceTree(tree, box){
 
 function renderBackups(){
   if(bkFocus&&!bkData.some(d=>d.name===bkFocus))bkFocus=null;      /* folder vanished (deleted) -> back to the full list */
-  const filtered=bkVisible();
-  const {rows:g,bar}=paginate("backups",filtered);
+  const filtered=bkData,g=bkData,bar=serverBar("backups",bkPage);
   const focusBar=bkFocus?`<div class="row" style="background:var(--soft);border:1px solid var(--line);border-radius:8px;margin-bottom:12px;padding:10px 16px;gap:10px;align-items:center"><span>Showing backups of only <b>${esc(bkFocus)}</b></span><span class="sp"></span><button type="button" class="b" data-a="unfocus">Show all devices</button></div>`:"";
   $("#bkList").innerHTML=focusBar+(filtered.length?g.map(d=>{
     const f=d.count?d.latest:null, older=Math.max(0,(d.count||0)-1);
@@ -99,7 +113,7 @@ function renderBackups(){
       ${older?`<div class="row"><button class="link" ${bkAttr("more",d.name,"")} data-n="${older}" aria-expanded="false">Show older versions (${older})</button></div>`:""}
     </div>`;
   }).join("")+bar
-  :(bkData.length?`<div class="empty"><b>No matching backups</b>Try another device name or backup date.</div>`:`<div class="empty"><b>No devices yet</b>Add a device first, then its dated backup folders will appear here.<div class="empty-act"><a class="b p" href="/devices">Go to Device Inventory</a></div></div>`));
+  :((bkPage?.unfiltered??bkData.length)?`<div class="empty"><b>No matching backups</b>Try another device name or backup date.</div>`:`<div class="empty"><b>No devices yet</b>Add a device first, then its dated backup folders will appear here.<div class="empty-act"><a class="b p" href="/devices">Go to Device Inventory</a></div></div>`));
   updBk();
   if(targetBackupDevice!==null){
     const device=devs.find(x=>x.id===targetBackupDevice);targetBackupDevice=null;
@@ -108,7 +122,7 @@ function renderBackups(){
       // Ensure the target device is visible even if the Backups tab had a search/filter active.
       if(bkSearchInput && bkSearchInput.value){bkSearchInput.value="";}
       /* show ONLY the clicked device (other devices are hidden until "Show all devices") */
-      if(bkData.some(x=>x.count&&x.name===tree.device)){bkFocus=tree.device;selBk.clear();PAGES.backups=1;renderBackups()}
+      bkFocus=tree.device;selBk.clear();PAGES.backups=1;await loadBackups();
       const group=[...document.querySelectorAll("#bkList .group")].find(g=>g.querySelector(".tree-open")?.dataset.d===tree.device);
       if(group){
         const box=group.querySelector(".device-tree");
@@ -148,9 +162,13 @@ if(PAGE==="backups"){
   showBackupView();
 }
 const bkSearchInput=$("#bkSearch");
-if(bkSearchInput){bkSearchInput.addEventListener("input",()=>{bkFocus=null;PAGES.backups=1;renderBackups()});}
+bkSearchInput?.addEventListener("input",()=>{
+  bkFocus=null;PAGES.backups=1;bkRequest++;
+  invalidateBackupSelection();
+  clearTimeout(bkTimer);bkTimer=setTimeout(loadBackups,250);
+});
 const bkSearchClear=$("#bkSearchClear");
-if(bkSearchClear){bkSearchClear.addEventListener("click",()=>{if(bkSearchInput)bkSearchInput.value="";bkFocus=null;PAGES.backups=1;renderBackups();bkSearchInput?.focus()});}
+if(bkSearchClear){bkSearchClear.addEventListener("click",()=>{if(bkSearchInput)bkSearchInput.value="";bkFocus=null;PAGES.backups=1;loadBackups();bkSearchInput?.focus()});}
 /* ---- Config search (#cfgForm): operators and administrators find text in the saved configurations of every device (/api/config-search):
    the newest configuration when it has the text, otherwise the newest older version that has it ---- */
 /* wrap every search piece in <mark>, ignoring case; the text is escaped piece by piece */
@@ -209,7 +227,7 @@ function bkClick(e){
     if(!deviceId){toast("This backup folder does not belong to a device in the inventory (it may have been deleted or renamed).",{type:"warning",title:"No device for this folder"});return}
     box.hidden=false;api("/api/backup-tree/"+deviceId).then(tree=>{if(tree.device!==d)tree={device:null,years:[]};box.dataset.loaded="1";renderDeviceTree(tree,box)}).catch(err=>{delete box.dataset.loaded;box.hidden=true;toast(err.message,{type:"error"})});return;
   }
-  Promise.resolve(({view:()=>viewFile(d,f),diff:()=>diffFile(d,p,f),del:()=>delFile(d,f),delall:()=>delDevBk(d),more:()=>toggleOlder(b,d),unfocus:()=>{bkFocus=null;PAGES.backups=1;renderBackups()}})[a]()).catch(err=>toast(err.message,{type:"error"}));
+  Promise.resolve(({view:()=>viewFile(d,f),diff:()=>diffFile(d,p,f),del:()=>delFile(d,f),delall:()=>delDevBk(d),more:()=>toggleOlder(b,d),unfocus:()=>{bkFocus=null;PAGES.backups=1;loadBackups()}})[a]()).catch(err=>toast(err.message,{type:"error"}));
 }
 $o("#bkList").addEventListener("click",bkClick);
 const E=encodeURIComponent;
@@ -217,6 +235,7 @@ const E=encodeURIComponent;
 async function afterBkDelete(){
   if(PAGE==="device"&&devPageId!==null)loadDevicePage(devPageId);
   if(PAGE!=="backups")return;          /* the list below exists only on the Configuration Backups screen */
+  selBk.clear();
   await loadBackups();
   if(!bkFocus)return;
   const row=bkData.find(x=>x.name===bkFocus),box=document.querySelector("#bkList .device-tree");
@@ -226,21 +245,82 @@ window.delFile=async(d,f)=>{if(await confirmAction({title:"Delete this backup fi
 window.delDevBk=async d=>{if(await confirmAction({title:"Delete all versions?",message:"Every saved backup of this device will be removed from disk. This cannot be undone.",detail:d,confirm:"Delete all versions",run:()=>api(`/api/backups/${E(d)}`,{method:"DELETE"})})){toast("Every saved version of this device was removed from disk.",{title:"Backups deleted"});sfx.play("del");afterBkDelete()}};
 /* select devices in the Backups tab, then download their files as a zip or delete them */
 function updBk(){
-  const n=[...selBk].filter(name=>bkData.some(d=>d.name===name&&d.count>0)).length;$("#bkCount").textContent=n?n+" selected":"";
-  {const v=bkVisible().filter(d=>d.count>0);$("#bkAll").checked=!!v.length&&v.every(d=>selBk.has(d.name))}
+  const n=selBk.size;$("#bkCount").textContent=n?n+" selected":"";
+  const visible=bkData.filter(d=>d.count>0), control=$("#bkAll");
+  const selected=visible.filter(d=>selBk.has(d.name)).length;
+  control.disabled=bkLoadedFilter!==bkSelectionKey()||!!bkSelectionEdits;
+  control.checked=bkPage?.pages>1 ? n>0 && bkSelectedFilter===bkSelectionKey() && selected===visible.length :
+    !!visible.length && selected===visible.length;
+  control.indeterminate=!control.checked && selected>0;
   ["#bkDlSel","#bkDlAll","#bkDelSel"].forEach(i=>$(i).disabled=!n);
-  $("#bkBar").hidden=!bkData.length;
+  $("#bkClearSelection").hidden=!n&&!bkSelectionEdits;
+  $("#bkBar").hidden=!n&&!(bkPage?.unfiltered??bkData.length);
 }
-$o("#bkList").addEventListener("change",e=>{if(!e.target.classList.contains("bksel"))return;e.target.checked?selBk.add(e.target.value):selBk.delete(e.target.value);updBk()});
-$o("#bkAll").onchange=e=>{bkVisible().filter(d=>d.count>0).forEach(d=>e.target.checked?selBk.add(d.name):selBk.delete(d.name));renderBackups()};
+function syncBackupChecks(){
+  bkSelectedFilter=null;
+  for(const box of document.querySelectorAll("#bkList .bksel")){
+    box.checked=!box.disabled&&selBk.has(box.value);
+  }
+  updBk();
+}
+$o("#bkClearSelection").onclick=()=>{
+  bkSelectionEdits=null;
+  selBk.clear();
+  syncBackupChecks();
+};
+$o("#bkList").addEventListener("change",e=>{
+  if(!e.target.classList.contains("bksel"))return;
+  bkSelectionEdits?.add(e.target.value);
+  bkSelectedFilter=null;
+  e.target.checked?selBk.add(e.target.value):selBk.delete(e.target.value);
+  updBk();
+});
+$o("#bkAll").onchange=async e=>{
+  const control=e.target,checked=control.checked,seq=bkRequest;
+  if(bkLoadedFilter!==bkSelectionKey()||bkSelectionEdits)return updBk();
+  const edits=new Set();
+  bkSelectionEdits=edits;
+  control.disabled=true;
+  $("#bkClearSelection").hidden=false;
+  try{
+    const names=bkPage?.pages>1?(await api("/api/backups?"+bkParams()+"&names=1")).names:
+      bkData.filter(d=>d.count>0).map(d=>d.name);
+    if(bkSelectionEdits!==edits||seq!==bkRequest||bkLoadedFilter!==bkSelectionKey())return;
+    bkSelectedFilter=checked&&!edits.size?bkLoadedFilter:null;
+    for(const name of names){
+      if(!edits.has(name))checked?selBk.add(name):selBk.delete(name);
+    }
+    renderBackups();
+  }catch(err){if(bkSelectionEdits===edits)toast(err.message,{type:"error"})}
+  finally{
+    if(bkSelectionEdits===edits){bkSelectionEdits=null;updBk()}
+  }
+};
+async function pruneUnavailableSelection(submitted){
+  // A filtered page cannot establish whether a folder still exists. Only
+  // fetch the unfiltered name list after a ZIP conflict, never on normal paging.
+  const data=await api("/api/backups?"+pageParams("backups",{names:1}));
+  if(!Array.isArray(data?.names))return false;
+  const available=new Set(data.names);
+  let removed=0;
+  for(const name of submitted){
+    if(!available.has(name)&&selBk.delete(name))removed++;
+  }
+  if(!removed)return false;
+  syncBackupChecks();
+  toast(selBk.size?"Unavailable folders removed from selection. Review the remaining selection and download again.":
+    "The selected folders are no longer available. Selection cleared.",{type:"warning"});
+  return true;
+}
 async function dlZip(all){
-  const names=[...selBk].filter(name=>bkData.some(d=>d.name===name&&d.count>0));
+  const names=[...selBk];
   if(!names.length)return toast("Tick one or more devices that have saved backups, then download again.",{type:"warning",title:"No backups selected"});
   const button=all?$("#bkDlAll"):$("#bkDlSel");
   const oldLabel=button.textContent;button.disabled=true;button.textContent="Preparing ZIP…";
   try{
     const r=await fetch("/api/backups/download",{method:"POST",headers:headers(true),body:JSON.stringify({names,all})});
     if(r.status===401){location.href="/login";return}
+    if(r.status===409 && await pruneUnavailableSelection(names))return;
     if(!r.ok){let m="";try{m=(await r.json()).error}catch(e){}throw new Error(displayError(m,"Download failed. Please try again."))}
     const blob=await r.blob();
     if(!blob.size)throw new Error("The server returned an empty ZIP. Check that the selected devices have saved backups.");
@@ -257,7 +337,7 @@ async function dlZip(all){
 $o("#bkDlSel").onclick=()=>dlZip(false);
 $o("#bkDlAll").onclick=()=>dlZip(true);
 $o("#bkDelSel").onclick=async()=>{
-  const names=[...selBk].filter(name=>bkData.some(d=>d.name===name&&d.count>0));
+  const names=[...selBk];
   if(!names.length)return;
   let r;
   if(await confirmAction({title:`Delete backups of ${names.length} device${names.length===1?"":"s"}?`,message:"Every saved version of the selected devices will be removed from disk. This cannot be undone.",detail:names.length>6?names.slice(0,6).join(", ")+` and ${names.length-6} more`:names.join(", "),confirm:"Delete backups",run:async()=>{r=await api("/api/backups/delete",J("POST",{names}))}})){selBk.clear();toast(`${r.deleted} backup file${r.deleted===1?"":"s"} deleted`);sfx.play("del");loadBackups()}

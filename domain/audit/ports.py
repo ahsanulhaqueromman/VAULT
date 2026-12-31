@@ -9,6 +9,8 @@ class AuditStore(Protocol):
 
     def add_many(self, entries: Iterable[AuditEntry]) -> None: ...  # atomic append-only batch
 
+    def recent_window(self, exclude_actions, window): ...
+
     def recent(self, limit: int, exclude_actions: Iterable[str]) -> list: ...      # [AuditEntry], newest first
 
     def last_of(self, username: str, action: str) -> Optional[AuditEntry]: ...
@@ -17,7 +19,7 @@ class AuditStore(Protocol):
 
     # entries of these actions, newest first; account = target (exact, any case), q = part of target,
     # address or detail
-    def find(self, actions: Iterable[str], account: str, q: str, limit: int) -> list: ...
+    def find(self, actions: Iterable[str], account: str, q: str, limit: int, *, paging=None) -> list | tuple: ...
 
     # {action: number of recorded occurrences since `hours` ago} and how many different targets had `distinct_action`
     def counts_since(self, hours: int, actions: Iterable[str], distinct_action: str) -> tuple: ...

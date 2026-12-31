@@ -1,84 +1,250 @@
 /* Compare recent IP assignments across devices. */
 const loadIpDuplicates=(()=>{
   const root=$("#snmpDuplicates");
-  const input=$("#sdFind"), refresh=$("#sdRefresh"), results=$("#sdResults");
+  const refresh=$("#sdRefresh"), results=$("#sdResults");
   const filters=root.querySelectorAll("[data-sd-tier]");
-  const labels={all:"All",up:"2+ Up",other:"Other"};
-  const statuses={up:"Up",down:"Down","admin-down":"Admin Down",unknown:"Unknown"};
-  const stamp=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
-  let tier="all", seq=0, timer, group=null, listPage=1;
+  const coverageDetails=$("#sdCoverageDetails"),coverageRows=$("#sdCoverageRows"),coverageSummary=$("#sdCoverage");
+  let coverageSeq=0,coverageSize=10;
+  let autoRequested=false, autoTimer=null, lastProgress=-1, retryDelay=5000;
+  const autoStatus=$("#sdRefreshStatus");
+  const labels={all:"All",other:"Review",ignored:"Ignored"};
+  const scope=$("#sdScope"), subnetField=$("#sdSubnet"), resetScope=scope.querySelector('[type="reset"]');
+  let subnet="", displayed=null;
+  const error=$("#sdLoadError");
+  const statuses={up:"Up",down:"Down","admin-down":"Admin Down",unknown:"Unknown",backup:"Backup Only",stale:"Stale"};
+  const stamp=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
+  // The dashboard can still open a High Risk report directly.
+  const initialTier=new URLSearchParams(location.search).get("tier");
+  let tier=["risk","other","ignored"].includes(initialTier)?initialTier:"all";
+  let seq=0, listPage=1, size=10;
+  filters.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.sdTier===tier)));
   function member(m){
     return `<li class="sd-row">
       <div><a class="sd-link" href="/devices/${m.device_id}">${esc(m.device)}</a><small>${esc(m.device_ip)}</small></div>
       <div class="m">${esc(m.interface)}</div>
       <div>${esc(m.description||"—")}</div>
-      <div class="sd-state"><b class="sd-badge ${m.state==="admin-down"?"admin":esc(m.state)}">${statuses[m.state]}</b>
-        <small>${stamp.format(new Date(m.polled_at))} BDT</small></div>
+      <div class="sd-state"><b class="sd-badge ${m.state==="admin-down"?"admin":esc(m.state)}">${statuses[m.state]||"Unknown"}</b>
+        ${m.address_status==="duplicate"?'<small>Duplicate address</small>':""}
+        ${m.port_state?`<small>Port ${statuses[m.port_state]||"Unknown"} · SNMP ${stamp.format(new Date(m.port_polled_at))} BDT</small>`:""}
+        ${m.polled_at?`<small>${stamp.format(new Date(m.polled_at))} BDT</small>`:""}
+        ${m.backup_at?`<small>Backup · ${stamp.format(new Date(m.backup_at))} BDT</small>`:""}</div>
     </li>`;
   }
-  function section(g){
+  function groupAddress(g){
+    const context=g.context?.trim();
+    return `<b class="m">${esc(g.address)}</b>${context?`<span>Context · ${esc(context)}</span>`:""}`;
+  }
+  function ignoredGroup(g,index){
+    const when=stamp.format(new Date(g.ignored_at))+" BDT";
+    return `<section class="sd-group">
+      <header>${groupAddress(g)}<strong>Ignored since ${esc(when)}</strong>
+        <button class="b" type="button" data-sd-action="${index}">Restore</button></header>
+      <ul>${g.members.map(m=>`<li class="sd-row"><div>${esc(m.device)}<small>${esc(m.device_ip)}</small></div><div class="m">${esc(m.interface)}</div></li>`).join("")}</ul>
+    </section>`;
+  }
+  function section(g,index){
+    const pair=!g.confirmed&&!g.scope&&new Set(g.members.map(m=>m.device_id)).size===2;
     const totals={};
     for(const m of g.members)totals[m.state]=(totals[m.state]||0)+1;
     const up=g.up===2&&g.count===2?"Both ports Up":g.count>g.members.length?`${g.up} of ${g.count} Up`:
       Object.keys(statuses).filter(k=>totals[k]).map(k=>totals[k]+" "+statuses[k]).join(" · ");
-    return `<section class="sd-group${g.up>=2?" sd-priority":""}">
-      <header><b class="m">${esc(g.address)}</b>${g.context?`<span>Context ${esc(g.context)}</span>`:""}<strong>${up}</strong></header>
+    const risk=g.confirmed>0?"High Risk · device reports duplicate":g.up_agents>=2?"High Risk · "+up:"Review · "+up;
+    return `<section class="sd-group${g.confirmed>0?" sd-priority":g.up_agents>=2?" sd-high-risk":""}">
+      <header>${groupAddress(g)}<strong>${risk}</strong>
+        ${pair?`<button class="b" type="button" data-sd-action="${index}">Ignore pair</button>`:""}</header>
+      ${g.reason?`<p class="sd-reason">${esc(g.reason)}</p>`:""}
       <ul>${g.members.map(member).join("")}</ul>
-      ${!group&&g.count>g.members.length?`<button type="button" class="b" data-sd-group="${g.members[0].id}">All ${g.count} devices</button>`:""}
     </section>`;
+  }
+  let deferredRefresh;
+  function refreshAfterInteraction(){
+    clearTimeout(deferredRefresh);
+    if(root.hidden)return;
+    if(refresh.disabled ||
+       (CSS.supports("selector(select:open)") && results.querySelector("select:open"))){
+      deferredRefresh=setTimeout(refreshAfterInteraction,1000);
+      return;
+    }
+    load(listPage);
+  }
+  async function checkAutoRefresh(start=false){
+    clearTimeout(autoTimer);
+    try {
+      const r=await api("/api/snmp/ip-refresh",start?J("POST",{}):undefined);
+      retryDelay=5000;
+      const active=["queued","running"].includes(r.status);
+      autoStatus.hidden=!active;
+      if(active)autoStatus.textContent="Refreshing missing readings in background · "+r.attempted+" polled";
+      // A retried POST can return the completed job during its cooldown.
+      if(r.status==="complete"||(!start&&r.attempted!==lastProgress)){
+        refreshAfterInteraction();
+      }
+      lastProgress=r.attempted;
+      if(active)autoTimer=setTimeout(()=>checkAutoRefresh(),20000);
+
+    }catch(e){
+      if(e.status>=400 && e.status<500 && ![408,429].includes(e.status)){
+        autoStatus.hidden=true;
+        return;
+      }
+      autoStatus.hidden=false;
+      autoStatus.textContent="Refresh status unavailable. Retrying…";
+      // A failed status GET never queues a second refresh.
+      autoTimer=setTimeout(()=>checkAutoRefresh(start),retryDelay);
+      retryDelay=Math.min(60000,retryDelay*2);
+    }
   }
   function render(r){
     const c=r.coverage;
-    $("#sdSummary").textContent=`${r.total} candidate ${r.total===1?"group":"groups"} · ${r.priority} with 2+ Up ports`;
-    $("#sdCoverage").textContent=`${c.devices} of ${c.total} devices with usable IPs · ${c.addresses} addresses · Last ${r.minutes} min`+
-      (c.legacy?` · ${c.legacy} legacy IPv4`:"");
-    const counts={all:r.total,up:r.priority,other:r.total-r.priority};
-    filters.forEach(b=>{const key=b.dataset.sdTier;b.textContent=labels[key]+"  "+counts[key];b.setAttribute("aria-pressed",String(tier===key))});
-    const empty=r.changed?"Readings changed. Refresh the report.":!c.devices?
+    const highRisk=r.priority+(r.confirmed_total||0);
+    const ignored=tier==="ignored";
+    const total=tier==="risk"?highRisk:r.total;
+    const summary=ignored?r.total+" ignored pairs":
+      (tier==="risk"?"High Risk · ":"")+total+" "+(total===1?"duplicate IP":"duplicate IPs");
+    $("#sdSummary").textContent=summary+(subnet?" · "+subnet:"");
+    const missing=Math.max(0,c.total-c.devices);
+    coverageSummary.textContent=`${c.devices} of ${c.total} devices with IP readings · ${c.addresses} addresses · Last ${r.minutes} min`+
+      (c.legacy?` · ${c.legacy} legacy IPv4`:"")+` · ${c.indexed||0} indexed backups`+
+      (c.analysis_at?` · Last analysis ${stamp.format(new Date(c.analysis_at))} BDT`:"");
+    if(missing&&!autoRequested){autoRequested=true;checkAutoRefresh(true)}
+    if(missing){const button=document.createElement("button");button.type="button";button.className="b sd-coverage-btn";button.textContent=`Missing ${missing}`;button.setAttribute("aria-expanded",String(coverageDetails.open));button.setAttribute("aria-haspopup","dialog");button.setAttribute("aria-controls","sdCoverageDetails");button.addEventListener("click",()=>openCoverage(1));coverageSummary.append(" ",button)}
+    else closeCoverage();
+    const counts=ignored?{ignored:r.total}:{all:r.total,risk:highRisk,other:r.total-highRisk};
+    filters.forEach(b=>{const key=b.dataset.sdTier;b.textContent=labels[key]+(counts[key]==null?"":"  "+counts[key]);b.setAttribute("aria-pressed",String(tier===key))});
+    const empty=ignored?"No saved entries match this filter.":r.changed?"Readings changed. Refresh the report.":!c.devices&&!c.indexed?
       "No recent IP readings. Check device polling and address availability.":
-      input.value||tier!=="all"?"No groups match this filter.":"No duplicate candidates in the available readings.";
-    const pager=r.pages>1?`<div class="ip-search-pager"><span>Page ${r.page} of ${r.pages}</span><span class="sp"></span>
-      <button type="button" class="b" data-sd-page="${r.page-1}" ${r.page<=1?"disabled":""}>Previous</button>
-      <button type="button" class="b" data-sd-page="${r.page+1}" ${r.page>=r.pages?"disabled":""}>Next</button></div>`:"";
-    results.innerHTML=(group?'<button type="button" class="b" data-sd-back>All candidates</button>':"")+
-      (r.groups.length?`<div class="sd-row sd-columns"><span>Router</span><span>Port</span><span>Description</span><span>Port state</span></div>${r.groups.map(section).join("")}${pager}`:
+      tier!=="all"?"No groups match this filter.":"No duplicate IPs in the available readings.";
+    const pager=r.groups.length?pagerBar("snmpDuplicates",{page:r.page,pages:r.pages,total:r.filtered??counts[tier],size})
+      .replace('aria-label="Rows per page"','id="sdPageSize" aria-label="Duplicate IP rows per page" title="Number of duplicate IP groups per page"'):"";
+    if(ignored){
+      results.innerHTML=r.groups.length?r.groups.map(ignoredGroup).join("")+pager:`<p class="sd-empty">${empty}</p>`;
+      return;
+    }
+    results.innerHTML=(r.groups.length?`<div class="sd-row sd-columns"><span>Router</span><span>Port</span><span>Description</span><span>Port state</span></div>${r.groups.map(section).join("")}${pager}`:
       `<p class="sd-empty">${empty}</p>`);
   }
-  async function load(page=1,detail=null,focus=false){
-    clearTimeout(timer);
+  async function load(page=1,focus=false){
     if(root.hidden){refresh.disabled=false;results.removeAttribute("aria-busy");return}
     const id=++seq;
-    const params=new URLSearchParams({tier,page,q:input.value.trim()});
-    if(detail)params.set("group",detail);
+    const params=new URLSearchParams({tier,page,size});
+    if(subnet)params.set("subnet",subnet);
     refresh.disabled=true;
     results.setAttribute("aria-busy","true");
     try{
       const r=await api("/api/snmp/duplicate-ips?"+params);
       if(id!==seq)return;
-      group=detail;
-      if(!group)listPage=r.page;
+      listPage=r.page;
+      size=r.size||size;
       render(r);
-      if(focus)results.focus();
+      const sameList=displayed && tier===displayed.tier && subnet===displayed.subnet;
+      const revision=sameList && listPage>1 ? displayed.revision : r.revision;
+      displayed={tier,subnet,size,revision,groups:r.groups};
+      error.hidden=!revision || revision===r.revision;
+      if(!error.hidden)error.textContent="Duplicate IPs changed while paging. Click Refresh to review from page 1.";
+      if(focus){results.focus({preventScroll:true});pagerTop("snmpDuplicates")}
     }catch(e){
       if(id!==seq)return;
+      if(displayed&&tier===displayed.tier&&subnet===displayed.subnet){
+        size=displayed.size;
+        const control=results.querySelector("#sdPageSize");
+        if(control)control.value=String(size);
+        error.textContent="Refresh failed. Showing the previous report. "+e.message;
+        error.hidden=false;
+        return;
+      }
+      displayed=null;
+      error.hidden=true;
       $("#sdSummary").textContent="Readings unavailable";
-      $("#sdCoverage").textContent="";
-      filters.forEach(b=>{b.textContent=labels[b.dataset.sdTier]});
-      results.innerHTML=errorState("Could not load duplicate candidates",e);
+      $("#sdCoverage").textContent="";closeCoverage();
+      filters.forEach(b=>{
+        b.textContent=labels[b.dataset.sdTier];
+        b.setAttribute("aria-pressed",String(tier===b.dataset.sdTier));
+      });
+      results.innerHTML=errorState("Could not load duplicate IPs",e);
     }finally{
       if(id===seq){refresh.disabled=false;results.removeAttribute("aria-busy")}
     }
   }
-  input.addEventListener("input",()=>{clearTimeout(timer);seq++;timer=setTimeout(()=>load(),300)});
-  input.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();load()}});
+  function closeCoverage(){
+    if(coverageDetails.open)coverageDetails.close();
+    else {coverageSeq++;coverageRows.innerHTML="";}
+  }
+  coverageDetails.addEventListener("close",()=>{
+    coverageSeq++;coverageRows.innerHTML="";
+    const trigger=coverageSummary.querySelector(".sd-coverage-btn");
+    trigger?.setAttribute("aria-expanded","false");
+    trigger?.focus();
+  });
+  async function openCoverage(page){
+    const id=++coverageSeq;
+    if(!coverageDetails.open)coverageDetails.showModal();
+    coverageSummary.querySelector(".sd-coverage-btn")?.setAttribute("aria-expanded","true");
+    coverageRows.innerHTML='<div class="loading-block" role="status">Checking coverage…</div>';
+    try{
+      const r=await api("/api/snmp/ip-coverage?"+new URLSearchParams({page,size:coverageSize}));
+      if(id!==coverageSeq)return;
+      const reasonLabels={
+        "No SNMP poll recorded":"No poll recorded","SNMP polling disabled":"Polling disabled",
+        "Not polled yet":"Not polled yet","Device changed since last poll":"Reading invalidated",
+        "Latest SNMP poll unsuccessful":"Poll unsuccessful","IP reading outside freshness window":"Stale reading",
+        "SNMP poll OK; no current eligible IP-MIB addresses":"No IP data"
+      };
+      const rows=r.rows.map(m=>`<tr><td data-coverage-label="Device"><a class="sd-link" href="/devices/${m.id}">${esc(m.name)}</a><small class="m sd-device-ip">${esc(m.ip)}</small></td><td data-coverage-label="Last poll">${m.last_poll_at?stamp.format(new Date(m.last_poll_at))+" BDT":"Never"}</td><td data-coverage-label="Reason"><span class="sd-coverage-reason">${esc(reasonLabels[m.reason]||"Review")}</span><small class="sd-reason-detail">${esc(m.reason)}</small></td></tr>`).join("");
+      coverageRows.innerHTML=`<div class="sd-coverage-overview"><div><b>${r.missing} missing</b><span>${Math.max(0,r.total-r.missing)} of ${r.total} devices covered · Last ${r.minutes} min</span></div><button type="button" class="b" data-coverage-refresh>Refresh</button></div>`+
+        (rows?`<div class="sd-coverage-table"><table aria-label="Missing IP readings"><thead><tr><th>Device / management IP</th><th>Last poll</th><th>Reason</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="sd-empty">All inventory devices have current IP readings.</p>')+
+        pagerBar("snmpCoverage",{page:r.page,pages:r.pages,total:r.missing,size:r.size||coverageSize})
+          .replaceAll("data-pg=","data-coverage-page=")
+          .replace('aria-label="Rows per page"','id="sdCoverageSize" aria-label="Missing devices rows per page"');
+    }catch(e){if(id===coverageSeq)coverageRows.innerHTML=errorState("Could not check missing IP readings",e)}
+  }
+  $("#sdCoverageClose").addEventListener("click",closeCoverage);
+  coverageRows.addEventListener("click",e=>{const refresh=e.target.closest("[data-coverage-refresh]");if(refresh){openCoverage(1);return}const b=e.target.closest("[data-coverage-page]");if(b&&!b.disabled)openCoverage(Number(b.dataset.coveragePage))});
+  coverageRows.addEventListener("change",e=>{if(e.target.id==="sdCoverageSize"){coverageSize=Number(e.target.value);openCoverage(1)}});
+  scope.onsubmit=e=>{
+    e.preventDefault();
+    subnet=subnetField.value.trim();
+    resetScope.hidden=!subnet;
+    load();
+  };
+  scope.onreset=()=>{subnet="";resetScope.hidden=true;load()};
   refresh.onclick=()=>load();
-  filters.forEach(b=>b.onclick=()=>{tier=b.dataset.sdTier;load()});
-  results.addEventListener("click",e=>{
+  results.addEventListener("change",e=>{
+    if(e.target.id!=="sdPageSize")return;
+    const first=(listPage-1)*displayed.size;
+    size=Number(e.target.value);
+    load(Math.floor(first/size)+1,true);
+  });
+  filters.forEach(b=>b.onclick=()=>{
+    if(refresh.disabled||(displayed&&tier===b.dataset.sdTier))return;
+    tier=b.dataset.sdTier;
+    const url=new URL(location.href);
+    if(tier==="all")url.searchParams.delete("tier");
+    else url.searchParams.set("tier",tier);
+    history.replaceState(history.state,"",url);
+    load();
+  });
+  results.addEventListener("click",async e=>{
     const b=e.target.closest("button");
     if(!b||b.disabled)return;
-    if(b.hasAttribute("data-sd-back"))load(listPage,null,true);
-    else if(b.dataset.sdGroup)load(1,b.dataset.sdGroup,true);
-    else if(b.dataset.sdPage)load(Number(b.dataset.sdPage),group,true);
+    if(b.dataset.pg)load(Number(b.dataset.pg),true);
+    if(!b.hasAttribute("data-sd-action")||!displayed||refresh.disabled)return;
+    const g=displayed.groups[Number(b.dataset.sdAction)], restore=Boolean(g.ignore_id);
+    const pair=new Map(g.members.map(m=>[m.device_id,m.device+" ("+m.device_ip+")"]));
+    const payload=restore?{action:"restore",id:g.ignore_id}:{
+      action:"ignore",devices:[...pair.keys()],address:g.address,context:g.context,tier:"all"
+    };
+    const ok=await confirmAction({
+      title:restore?"Restore duplicate detection?":"Ignore this router pair?",
+      message:restore?"This rule will be removed for everyone. Matching conflicts will appear again.":
+        "Hide this IP for these two routers in this context for everyone, including alerts. A third router or a device-reported duplicate will still appear.",
+      detail:[g.address,g.context?.trim(),...pair.values()].filter(Boolean).join(" · "),
+      confirm:restore?"Restore":"Ignore pair",danger:false,warn:!restore,
+      run:()=>api("/api/snmp/duplicate-ips",J("POST",payload))
+    });
+    if(ok){toast(restore?"Duplicate detection restored.":"Pair ignored. You can restore it from Ignored.");load(listPage,true)}
   });
-  return load;
+  return async ()=>{
+    await load();
+    if(location.hash==="#snmpDuplicates")root.scrollIntoView({block:"start"});
+  };
 })();

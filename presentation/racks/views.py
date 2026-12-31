@@ -2,6 +2,7 @@
 from django.http import HttpResponse, JsonResponse
 
 from config import container
+from domain.shared.pagination import PageRequest
 from core.api import actor_of, api
 from core.utils import fmt_dt, parse_json
 from presentation.shared.audit import record_audit
@@ -22,7 +23,9 @@ def racks(request):
     """GET: all racks, mounted hardware, per-site summaries, capacity metrics and inventory devices.
     POST: create a new rack."""
     if request.method == "GET":
-        return JsonResponse(_format_overview(container.racks().overview()))
+        paging = PageRequest.optional(request.GET)
+        data = container.racks().page(paging, request.GET) if paging else container.racks().overview()
+        return JsonResponse(_format_overview(data))
     data = parse_json(request)
     rack = container.racks().create_rack(data)
     record_audit(request, "rack.add", f"{rack.site} / {rack.name}", f"{rack.u_height}U")

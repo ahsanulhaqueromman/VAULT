@@ -1842,6 +1842,21 @@ button.cmd-user:focus-visible{outline:2px solid var(--blue);outline-offset:2px;b
 /* ---------- select boxes: compact, the same height everywhere (pager and table toolbars keep their own) ---------- */
 select{height:38px;min-height:38px;padding:0 30px 0 11px;font-size:13.5px;line-height:normal;background-position:right 10px center;background-size:12px}
 .pager select{height:34px;min-height:34px;padding:0 26px 0 10px}
+/* Keep the page-size menu in the browser's top layer, anchored to its
+   control even when the window moves between differently scaled displays. */
+@supports (appearance:base-select) and selector(select::picker(select)){
+  .pager select,.pager select::picker(select){appearance:base-select}
+  .pager select{align-items:center;padding-right:10px;background-image:none}
+  .pager select::picker(select){
+    position-area:bottom;position-try-order:normal;position-try-fallbacks:flip-block;margin:4px 0;
+    min-width:anchor-size(width);max-height:min(160px,45dvh);overflow:auto;
+    background:var(--panel);color:var(--ink);border:1px solid var(--field);
+    border-radius:var(--r-sm);box-shadow:var(--shadow-md);padding:3px
+  }
+  .pager select option{min-height:34px;padding:5px 8px;border-radius:5px;cursor:pointer}
+  .pager select option:checked{color:var(--blue);font-weight:650}
+  .pager select option:is(:hover,:focus){background:var(--info-bg)}
+}
 @media (max-width:760px){
   select{height:40px;min-height:40px;font-size:16px}   /* 16px: iPhone zooms into smaller fields */
   .pager select{height:36px;min-height:36px}

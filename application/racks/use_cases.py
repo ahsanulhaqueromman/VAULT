@@ -65,6 +65,55 @@ def _rack_dict(rack, rack_items, devices_by_id, snmp_by_dev=None):
     }
 
 
+def _load(stats):
+    return max(stats["utilization_pct"], stats["power_pct"] or 0)
+
+
+def _capacity_chart(racks, by_rack):
+    groups = {group: {"u": 0, "power": 0, "items": 0} for group in rules.GROUP_LABELS}
+    for rack in racks:
+        for group, units in rack["stats"]["groups_u"].items():
+            groups[group]["u"] += units
+        for item in by_rack.get(rack["id"], []):
+            group = rules.CATEGORIES.get(item.category, rules.CATEGORIES["other"])["group"]
+            groups[group]["power"] += item.power_w
+            groups[group]["items"] += 1
+    watchlist = sorted(racks, key=lambda r: (-_load(r["stats"]), -r["stats"]["power_w"]))[:8]
+    return {"groups": groups, "watchlist": watchlist, "total_u": sum(r["u_height"] for r in racks),
+            "occupied_u": sum(r["stats"]["occupied_u"] for r in racks)}
+
+
+def _directory_keys(view, racks, sites, filters, term):
+    def matches(r):
+        return any(term in r[field].lower() for field in ("site", "room", "name", "notes"))
+
+    if view == "capacity":
+        tier, site = filters.get("tier"), filters.get("site", "all")
+        def eligible(r):
+            value = _load(r["stats"])
+            return {"ok": value < 75, "warn": 75 <= value < 90, "crit": value >= 90,
+                    "nobudget": not r["power_budget_w"]}.get(tier, True)
+        rows = [r for r in racks if (site == "all" or site == r["site"]) and matches(r) and eligible(r)]
+    else:
+        mode = filters.get("filter")
+        high = {r["site"] for r in racks if _load(r["stats"]) >= 75}
+        hits = {r["site"] for r in racks if matches(r)}
+        included = {s["site"] for s in sites if s["site"] in hits and
+                    {"used": s["items"] > 0, "empty": s["items"] == 0,
+                     "high": _load(s) >= 75 or s["site"] in high}.get(mode, True)}
+        rows = ([s for s in sites if s["site"] in included] if view == "sites" else
+                [r for r in racks if r["site"] in included and matches(r)])
+
+    def sort_key(row):
+        stats = row.get("stats", row)
+        rank = {"util": (-stats["utilization_pct"], -stats["occupied_u"]), "power": (-stats["power_w"],)}
+        if view == "sites":
+            rank["racks"] = (-row["racks"], -row["occupied_u"])
+        return (*rank.get(filters.get("sort"), ()), row["site"].lower(), row.get("name", "").lower())
+
+    return [r["site"] if view == "sites" else r["id"] for r in sorted(rows, key=sort_key)]
+
+
 class RackUseCases:
     def __init__(self, repo, devices, pdf=None, snmp=None):
         self.repo, self.devices, self.pdf, self.snmp = repo, devices, pdf, snmp
@@ -101,6 +150,63 @@ class RackUseCases:
         if not found:
             raise ValidationError("Selected device no longer exists in Device Inventory", field="device_id")
         return found[0]
+
+    def page(self, paging, filters):
+        """Keep chart totals independent of the visible rows."""
+        view = filters.get("view")
+        if view not in ("sites", "racks", "capacity", "mounted", "unracked"):
+            raise ValidationError("Unknown rack view")
+        term = filters.get("q", "").strip().lower()
+        layout = self.repo.layout()
+        by_rack = {}
+        for item in layout:
+            by_rack.setdefault(item.rack_id, []).append(item)
+        # Summary helpers only need linked IDs. Read device details for the visible rows below.
+        racks = []
+        for rack in self.repo.list_racks():
+            items = by_rack.get(rack.id, [])
+            row = _rack_dict(rack, [], {})
+            row["stats"] = rules.rack_stats(rack, items)
+            row["items"] = [{"device": {"id": i.device_id} if i.device_id else None} for i in items]
+            racks.append(row)
+        summary, sites = rules.overview_summary(racks), rules.site_summaries(racks)
+        lookup = {r["id"]: r for r in racks}
+        for r in racks:
+            r["items"] = []
+        devices = []
+        if view in ("mounted", "unracked"):
+            summary["linked_units"] = sum(i.device_id is not None for i in layout)
+            summary["network_compute"] = sum(rules.CATEGORIES.get(i.category, rules.CATEGORIES["other"])["group"]
+                                             in ("network", "security", "compute") for i in layout)
+            if view == "mounted":
+                items, meta = self.repo.equipment_page(paging, filters, rules.CATEGORIES)
+                owners = {d.id: d for d in self.devices.devices_with_pks([i.device_id for i in items if i.device_id])}
+                for item in items:
+                    if item.rack_id in lookup:
+                        lookup[item.rack_id]["items"].append(_item_dict(item, owners))
+                summary["importable"] = max(0, self.devices.device_count() - summary["linked_devices"])
+            else:
+                devices, meta = self.devices.unracked_page(paging, term)
+                summary["importable"] = meta["unfiltered"]
+        else:
+            keys = _directory_keys(view, racks, sites, filters, term)
+            selected, meta = self.repo.rack_page(paging, keys, sites=view == "sites")
+            if view == "sites":
+                summary["hotspots"] = sum(_load(site) >= 75 for site in sites)
+                by_site = {s["site"]: s for s in sites}
+                sites = [by_site[key] for key in selected]
+                visible = set(selected)
+                racks = [r for r in racks if r["site"] in visible]
+            else:
+                if view == "capacity":
+                    summary["hotspots"] = sum(_load(r["stats"]) >= 75 for r in racks)
+                    summary["chart"] = _capacity_chart([lookup[key] for key in keys], by_rack)
+                else:
+                    summary["hotspots"] = sum(_load(site) >= 75 for site in sites)
+                    sites = []
+                racks = [lookup[key] for key in selected]
+        return {"summary": summary, "sites": sites, "racks": racks, "devices": devices, "pagination": meta,
+                "categories": rules.CATEGORIES, "groups": rules.GROUP_LABELS, "faces": rules.FACE_LABELS}
 
     def overview(self):
         racks = self.repo.list_racks()

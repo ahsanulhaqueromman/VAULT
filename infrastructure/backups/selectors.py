@@ -78,7 +78,7 @@ def retry_count():
     return devices.backup_enabled_count(scheduling.get_id_list("pending_backup_device_ids"))
 
 
-def retry_queue():
+def retry_queue(paging=None):
     """Devices that wait for an automatic retry: why, since when, how many tries, when the next check is."""
     ids = scheduling.get_id_list("pending_backup_device_ids")
     paused = devices.backup_disabled_ids(ids)
@@ -87,12 +87,19 @@ def retry_queue():
     tz = timezone.get_current_timezone()
     when = lambda ts: fmt_dt(datetime.fromtimestamp(float(ts), tz)) if ts else ""
     rows = []
-    for d in devices.device_names(ids):
+    if paging:
+        transient = [i for i in ids if info.get(str(i), {}).get("kind") == "transient"]
+        names, pagination = devices.retry_page(ids, transient, paging)
+    else:
+        names = devices.device_names(ids)
+    for d in names:
         i = info.get(str(d["id"])) or {}
         kind = i.get("kind", "offline")
         rows.append({"id": d["id"], "name": d["name"] or d["ip"], "ip": d["ip"], "kind": kind,
                      "why": RETRY_KIND_TEXT.get(kind, kind), "attempts": int(i.get("n", 0)),
                      "since": when(i.get("since")), "next": when(i.get("next")), "message": i.get("msg", "")})
+    if paging:
+        return rows, pagination
     return sorted(rows, key=lambda r: (r["kind"] != "transient", r["name"].lower()))
 
 
@@ -108,12 +115,24 @@ def job_history(limit=200):
     return {"jobs": job_rows(limit), "workers": configured_workers(), "retry_queue": retry_queue()}
 
 
-def job_rows(limit):
+def job_page(paging, retry):
+    jobs = BackupJob.objects.order_by("-created", "-pk")
+    window, pagination = paging.window(jobs.count())
+    queue, retry_meta = retry_queue(retry)
+    last = job_rows(1, jobs.filter(finished=True))
+    return {"jobs": job_rows(paging.size, jobs[window]), "workers": configured_workers(),
+            "pagination": pagination, "retry_queue": queue, "retry_pagination": retry_meta,
+            "last_finished": last[0] if last else None, "running": job_is_running()}
+
+
+def job_rows(limit, jobs=None):
     """Backup Jobs page: the latest runs with totals, duration and problem devices.
     Finished jobs are read from their stored summary; a running job is summarised from its live results."""
     out = []
     # full device results are only read for a running job (deferred fields load on first use)
-    for job in BackupJob.objects.order_by("-created").defer("device_ids", "results")[:limit]:
+    if jobs is None:
+        jobs = BackupJob.objects.order_by("-created", "-pk")
+    for job in jobs.defer("device_ids", "results")[:limit]:
         summ = job.summary if (job.finished and job.summary) else summarize(job.results)
         end = job.finished_at or (timezone.now() if not job.finished else None)
         out.append({
@@ -146,10 +165,25 @@ def _filtered_logs(status="ALL", period="ALL", q=""):
     return rows
 
 
+def log_page(status, period, q, paging):
+    rows = _filtered_logs(status, period, q).order_by("-id")
+    window, pagination = paging.window(rows.count())
+    return {"rows": _serialize_logs(rows[window]), "pagination": pagination}
+
+
+def export_logs(status, period, q):
+    return _filtered_logs(status, period, q).order_by("-id").values_list(
+        "ts", "name", "ip", "status", "message").iterator(chunk_size=1000)
+
+
 def log_rows(status, period, q, limit):
     """Matching log lines (see _filtered_logs), newest first, as plain dicts."""
+    return _serialize_logs(_filtered_logs(status, period, q)[:limit])
+
+
+def _serialize_logs(rows):
     return [{"id": r.id, "ts": fmt_dt(r.ts), "ip": r.ip, "name": r.name, "status": r.status, "message": r.message}
-            for r in _filtered_logs(status, period, q)[:limit]]
+            for r in rows]
 
 
 def log_summary(status, period, q):
@@ -185,6 +219,61 @@ def folder_owners(device_list):
     return owners
 
 
+def folder_page(rows, paging, query, *, report=False, names_only=False):
+    """Page disk-backed summaries by folder or current inventory IP.
+
+    Only small lookup keys enter the query. Files and report previews stay
+    in memory, including unbound folders that have no device row.
+    """
+    from django.db import connection
+
+    keys = [row["device" if report else "name"] for row in rows]
+    owners = [row["device_id"] for row in rows]
+    times = [str((row.get("latest") or {}).get("time", "")) if not report else "" for row in rows]
+    source = """
+        FROM unnest(%s::text[], %s::bigint[], %s::text[]) WITH ORDINALITY AS f(folder, owner_id, saved, pos)
+        LEFT JOIN devices_device d ON d.id = f.owner_id
+    """
+    args = (keys, owners, times)
+    if report:
+        source += " WHERE strpos(lower(f.folder || ' ' || coalesce(d.ip, '')), lower(%s)) > 0"
+        args += (query,)
+    else:
+        source += """
+            WHERE strpos(lower(f.folder), lower(%s)) > 0 OR strpos(lower(d.ip), lower(%s)) > 0
+               OR strpos(lower(f.saved), lower(%s)) > 0
+        """
+        args += (query, query, query)
+    with connection.cursor() as cursor:
+        if names_only:
+            cursor.execute("SELECT folder " + source + " ORDER BY pos", args)
+            return {"names": [name for name, in cursor.fetchall()]}
+        # Count and select from the same filtered inventory, even if the
+        # requested page disappeared while a folder was being removed.
+        cursor.execute("""
+            WITH eligible AS MATERIALIZED (SELECT pos """ + source + """),
+                 totals AS (SELECT count(*) AS n FROM eligible)
+            SELECT n, ARRAY(SELECT pos FROM eligible ORDER BY pos LIMIT %s
+                            OFFSET least(%s, greatest(0, (n-1)/%s)) * %s)
+            FROM totals
+        """, (*args, paging.size, paging.page - 1, paging.size, paging.size))
+        count, positions = cursor.fetchone()
+        _, meta = paging.window(count)
+        return [rows[pos - 1] for pos in positions], meta
+
+
+def backup_page(paging, query, focus, names_only=False):
+    rows = backup_overview()
+    total = len(rows)
+    if focus:
+        rows = [r for r in rows if r["count"] and r["name"] == focus]
+    if names_only:
+        return folder_page([r for r in rows if r["count"]], paging, query, names_only=True)
+    selected, meta = folder_page(rows, paging, query)
+    meta["unfiltered"] = total
+    return {"rows": selected, "pagination": meta}
+
+
 def backup_overview():
     """One summary per device folder, plus inventory devices without backups."""
     rows = storage.summaries()
@@ -204,7 +293,7 @@ def backup_overview():
         rows.append({"name": folder_name, "count": 0, "device_ip": device_obj.ip,
                      "latest": {"file": "", "name": "", "size": 0, "time": "Never"},
                      "previous": "", "device_id": device_obj.id})
-    return sorted(rows, key=lambda r: (r["count"] == 0, r["name"].lower()))
+    return sorted(rows, key=lambda r: (r["count"] == 0, r["name"].lower(), r["name"], r["device_id"] or 0))
 
 
 def folder_versions(device):

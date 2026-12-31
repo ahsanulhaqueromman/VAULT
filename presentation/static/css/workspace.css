@@ -291,6 +291,43 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 .network-stat.inventory .stat-icon{background:rgb(255 255 255 / 16%);box-shadow:inset 0 0 0 1px rgb(255 255 255 / 22%)}
 .network-stat.inventory .stat-arrow,.network-stat.inventory .stat-note{color:#e0ecff}
 
+/* The DAD card refreshes independently of the four network counters. */
+#networkStats{display:contents}
+#kpis:has(#dashDad){grid-template-columns:repeat(5,minmax(0,1fr))}
+.network-stat.dad{--meter:light-dark(#008373,#43d9bd)}
+.network-stat.dad.issue{--meter:var(--bad)}
+.dad a{color:inherit;text-decoration:none}
+.dad-label::after{content:"";position:absolute;inset:0}
+.dad-ratio{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 5px}
+.dad-ratio a{position:relative;display:inline-block;min-width:1ch}
+.dad-ratio a:is(:hover,:focus-visible){color:var(--blue);text-decoration:underline;text-underline-offset:3px}
+.dad-ratio .of strong{font:inherit;letter-spacing:inherit}
+.dad small{color:var(--mute)}
+.dad:has(.dad-label:focus-visible){outline:3px solid var(--blue);outline-offset:2px}
+@container (min-width:851px) and (max-width:1250px){
+  #kpis:has(#dashDad) .network-stat{padding:13px;column-gap:6px}
+  #kpis:has(#dashDad) .stat-icon{width:26px;height:26px;border-radius:8px}
+  #kpis:has(#dashDad) .stat-title{font-size:13px}
+  #kpis:has(#dashDad) .stat-gauge{width:44px;font-size:11px}
+}
+@container (min-width:851px) and (max-width:1020px){
+  #kpis:has(#dashDad){gap:10px}
+  #kpis:has(#dashDad) .network-stat{padding:10px}
+  #kpis:has(#dashDad) .stat-title{font-size:12px;padding-right:0}
+  #kpis:has(#dashDad) :is(.power,.backups) .stat-arrow{display:none}
+  #kpis:has(#dashDad) .stat-gauge{width:40px}
+  #kpis:has(#dashDad) .stat-body>strong,#dashDadRisk strong{font-size:26px}
+  #kpis:has(#dashDad) .of{font-size:14px}
+  #kpis:has(#dashDad) .stat-note{font-size:12px}
+}
+@container (max-width:850px){
+  #kpis:has(#dashDad){grid-template-columns:repeat(2,minmax(0,1fr))}
+  #dashDad{grid-column:1/-1;grid-template-columns:auto minmax(0,1fr) auto}
+  #dashDad .stat-icon,#dashDad .stat-gauge{display:grid}
+  #dashDad .stat-arrow{display:block}
+  #dashDad .stat-title{grid-column:2/-1}
+  #dashDad .stat-body{grid-column:1/3}
+}
 /* Shared section headers */
 .panel-head{padding:11px var(--dash-pad);min-height:56px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,color-mix(in srgb,var(--soft) 45%,var(--panel)),var(--panel))}
 .panel-head h2{display:flex;align-items:center;gap:9px}
@@ -1073,11 +1110,12 @@ body[data-page="backups"]{
 .sd-heading h2{margin:0;font-size:18px;line-height:1.4}
 .sd-meta{margin-block:12px}
 #sdCoverage,.sd-controls>span,.sd-row small,.sd-columns,.sd-empty{color:var(--mute);font-size:12px}
+#snmpDuplicates{scroll-margin-top:76px}
 .sd-controls{margin-bottom:12px}
-.sd-controls input{flex:1 1 280px;max-width:360px;min-width:0;width:100%;padding:9px 12px;font-size:13px}
+#sdScope{display:flex;flex-wrap:wrap;gap:6px;max-width:100%}
+#sdSubnet{min-width:0;width:15em;max-width:100%;flex:1}
 .sd-controls>span,.sd-group header strong{margin-left:auto}
 .sd-filters button{font:600 12px var(--font);padding:6px 13px;border:1px solid transparent;border-radius:7px;background:var(--soft);color:var(--mute);cursor:pointer;min-height:34px}
-.sd-filters [data-sd-tier=up]{background:var(--bad-bg);color:var(--bad-ink)}
 .sd-filters [aria-pressed=true]{border-color:currentColor;color:var(--blue);background:color-mix(in srgb,var(--blue) 9%,var(--panel))}
 .sd-filters button:hover{border-color:currentColor}
 .sd-group{overflow:hidden;border:1px solid var(--line);border-radius:10px;margin-bottom:10px}
@@ -1113,7 +1151,6 @@ body[data-page="backups"]{
 @media(max-width:760px){
   .sd-heading h2{font-size:16px;flex:1;min-width:130px}
   .sd-heading h2::before{display:none}
-  .sd-controls input{max-width:none;flex-basis:100%;min-height:44px}
   .sd-filters{width:100%;gap:6px}
   .sd-filters button{flex:1;min-height:44px;padding:6px 3px}
   .sd-controls>span{display:none}
@@ -1164,4 +1201,100 @@ body[data-page="backups"]{
 @media(max-width:360px){
   .ip-search-controls{grid-template-columns:minmax(0,1fr)}
   .snmp-result-table tbody tr{grid-template-columns:minmax(0,1fr)}
+}
+
+/* Smart IP Search: retain existing palette, display source date only for backup. */
+.sd-high-risk header{background:var(--warn-bg,var(--soft));color:var(--warn-ink,var(--ink))}
+.ip-kind-filters{margin:8px 0 12px;flex-wrap:wrap}
+.ip-backup-status{font-size:12px;color:var(--warn-ink,var(--mute));line-height:1.45}
+.ip-backup-status small{color:inherit;white-space:normal;overflow-wrap:anywhere}
+.snmp-result-table th:first-child{width:19%}
+.snmp-result-table th:nth-child(2){width:19%}
+.snmp-result-table th:nth-child(3){width:22%}
+.snmp-result-table th:last-child{width:19%}
+@media(max-width:760px){
+  .snmp-result-table td:first-child{grid-area:auto;grid-column:1/-1;padding-right:0}
+  .snmp-result-table td:last-child{grid-area:auto;grid-column:1/-1;justify-self:start}
+}
+
+/* Compact, dedicated coverage review; never expands the candidate list. */
+#sdCoverage{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+.sd-coverage-btn{font-size:12px;padding:5px 11px;min-height:32px;border:1px solid var(--line-2);border-radius:7px;color:var(--warn-ink,var(--ink));background:var(--warn-bg,var(--soft));white-space:nowrap;font-weight:650}
+.sd-coverage-dialog{width:min(800px,calc(100vw - 28px));max-height:calc(100dvh - 40px)}
+.sd-coverage-dialog .dh{padding:16px 20px;align-items:flex-start}
+.sd-coverage-dialog .dh p{font-size:12px;color:var(--mute);margin:4px 0 0}
+.sd-coverage-body{padding:16px 20px 20px}
+.sd-coverage-overview{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;padding:12px 14px;border:1px solid var(--line);border-radius:9px;background:var(--soft)}
+.sd-coverage-overview b{display:block;color:var(--ink);font-size:17px;line-height:1.35}
+.sd-coverage-overview span{display:block;color:var(--mute);font-size:12px;margin-top:3px}
+.sd-coverage-table{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.sd-coverage-table table{width:100%;table-layout:fixed}
+.sd-coverage-table th{position:static;background:var(--soft);font-size:11px;text-transform:uppercase;letter-spacing:.04em;text-align:left}
+.sd-coverage-table th:first-child{width:31%}.sd-coverage-table th:nth-child(2){width:25%}
+.sd-coverage-table :is(td,th){padding:12px 13px;vertical-align:middle;white-space:normal;overflow-wrap:anywhere}
+.sd-coverage-table td{font-size:13px}
+.sd-coverage-table small{display:block;margin-top:3px;color:var(--mute);font-size:11.5px;line-height:1.45}
+.sd-coverage-reason{display:inline-block;font-size:12px;font-weight:650;color:var(--warn-ink,var(--ink));background:var(--warn-bg,var(--soft));border-radius:5px;padding:3px 7px}
+.sd-coverage-table tr:last-child td{border-bottom:0}
+@media(max-width:600px){
+  .sd-coverage-dialog .dh,.sd-coverage-body{padding:12px}
+  .sd-coverage-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .sd-coverage-table :is(table,tbody){display:block;width:100%;min-width:0}
+  .sd-coverage-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:10px;padding:12px;border-bottom:1px solid var(--line)}
+  .sd-coverage-table tbody tr:last-child{border-bottom:0}
+  .sd-coverage-table tbody td{padding:0;border:0;min-width:0}
+  .sd-coverage-table tbody td:first-child{grid-column:1/-1}
+  .sd-coverage-table td[data-coverage-label]::before{content:attr(data-coverage-label);display:block;font-size:11px;color:var(--mute);margin-bottom:4px}
+  .sd-coverage-table tbody td:first-child::before{display:none}
+  #sdCoverage{justify-content:flex-start}
+}
+.ip-results-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 14px;margin:8px 0 12px}
+.ip-results-toolbar .ip-kind-filters{margin:0}
+.ip-page-size{display:flex;flex-direction:row;align-items:center;gap:8px;font-size:12px;white-space:nowrap;margin-left:auto}
+.ip-page-size select{min-width:66px;padding:7px 9px;min-height:34px;font:600 12px var(--font)}
+.ip-results-pager{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px}
+.ip-page-number{font-size:12px;color:var(--mute);white-space:nowrap}
+@media(max-width:600px){.ip-page-size{margin-left:0}.ip-results-toolbar{align-items:flex-start}.ip-results-pager .sp{display:none}.ip-results-pager>span:first-child{flex:1 0 100%}}
+/* Distinct evidence types: routes must not be mistaken for assigned IPs. */
+.ip-result-type{display:inline-block;font:650 11px var(--font);letter-spacing:.015em;padding:3px 6px;border-radius:5px;background:var(--soft);color:var(--ink);line-height:1.35;text-transform:uppercase;margin-bottom:3px}
+.ip-result-type.route-type{color:var(--link,var(--ink));border:1px solid var(--line)}
+.ip-interface-name{display:block;overflow-wrap:anywhere}
+.snmp-result-table small.ip-address-role{font-family:var(--font);font-size:11px;line-height:1.35;margin-top:3px}
+
+/* Keep ordinary interface matches one line and retain type only for routes. */
+.snmp-result-table :is(th,td){vertical-align:middle;padding:9px 12px;text-align:left}
+.snmp-result-table .ip-interface-name{font-size:12px;line-height:1.4}
+.snmp-result-table .ip-result-type{margin-bottom:2px}
+@media(max-width:760px){
+  .snmp-result-table tbody td{padding:0;vertical-align:top}
+}
+
+.ip-mobile-sort{display:none}
+.snmp-result-table th.sortable{color:var(--blue);background:var(--info-bg)}
+@media(max-width:760px){.ip-mobile-sort{display:inline-flex;align-items:center;min-height:40px}}
+
+.ip-config{margin-top:5px;min-width:0}
+.ip-config summary{cursor:pointer;font-size:12px;color:var(--blue)}
+.ip-config code{display:block;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:6px;font-size:12px}
+.ip-config mark{background:var(--info-bg);color:var(--ink)}
+.sd-reason{font-size:12px;color:var(--mute);margin:8px 13px}
+.snmp-result-table td.ip-backup-status{display:table-cell}
+.snmp-result-table :is(small,summary),.sd-state small{line-height:1.45;overflow-wrap:anywhere}
+@media(max-width:760px){.snmp-result-table td.ip-backup-status{display:block}}
+
+/* IP & DAD Search: port state and timestamp are independent columns. */
+.snmp-result-table th:first-child{width:17%}
+.snmp-result-table th:nth-child(2){width:18%}
+.snmp-result-table th:nth-child(3){width:19%}
+.snmp-result-table th:nth-child(4){width:21%}
+.snmp-result-table th:nth-child(5){width:10%}
+.snmp-result-table th:last-child{width:15%}
+.snmp-result-table .ip-port-status .sd-badge{min-width:0;max-width:100%;white-space:normal;padding-inline:7px;text-align:center}
+.snmp-result-table .ip-na{font-size:12px;color:var(--mute)}
+.snmp-result-table .ip-location{font-size:12px;line-height:1.45}
+.snmp-result-table .ip-location b{font-weight:650;color:var(--ink)}
+.snmp-result-table .ip-location small{font-variant-numeric:tabular-nums}
+@media(max-width:760px){
+  .snmp-result-table td.ip-port-status{grid-column:auto}
+  .snmp-result-table td.ip-location{grid-area:auto;grid-column:auto;justify-self:stretch}
 }

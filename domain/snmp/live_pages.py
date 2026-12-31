@@ -166,7 +166,16 @@ def _ordered(rows, sort, direction):
     return result
 
 
-def query_interfaces(rows, *, page=1, size=10, filter_key="all", query="", sort="", direction="asc"):
+def port_window(eligible, page, size):
+    """Reference implementation for standalone snapshots without a repository."""
+    positions = [i for i, hit in enumerate(eligible) if hit]
+    last = max(1, (len(positions) + size - 1) // size)
+    start = (min(page, last) - 1) * size
+    return len(positions), positions[start:start + size]
+
+
+def query_interfaces(rows, *, page=1, size=10, filter_key="all", query="", sort="", direction="asc",
+                     window=port_window):
     page, size, filter_key, query, sort, direction = validate_query(page, size, filter_key, query, sort, direction)
     all_rows = tuple(rows)
     physical = tuple(row for row in all_rows if row.is_physical)
@@ -198,11 +207,11 @@ def query_interfaces(rows, *, page=1, size=10, filter_key="all", query="", sort=
             cursor = cursor.parent
         return False
 
-    matched = [node for node in _ordered(all_rows, sort, direction) if matches(node)]
-    total = len(matched)
+    ordered = _ordered(all_rows, sort, direction)
+    total, positions = window([matches(node) for node in ordered], page, size)
     pages = max(1, (total+size-1)//size)
     page = min(page,pages)
-    selected = matched[(page-1)*size:page*size]
+    selected = [ordered[i] for i in positions]
     on_page, seen, rendered = set(selected), set(), []
     for node in selected:
         ancestors = []

@@ -40,13 +40,38 @@ function dashboardBrief(d){
   return `${fmtNum(last.up)} of ${fmtNum(last.total)} devices responded to the last ping.`;
 }
 let dashboardRequest=0;
+async function loadDashboardDad(request){
+  const dad=$("#dashDad");
+  if(!dad)return;
+  const status=dad.querySelector("small"),risk=$("#dashDadRisk");
+  dad.setAttribute("aria-busy","true");
+  try{
+    const counts=await api("/api/snmp/duplicate-counts");
+    if(request!==dashboardRequest)return;
+    risk.querySelector("strong").textContent=fmtNum(counts.risk);
+    $("#dashDadAll strong").textContent=fmtNum(counts.all);
+    dad.classList.toggle("issue",counts.risk>0);
+    dad.classList.toggle("healthy",counts.risk===0);
+    const share=counts.all?100*counts.risk/counts.all:0;
+    const gauge=dad.querySelector(".stat-gauge");
+    gauge.style.setProperty("--share",share+"%");
+    gauge.textContent=share>0&&share<0.5?"<1%":dashboardPercent(share);
+    status.hidden=true;
+  }catch{
+    if(request!==dashboardRequest)return;
+    status.textContent=risk.querySelector("strong").textContent==="—"?"Counts unavailable":"Showing previous counts";
+    status.hidden=false;
+  }finally{
+    if(request===dashboardRequest)dad.removeAttribute("aria-busy");
+  }
+}
 async function loadDashboard(manual){
   const request=++dashboardRequest;
   clearTimeout(dashTimer);
   updateDashboardHeader(new Date());
   const btn=$o("#dashRefresh");if(manual===true)setBusy(btn,true);
   const extras=visibleDashCards().map(loadDashCard);
-  extras.push(deviceTools.refresh());
+  extras.push(deviceTools.refresh(),loadDashboardDad(request));
   const sessionRequest=++sshRequest;
   clearTimeout(sshTimer);
   try{
@@ -742,7 +767,7 @@ let wasRunning=null;
 function renderDashboard(d){
   if(wasRunning&&!d.job_running&&!manualJob)sfx.play("done");wasRunning=d.job_running;
   setHTML("#dashBackup",backupOverview(d));
-  setHTML("#kpis",networkStats(d));
+  setHTML("#networkStats",networkStats(d));
   setHTML("#age",ageHTML(d.age,d.total));
   if(d.rtt)d.rtt.slow_ms=d.slow_ms||200;
   setHTML("#rtt",rttHTML(d.rtt,d.ping_seconds));

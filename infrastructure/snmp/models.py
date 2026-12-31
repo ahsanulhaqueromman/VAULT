@@ -1,4 +1,6 @@
 from django.db import models
+from django.contrib.postgres.indexes import GistIndex, OpClass
+from django.db.models.functions import Cast
 from django.utils import timezone
 
 
@@ -93,6 +95,7 @@ class SnmpAddress(models.Model):
     context = models.CharField(max_length=128, blank=True)
     address = models.CharField(max_length=45, db_index=True)
     prefix_length = models.PositiveSmallIntegerField(null=True)
+    address_status = models.CharField(max_length=16, default="unknown")
     source = models.CharField(max_length=16)
     if_index = models.PositiveIntegerField()
     interface = models.CharField(max_length=120)
@@ -103,5 +106,106 @@ class SnmpAddress(models.Model):
     members = models.JSONField(default=list)
     polled_at = models.DateTimeField()
 
+    port_key = models.CharField(max_length=120, blank=True)
+
     class Meta:
+        indexes = [
+            models.Index(Cast("address", models.GenericIPAddressField()), name="snmp_addr_inet_idx"),
+            models.Index(fields=["agent", "context", "if_index", "-polled_at"], name="snmp_agent_port_poll_idx"),
+        ]
         constraints = [models.UniqueConstraint(fields=["device", "context", "address", "if_index"], name="unique_snmp_port_ip")]
+
+
+class RouteSnapshot(models.Model):
+    """One current routing snapshot per source for a device."""
+    device = models.ForeignKey("devices.Device", on_delete=models.CASCADE, related_name="route_snapshots")
+    source = models.CharField(max_length=8)
+    index_version = models.PositiveSmallIntegerField(default=0)
+    device_ip = models.CharField(max_length=253)
+    context = models.CharField(max_length=128, blank=True)
+    captured_at = models.DateTimeField()
+    checked_at = models.DateTimeField()
+    status = models.CharField(max_length=24)
+    folder = models.CharField(max_length=100, blank=True)
+    file = models.CharField(max_length=300, blank=True)
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["device","source"], name="unique_route_snapshot_source")]
+
+
+class RouteEntry(models.Model):
+    """Canonical indexed route, separate from assigned interface addresses."""
+    snapshot = models.ForeignKey(RouteSnapshot, on_delete=models.CASCADE, related_name="entries")
+    prefix = models.CharField(max_length=49)
+    prefix_length = models.PositiveSmallIntegerField()
+    family = models.PositiveSmallIntegerField()
+    start = models.DecimalField(max_digits=39, decimal_places=0)
+    end = models.DecimalField(max_digits=39, decimal_places=0)
+    protocol = models.CharField(max_length=40)
+    context = models.CharField(max_length=128, blank=True)
+    interface = models.CharField(max_length=120, blank=True)
+    next_hop = models.CharField(max_length=45, blank=True)
+    description = models.CharField(max_length=255, blank=True)
+    route_key = models.CharField(max_length=512, blank=True)
+    details = models.JSONField(default=dict)
+    ownership = models.CharField(max_length=12, blank=True, db_index=True)
+    fixed_bits = models.BigIntegerField(null=True)
+    port_key = models.CharField(max_length=120, blank=True)
+
+    class Meta:
+        indexes = [GistIndex(OpClass(Cast("prefix", models.GenericIPAddressField()), name="inet_ops"), name="route_prefix_gist"),
+                   models.Index(fields=["family","start"], name="route_family_start"),
+                   models.Index(fields=["family","end"], name="route_family_end"),
+                   models.Index(fields=["snapshot","prefix","context","protocol"], name="route_snapshot_prefix")]
+
+
+class IpAnalysis(models.Model):
+    """Last successful automatic fleet comparison, independent of HTTP sessions."""
+    analyzed_at = models.DateTimeField()
+    total = models.PositiveIntegerField()
+    priority = models.PositiveIntegerField()
+    confirmed = models.PositiveIntegerField()
+
+
+class IpConflict(models.Model):
+    """Current automatic findings. Member details are read from the current evidence."""
+    address = models.CharField(max_length=45)
+    context = models.CharField(max_length=128, blank=True)
+    scope = models.CharField(max_length=160, blank=True)
+    risk = models.CharField(max_length=12, db_index=True)
+    agents = models.PositiveIntegerField()
+    assignments = models.PositiveIntegerField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["address","context","scope"],name="unique_ip_conflict")]
+
+
+class IpConflictHistory(models.Model):
+    """Last observed conflict for each address and routing scope, independent of active alerts."""
+    address = models.CharField(max_length=45)
+    context = models.CharField(max_length=128, blank=True)
+    scope = models.CharField(max_length=160, blank=True)
+    last_seen = models.DateTimeField(db_index=True)
+    risk = models.CharField(max_length=12)
+    members = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["address", "context", "scope"], name="unique_ip_conflict_history")
+        ]
+
+
+class IpConflictIgnore(models.Model):
+    """An intentional address shared by exactly two inventory devices."""
+    address = models.CharField(max_length=45)
+    context = models.CharField(max_length=128, blank=True)
+    first = models.ForeignKey("devices.Device", on_delete=models.CASCADE, related_name="+")
+    second = models.ForeignKey("devices.Device", on_delete=models.CASCADE, related_name="+")
+    first_ip = models.CharField(max_length=253)
+    second_ip = models.CharField(max_length=253)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(first__lt=models.F("second")), name="ordered_ip_ignore_pair"),
+            models.UniqueConstraint(fields=["address", "context", "first", "second"], name="unique_ip_ignore_pair"),
+        ]

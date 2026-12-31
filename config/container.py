@@ -134,6 +134,12 @@ def racks():
     return RackUseCases(repo=DjangoRackRepository(), devices=device_directory(), pdf=pdf_report, snmp=snmp())
 
 
+def ip_refresh():
+    """Shared IP inventory refresh queue, consumed by the existing worker."""
+    from infrastructure.snmp import ip_refresh
+    return ip_refresh
+
+
 @lru_cache(maxsize=1)
 def snmp():
     """SNMPv2c profiles, inventory/uptime polling, live interface status & optical power."""

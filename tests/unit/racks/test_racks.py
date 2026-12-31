@@ -302,9 +302,15 @@ class RackMenuStructureTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[3]
         viewer_groups = {g["group"]: g["items"] for g in menu_for(self._fake_user("viewer"))}
         self.assertEqual([p.key for p in viewer_groups["Network"]], ["devices", "backups", "reports"])
-        dc_items = viewer_groups["Data Center"]
-        dd = next((i for i in dc_items if isinstance(i, dict) and i.get("submenu") == "Rack Diagram"), None)
-        self.assertIsNotNone(dd)
+        dd, = viewer_groups["Tools"]
+        self.assertEqual(dd["submenu"], "Rack Diagram")
+        for role in ("operator", "admin"):
+            groups = menu_for(self._fake_user(role))
+            self.assertEqual([g["group"] for g in groups][1:4], ["Network", "Tools", "Operations"])
+            self.assertEqual([p.key for p in groups[1]["items"]], ["devices", "backups", "reports"])
+            search, racks = groups[2]["items"]
+            self.assertEqual(search.key, "ip-search")
+            self.assertEqual(racks, dd)
         self.assertEqual(dd["icon"], "racks")
         self.assertEqual([p.key for p in dd["pages"]], ["racks", "racks-sites", "racks-equipment", "racks-capacity"])
         self.assertEqual([p.title for p in dd["pages"]], ["Rack Elevation", "Sites & Cabinets", "Mounted Assets", "Space & Power"])

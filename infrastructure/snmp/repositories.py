@@ -163,6 +163,26 @@ class DjangoSnmpRepository:
             qs = qs.filter(device_id__in=ids)
         return {row.device_id: _to_device_entity(row) for row in qs}
 
+    def live_port_window(self, eligible, page, size):
+        # Live ports belong to an immutable, operator-specific poll. Query its
+        # ordered eligibility flags without sending descriptions or mixing
+        # the live snapshot with a newer background PortReading collection.
+        from django.db import connection
+
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                WITH matches AS MATERIALIZED (
+                    SELECT pos - 1 AS idx
+                    FROM unnest(%s::boolean[]) WITH ORDINALITY AS ports(hit, pos)
+                    WHERE hit
+                ), totals AS (SELECT count(*) AS n FROM matches)
+                SELECT n, ARRAY(
+                    SELECT idx FROM matches ORDER BY idx LIMIT %s
+                    OFFSET least(%s, greatest(0, (n - 1) / %s)) * %s
+                ) FROM totals
+            """, [eligible, size, min(page - 1, len(eligible)), size, size])
+            return cursor.fetchone()
+
     @transaction.atomic
     def save_live_ports(self, device_id, ip, ports, at, counts=None):
         if operations.update_ports(device_id, ip, ports, at, live=True) and counts:
@@ -171,8 +191,35 @@ class DjangoSnmpRepository:
     def search_ips(self, **options):
         return ip_report.search_ips(**options)
 
+    def _recent_analysis(self, now):
+        from datetime import timedelta
+        from infrastructure.snmp.models import IpAnalysis
+
+        return IpAnalysis.objects.filter(pk=1, analyzed_at__range=(now-timedelta(minutes=3), now)).first()
+
+    def duplicate_counts(self, since, now):
+        result = self._recent_analysis(now)
+        if result:
+            return {"total": result.total, "priority": result.priority, "confirmed_total": result.confirmed}
+        return ip_report.duplicate_counts(since, now)
+
+    def analysis_summary(self, now):
+        from infrastructure.snmp.models import IpConflict
+
+        result = self._recent_analysis(now)
+        if result:
+            examples = {risk: list(IpConflict.objects.filter(risk=risk).order_by("address").values_list(
+                "address",flat=True)[:2]) for risk in ("reported","high")}
+            return {"priority": result.priority, "confirmed_total": result.confirmed, "groups": [], "examples": examples}
+
     def duplicate_ips(self, **options):
         return ip_report.duplicate_ips(**options)
+
+    def change_ignore(self, **options):
+        return ip_report.change_ignore(**options)
+
+    def missing_ip_devices(self, **options):
+        return ip_report.missing_devices(**options)
 
     def save_device_snmp(self, cfg, *, expected_ip=None, snapshot=None, is_poll=False, reset_snapshot=False):
         settings = {

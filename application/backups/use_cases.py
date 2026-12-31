@@ -52,12 +52,19 @@ class BackupUseCases:
     def progress(self, job_id):
         return self.queries.job_progress(job_id)
 
-    def history(self, limit=None):
+    def history(self, limit=None, *, paging=None, retry=None):
+        if paging:
+            return self.queries.job_page(paging, retry or paging)
         return self.queries.job_history(rules.limit(limit, 200, 200))
 
     # ---------- Activity Logs, audit trail, notifications ----------
-    def logs(self, status, period, q, limit=None):
+    def logs(self, status, period, q, limit=None, *, paging=None):
+        if paging:
+            return self.queries.log_page(status, period, q, paging)
         return self.queries.log_rows(status, period, q, rules.limit(limit, 1000, 5000))
+
+    def export_logs(self, status, period, q):
+        return self.queries.export_logs(status, period, q)
 
     def log_summary(self, status, period, q):
         return self.queries.log_summary(status, period, q)
@@ -67,8 +74,38 @@ class BackupUseCases:
         datetime). With the RADIUS database down the panel's own are still shown."""
         return self.audit_page(limit)["rows"]
 
-    def audit_page(self, limit=None):
+    def _audit_window(self, paging):
+        # Partition the offset across two databases, breaking time ties in
+        # favour of panel events just like rules.audit_trail. Fetch only one
+        # page from each side, even when jumping to a deep page.
+        panel = self.audit.recent_window
+        radius = self.radius.admin_event_window
+        left = panel(None)
+        partial = False
+        try:
+            right = radius(None)
+            window, meta = paging.window(left + right)
+            offset = window.start
+            lo, hi = max(0, offset - right), min(left, offset)
+            while lo < hi:
+                mid = (lo + hi) // 2
+                a = panel(slice(mid, mid + 1))
+                b = radius(slice(offset - mid - 1, offset - mid))
+                if a and b and a[0].ts >= b[0].ts:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            other = radius(slice(offset - lo, offset - lo + paging.size))
+        except Unavailable:
+            window, meta = paging.window(left)
+            lo, other, partial = window.start, [], True
+        rows = rules.audit_trail(panel(slice(lo, lo + paging.size)), other, paging.size)
+        return {"rows": rows, "partial": partial, "pagination": meta, "truncated": False}
+
+    def audit_page(self, limit=None, *, paging=None):
         """Read one extra row per source to distinguish an exact fit from a capped history."""
+        if paging:
+            return self._audit_window(paging)
         limit = rules.limit(limit, 200, 1000)
         partial = False
         try:
@@ -147,7 +184,9 @@ class BackupUseCases:
         return {"items": rules.by_severity(items), "ringing": ringing, "offline": offline}
 
     # ---------- saved versions ----------
-    def overview(self):
+    def overview(self, *, paging=None, query="", focus="", names_only=False):
+        if paging:
+            return self.queries.backup_page(paging, query.strip(), focus, names_only)
         return self.queries.backup_overview()
 
     def versions(self, device):
@@ -245,10 +284,13 @@ class BackupUseCases:
         return self.actions.delete_all_backups()
 
     # ---------- reports ----------
-    def change_report(self, months, from_month, to_month, can_read, masked):
+    def change_report(self, months, from_month, to_month, can_read, masked, *,
+                      paging=None, query="", only_changes=False):
         """What changed in the last 1, 3, 6 or 12 months, or in a month range; the configuration lines only for
         people who may read configurations (rules.protect_previews)."""
         window = rules.report_window(months, from_month, to_month, self.clock())
+        if paging:
+            window.update(paging=paging, query=query.strip(), only_changes=only_changes)
         return rules.protect_previews(self.reports.change_report(**window), can_read, masked)
 
     def summary_pdf(self, period, show_users=True):

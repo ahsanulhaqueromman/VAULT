@@ -19,6 +19,7 @@ from infrastructure.scheduling.services import put_settings
 from infrastructure.scheduling.store import DjangoSettingsStore
 from infrastructure.shared.secret_box import FernetSecretBox
 from infrastructure.snmp.client import UdpSnmpClient
+from infrastructure.snmp import ip_refresh
 from infrastructure.snmp.repositories import DjangoRackSyncAdapter, DjangoSnmpRepository
 
 logger = logging.getLogger("dbms")
@@ -68,19 +69,31 @@ def snmp_poll_tick():
     except (TypeError, ValueError):
         last_ts = 0.0
     now_ts = time.time()
-    if now_ts - last_ts < interval_min * 60:
+    regular_due = now_ts - last_ts >= interval_min * 60
+    if not regular_due and not ip_refresh.pending():
         return
     if not _POLL_LOCK.acquire(blocking=False):
         return
+    claim = None
+    attempted = 0
+    completed = False
     try:
         uc = _build_use_cases()
-        targets = uc.due_targets()
-        put_settings({"snmp_poll_last": str(int(now_ts))})
+        if regular_due:
+            targets = uc.due_targets()
+            put_settings({"snmp_poll_last": str(int(now_ts))})
+        else:
+            now, minutes = uc._ip_window()
+            claim = ip_refresh.claim_batch(now, minutes, interval_min)
+            if not claim:
+                return
+            targets = uc.due_targets(claim["ids"])
         if not targets:
+            completed = True
             return
         cfgs = uc.repo.list_device_snmp([d_id for d_id, _ in targets])
         client = UdpSnmpClient(policy=batch_policy(target.ip for _, target in targets))
-        workers = max(1, min(int(settings.SNMP_WORKERS), len(targets)))
+        workers = max(1, min(int(settings.SNMP_WORKERS), len(targets), 5 if claim else 64))
 
         def _poll_one(pair):
             device_id, target = pair
@@ -102,6 +115,7 @@ def snmp_poll_tick():
         for device_id, snap, err in _poll_results(_poll_one, targets, workers):
             if sys.is_finalizing():
                 break
+            attempted += 1
             try:
                 prev = cfgs.get(device_id)
                 target = targets_by_id[device_id]
@@ -150,7 +164,15 @@ def snmp_poll_tick():
                     connections.close_all()
                 except Exception:
                     pass
+        completed = not sys.is_finalizing()
     finally:
+        try:
+            if claim:
+                ip_refresh.finish_batch(claim, attempted, completed)
+            elif regular_due and completed and ip_refresh.pending():
+                ip_refresh.finish_sweep(now_ts, attempted)
+        except Exception:
+            logger.exception("Could not complete IP refresh")
         try:
             connections.close_all()
         except Exception:

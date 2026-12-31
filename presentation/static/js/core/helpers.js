@@ -462,31 +462,31 @@ function sortHeading(sort,k,label,cls=""){
 }
 
 /* ---- pagination for the Devices, Backups and Logs lists ----
-   Each list has its own current page AND its own rows-per-page choice (10, 20 or 50), remembered in this browser. */
+   Each list has its own current page AND its own rows-per-page choice (10, 50 or 100), remembered in this browser. */
 const PAGE_SIZES=[10,50,100],PAGES={devices:1,backups:1,logs:1,audit:1,radUsers:1,radNas:1,radLogins:1,reports:1,signins:1,jobs:1,retry:1,rackSites:1,rackEquip:1,rackCap:1,snmpPorts:1,snmpUnpolled:1},SIZES={};
 for(const k of Object.keys(PAGES)){let v=0;try{v=+localStorage.getItem("dbms_page_size_"+k)}catch(e){}SIZES[k]=PAGE_SIZES.includes(v)?v:10}
-/* the slice of items to show for list `key`, plus the pager bar HTML (empty when everything fits on one page) */
-function paginate(key,items){
-  const size=SIZES[key];
-  const pages=Math.max(1,Math.ceil(items.length/size));
-  PAGES[key]=Math.min(Math.max(1,PAGES[key]),pages);
-  const p=PAGES[key],from=(p-1)*size;
-  return {rows:items.slice(from,from+size),bar:pagerBar(key,{page:p,pages,total:items.length,size})};
-}
 /* the pager bar for list `key` at page `page` of `pages` ({total} rows, {size} per page); also used by lists the
    server pages itself (Device Inventory). Always shown when there is something to list, so "Rows per page"
    (10 / 50 / 100) is always available. */
-function pagerBar(key,{page:p,pages,total,size}){
+function pagerBar(key,{page:p,pages,total,size},{sizes=PAGE_SIZES,showSize=true}={}){
   if(!total)return "";
   const from=(p-1)*size;
   return `<div class="pager" data-pager="${key}">
     <span class="pg-info">Showing ${fmtNum(from+1)}&ndash;${fmtNum(Math.min(from+size,total))} of ${fmtNum(total)}</span><span class="sp"></span>
-    <label class="pg-size"><span>Rows per page</span><select aria-label="Rows per page">${PAGE_SIZES.map(n=>`<option${n===size?" selected":""}>${n}</option>`).join("")}</select></label>
+    ${showSize?`<label class="pg-size"><span>Rows per page</span><select aria-label="Rows per page">${sizes.map(n=>`<option${n===size?" selected":""}>${n}</option>`).join("")}</select></label>`:""}
     <button type="button" class="b" data-pg="${p-1}"${p<=1?" disabled":""}>Previous</button>
     <span class="pg-num">Page ${fmtNum(p)} of ${fmtNum(pages)}</span>
     <button type="button" class="b" data-pg="${p+1}"${p>=pages?" disabled":""}>Next</button></div>`;
 }
-const REDRAW={devices:()=>renderDevices(),backups:()=>renderBackups(),logs:()=>renderLogs(),audit:()=>renderAudit(),radUsers:()=>renderRadUsers(),radNas:()=>renderRadNas(),radLogins:()=>loadRadAudit(),reports:()=>renderReport(),signins:()=>renderSignins(),jobs:()=>renderJobs(),retry:()=>renderRetryQueue(),rackSites:()=>window.renderRackSubpage&&window.renderRackSubpage(),rackEquip:()=>window.renderRackSubpage&&window.renderRackSubpage(),rackCap:()=>window.renderRackSubpage&&window.renderRackSubpage(),snmpUnpolled:()=>renderUnpolled(),snmpPorts:()=>window.updateSnmpPortsTable&&window.updateSnmpPortsTable()};
+function pageParams(key, extra={}){
+  return new URLSearchParams({page:PAGES[key],size:SIZES[key],...extra});
+}
+function serverBar(key,meta){
+  if(!meta)return "";
+  PAGES[key]=meta.page;
+  return pagerBar(key,meta);
+}
+const REDRAW={devices:()=>renderDevices(),backups:()=>loadBackups(),logs:()=>fetchLogs(),audit:()=>loadAudit(),radUsers:()=>loadRadUsers(),radNas:()=>loadRadNas(),radLogins:()=>loadRadAudit(),reports:()=>loadReport(),signins:()=>loadSignins(),jobs:()=>loadJobs(),retry:()=>loadJobs(),rackSites:()=>window.renderRackSubpage&&window.renderRackSubpage(),rackEquip:()=>window.renderRackSubpage&&window.renderRackSubpage(),rackCap:()=>window.renderRackSubpage&&window.renderRackSubpage(),snmpUnpolled:()=>renderUnpolled(),snmpPorts:()=>window.updateSnmpPortsTable&&window.updateSnmpPortsTable()};
 /* after a page change the new page starts at the top of its list: when the list's top has scrolled out of
    sight (the pager sits under it), bring it back below the sticky header */
 function pagerTop(key){

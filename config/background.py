@@ -118,6 +118,8 @@ def start_background():
     from infrastructure.radius.services import prune_old_admin_log, prune_old_logins
     from infrastructure.scheduling.services import change_backup_tick, scheduler_tick
     from infrastructure.snmp.services import snmp_poll_tick
+    from infrastructure.snmp.route_report import route_poll_tick, backup_route_tick
+    from infrastructure.snmp.ip_report import analysis_tick
 
     try:
         close_stale_jobs()
@@ -145,5 +147,8 @@ def start_background():
     _run_forever("blocked-login-audit", container.audit().flush_blocked, 60, first_delay=60)
     _run_forever("break-glass", lambda: container.session_log().check_break_glass(), 60, first_delay=100)
     _run_forever("snmp-poll", snmp_poll_tick, 60, first_delay=45)
+    _run_forever("route-poll", route_poll_tick, 15, first_delay=75)
+    _run_forever("backup-route-index", backup_route_tick, 30, first_delay=60)
+    _run_forever("ip-conflicts", analysis_tick, 60, first_delay=70)
     if settings.PING_SECONDS > 0:
         _run_forever("ping-monitor", ping_monitor_tick, max(5, settings.PING_SECONDS), first_delay=10)

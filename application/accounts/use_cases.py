@@ -27,7 +27,9 @@ class AccountUseCases:
     def user_rows(self):
         return self.queries.user_rows()
 
-    def signin_history(self, account="", result="", q="", limit=500):
+    def signin_history(self, account="", result="", q="", limit=500, *, paging=None):
+        if paging:
+            return self.queries.signin_history(account, result, q, limit, paging=paging)
         return self.queries.signin_history(account, result, q, limit)
 
     def signin_summary(self):

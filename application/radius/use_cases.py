@@ -15,11 +15,14 @@ class RadiusUseCases:
         self.directory, self.admin, self.session_log = directory, admin, session_log
 
     # ---------- RADIUS users ----------
-    def users_page(self, query=""):
-        users = self.directory.list_users((query or "").strip())
+    def users_page(self, query="", *, level="", paging=None):
+        if paging:
+            users, meta = self.directory.paged_users(query.strip(), level, paging)
+        else:
+            users = self.directory.list_users((query or "").strip())
         limits, violations = self.directory.limit_diagnostic()
         deactivation, accepted = self.directory.deactivation_diagnostic()
-        return {"users": users, "levels": rules.LEVELS,
+        return {**({"pagination": meta} if paging else {}), "users": users, "levels": rules.LEVELS,
                 "devices": self.directory.selectable_devices(), "roles": self.directory.distinct_roles(),
                 "limit_violations": violations, "disabled_accepted": accepted,
                 "diagnostics": {"limit_violations": limits, "disabled_accepted": deactivation}}
@@ -87,9 +90,16 @@ class RadiusUseCases:
         self.admin.audit(actor, "user.delete", username, "", ip)
 
     # ---------- NAS Clients ----------
-    def nas_page(self):
+    def nas_page(self, *, query="", paging=None, check=""):
         """The NAS Clients list without shared secrets (one is sent only when asked for: nas_secret)."""
-        return {"devices": self.directory.nas_rows(), "vendors": [{"key": k, "label": v} for k, v in rules.VENDORS],
+        extra = {}
+        if paging:
+            devices, extra["pagination"] = self.directory.paged_nas(query.strip(), paging)
+            if check:
+                extra["already_registered"] = self.directory.nas_exists(check)
+        else:
+            devices = self.directory.nas_rows()
+        return {**extra, "devices": devices, "vendors": [{"key": k, "label": v} for k, v in rules.VENDORS],
                 "roles": self.directory.distinct_roles(), "reload_ok": self.admin.reload_permission_ok()}
 
     def add_nas(self, actor, ip, data):
