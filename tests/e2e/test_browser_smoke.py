@@ -47,6 +47,32 @@ class BrowserSmokeTests(unittest.TestCase):
     def assert_no_page_errors(self):
         self.assertEqual(self.page_errors, [])
 
+    def assert_pager_stays_put(self, key, *, opens_above=False):
+        if not self.page.evaluate("CSS.supports('appearance','base-select')"):
+            return
+        picker = self.page.locator(f'.pager[data-pager="{key}"] select')
+        # Measure the picker after the page's entry animation and font loading.
+        picker.evaluate("""async el => {
+            await document.fonts.ready;
+            const animations=el.closest("main > section")?.getAnimations() || [];
+            await Promise.allSettled(animations.map(a=>a.finished));
+            el.scrollIntoView({block:'end',behavior:'instant'});
+        }""")
+        geometry = """el => [el.getBoundingClientRect().top, el.closest('.pager').offsetHeight,
+            document.scrollingElement.scrollHeight, window.scrollY]"""
+        before = picker.evaluate(geometry)
+        picker.click()
+        options = picker.locator("option")
+        expect(options.first).to_be_in_viewport(ratio=1)
+        expect(options.last).to_be_in_viewport(ratio=1)
+        self.assertEqual(picker.evaluate(geometry), before, key)
+        if opens_above:
+            last = options.last.bounding_box()
+            self.assertLessEqual(last["y"] + last["height"], before[0] + 1)
+        self.page.keyboard.press("Escape")
+        expect(options.first).not_to_be_visible()
+        self.assertEqual(picker.evaluate(geometry), before, key)
+
     def sign_in(self, username, password):
         self.page.goto(f"{BASE_URL}/dashboard", wait_until="domcontentloaded")
         if urlparse(self.page.url).path == "/login":
@@ -502,6 +528,7 @@ class BrowserSmokeTests(unittest.TestCase):
         pager.wait_for()
         self.assertEqual(self.page.locator("#radLoginList tbody tr").count(), 10)
         self.assertIn("30,000", pager.inner_text())
+        self.assert_pager_stays_put("radLogins")
         with self.page.expect_response(lambda r: "/api/radius/audit?" in r.url and "page=2" in r.url):
             pager.get_by_role("button", name="Next").click()
         self.page.locator("#radLoginList tbody tr").first.get_by_text("user-10", exact=True).wait_for()
@@ -562,6 +589,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.page.goto(f"{BASE_URL}/radius/commands")
         expect(self.page.locator("#cmdSessList .cmd-card")).to_have_count(10)
         expect(self.page.locator("#cmdSCount")).to_contain_text("25 sessions")
+        self.assert_pager_stays_put("cmdSess")
         self.page.locator('#cmdSessList .pager button:has-text("Next")').click()
         expect(self.page.locator("#cmdSessList .pg-num")).to_have_text("Page 2 of 3")
         expect(self.page.locator("#cmdSessList")).to_contain_text("user-10")
@@ -1348,6 +1376,7 @@ class BrowserSmokeTests(unittest.TestCase):
         }))
         self.page.goto(f"{BASE_URL}/backups")
         self.page.locator(".bksel").wait_for()
+        self.assert_pager_stays_put("backups")
         result = self.page.evaluate("""async () => {
             const original=api, all=$("#bkAll"), core=$(".bksel");
             try {
@@ -1639,6 +1668,7 @@ class BrowserSmokeTests(unittest.TestCase):
         rows = self.open_live_ports(ports)
         table = self.page.locator("#snmpIfTableWrap")
         first = rows.first.locator("td:first-child b")
+        self.assert_pager_stays_put("snmpPorts")
         table.get_by_role("button", name="Next").click()
         expect(table.locator(".pg-num")).to_have_text("Page 2 of 2")
         heading = table.locator('[data-sort="interface"]')
@@ -2239,24 +2269,10 @@ class BrowserSmokeTests(unittest.TestCase):
         size = dad.locator("#sdPageSize")
         expect(dad.locator(".sd-group")).to_have_count(10)
         custom_picker = self.page.evaluate("CSS.supports('appearance','base-select')")
-        geometry = """el => [el.getBoundingClientRect().top,
-            el.closest('.pager').offsetHeight, document.scrollingElement.scrollHeight]"""
         if custom_picker:
-            # The DAD pager is at the bottom of the document.
-            size.evaluate("el => el.scrollIntoView({block:'end',behavior:'instant'})")
-            before = size.evaluate(geometry)
+            self.assert_pager_stays_put("snmpDuplicates", opens_above=True)
             size.click()
-            options = size.locator("option")
-            expect(options.first).to_be_in_viewport(ratio=1)
-            expect(options.last).to_be_in_viewport(ratio=1)
-            self.assertEqual(size.evaluate(geometry), before)
-            last = options.last.bounding_box()
-            self.assertLessEqual(last["y"] + last["height"], before[0] + 1)
-            self.page.keyboard.press("Escape")
-            expect(options.first).not_to_be_visible()
-            self.assertEqual(size.evaluate(geometry), before)
-            size.click()
-            options.nth(1).click()
+            size.locator("option").nth(1).click()
         else:
             size.select_option("50")
         expect(dad.locator(".sd-group")).to_have_count(50)
@@ -2290,6 +2306,8 @@ class BrowserSmokeTests(unittest.TestCase):
             # The search pager has the whole DAD report below it.
             control.focus()
             control.evaluate("el => el.scrollIntoView({block:'center',behavior:'instant'})")
+            geometry = """el => [el.getBoundingClientRect().top,
+                el.closest('.pager').offsetHeight, document.scrollingElement.scrollHeight]"""
             before = control.evaluate(geometry)
             control.press("Space")
             expect(control.locator("option").last).to_be_in_viewport(ratio=1)
@@ -2692,6 +2710,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.page.locator("#devList .menu-btn").first.wait_for()
         credit = self.page.locator("main .vault-credit")
         next_page = self.page.get_by_role("button", name="Next", exact=True).first
+        self.assert_pager_stays_put("devices")
         for theme in ("light", "dark"):
             self.page.evaluate("(theme) => { localStorage.setItem('dbms_theme', theme); document.documentElement.dataset.theme = theme; }", theme)
             for width in (320, 360, 390, 760):
@@ -2710,6 +2729,8 @@ class BrowserSmokeTests(unittest.TestCase):
                 expect(credit).to_be_in_viewport()
                 expect(next_page).to_be_in_viewport()
                 self.assertLessEqual(next_page.bounding_box()["y"] + next_page.bounding_box()["height"], credit.bounding_box()["y"])
+                if width == 320:
+                    self.assert_pager_stays_put("devices")
         self.page.set_viewport_size({"width": 1440, "height": 900})
         self.assertEqual(credit.evaluate("(el) => getComputedStyle(el).position"), "fixed")
         self.assert_no_page_errors()
