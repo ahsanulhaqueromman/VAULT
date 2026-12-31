@@ -2272,6 +2272,37 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(self.page.locator("#sdPending")).to_have_count(0)
         self.assert_no_page_errors()
 
+    def test_dad_family_coverage_shows_pending_without_extra_polls(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        polls = []
+        report = dict(total=0, priority=0, minutes=20, page=1, pages=1, size=10, groups=[],
+                      coverage=dict(devices=2, total=2, full=1, partial=1, legacy=1, addresses=3, pending_possible=True))
+        def respond(route):
+            if "tier=pending" in route.request.url:
+                return route.fulfill(json={**report, "total":1, "groups":[dict(address="2001:db8::2",
+                    context="",last_seen="2026-01-01T12:00:00Z",members=[])]})
+            route.fulfill(json=report)
+        def details(route):
+            route.fulfill(json={"page":1,"pages":1,"minutes":20,"missing":0,"total":2,"filtered":1,
+                "rows":[{"id":1,"name":"Lab router","ip":"192.0.2.1","reason":"Partial","has_reading":True,
+                         "ipv4":"full","ipv6":"timeout","legacy4":True,"legacy6":False}]})
+        self.page.route("**/api/snmp/duplicate-ips?*", respond)
+        self.page.route("**/api/snmp/ip-refresh", lambda r: (polls.append(1), r.fulfill(json={"status":"idle"})))
+        self.page.route("**/api/snmp/ip-coverage?*", details)
+        self.page.goto(f"{BASE_URL}/ip-search")
+        expect(self.page.locator("#sdPending")).to_contain_text("2001:db8::2")
+        self.page.get_by_role("button",name="1 legacy IPv4",exact=True).click()
+        dialog = self.page.locator("#sdCoverageDetails")
+        expect(dialog).to_contain_text("IPv4 · Full (legacy)")
+        expect(dialog).to_contain_text("IPv6 · Timeout")
+        self.page.locator("#sdCoverageClose").click()
+        self.page.get_by_role("button",name="Coverage · 1 full · 1 partial",exact=True).click()
+        expect(dialog).to_contain_text("IP coverage")
+        self.page.set_viewport_size({"width":320,"height":840})
+        self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),320)
+        self.assertEqual(polls, [])
+        self.assert_no_page_errors()
+
     def test_dad_new_filter_clears_previous_results_and_pager_while_pending(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         pending = []

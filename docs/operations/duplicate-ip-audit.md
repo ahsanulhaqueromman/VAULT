@@ -23,7 +23,10 @@ legacy table. VAULT checks the legacy IPv4 table when the modern table
 contains only IPv6 rows. It also checks the older IPv6 table for global
 addresses when modern IPv6 entries are limited to link-local addresses.
 These checks share the existing poll budget and uptime checks. Missing or
-incomplete SNMP data can still hide a conflict.
+incomplete SNMP data can still hide a conflict. A timeout in one fallback
+does not discard verified results from the other family. The same 96-packet,
+three-second budget covers the address checks. A partial modern family cannot
+be filled with unverified addresses from its older table.
 
 ## Reading the evidence
 
@@ -45,17 +48,28 @@ incomplete SNMP data can still hide a conflict.
   and repointed devices cannot supply current SNMP evidence.
 - **Missing** shows devices without current IP readings and their last poll,
   including disabled, failed, stale and empty readings. Check the indexed
-  backup count and recent route coverage separately.
+  backup count separately. Route and BGP search only use the latest valid indexed backup.
+- **Coverage** shows IPv4 and IPv6 separately. Full means that both families
+  returned address readings without detected gaps. Partial means that at least
+  one reading is available but one or both families are unverified. A router
+  with only IPv4 configured can therefore appear as Partial. A clean empty
+  walk is distinct from an explicit unsupported-object response in the SNMP
+  view, a timeout, or a malformed or incomplete table. Earlier polls have
+  unknown coverage until the next ordinary inventory poll.
+- **Legacy IPv4** lists devices with at least one fresh address from
+  `ipAddrTable`. They can also have verified IPv6. These dialogs read the
+  database without starting another SNMP poll.
 
 ## Missing and intentionally shared addresses
 
 Use the **IP or CIDR** filter inside Duplicate Address Detection to narrow
 the selected report. **Reset** clears it independently of the main search.
 
-When readings lapse, **All** shows **Verification pending** separately
+When readings lapse or a family is incomplete, **All** shows **Verification pending** separately
 (`tier=pending`). Last known members and observation times are paged independently.
 These groups never increase live counts or generate alerts. The next full
-analysis retires the warning after fresh readings rule out the duplicate.
+analysis retires the warning after fresh readings for that same address
+family rule out the duplicate on the original routers.
 Ignored pairs, replaced devices and disabled endpoints are excluded.
 
 The history API (`tier=history`) keeps one observation per canonical IP, context and scope. The

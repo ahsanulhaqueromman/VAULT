@@ -59,7 +59,7 @@ const loadIpSearch=(()=>{
       <div class="ip-results-toolbar">${tabs}<button type="button" class="b ip-mobile-sort" data-ip-sort aria-label="Change IP sort direction">${sortLabel[direction]}</button></div>
       ${rows?`<div class="snmp-result-table"><table aria-label="Matching IP and route evidence"><thead><tr>
       <th>Router Name</th><th>Interface / Protocol</th>${sortHeading(sort,"address","IP / Subnet")}<th>Description</th><th>Status</th><th>Location</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}`:`<p class="sd-empty">${empty}</p>`}
-      <p class="ip-search-note">${num(c.devices)} of ${num(c.total)} devices with IP readings · ${num(c.backup_route_devices)} with indexed backup routes · ${num(c.indexed)} indexed backups · ${num(c.unsupported)} unreadable or unrecognized.</p>
+      <p class="ip-search-note">${num(c.devices)} of ${num(c.total)} devices with IP readings${c.partial?` · ${num(c.partial)} partial`:""} · ${num(c.backup_route_devices)} with indexed backup routes · ${num(c.indexed)} indexed backups · ${num(c.unsupported)} unreadable or unrecognized.</p>
     </section>`;
   }
   function resetSearch(){

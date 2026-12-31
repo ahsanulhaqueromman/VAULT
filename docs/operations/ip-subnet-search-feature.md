@@ -1,7 +1,7 @@
 # IP search and conflict analysis on the testing branch
 
 Use a disposable PostgreSQL database with the normal VAULT environment.
-Apply migrations through `snmp.0019_devicesnmp_failed_since`. Refresh static files
+Apply migrations including `snmp.0021_devicesnmp_ipv4_coverage_devicesnmp_ipv6_coverage`. Refresh static files
 and restart the test web process and existing background worker. No additional
 daemon or network writer is needed. The first pass builds the index incrementally.
 

@@ -129,6 +129,36 @@ def legacy_ipv6(ports, tables):
     return result
 
 
+def modern_coverage(tables, addresses):
+    """Account for orphan columns too. Never replace a partially visible family with legacy data."""
+    keys = {key for column in tables.values() for key in column}
+    v4 = {k for k in keys if k.startswith("1.4.")}
+    v6 = {k for k in keys if k.startswith(("2.16.", "4.20."))}
+    if keys - v4 - v6:
+        return {"ipv4": "partial", "ipv6": "partial"}, False
+    result = {}
+    for family, family_keys in (("ipv4", v4), ("ipv6", v6)):
+        # Diagnostics retain device-reported unicast states, including duplicates.
+        # An excluded or unjoinable key is never proof that an assignment went away.
+        count = sum((":" in address) == (family == "ipv6") for address, _ in addresses)
+        result[family] = ("empty" if not family_keys else
+                          "full" if count == len(family_keys) else "partial")
+    local_only = bool(v6) and all(link_local_index(k) or k.startswith("4.20.") for k in v6)
+    return result, local_only
+
+
+def legacy_coverage(tables, addresses, family, unavailable):
+    """A clean empty walk does not establish support or prove that the family is unused."""
+    if family == "ipv4":
+        required, optional = (V4_INDEX, V4_ADDR), V4_MASK
+    else:
+        required, optional = (V6_STATUS, V6_ANYCAST), V6_PREFIX
+    keys = set(tables[optional]).union(*(tables[root] for root in required))
+    if keys:
+        return "full" if len(addresses) == len(keys) else "partial"
+    return "unsupported" if all(root in unavailable for root in required) else "empty"
+
+
 def _state(port):
     if port.admin_status == "down":
         return "admin-down"

@@ -200,6 +200,7 @@ class SnmpSnapshot:
     stack_members: Optional[dict] = None  # None = unavailable/incomplete; map = complete member table
     stack_table: str = ""
     ip_inventory: Optional["AddressInventory"] = None
+    ip_coverage: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

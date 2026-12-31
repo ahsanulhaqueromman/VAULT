@@ -65,8 +65,9 @@ def ip_refresh(request):
 
 @api(GET="operator")
 def missing_ip_devices(request):
-    """Missing complement of fleet IP address coverage, read-only."""
-    data=container.snmp().missing_ip_devices(page=request.GET.get("page",1),size=request.GET.get("size",10))
+    """Read-only inventory and per-family coverage from the last poll."""
+    data = container.snmp().missing_ip_devices(page=request.GET.get("page", 1), size=request.GET.get("size", 10),
+                                               scope=request.GET.get("scope", "missing"))
     return JsonResponse(data,headers={"Cache-Control":"private, no-store"})
 
 

@@ -73,6 +73,7 @@ class CodecTests(unittest.TestCase):
                 ("1.3.6.1.2.1.4.20.1.1.10.0.0.1", codec._tlv(codec.TAG_IP_ADDRESS, bytes((10, 0, 0, 1)))),
                 ("1.3.6.1.2.1.99.0", codec._tlv(codec.TAG_NO_SUCH_OBJECT, b"")),
                 ("1.3.6.1.2.1.100.0", codec._tlv(codec.TAG_END_OF_MIB_VIEW, b"")),
+                ("1.3.6.1.2.1.101.0", codec._tlv(codec.TAG_NO_SUCH_INSTANCE, b"")),
             ],
             error_status=0,
             error_index=0,
@@ -92,6 +93,8 @@ class CodecTests(unittest.TestCase):
         self.assertEqual(vals["1.3.6.1.2.1.4.20.1.1.10.0.0.1"], "10.0.0.1")
         self.assertIs(vals["1.3.6.1.2.1.99.0"], codec.NO_SUCH)
         self.assertIs(vals["1.3.6.1.2.1.100.0"], codec.END_OF_MIB)
+        self.assertIs(vals["1.3.6.1.2.1.101.0"], codec.NO_SUCH)
+        self.assertEqual([resp.varbinds[i][0] for i in resp.no_such_objects], ["1.3.6.1.2.1.99.0"])
 
     def test_negative_and_zero_integer_encoding(self):
         for n in (0, 1, -1, 127, 128, -128, -129, 65535, -65535):

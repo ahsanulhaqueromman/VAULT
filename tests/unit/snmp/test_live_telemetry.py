@@ -220,6 +220,50 @@ class LiveTelemetryTests(unittest.TestCase):
         self.tables[ips.V6_LOWER] = OperationFailed("unsupported")
         self.assertEqual(len(self.client.poll_inventory(self.target).ip_inventory.rows), 1)
 
+    def test_modern_partial_preserves_valid_rows_without_legacy_override(self):
+        self.client._get = Mock(return_value={mib.OID_SYS_UPTIME: 5000})
+        keys = [f"1.4.10.0.0.{i}" for i in range(1, 5)]
+        self.tables[ips.IP_INDEX] = dict.fromkeys(keys, 11)
+        self.tables[ips.IP_TYPE] = dict(zip(keys, (1, 1, 2, 1)))
+        self.tables[ips.IP_STATUS] = dict(zip(keys, (1, 3, 1)))
+        self.tables[ips.V4_INDEX] = {"10.0.0.4":11}
+        self.tables[ips.V4_ADDR] = {"10.0.0.4":"10.0.0.4"}
+        snapshot = self.client.poll_inventory(self.target)
+        self.assertEqual(snapshot.ip_coverage, {"ipv4":"partial", "ipv6":"empty"})
+        self.assertEqual([(r["address"], r["address_status"]) for r in snapshot.ip_inventory.rows],
+                         [("10.0.0.1","preferred"), ("10.0.0.2","invalid")])
+        self.assertNotIn(ips.V4_INDEX, self.requested)
+
+    def test_ipv4_timeout_does_not_hide_verified_legacy_ipv6(self):
+        self.client._get = Mock(return_value={mib.OID_SYS_UPTIME: 5000})
+        key = "42.32.1.13.184." + "0."*11 + "9"
+        self.tables[ips.V4_INDEX] = OperationFailed("SNMP timeout")
+        self.tables[ips.V6_LOWER] = {"42":ips.IF_INDEX+"11"}
+        self.tables[ips.V6_ANYCAST] = {key:2}
+        self.tables[ips.V6_STATUS] = {key:1}
+        snapshot = self.client.poll_inventory(self.target)
+        self.assertEqual(snapshot.ip_coverage, {"ipv4":"timeout", "ipv6":"full"})
+        self.assertEqual([(r["address"],r["source"]) for r in snapshot.ip_inventory.rows],
+                         [("2001:db8::9","ipv6AddrTable")])
+
+    def test_address_walk_distinguishes_no_object_empty_and_timeout(self):
+        ports = mib.parse_interfaces({"type":{"11":6}, "name":{"11":"Eth11"}})
+        args = (self.socket, None, self.target.ip, self.target, ports, 5000)
+        for status, error in (("timeout", TimeoutError()), ("partial", OperationFailed("incomplete"))):
+            self.client._pdu_request = Mock(side_effect=error)
+            coverage = {}
+            self.assertIsNone(self.client._poll_addresses(*args, coverage))
+            self.assertEqual(coverage, {"ipv4":status,"ipv6":status})
+            self.assertEqual(self.client._pdu_request.call_count, 1)
+        for expected, missing in (("unsupported",True), ("empty",False)):
+            def absent(sock, addr, ip, target, tag, oids, **kwargs):
+                return SimpleNamespace(error_status=0, varbinds=[(oid,codec.NO_SUCH) for oid in oids],
+                                       no_such_objects=set(range(len(oids))) if missing else set())
+            self.client._pdu_request = absent
+            coverage = {}
+            self.assertIsNone(self.client._poll_addresses(*args, coverage))
+            self.assertEqual(coverage, {"ipv4":expected, "ipv6":expected})
+
     def test_link_local_ipv6_keeps_separate_port_scopes(self):
         ports = mib.parse_interfaces({"type":{"11":6, "12":6}, "name":{"11":"Eth11","12":"Eth12"}})
         key = "4.20.254.128." + "0."*13 + "1.0.0.0."
