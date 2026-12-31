@@ -59,8 +59,6 @@ class DeviceSnmp(models.Model):
     last_poll_at = models.DateTimeField(null=True, blank=True)
     failed_since = models.DateTimeField(null=True, blank=True)
     last_status = models.CharField(max_length=16, blank=True, default="")
-    ipv4_coverage = models.CharField(max_length=12, default="unknown")
-    ipv6_coverage = models.CharField(max_length=12, default="unknown")
     last_error = models.CharField(max_length=255, blank=True, default="")
     port_count = models.PositiveIntegerField(default=0)
     ports_up = models.PositiveIntegerField(default=0)
