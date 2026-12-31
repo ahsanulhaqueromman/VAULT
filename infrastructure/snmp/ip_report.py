@@ -466,7 +466,6 @@ WITH ranked AS MATERIALIZED (
     FROM (SELECT * FROM ranked WHERE rank=1) a
     FULL JOIN bindings b ON b.dev=a.device_id AND b.address=a.address AND b.port_key=a.port_key
         AND (a.context='' OR a.context=b.context) AND b.ownership!='nat'
-        AND b.captured_at>=a.polled_at
     -- A backup may supplement a matching live binding, never create an interface owner.
     WHERE (a.id IS NOT NULL OR b.ownership='nat')
       AND (coalesce(a.scope,'')='' OR (a.address_status='duplicate' AND NOT a.stale))
@@ -857,7 +856,7 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
     )
     live_binding = rows.filter(
         device_id=OuterRef("snapshot__device_id"), port_key=OuterRef("port_key"),
-        address=OuterRef("address"), polled_at__lte=OuterRef("snapshot__captured_at"),
+        address=OuterRef("address"),
     ).filter(Q(context="") | Q(context=OuterRef("context")))
     if tier == "backup":
         configs = configs.filter(protocol="Interface IP", ownership__in=("assigned", "shared"))

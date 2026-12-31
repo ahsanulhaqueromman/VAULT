@@ -60,22 +60,32 @@ class DjangoBackupStats:
 
 class ServerHealth:
     def disk_usage(self):
-        """Free space where the backups are stored (no recursive scan: cheap on every refresh)."""
+        """Free space where the backups are stored (cached 60s to avoid per-tab stat churn)."""
+        hit = cache.get("dash-disk-usage")
+        if hit is not None:
+            return hit
         path = settings.BACKUP_DIR if settings.BACKUP_DIR.exists() else settings.DATA_DIR
         try:
             disk = shutil.disk_usage(str(path))
         except OSError:
             return None
-        return disk.total, disk.used, disk.free
+        result = (disk.total, disk.used, disk.free)
+        cache.set("dash-disk-usage", result, 60)
+        return result
 
     def database(self):
-        """Size of the application database (PostgreSQL)."""
+        """Size of the application database (PostgreSQL), cached 60s."""
+        hit = cache.get("dash-db-size")
+        if hit is not None:
+            return hit
         name = str(settings.DATABASES["default"].get("NAME", ""))
         try:
             if connection.vendor == "postgresql":
                 with connection.cursor() as cur:
                     cur.execute("SELECT pg_database_size(current_database())")
-                    return {"engine": "PostgreSQL", "name": name, "bytes": int(cur.fetchone()[0] or 0)}
+                    result = {"engine": "PostgreSQL", "name": name, "bytes": int(cur.fetchone()[0] or 0)}
+                    cache.set("dash-db-size", result, 60)
+                    return result
         except Exception:
             logging.getLogger("dbms").warning("Could not read the database size", exc_info=True)
         return {"engine": connection.vendor, "name": name, "bytes": None}

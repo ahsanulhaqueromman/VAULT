@@ -834,7 +834,9 @@ class SnmpUseCases:
             interval = int(self.settings_store.get("snmp_poll_minutes") or 30) if self.settings_store else 30
         except (ValueError, TypeError):
             interval = 30
-        minutes = max(15, min(360, interval)) + 5
+        # Keep readings valid across 2 full poll cycles (matching snmp-audit.sql) so slow fleet
+        # sweeps do not briefly drop trailing devices out of IP Search and DAD coverage.
+        minutes = max(15, min(360, interval)) * 2
         now = self.clock()
         return now, minutes
 

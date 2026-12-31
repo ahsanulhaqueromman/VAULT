@@ -38,9 +38,9 @@ WORKER_LOCK = 81406272
 logger = logging.getLogger("dbms")
 
 
-def read_transaction(view):
+def read_transaction(view=None):
     """Keep a report row lease through its page/detail assembly."""
-    return transaction.atomic(view)
+    return transaction.atomic() if view is None else transaction.atomic(view)
 
 
 def _json(value):
@@ -576,9 +576,9 @@ def detail(
     }
 
 
-def export_rows(report, result="", q=""):
+def export_rows(report, result="", q="", user="", device=""):
     """One ordered, streaming left join also includes sessions with no commands."""
-    rows = _matching(report, result, q).order_by("-active", "-sort_at", "-id", "event_rows__position")
+    rows = _matching(report, result, q, user, device).order_by("-active", "-sort_at", "-id", "event_rows__position")
     records = rows.values_list("pk", "summary", "event_rows__payload").iterator(chunk_size=250)
     for _, group in groupby(records, key=lambda record: record[0]):
         _, summary, first = next(group)

@@ -46,27 +46,132 @@ if [ "$known" != 1 ]; then
   exit 2
 fi
 
-# 2. already set (not commented out) inside the file?
-if grep -Eq '^[[:space:]]*require_message_authenticator[[:space:]]*=' "$CONF" \
-   && grep -Eq '^[[:space:]]*limit_proxy_state[[:space:]]*=' "$CONF"; then
+# 2. verify and enforce both settings inside security { } (rejecting "no"/"false" or directives outside security { })
+TMP="$(mktemp)"
+trap 'rm -f "$TMP"' EXIT
+
+awk '
+function norm_val(line,   v) {
+  sub(/#.*/, "", line)
+  sub(/^[^=]*=/, "", line)
+  gsub(/^[ \t]+|[ \t]+$/, "", line)
+  gsub(/^["'\'']|["'\'']$/, "", line)
+  return tolower(line)
+}
+function is_safe(val) {
+  return (val == "auto" || val == "yes" || val == "true")
+}
+function count_char(s, ch,   t) {
+  t = s
+  return gsub(ch, "", t)
+}
+BEGIN {
+  found_sec = 0; in_sec = 0; depth = 0
+  has_req = 0; has_lim = 0; changed = 0
+}
+{
+  code = $0
+  sub(/#.*/, "", code)
+
+  if (!in_sec && !found_sec && code ~ /^[ \t]*security[ \t]*\{/) {
+    found_sec = 1
+    in_sec = 1
+    depth = count_char(code, "\\{") - count_char(code, "\\}")
+    if (depth <= 0) {
+      # Single-line empty/inline security { } block: expand cleanly
+      sub(/\}[ \t]*$/, "", $0)
+      print $0
+      print "\t# BdREN VAULT: BlastRADIUS (CVE-2024-3596), see deploy/radius/enable_blastradius.sh"
+      print "\trequire_message_authenticator = auto"
+      print "\tlimit_proxy_state = auto"
+      print "}"
+      has_req = 1; has_lim = 1; changed = 1; in_sec = 0
+      next
+    }
+    print
+    next
+  }
+
+  if (in_sec) {
+    opens = count_char(code, "\\{")
+    closes = count_char(code, "\\}")
+    next_depth = depth + opens - closes
+
+    if (depth == 1 && opens == 0 && closes == 0) {
+      if (code ~ /^[ \t]*require_message_authenticator[ \t]*=/) {
+        val = norm_val($0)
+        if (is_safe(val)) {
+          has_req = 1
+          print
+        } else if (!has_req) {
+          match($0, /^[ \t]*/)
+          indent = substr($0, RSTART, RLENGTH)
+          print indent "require_message_authenticator = auto"
+          has_req = 1
+          changed = 1
+        } else {
+          print "\t# disabled by enable_blastradius.sh: " $0
+          changed = 1
+        }
+        next
+      }
+      if (code ~ /^[ \t]*limit_proxy_state[ \t]*=/) {
+        val = norm_val($0)
+        if (is_safe(val)) {
+          has_lim = 1
+          print
+        } else if (!has_lim) {
+          match($0, /^[ \t]*/)
+          indent = substr($0, RSTART, RLENGTH)
+          print indent "limit_proxy_state = auto"
+          has_lim = 1
+          changed = 1
+        } else {
+          print "\t# disabled by enable_blastradius.sh: " $0
+          changed = 1
+        }
+        next
+      }
+    }
+
+    if (next_depth <= 0) {
+      if (!has_req || !has_lim) {
+        print "\t# BdREN VAULT: BlastRADIUS (CVE-2024-3596), see deploy/radius/enable_blastradius.sh"
+        if (!has_req) print "\trequire_message_authenticator = auto"
+        if (!has_lim) print "\tlimit_proxy_state = auto"
+        changed = 1
+      }
+      in_sec = 0
+      depth = 0
+      print
+      next
+    }
+
+    depth = next_depth
+    print
+    next
+  }
+
+  print
+}
+END {
+  if (!found_sec) exit 10
+  if (!changed) exit 20
+}
+' "$CONF" > "$TMP"
+awk_rc=$?
+if [ "$awk_rc" -eq 10 ]; then
+  fail "no security { } section in $CONF"
+elif [ "$awk_rc" -eq 20 ]; then
   ok "BlastRADIUS protection already set in $CONF (FreeRADIUS ${VERSION:-?})"
   exit 0
+elif [ "$awk_rc" -ne 0 ]; then
+  fail "could not parse $CONF"
 fi
-grep -Eq '^[[:space:]]*security[[:space:]]*\{' "$CONF" || fail "no security { } section in $CONF"
 
 BACKUP="$CONF.vault-$(date +%Y%m%d%H%M%S)"
 cp -p "$CONF" "$BACKUP" || fail "could not back up $CONF"
-TMP="$(mktemp)"
-awk -v need_req="$(grep -Eq '^[[:space:]]*require_message_authenticator[[:space:]]*=' "$CONF" && echo 0 || echo 1)" \
-    -v need_lim="$(grep -Eq '^[[:space:]]*limit_proxy_state[[:space:]]*=' "$CONF" && echo 0 || echo 1)" '
-  { print }
-  !done && /^[ \t]*security[ \t]*\{/ {
-    print "\t# BdREN VAULT: BlastRADIUS (CVE-2024-3596), see deploy/radius/enable_blastradius.sh"
-    if (need_req) print "\trequire_message_authenticator = auto"
-    if (need_lim) print "\tlimit_proxy_state = auto"
-    done = 1
-  }' "$CONF" > "$TMP" && cat "$TMP" > "$CONF"
-rm -f "$TMP"
+cat "$TMP" > "$CONF" || fail "could not write $CONF"
 
 # 3. does FreeRADIUS accept it?
 if ! "$BIN" -C >/dev/null 2>&1; then

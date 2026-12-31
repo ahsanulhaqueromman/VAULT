@@ -12,14 +12,14 @@ const loadIpSearch=(()=>{
     const sort={k:direction==="relevance"?null:"address",dir:direction==="desc"?-1:1};
     const sortLabel={relevance:"Sort by IP",asc:"IP ↑ Ascending",desc:"IP ↓ Descending"};
     const status={up:["Up","up"],down:["Down","down"],"admin-down":["Admin Down","admin"],stale:["Stale","unknown"]};
-    const stamp=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit",hour12:true});
+    const stamp=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit",hour12:true,hourCycle:"h12"});
     const rows=r.rows.map(m=>{
       const reported=m.address_status;
       const [label,tone]=status[m.state]||["Unknown","unknown"];
       const addressNote={duplicate:"Duplicate address",deprecated:"Deprecated address",tentative:"Tentative address",invalid:"Invalid address",inaccessible:"Inaccessible address",optimistic:"Optimistic address"}[reported];
       const showAddressNote=addressNote&&!(reported==="inaccessible"&&["down","admin-down"].includes(m.state));
       const backup=m.state==="backup";
-      const when=t=>stamp.format(new Date(t)).replace(/\b(am|pm)\b/gi,part=>part.toUpperCase())+" BDT";
+      const when=t=>{const d=new Date(t);return Number.isFinite(d.getTime())?stamp.format(d).replace(/\b(am|pm)\b/gi,part=>part.toUpperCase())+" BDT":"—";};
       const isInterface=m.kind==="interface"||!m.kind;
       const statusCell=backup||!isInterface?'<span class="ip-na">N/A</span>':
         `<span class="sd-badge ${tone}">${label}</span>`;

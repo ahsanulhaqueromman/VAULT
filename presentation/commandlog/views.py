@@ -78,6 +78,7 @@ def commands(request):
 def dismiss_note(request, note):
     if not session_log.dismiss_note(note):
         raise Http404
+    record_audit(request, "syslog.dismiss_note", note, "Dismissed syslog notice")
     return JsonResponse({"ok": True})
 
 
@@ -173,7 +174,6 @@ def _report_session(s):
 
 
 @api(GET="admin")
-@container.session_reports().read_transaction
 def session_report(request):
     """Server-side session pages tied to a stable report generation."""
     service = container.session_reports()
@@ -191,42 +191,48 @@ def session_report(request):
         raise ApiError(400, "Invalid report identifier.")
     if row and not report_id:
         raise ApiError(400, "Select a report before opening a session.")
-    if report_id:
+    if not report_id:
+        # Run request_report outside read_transaction so QUEUE_LOCK releases before reading pages.
+        now = timezone.now()
+        until = min(when["until"] or now, now)
+        created = service.request_report(request.user.pk, scope, {"since": when["since"].isoformat(),
+            "until": until.isoformat(), "now": now.isoformat(), "include_open": when["until"] is None,
+            "public": shown}, refresh=request.GET.get("refresh") == "1")
+        if created is None:
+            raise ApiError(429, "Session report queue is busy. Try again shortly.")
+        if created.state != "ready":
+            return JsonResponse({"report": created.pk, "state": created.state, "period": shown},
+                                status=202 if created.state != "failed" else 200)
+        report_id = created.pk
+    with service.read_transaction():
         report = service.get(request.user.pk, report_id, scope, lock=True)
         if report is None:
             raise ApiError(404, "This report expired. Refresh to create a new report.")
-    else:
-        now = timezone.now()
-        until = min(when["until"] or now, now)
-        report = service.request_report(request.user.pk, scope, {"since": when["since"].isoformat(),
-            "until": until.isoformat(), "now": now.isoformat(), "include_open": when["until"] is None,
-            "public": shown}, refresh=request.GET.get("refresh") == "1")
-        if report is None:
-            raise ApiError(429, "Session report queue is busy. Try again shortly.")
-    if report.state != "ready":
-        return JsonResponse({"report": report.pk, "state": report.state, "period": shown}, status=202 if report.state != "failed" else 200)
-    changes_only = request.GET.get("changes_only") == "1"
-    if row:
-        locate = request.GET.get("locate") == "1"
-        if request.GET.get("group") == "command_sessions":
-            item = service.detail(report, row, number, size, changes_only,
-                                  command_filter=request.GET.get("filter", ""), q=q, locate_match=locate)
-        else:
-            item = service.detail(report, row, number, size, changes_only, q if locate else "")
-        if item is None:
-            raise Http404
-        return JsonResponse({"report": report.pk, "state": "ready", "session": _report_session(item), "period": shown})
-    result = service.page(report, number, size, result=request.GET.get("filter", ""),
-                          user=request.GET.get("user", "").strip()[:64], device=request.GET.get("device", "").strip()[:45],
-                          group=request.GET.get("group", "session"), focus=request.GET.get("focus", "")[:200],
-                          q=q, changes_only=changes_only, printing=request.GET.get("print") == "1")
-    for item in result.get("sessions", []):
-        _report_session(item)
-    for action in result.get("actions", []):
-        _report_command(action)
-    for group in result.get("groups", []):
-        group["last"] = _report_time(group["last"])
-    return JsonResponse({**result, "period": shown, "state": "ready", "as_of": report.period.get("now")})
+        if report.state != "ready":
+            return JsonResponse({"report": report.pk, "state": report.state, "period": shown},
+                                status=202 if report.state != "failed" else 200)
+        changes_only = request.GET.get("changes_only") == "1"
+        if row:
+            locate = request.GET.get("locate") == "1"
+            if request.GET.get("group") == "command_sessions":
+                item = service.detail(report, row, number, size, changes_only,
+                                      command_filter=request.GET.get("filter", ""), q=q, locate_match=locate)
+            else:
+                item = service.detail(report, row, number, size, changes_only, q if locate else "")
+            if item is None:
+                raise Http404
+            return JsonResponse({"report": report.pk, "state": "ready", "session": _report_session(item), "period": shown})
+        result = service.page(report, number, size, result=request.GET.get("filter", ""),
+                              user=request.GET.get("user", "").strip()[:64], device=request.GET.get("device", "").strip()[:45],
+                              group=request.GET.get("group", "session"), focus=request.GET.get("focus", "")[:200],
+                              q=q, changes_only=changes_only, printing=request.GET.get("print") == "1")
+        for item in result.get("sessions", []):
+            _report_session(item)
+        for action in result.get("actions", []):
+            _report_command(action)
+        for group in result.get("groups", []):
+            group["last"] = _report_time(group["last"])
+        return JsonResponse({**result, "period": shown, "state": "ready", "as_of": report.period.get("now")})
 
 
 @api(GET="admin")
@@ -275,7 +281,7 @@ def session_report_export(request):
                          basis, "Yes" if event.get("risky") else "No", event["report_row_id"], event["position"] + 1)
                 yield writer.writerow([_report_time(event["ts"]), *(csv_safe(str(v or "")) for v in cells)])
             return
-        for session, events in service.export_rows(report, result, q):
+        for session, events in service.export_rows(report, result, q, user, device):
             common = [session.get("username", ""), session.get("device", ""), session.get("device_ip", ""), session.get("source_ip", "")]
             def line(at, kind, command="", status="", source=None):
                 fields = [*common[:3], source or common[3], kind, command, status, coverage]

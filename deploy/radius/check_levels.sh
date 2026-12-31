@@ -120,17 +120,17 @@ fi
 
 # ---- 4. group attributes -------------------------------------------------------------------------
 say "4. What each access level sends to the devices"
-EXPECTED="super-admin|Cisco-AVPair|+=|shell:priv-lvl=15
+EXPECTED="super-admin|Cisco-AVPair|:=|shell:priv-lvl=15
 super-admin|Huawei-Exec-Privilege|:=|15
 super-admin|Mikrotik-Group|:=|full
 super-admin|Juniper-Local-User-Name|:=|super-user
 super-admin|Fortinet-Group-Name|:=|super_admin
-read-write|Cisco-AVPair|+=|shell:priv-lvl=7
+read-write|Cisco-AVPair|:=|shell:priv-lvl=7
 read-write|Huawei-Exec-Privilege|:=|2
 read-write|Mikrotik-Group|:=|write
 read-write|Juniper-Local-User-Name|:=|operator
 read-write|Fortinet-Group-Name|:=|rw_admin
-read-only|Cisco-AVPair|+=|shell:priv-lvl=1
+read-only|Cisco-AVPair|:=|shell:priv-lvl=1
 read-only|Huawei-Exec-Privilege|:=|1
 read-only|Mikrotik-Group|:=|read
 read-only|Juniper-Local-User-Name|:=|read-only
@@ -152,8 +152,8 @@ while IFS='|' read -r g a o v; do
   fi
 done <<<"$EXPECTED"
 if [ "${#WEAK_OPS[@]}" -gt 0 ]; then
-  bad "${#WEAK_OPS[@]} level attribute(s) use '=' instead of ':=', so a level set anywhere else wins over the panel (${WEAK_OPS[0]}, ...)" \
-      "sudo -u postgres psql $DB_NAME -c \"UPDATE radgroupreply SET op=':=' WHERE op='=' AND groupname IN ('super-admin','read-write','read-only');\""
+  bad "${#WEAK_OPS[@]} level attribute(s) do not use ':=' (${WEAK_OPS[0]}, ...)" \
+      "sudo -u vault /opt/vault/.venv/bin/python /opt/vault/manage.py seed_groups"
 fi
 [ "$GROUP_OK" = 1 ] && ok "super-admin, read-write and read-only send the right level to every vendor"
 printf '\n  %-12s %-18s %-24s %-12s %-12s %s\n' "LEVEL" "CISCO" "HUAWEI" "JUNIPER" "MIKROTIK" "FORTINET"

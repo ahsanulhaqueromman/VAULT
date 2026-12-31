@@ -5,6 +5,7 @@ the server. Never sends SetRequest packets.
 """
 from dataclasses import replace
 import ipaddress
+import logging
 import secrets
 import socket
 import threading
@@ -16,6 +17,8 @@ from domain.snmp import codec, ip_inventory as ips, mib
 from domain.snmp.entities import SnmpSnapshot
 from domain.snmp.live_pages import physical_counts
 from infrastructure.snmp import v3_crypto
+
+logger = logging.getLogger(__name__)
 
 MAX_UDP_PACKET = 65507
 MAX_WALK_ROWS = 5000
@@ -1281,15 +1284,14 @@ class UdpSnmpClient:
         """Best-effort extension to the same inventory poll. No per-port requests."""
         if not ports or uptime is None:
             return None
-        bounded = _OptionalTableSocket(sock, 96, deadline=time.monotonic() + 3)
+        budget_s = min(15.0, max(10.0, float(target.timeout_s) * 4.0))
+        bounded = _OptionalTableSocket(sock, 256, deadline=time.monotonic() + budget_s)
         bounded.allow_v3_resync = False
-        target = replace(target, retries=0)
+        target = replace(target, retries=min(1, max(0, int(target.retries))))
         args = (bounded, addr, pinned_ip, target)
         try:
             modern = (ips.IP_INDEX, ips.IP_TYPE, ips.IP_STATUS, ips.IP_ROW, ips.IP_PREFIX)
-            # Leave room for the final uptime check on large tables without
-            # increasing the deadline, retries or per-device packet budget.
-            tables = self._walk_columns(*args, modern, repetitions=8, fallback_repetitions=5)
+            tables = self._walk_columns(*args, modern, repetitions=16, fallback_repetitions=6)
             source = "ipAddressTable"
             # A partial modern table must never be bypassed via the legacy one.
             if not any(tables.values()):
@@ -1303,7 +1305,8 @@ class UdpSnmpClient:
             end = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
             if type(end) is not int or end < uptime:
                 return None
-        except (OperationFailed, OSError, ValueError, TypeError):
+        except (OperationFailed, OSError, ValueError, TypeError) as exc:
+            logger.warning("SNMP address walk incomplete for %s: %s", target.ip, exc)
             return None
         # Some agents publish the two families in different tables. Never
         # bypass a partial modern family or its anycast/invalid exclusions.

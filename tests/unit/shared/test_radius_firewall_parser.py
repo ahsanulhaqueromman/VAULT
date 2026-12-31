@@ -70,6 +70,18 @@ class RadiusFirewallParserTests(unittest.TestCase):
             self.assertIn("Unrestricted RADIUS client network", result.stderr)
             self.assertEqual(result.stdout, "")
 
+    def test_overbroad_prefix_and_special_ranges_fail_closed(self):
+        for bad_net in ("0.0.0.0/1", "128.0.0.0/1", "10.0.0.0/7", "::/1", "2001:db8::/31"):
+            with self.subTest(bad_net=bad_net):
+                result = self.parse(self.local + self.dynamic, bad_net)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Unrestricted RADIUS client network", result.stderr)
+        for bad_addr in ("224.0.0.1/32", "169.254.1.1/32", "fe80::1/128"):
+            with self.subTest(bad_addr=bad_addr):
+                result = self.parse(self.local + self.dynamic, bad_addr)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Invalid RADIUS client address", result.stderr)
+
     def test_modified_or_duplicate_managed_block_fails_closed(self):
         for malformed in (
             self.dynamic.replace("dbms_dynamic_clients", "unknown_lookup"),

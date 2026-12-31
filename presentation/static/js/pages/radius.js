@@ -475,8 +475,10 @@ display users`]]},
     ["RADIUS server and login","VAULT sends the group full, write or read; these groups exist on every RouterOS.",
 `/radius add address=${v.server} secret="${v.secret}" service=login timeout=3s
 /user aaa set use-radius=yes default-group=read`],
-    ["Good to know","RouterOS logs in with MS-CHAPv2, answered by the NT hash VAULT stores with every password. RouterOS checks its local users first: a local user with the same name as a VAULT user hides the RADIUS one. Behind NAT, register the NAT address in NAS. If the server log shows no error but the login still fails, the router is waiting for a Message-Authenticator in the answer:",
-`/radius set [find address=${v.server}] require-message-auth=no`],
+    ["Good to know","RouterOS logs in with MS-CHAPv2, answered by the NT hash VAULT stores with every password. RouterOS checks its local users first: a local user with the same name as a VAULT user hides the RADIUS one. Behind NAT, register the NAT address in NAS. RouterOS 7.15+ requires Message-Authenticator in RADIUS answers (BlastRADIUS / CVE-2024-3596) - do not disable require-message-auth on the router. If logins fail with no server error, upgrade FreeRADIUS to 3.2.5+ on the VAULT server and enable BlastRADIUS protection:",
+`# On the VAULT server (not RouterOS):
+sudo apt update && sudo apt install --only-upgrade freeradius
+sudo bash /opt/vault/deploy/radius/enable_blastradius.sh`],
     ["Test","Log in with a VAULT RADIUS user (SSH, Winbox or web), then:",`/user active print`]]},
   {key:"fortigate",label:"FortiGate",match:["fortinet"],steps:v=>[
     ["RADIUS server",`source-ip = the address in NAS (${v.ip}).`,

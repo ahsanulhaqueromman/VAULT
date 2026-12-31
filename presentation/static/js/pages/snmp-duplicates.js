@@ -12,8 +12,8 @@ const loadIpDuplicates=(()=>{
   let subnet="", displayed=null;
   const error=$("#sdLoadError");
   const statuses={up:"Up",down:"Down","admin-down":"Admin Down",unknown:"Unknown",backup:"Backup Only",stale:"Stale"};
-  const formatter=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit",hour12:true});
-  const stamp=date=>formatter.format(date).replace(/\b(am|pm)\b/gi,part=>part.toUpperCase());
+  const formatter=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit",hour12:true,hourCycle:"h12"});
+  const stamp=date=>Number.isFinite(date?.getTime?.())?formatter.format(date).replace(/\b(am|pm)\b/gi,part=>part.toUpperCase()):"—";
   // The dashboard can still open a High Risk report directly.
   const initialTier=new URLSearchParams(location.search).get("tier");
   let tier=["risk","other","ignored"].includes(initialTier)?initialTier:"all";

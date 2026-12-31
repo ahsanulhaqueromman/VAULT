@@ -29,7 +29,10 @@ LABELS = {"power": "Power supply", "fan": "Fan", "temperature": "Temperature", "
 TITLES = {"power": "Power supply fault", "fan": "Fan fault", "temperature": "Temperature alarm",
           "optical": "Optical power alert", "cpu": "High CPU"}
 SEVERITY = {"power": "critical", "fan": "critical", "temperature": "critical", "optical": "warning", "cpu": "warning"}
+from domain.commandlog.syslog_parsers import redact_command
+
 MAX_TEXT = 300
+MAX_SCAN = 1024
 # Alarms that ring in the browser (a popup and a sound on every open screen) until someone silences them. CPU
 # goes up and down with the load, so it only shows in the bell and on the Dashboard.
 RINGS = ("power", "fan", "temperature")
@@ -181,8 +184,10 @@ def parse(message):
     """One syslog message (bytes or str) -> {"kind", "part", "state", "text"}, or None when it is not a hardware
     alarm (or is about a person's command or login)."""
     if isinstance(message, bytes):
-        message = message.decode("utf-8", "replace")
-    text = _clean(_PRI.sub("", message or ""))
+        message = message[: MAX_SCAN * 2].decode("utf-8", "replace")
+    elif message and len(message) > MAX_SCAN * 2:
+        message = message[: MAX_SCAN * 2]
+    text = _clean(_PRI.sub("", message or ""))[:MAX_SCAN]
     if not text:
         return None
     # keep the message from its name on (%FAC-N-NAME / MODULE/n/name / CHASSISD_), without the date and host before it
@@ -190,7 +195,7 @@ def parse(message):
     body = text[start.start():] if start else text
     if not body or _USER_ACTION.search(body):
         return None
-    optical = None if _USER_ACTION.search(text) else _optical(body)
+    optical = None if (start and _USER_ACTION.search(text[:start.start()])) else _optical(body)
     if optical is not None:
         return optical
     if _LINK_FLAP.search(body):
@@ -201,7 +206,7 @@ def parse(message):
     state = _state(body)
     if state is None:                      # e.g. "Fan speed set to 4200 RPM": information, not an alarm
         return None
-    return {"kind": kind, "part": _part(body, kind), "state": state, "text": body[:MAX_TEXT]}
+    return {"kind": kind, "part": _part(body, kind), "state": state, "text": redact_command(body, MAX_TEXT)}
 
 
 def label(kind, part):

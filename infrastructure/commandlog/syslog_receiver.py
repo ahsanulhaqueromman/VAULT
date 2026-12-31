@@ -237,6 +237,13 @@ class Receiver:
             conn.close()
             return
         conn.setblocking(False)
+        try:
+            conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            for opt, val in (("TCP_KEEPIDLE", 60), ("TCP_KEEPINTVL", 15), ("TCP_KEEPCNT", 4)):
+                if hasattr(socket, opt):
+                    conn.setsockopt(socket.IPPROTO_TCP, getattr(socket, opt), val)
+        except OSError:
+            pass
         self.conns[conn] = {"ip": ip, "buf": b"", "seen": time.monotonic()}
         if self.poll is not None:
             self.poll.register(conn, io_select.EVENT_READ)
@@ -353,6 +360,8 @@ class Receiver:
                  f"exact-only={self.exact_only}, per-device rate={self.rate_limit or 'unlimited'}; "
                  f"global rate={GLOBAL_RATE_PER_SECOND}/s. Plain transport: no encryption or authenticated identity.")
         last_flush = last_refresh = last_beat = time.monotonic()
+        flush_backoff = 0.0
+        next_flush_at = 0.0
         while not should_stop():
             try:
                 for key, _ in self.poll.select(timeout=1.0):
@@ -367,11 +376,19 @@ class Receiver:
                 time.sleep(1)
             now = time.monotonic()
             beat = now - last_beat >= selectors.HEARTBEAT_SECONDS
-            if beat or len(self.events) >= FLUSH_EVENTS or now - last_flush >= FLUSH_SECONDS:
-                if self.flush(beat) and beat:
-                    last_beat = now
+            flush_due = beat or len(self.events) >= FLUSH_EVENTS or now - last_flush >= FLUSH_SECONDS
+            if flush_due and now >= next_flush_at:
+                if self.flush(beat):
+                    if beat:
+                        last_beat = now
+                    flush_backoff = 0.0
+                    next_flush_at = 0.0
+                else:
+                    flush_backoff = min(30.0, flush_backoff * 2.0 if flush_backoff else 2.0)
+                    next_flush_at = now + flush_backoff
                 last_flush = now
-            if now - last_refresh >= REFRESH_SECONDS:
+            refresh_interval = 5 if (not self.exact and not self.networks) else REFRESH_SECONDS
+            if now - last_refresh >= refresh_interval:
                 self.refresh()
                 self.close_idle(now)
                 last_refresh = now

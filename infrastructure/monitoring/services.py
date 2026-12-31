@@ -441,9 +441,10 @@ def ping_devices(wanted_ids=()):
     fresh_out = {}
     if pairs:
         from django.conf import settings
-        live_timeout_ms = max(250, min(int(getattr(settings, "PING_TIMEOUT_MS", 1000)), 1000))
+        live_timeout_ms = max(250, min(int(getattr(settings, "PING_TIMEOUT_MS", 1000)), 2000))
         if not _LIVE_SEM.acquire(timeout=2):
-            return cached_out
+            fallback = cache.get(LATEST_KEY) or {}
+            return {**{str(i): dict(fallback[str(i)]) for i, _ in pairs if str(i) in fallback}, **cached_out}
         try:
             results = ping_many([ip for _, ip in pairs], recheck=False, timeout_ms=live_timeout_ms, attempts=1)
         finally:
@@ -468,6 +469,29 @@ def ping_monitor_tick():
     interval = int(getattr(settings, "PING_SECONDS", 60))
     if interval <= 0:
         return
+    locked_conn = None
+    try:
+        from django.db import connection
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cur:
+                cur.execute("SELECT pg_try_advisory_lock(%s)", [0x5641554C54504E])
+                if not cur.fetchone()[0]:
+                    return
+            locked_conn = connection
+    except Exception:
+        locked_conn = None
+    try:
+        _ping_monitor_sweep(interval)
+    finally:
+        if locked_conn is not None:
+            try:
+                with locked_conn.cursor() as cur:
+                    cur.execute("SELECT pg_advisory_unlock(%s)", [0x5641554C54504E])
+            except Exception:
+                pass
+
+
+def _ping_monitor_sweep(interval):
     inventory = devices.id_ip_pairs()
     if not inventory:
         global _STAGED_SAMPLE

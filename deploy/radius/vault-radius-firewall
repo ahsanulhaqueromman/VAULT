@@ -83,10 +83,14 @@ for line in sys.stdin:
         n = ipaddress.ip_network(s, strict=False)
     except ValueError:
         sys.exit("Invalid RADIUS client address. Review NAS and clients.conf before firewall sync.")
-    if n.prefixlen == 0:
+    min_prefix = 8 if n.version == 4 else 32
+    if n.prefixlen < min_prefix:
         sys.exit("Unrestricted RADIUS client network. Review NAS and clients.conf before firewall sync.")
-    if not n.is_loopback:
-        print(n.network_address if n.num_addresses == 1 else n.with_prefixlen)
+    if n.is_loopback:
+        continue
+    if n.is_multicast or n.is_unspecified or n.is_link_local or n.is_reserved:
+        sys.exit("Invalid RADIUS client address. Review NAS and clients.conf before firewall sync.")
+    print(n.network_address if n.num_addresses == 1 else n.with_prefixlen)
 ' | sort -u)" || exit 1
 WANT=()
 if [ -n "$parsed" ]; then mapfile -t WANT <<< "$parsed"; fi

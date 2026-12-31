@@ -757,7 +757,7 @@ def _limit_diagnostic(hours=24):
         WHERE p.reply = 'Access-Accept' AND p.nasipaddress <> '' AND p.authdate >= %s
           AND (u.changed IS NULL OR p.authdate >= u.changed)
           AND (n.changed IS NULL OR p.authdate >= n.changed)
-          AND EXISTS (SELECT 1 FROM dbms_user_nas a WHERE LOWER(a.username) = LOWER(BTRIM(p.username)))
+          AND EXISTS (SELECT 1 FROM radcheck rc WHERE LOWER(BTRIM(rc.username)) = LOWER(BTRIM(p.username)))
           AND NOT EXISTS (SELECT 1 FROM dbms_user_nas d WHERE LOWER(d.username) = LOWER(BTRIM(p.username))
                           AND d.nasname IN (%s, p.nasipaddress))
         GROUP BY p.username, p.nasipaddress

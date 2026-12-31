@@ -135,7 +135,10 @@ def dismiss_alarm(alarm_id, username, now=None):
     row = HardwareAlarm.objects.filter(pk=alarm_id, cleared_at__isnull=True).first()
     if row is None:
         return None
-    HardwareAlarm.objects.filter(pk=row.pk).update(cleared_at=now or timezone.now(), cleared_by=username[:150])
+    updated = HardwareAlarm.objects.filter(pk=row.pk, cleared_at__isnull=True).update(
+        cleared_at=now or timezone.now(), cleared_by=username[:150])
+    if not updated:
+        return None
     return {"device_ip": row.device_ip, "kind": row.kind, "part": row.part}
 
 
@@ -145,7 +148,11 @@ def silence_alarm(alarm_id, username, now=None):
     row = HardwareAlarm.objects.filter(pk=alarm_id, cleared_at__isnull=True, silenced_at__isnull=True).first()
     if row is None:
         return None
-    HardwareAlarm.objects.filter(pk=row.pk).update(silenced_at=now or timezone.now(), silenced_by=username[:150])
+    updated = HardwareAlarm.objects.filter(
+        pk=row.pk, cleared_at__isnull=True, silenced_at__isnull=True
+    ).update(silenced_at=now or timezone.now(), silenced_by=username[:150])
+    if not updated:
+        return None
     return {"device_ip": row.device_ip, "kind": row.kind, "part": row.part}
 
 
@@ -177,8 +184,10 @@ def acknowledge_break_glass(row_id, username, now=None):
     row = BreakGlassLogin.objects.filter(pk=row_id, acknowledged_at__isnull=True).first()
     if row is None:
         return None
-    BreakGlassLogin.objects.filter(pk=row.pk).update(acknowledged_at=now or timezone.now(),
-                                                     acknowledged_by=username[:150])
+    updated = BreakGlassLogin.objects.filter(pk=row.pk, acknowledged_at__isnull=True).update(
+        acknowledged_at=now or timezone.now(), acknowledged_by=username[:150])
+    if not updated:
+        return None
     return {"device_ip": row.device_ip, "username": row.username}
 
 

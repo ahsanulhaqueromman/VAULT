@@ -258,8 +258,10 @@ def _clean(value, limit=MAX_COMMAND):
 # keyword appears, suppress the remaining arguments, including quoted/encoded values.
 _CREDENTIAL = re.compile(
     r"\b(?:password|passwd|passphrase|secret|community|key|key-string|private-key|preshared-key|"
-    r"pre-shared-key|auth-pwd|priv-pwd|token|psk|psksecret|authkey|snmp-server\s+user)\b"
-    r"|://[^/\s]+:[^/\s]+@|-----BEGIN [^-]*PRIVATE KEY", re.I)
+    r"pre-shared-key|auth-pwd|priv-pwd|token|psk|psksecret|authkey|snmp-server\s+user|"
+    r"enable\s+(?:sec|pass)|(?:username|local-user|super)\s+\S+\s+(?:pass|sec)|"
+    r"(?:snmp-server|snmp-agent)\s+comm|(?:auth|priv)[-_]?pass)\b"
+    r"|://[^/\s:@]+:[^/\s@]+@|-----BEGIN [^-]*PRIVATE KEY", re.I)
 
 
 def redact_command(value, limit=MAX_COMMAND):

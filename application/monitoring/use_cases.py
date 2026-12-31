@@ -60,10 +60,10 @@ class DashboardUseCases:
         return [{"ts": ts, "total": total, "up": up, "avg_ms": avg}
                 for ts, total, up, avg in rules.thin_out(self.pings.sweeps(hours))]
 
-    def attention(self):
+    def attention(self, latest=None):
         """Devices offline in the latest sweep (offline_count None while the monitor has no sweep yet), devices
         whose last backup failed, with the error, and how many wait for an automatic retry."""
-        latest = self.pings.latest()
+        latest = self.pings.latest() if latest is None else latest
         offline, offline_count = [], None
         if latest:
             down = sorted(int(k) for k, r in latest.items() if not (r or {}).get("up"))
@@ -187,9 +187,9 @@ class DashboardUseCases:
         age["recovery"] = rules.recovery_summary(devices, points, now)
         return age
 
-    def response_times(self):
+    def response_times(self, latest=None):
         """Median and slowest ping replies of the last sweep (None before the first sweep)."""
-        rt = rules.response_times(self.pings.latest())
+        rt = rules.response_times(self.pings.latest() if latest is None else latest)
         if rt and rt["slowest"]:
             by_id = {d.id: d for d in self.devices.devices_with_pks([i for i, _ in rt["slowest"]])}
             rt["slowest"] = [{"id": i, "name": by_id[i].name, "ip": by_id[i].ip, "ms": ms}
@@ -305,15 +305,16 @@ class DashboardUseCases:
                   "backup_dir_exists": self.health.backup_dir_exists(),
                   "retention_months": schedule.retention_months(values["log_retention_months"]),
                   "syslog": self.syslog_receiver() if show_internals else None}
+        latest_pings = self.pings.latest()
         return {"days": [{"d": k, **v} for k, v in per_day.items()], "ping": self.uptime(), "status": status,
                 "vendors": vendors, "total": total, "sched_on": values["sched_on"] == "1",
                 "change_on": values.get("change_backup") == "1", "change_wait_min": schedule.CHANGE_QUIET_S // 60,
                 "next_run": schedule.next_run(values, self.clock()), "ping_seconds": self.ping_seconds, "slow_ms": rules.SLOW_MS,
                 "job_running": self.backups.job_is_running(), "health": health, "last_job": self.backups.last_job(),
-                "attention": self.attention(), "changes": self.recent_changes(),
+                "attention": self.attention(latest=latest_pings), "changes": self.recent_changes(),
                 "snmp": self.snmp_overview(),
                 "access": self.device_access() if show_internals else None,
                 "ssh": self.active_sessions() if show_internals else None,
-                "age": self.backup_age(health["backup_dir_exists"]), "rtt": self.response_times(),
+                "age": self.backup_age(health["backup_dir_exists"]), "rtt": self.response_times(latest=latest_pings),
                 "unsaved": self.unsaved_changes() if show_internals else None,
                 "break_glass": self.break_glass() if show_internals else None}

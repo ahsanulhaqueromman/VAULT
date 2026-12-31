@@ -103,7 +103,7 @@ EOF
       awk -v port="$PORT" 'BEGIN{done=0}
         !done && /^[ \t]*location[ \t]+\/[ \t]*\{/ {
           print "    # vault-hardening: slow down password guessing on the sign-in pages"
-          print "    location ~ ^/(login|setup)$ {"
+          print "    location ~ ^/(login|setup)(/|$) {"
           print "        limit_req zone=vault_login burst=5 nodelay;"
           print "        proxy_pass http://127.0.0.1:" port ";"
           print "        proxy_set_header Host $host;"

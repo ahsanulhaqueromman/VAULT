@@ -97,7 +97,7 @@ class PingServiceTests(unittest.TestCase):
             first = [{"up": False, "ms": None}, {"up": True, "ms": 1.5}]
             with mock.patch.object(services, "ping_many", return_value=first) as pm:
                 out1 = services.ping_devices({1, 2})
-            pm.assert_called_once_with(["10.0.0.1", "10.0.0.2"], recheck=False, timeout_ms=1000, attempts=1)
+            pm.assert_called_once_with(["10.0.0.1", "10.0.0.2"], recheck=False, timeout_ms=1500, attempts=1)
             self.assertEqual(out1, {"1": {"up": False, "ms": None}, "2": {"up": True, "ms": 1.5}})
             # 1st miss on previously-up device 1 stays UP in shared cache (2-strike rule); device 2 recovers immediately
             self.assertEqual(cache_obj.data[LATEST_KEY]["1"], {"up": True, "ms": 2.0})
@@ -415,7 +415,7 @@ class PingServiceTests(unittest.TestCase):
                 out1 = services.ping_devices({1, 2})
                 # Second tab asks right away: must reuse cached result without another ICMP probe or strike-2 flip
                 out2 = services.ping_devices({1, 2})
-            pm.assert_called_once_with(["10.0.0.1", "10.0.0.2"], recheck=False, timeout_ms=1000, attempts=1)
+            pm.assert_called_once_with(["10.0.0.1", "10.0.0.2"], recheck=False, timeout_ms=1500, attempts=1)
             self.assertEqual(out1, out2)
             self.assertEqual(cache_obj.data[FAILS_KEY]["1"], 1)
             self.assertTrue(cache_obj.data[LATEST_KEY]["1"]["up"])
@@ -423,7 +423,7 @@ class PingServiceTests(unittest.TestCase):
             # Asking for {1, 3} only probes uncached device 3
             with mock.patch.object(services, "ping_many", return_value=[{"up": True, "ms": 3.4}]) as pm2:
                 out3 = services.ping_devices({1, 3})
-            pm2.assert_called_once_with(["10.0.0.3"], recheck=False, timeout_ms=1000, attempts=1)
+            pm2.assert_called_once_with(["10.0.0.3"], recheck=False, timeout_ms=1500, attempts=1)
             self.assertEqual(out3, {"1": {"up": False, "ms": None}, "3": {"up": True, "ms": 3.4}})
 
             # After TTL expires, all requested devices are probed fresh

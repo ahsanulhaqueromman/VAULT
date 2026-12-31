@@ -15,7 +15,7 @@ from django.db.models import Q
 from core.nthash import nt_hash
 from core.sha512crypt import sha512_crypt
 from domain.radius import rules
-from domain.shared.errors import Conflict
+from domain.shared.errors import Conflict, NotFound
 
 from infrastructure.radius import selectors
 from infrastructure.radius.models import (ALL_DEVICES, NO_DEVICE, AuditLog, Nas, NasRole, RadCheck, RadGroupReply,
@@ -290,7 +290,10 @@ def create_user(username, password, level, devices=(), types=(), *, allow_all=Fa
 
 def update_user(username, level=None, password=None, devices=None, types=None, *, allow_all=False):
     """Omitted grants preserve existing access. Empty grants require an explicit access decision."""
-    with transaction.atomic(using=DB):
+    from infrastructure.shared.db_locks import advisory_xact_lock
+    with transaction.atomic(using=DB), advisory_xact_lock(0x52414453, using=DB):
+        if not selectors.user_exists(username):
+            raise NotFound("User not found")
         if password:
             _set_password(username, password)
         if devices is not None or types is not None:
@@ -304,7 +307,10 @@ def set_user_active(username, active):
     """Deactivate (active=False) or activate a RADIUS user. A deactivated user keeps the password, level and
     devices; one radcheck row "Auth-Type := Reject" makes FreeRADIUS refuse every login of that user on every
     device, whatever the password (PAP and MS-CHAP alike). Activating removes that row again."""
-    with transaction.atomic(using=DB):
+    from infrastructure.shared.db_locks import advisory_xact_lock
+    with transaction.atomic(using=DB), advisory_xact_lock(0x52414453, using=DB):
+        if not selectors.user_exists(username):
+            raise NotFound("User not found")
         RadCheck.objects.filter(username=username, **DISABLED_ROW).delete()
         if not active:
             RadCheck.objects.create(username=username, op=":=", **DISABLED_ROW)
