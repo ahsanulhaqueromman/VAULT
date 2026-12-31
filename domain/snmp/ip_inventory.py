@@ -31,6 +31,92 @@ class AddressInventory:
     context: str
     source: str
     rows: tuple
+    # Internal evidence that a whole address family was safely observed.
+    # Individual validated rows remain usable even when this is empty.
+    complete_families: tuple = ()
+    authority_incomplete: bool = False
+
+
+def complete_families(ports, tables):
+    """Which completed table walks can establish an address family's absence?
+
+    A walk ending cleanly is not sufficient if essential columns disagree,
+    an ifIndex was not collected, or a family simply was not represented.
+    Never infer completeness from the count of valid displayed rows.
+    """
+    known = {p.index for p in ports}
+    if len(known) != len(ports):
+        return set()
+    if IP_INDEX in tables:
+        indexes = tables.get(IP_INDEX, {})
+        all_keys = {k for root in (IP_INDEX, IP_TYPE, IP_STATUS, IP_ROW, IP_PREFIX)
+                    for k in tables.get(root, {})}
+        families = {4: set(), 6: set()}
+        for key in all_keys:
+            family = key.split(".", 1)[0]
+            if family == "1":
+                families[4].add(key)
+            elif family in ("2", "4"):
+                families[6].add(key)
+        complete = set()
+        for family, keys in families.items():
+            if not keys:
+                continue
+            valid = True
+            for key in keys:
+                try:
+                    kind, length, *octets = map(int, key.split("."))
+                    if (kind, length) not in ((1, 4), (2, 16), (4, 20)) or len(octets) != length:
+                        raise ValueError("invalid IP-MIB index")
+                    packed = bytes(octets)
+                    if kind == 4 and not IPv6Address(packed[:16]).is_link_local:
+                        raise ValueError("unexpected scoped global address")
+                except (ValueError, TypeError, OverflowError):
+                    valid = False
+                    break
+                index, address_type, status = (
+                    indexes.get(key), tables.get(IP_TYPE, {}).get(key), tables.get(IP_STATUS, {}).get(key)
+                )
+                row_status = tables.get(IP_ROW, {})
+                if (type(index) is not int or index not in known or type(address_type) is not int
+                        or address_type not in (1, 2, 3) or type(status) is not int
+                        or status not in ADDRESS_STATES
+                        or (row_status and (type(row_status.get(key)) is not int or not 1 <= row_status[key] <= 6))):
+                    valid = False
+                    break
+            if valid:
+                complete.add(family)
+        return complete
+    if V4_INDEX in tables:
+        indexes, addresses = tables[V4_INDEX], tables.get(V4_ADDR, {})
+        keys = set(indexes) | set(addresses) | set(tables.get(V4_MASK, {}))
+        if keys and keys == set(indexes) == set(addresses):
+            try:
+                if all(type(indexes[key]) is int and indexes[key] in known
+                       and str(IPv4Address(key)) == key == addresses[key] for key in keys):
+                    return {4}
+            except ValueError:
+                pass
+        return set()
+    if V6_STATUS in tables:
+        status, anycast = tables[V6_STATUS], tables.get(V6_ANYCAST, {})
+        keys = set(status) | set(anycast) | set(tables.get(V6_PREFIX, {}))
+        if not keys or keys != set(status) or keys != set(anycast):
+            return set()
+        for key in keys:
+            try:
+                scope, _, octets = key.partition(".")
+                IPv6Address(bytes(map(int, octets.split("."))))
+                lower = tables.get(V6_LOWER, {}).get(scope)
+                if (not isinstance(lower, str) or not lower.startswith(IF_INDEX)
+                        or int(lower[len(IF_INDEX):]) not in known
+                        or type(status[key]) is not int or not 1 <= status[key] <= 7
+                        or type(anycast[key]) is not int or anycast[key] not in (1, 2)):
+                    return set()
+            except (ValueError, TypeError, OverflowError):
+                return set()
+        return {6}
+    return set()
 
 
 def _address(suffix, tables):
@@ -200,7 +286,7 @@ def link_local_index(key):
 
 
 def inventory(ports, addresses, agent, context, source, stack, lag, legacy_v6=None, address_states=None,
-              legacy_v4=None):
+              legacy_v4=None, complete_families=(), authority_incomplete=False):
     """Only the IP-MIB ifIndex owns the address. Members are supporting evidence."""
     by_index = {p.index: p for p in mib.attach_interface_hierarchy(ports, stack)}
     members = defaultdict(list)
@@ -248,4 +334,4 @@ def inventory(ports, addresses, agent, context, source, stack, lag, legacy_v6=No
                          description=port.alias or (port.descr if port.descr != port.name else ""),
                          aggregate=aggregate.name if aggregate else "", member_count=len(group),
                          members=group[:64]))
-    return AddressInventory(agent, context, source, tuple(rows))
+    return AddressInventory(agent, context, source, tuple(rows), tuple(sorted(complete_families)), authority_incomplete)

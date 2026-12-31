@@ -1321,31 +1321,42 @@ class UdpSnmpClient:
         try:
             modern = (ips.IP_INDEX, ips.IP_TYPE, ips.IP_STATUS, ips.IP_ROW, ips.IP_PREFIX)
             tables = self._walk_columns(*args, modern, repetitions=16, fallback_repetitions=6)
-            source = "ipAddressTable"
-            # A partial modern table must never be bypassed via the legacy one.
-            if not any(tables.values()):
-                tables = self._walk_columns(*args, (ips.V4_INDEX, ips.V4_ADDR, ips.V4_MASK))
-                source = "ipAddrTable"
-            addresses = ips.assignments(ports, tables)
-            diagnostics = ips.address_diagnostics(ports, tables)
-            states = {key: value[1] for key, value in diagnostics.items()}
-            addresses.update({key:value[0] for key,value in diagnostics.items()})
+        except (OperationFailed, OSError, ValueError, TypeError) as exc:
+            # An interrupted modern table may cover either family; never
+            # bypass it with legacy ownership or claim absence.
+            logger.warning("SNMP address walk incomplete for %s: %s", target.ip, exc)
+            return None
+        source = "ipAddressTable"
+        modern_keys = {key for column in tables.values() for key in column}
+        complete = ips.complete_families(ports, tables)
+        represented = {4 if key.startswith("1.") else 6 for key in modern_keys
+                       if key.startswith(("1.", "2.", "4."))}
+        incomplete = bool(represented - complete)
+        addresses = ips.assignments(ports, tables)
+        diagnostics = ips.address_diagnostics(ports, tables)
+        states = {key: value[1] for key, value in diagnostics.items()}
+        addresses.update({key: value[0] for key,value in diagnostics.items()})
+        try:
             # Confirm that ifIndexes were not joined across a device restart.
             end = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
             if type(end) is not int or end < uptime:
                 return None
-        except (OperationFailed, OSError, ValueError, TypeError) as exc:
-            logger.warning("SNMP address walk incomplete for %s: %s", target.ip, exc)
+        except (OperationFailed, OSError, ValueError, TypeError):
             return None
-        # Some agents publish the two families in different tables. Never
-        # bypass a partial modern family or its anycast/invalid exclusions.
+
+        # Some agents publish families in different tables. A family whose
+        # fallback fails remains unverified even when other addresses are valid.
+        # Never bypass a partial modern family or its anycast/invalid exclusions.
         legacy_v4, legacy_v6 = {}, {}
-        modern_keys = {key for column in tables.values() for key in column} if source == "ipAddressTable" else set()
-        if modern_keys and all(key.startswith(("2.16.", "4.20.")) for key in modern_keys):
+        if not modern_keys or all(key.startswith(("2.16.", "4.20.")) for key in modern_keys):
+            if not modern_keys:
+                source = "ipAddrTable"
             try:
                 v4 = self._walk_columns(*args, (ips.V4_INDEX, ips.V4_ADDR, ips.V4_MASK))
                 extra = ips.assignments(ports, v4)
-                if extra:
+                family_complete = ips.complete_families(ports, v4)
+                incomplete |= bool(any(v4.values()) and not family_complete)
+                if extra or family_complete:
                     after_v4 = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
                     if type(after_v4) is not int:
                         raise OperationFailed("Missing uptime after optional table")
@@ -1354,15 +1365,18 @@ class UdpSnmpClient:
                     end = after_v4
                     legacy_v4 = extra
                     addresses.update(extra)
+                    complete.update(family_complete)
             except (OperationFailed, OSError, ValueError, TypeError):
-                pass  # Optional legacy data must not erase validated IP-MIB data.
+                incomplete = True
+                complete.discard(4)  # preserve independently validated IPv6 evidence
         modern_local = any(key.startswith("4.20.") or ips.link_local_index(key) for key in modern_keys)
         if not any(key.startswith("2.") and not ips.link_local_index(key) for key in modern_keys):
             try:
                 v6 = self._walk_columns(*args, (ips.V6_LOWER, ips.V6_PREFIX, ips.V6_ANYCAST, ips.V6_STATUS),
                                         repetitions=6)
                 extra = ips.legacy_ipv6(ports, v6)
-                if extra:
+                family_complete = ips.complete_families(ports, v6)
+                if extra or family_complete:
                     after_v6 = self._get(*args, [mib.OID_SYS_UPTIME]).get(mib.OID_SYS_UPTIME)
                     if type(after_v6) is not int:
                         raise OperationFailed("Missing uptime after optional table")
@@ -1372,9 +1386,19 @@ class UdpSnmpClient:
                     legacy_v6 = {key: value for key, value in extra.items() if key not in addresses
                                  and not (modern_local and ipaddress.ip_address(key[0]).is_link_local)}
                     addresses.update(legacy_v6)
+                if any(v6.get(col) for col in (ips.V6_STATUS, ips.V6_ANYCAST, ips.V6_PREFIX)) and 6 not in family_complete:
+                    incomplete = True
+                    complete.discard(6)
+                elif family_complete and (not modern_local or 6 in complete):
+                    complete.update(family_complete)
+                elif modern_local:
+                    # A link-local-only modern view does not establish that
+                    # the agent also exposes global IPv6 assignments there.
+                    complete.discard(6)
             except (OperationFailed, OSError, ValueError, TypeError):
-                pass  # Optional legacy IPv6 must not erase validated IP-MIB data.
-        if not addresses:
+                incomplete = True
+                complete.discard(6)
+        if not addresses and not complete:
             return None
         stack, lag = {}, {}
         if any(port.if_type == 161 for port in ports):
@@ -1392,7 +1416,7 @@ class UdpSnmpClient:
                 # or leave partially validated membership attached to them.
                 stack, lag = {}, {}
         return ips.inventory(ports, addresses, pinned_ip, target.context_name, source, stack, lag,
-                             legacy_v6, states, legacy_v4)
+                             legacy_v6, states, legacy_v4, complete, incomplete)
 
     def poll_inventory(self, target, include_static: bool = True) -> SnmpSnapshot:
         pinned_ip = self._resolve_pinned(target.ip)

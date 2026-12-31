@@ -319,7 +319,7 @@ class DeviceToolsTests(TestCase):
              patch.object(services, "put_settings"), patch.object(services, "batch_policy"), \
              patch.object(services.device_queries, "maintenance_ids", return_value=set()), \
              patch.object(services, "close_old_connections"), patch.object(services.connections, "close_all"), \
-             patch.object(services, "_poll_results", return_value=[(self.pk, None, "")]), \
+             patch.object(services, "_poll_results", return_value=[(self.pk, None, "", "a", self.device.ip, None)]), \
              patch.object(services, "send_alert") as email:
             services.snmp_poll_tick()
         email.assert_not_called()

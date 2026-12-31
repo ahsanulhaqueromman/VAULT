@@ -93,6 +93,7 @@ class DeviceSnmp:
     priv_protocol_override: str = ""
     priv_password_override: str = ""    # encrypted (SecretBox)
     context_override: str = ""
+    poll_scope_valid: bool = True
 
     @property
     def effective_override_version(self) -> str:

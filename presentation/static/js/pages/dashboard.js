@@ -49,7 +49,7 @@ async function loadDashboardDad(request){
     const counts=await api("/api/snmp/duplicate-counts?coverage=1");
     if(request!==dashboardRequest)return;
     const coverage=counts.coverage, available=coverage?.devices>0;
-    const complete=available&&coverage.devices===coverage.total;
+    const complete=available&&coverage.devices===coverage.total&&!coverage.pending_possible&&!coverage.authority_incomplete;
     risk.querySelector("strong").textContent=available?fmtNum(counts.risk):"—";
     $("#dashDadAll strong").textContent=available?fmtNum(counts.all):"—";
     dad.classList.toggle("issue",available&&counts.risk>0);
@@ -60,6 +60,7 @@ async function loadDashboardDad(request){
     gauge.style.setProperty("--share",share+"%");
     gauge.textContent=!available?"—":share>0&&share<0.5?"<1%":dashboardPercent(share);
     status.textContent=!available?(coverage?.total===0?"No devices":"No current IP readings"):
+      (coverage.pending_possible||coverage.authority_incomplete)?"Verification pending":
       `${fmtNum(coverage.devices)} of ${fmtNum(coverage.total)} devices checked`;
     status.hidden=Boolean(complete);
     dad.title=coverage?.analyzed_at?"Last analysis: "+new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit",hour12:true}).format(new Date(coverage.analyzed_at)).replace(/\b(am|pm)\b/gi,x=>x.toUpperCase())+" BDT":"";

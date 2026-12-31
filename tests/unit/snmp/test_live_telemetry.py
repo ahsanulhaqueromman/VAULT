@@ -131,6 +131,7 @@ class LiveTelemetryTests(unittest.TestCase):
             self.tables[oid] = dict.fromkeys(indexes, 1)
         inventory = self.client.poll_inventory(self.target).ip_inventory
         self.assertEqual(inventory.source, "ipAddressTable")
+        self.assertEqual(set(inventory.complete_families), {4, 6})
         found = {r["address"]:r for r in inventory.rows}
         self.assertEqual(len(found), 4)
         self.assertEqual(found["10.0.0.1"]["prefix_length"], 30)
@@ -159,6 +160,7 @@ class LiveTelemetryTests(unittest.TestCase):
         self.tables[ips.V4_INDEX] = {"10.0.0.3":11}
         self.tables[ips.V4_ADDR] = {"10.0.0.3":"10.0.0.3"}
         evidence=self.client.poll_inventory(self.target).ip_inventory
+        self.assertNotIn(4, evidence.complete_families)
         self.assertEqual([(r["address"],r["address_status"]) for r in evidence.rows],[("10.0.0.2","tentative")])
         self.tables[ips.IP_STATUS]["1.4.10.0.0.2"]=7
         self.assertEqual(self.client.poll_inventory(self.target).ip_inventory.rows[0]["address_status"],"duplicate")
@@ -186,8 +188,9 @@ class LiveTelemetryTests(unittest.TestCase):
         self.assertIsNone(self.client._poll_addresses(*args))
         self.client._get.side_effect = None
         self.tables[ips.V4_INDEX] = OperationFailed("timeout")
-        rows = self.client.poll_inventory(self.target).ip_inventory.rows
-        self.assertEqual([r["address_status"] for r in rows], ["duplicate"])
+        reading = self.client.poll_inventory(self.target).ip_inventory
+        self.assertEqual([r["address_status"] for r in reading.rows], ["duplicate"])
+        self.assertEqual(reading.complete_families, (6,))
 
     def test_link_local_modern_evidence_does_not_hide_legacy_global_ipv6(self):
         self.client._get = Mock(return_value={mib.OID_SYS_UPTIME: 5000})
@@ -218,7 +221,9 @@ class LiveTelemetryTests(unittest.TestCase):
         self.tables[ips.V6_LOWER] = {"42":"0.0"}
         self.assertEqual(len(self.client.poll_inventory(self.target).ip_inventory.rows), 1)
         self.tables[ips.V6_LOWER] = OperationFailed("unsupported")
-        self.assertEqual(len(self.client.poll_inventory(self.target).ip_inventory.rows), 1)
+        reading = self.client.poll_inventory(self.target).ip_inventory
+        self.assertEqual(len(reading.rows), 1)
+        self.assertEqual(reading.complete_families, (4,))
 
     def test_link_local_ipv6_keeps_separate_port_scopes(self):
         ports = mib.parse_interfaces({"type":{"11":6, "12":6}, "name":{"11":"Eth11","12":"Eth12"}})

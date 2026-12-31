@@ -57,6 +57,14 @@ class DeviceSnmp(models.Model):
     os_version = models.CharField(max_length=160, blank=True, default="")
     uptime_cs = models.BigIntegerField(null=True, blank=True)
     last_poll_at = models.DateTimeField(null=True, blank=True)
+    # Private publication fence (latest-start attempt) and authority of address
+    # absence. Existing rows have no verified family completeness until repolled.
+    poll_token = models.CharField(max_length=32, blank=True, default="", editable=False)
+    poll_scope_valid = models.BooleanField(default=True, editable=False)
+    ip_v4_complete = models.BooleanField(default=False, editable=False)
+    ip_v6_complete = models.BooleanField(default=False, editable=False)
+    ip_authority_incomplete = models.BooleanField(default=True, editable=False)
+    ip_snapshot_context = models.CharField(max_length=128, blank=True, default="", editable=False)
     failed_since = models.DateTimeField(null=True, blank=True)
     last_status = models.CharField(max_length=16, blank=True, default="")
     last_error = models.CharField(max_length=255, blank=True, default="")
@@ -165,6 +173,7 @@ class IpAnalysis(models.Model):
     total = models.PositiveIntegerField()
     priority = models.PositiveIntegerField()
     confirmed = models.PositiveIntegerField()
+    pending = models.BooleanField(default=False)
 
 
 class IpConflict(models.Model):

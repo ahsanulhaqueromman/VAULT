@@ -1,6 +1,8 @@
 """SNMPv2c Django ORM repositories and Rack hardware sync adapter."""
+from secrets import token_hex
+
 from django.core.paginator import Paginator
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import Case, Count, F, Max, Q, Sum, When
 
 from domain.racks.rules import MAX_ITEM_PORTS
@@ -59,6 +61,7 @@ def _to_device_entity(row) -> DeviceSnmp:
         os_version=row.os_version,
         uptime_cs=row.uptime_cs,
         last_poll_at=row.last_poll_at,
+        poll_scope_valid=row.poll_scope_valid,
         failed_since=row.failed_since,
         last_status=row.last_status,
         last_error=row.last_error,
@@ -92,6 +95,31 @@ def _to_device_entity(row) -> DeviceSnmp:
         priv_password_override=row.priv_password_override or "",
         context_override=row.context_override or "",
     )
+
+
+# Shared for registering an attempt; exclusive for editing a profile. A
+# profile mutation must not miss an SNMP row newly created by begin_poll.
+# The locks cover only database transactions, never device/network I/O.
+_PROFILE_EDIT_LOCK = 0x5641554C534E4D50
+_PROFILE_SCOPE_FIELDS = ("version", "community", "sec_level", "username", "auth_protocol",
+                         "auth_password", "priv_protocol", "priv_password", "context_name",
+                         "port", "timeout_s", "retries")
+
+
+def _profile_scope_lock(*, shared=False):
+    with connection.cursor() as cursor:
+        function = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
+        cursor.execute(f"SELECT {function}(%s)", [_PROFILE_EDIT_LOCK])
+
+
+def _invalidate_ip_reads(rows):
+    # Preserve existing measurement data and history, but exclude it from
+    # current IP evidence and make the new scope due for an immediate poll.
+    # Revoking the attempt token also discards any old collection still in flight.
+    if rows.update(poll_scope_valid=False, poll_token="", ip_v4_complete=False,
+                   ip_v6_complete=False, ip_snapshot_context=""):
+        from infrastructure.snmp.models import IpAnalysis
+        IpAnalysis.objects.filter(pk=1).delete()
 
 
 class DjangoSnmpRepository:
@@ -133,6 +161,9 @@ class DjangoSnmpRepository:
         }
         try:
             with transaction.atomic():
+                _profile_scope_lock()
+                previous = SnmpProfileRow.objects.filter(pk=profile.id).first() if profile.id else None
+                old_default = SnmpProfileRow.objects.filter(is_default=True).order_by("id").first()
                 if profile.is_default:
                     qs = SnmpProfileRow.objects.filter(is_default=True)
                     if profile.id is not None:
@@ -144,12 +175,47 @@ class DjangoSnmpRepository:
                     profile.created_at = row.created_at
                 else:
                     SnmpProfileRow.objects.filter(pk=profile.id).update(**fields)
+                # Name/notes edits do not change the polled scope. An explicit
+                # profile and an inherited default can both supply credentials,
+                # port and retry policy even for a device with overrides.
+                changed = previous is not None and any(
+                    getattr(previous, key) != fields[key] for key in _PROFILE_SCOPE_FIELDS
+                )
+                new_default = SnmpProfileRow.objects.filter(is_default=True).order_by("id").first()
+                default_changed = getattr(old_default, "pk", None) != getattr(new_default, "pk", None)
+                affected = Q(profile_id=profile.id) if changed else Q(pk__in=[])
+                if default_changed or (changed and new_default and new_default.pk == profile.id):
+                    affected |= Q(profile__isnull=True)
+                _invalidate_ip_reads(DeviceSnmpRow.objects.filter(affected))
         except IntegrityError as exc:
             raise Conflict(f"SNMP profile '{profile.name}' already exists", field="name") from exc
         return profile
 
+    @transaction.atomic
     def delete_profile(self, profile_id):
-        SnmpProfileRow.objects.filter(pk=profile_id).delete()
+        _profile_scope_lock()
+        profile = SnmpProfileRow.objects.filter(pk=profile_id).first()
+        if profile:
+            affected = Q(profile_id=profile_id)
+            if profile.is_default:
+                affected |= Q(profile__isnull=True)
+            _invalidate_ip_reads(DeviceSnmpRow.objects.filter(affected))
+            profile.delete()
+
+    @transaction.atomic
+    def begin_poll(self, device_id, expected_ip):
+        # The row fence is registered before resolving the target/collecting.
+        # A newer manual/automatic poll wins even if the older one completes last.
+        _profile_scope_lock(shared=True)
+        device = DeviceRow.objects.select_for_update().filter(pk=device_id).first()
+        if device is None or device.ip != expected_ip:
+            raise Conflict("Device address changed during polling. Refresh and try again.")
+        cfg, _ = DeviceSnmpRow.objects.select_for_update().get_or_create(device_id=device_id)
+        if not cfg.enabled:
+            raise Conflict("SNMP polling is disabled on this device")
+        cfg.poll_token = token_hex(16)
+        cfg.save(update_fields=["poll_token"])
+        return cfg.poll_token
 
     def get_device_snmp(self, device_id):
         row = DeviceSnmpRow.objects.select_related("profile").filter(device_id=device_id).first()
@@ -201,11 +267,13 @@ class DjangoSnmpRepository:
     def duplicate_counts(self, since, now, *, coverage=False):
         result = self._recent_analysis(now)
         if result:
-            counts = {"total": result.total, "priority": result.priority, "confirmed_total": result.confirmed}
+            counts = {"total": result.total, "priority": result.priority, "confirmed_total": result.confirmed,
+                      "pending_possible": result.pending}
         else:
             counts = ip_report.duplicate_counts(since, now)
         if coverage:
             counts["coverage"] = {**ip_report.device_coverage(since, now),
+                                  "pending_possible": counts["pending_possible"],
                                   "analyzed_at": result.analyzed_at if result else now}
         return counts
 
@@ -227,7 +295,8 @@ class DjangoSnmpRepository:
     def missing_ip_devices(self, **options):
         return ip_report.missing_devices(**options)
 
-    def save_device_snmp(self, cfg, *, expected_ip=None, snapshot=None, is_poll=False, reset_snapshot=False):
+    def save_device_snmp(self, cfg, *, expected_ip=None, snapshot=None, is_poll=False, reset_snapshot=False,
+                         poll_token=None):
         settings = {
             "enabled": cfg.enabled,
             "profile_id": cfg.profile_id,
@@ -242,7 +311,15 @@ class DjangoSnmpRepository:
             "priv_password_override": cfg.priv_password_override or "",
             "context_override": (cfg.context_override or "")[:128],
         }
+        inventory = snapshot.ip_inventory if snapshot is not None else None
+        complete = inventory.complete_families if inventory is not None else ()
         defaults = {
+            "poll_token": "",
+            "poll_scope_valid": True,
+            "ip_v4_complete": 4 in complete,
+            "ip_v6_complete": 6 in complete,
+            "ip_authority_incomplete": inventory is None or inventory.authority_incomplete,
+            "ip_snapshot_context": inventory.context if inventory is not None else "",
             "sys_name": cfg.sys_name[:255],
             "sys_descr": cfg.sys_descr,
             "sys_object_id": cfg.sys_object_id[:128],
@@ -280,11 +357,15 @@ class DjangoSnmpRepository:
             ),
         }
         with transaction.atomic():
+            # All writers take the same device/measurement locks; settings cannot
+            # interleave with the token check and publication.
+            device = DeviceRow.objects.select_for_update().filter(pk=cfg.device_id).first()
+            if device is None or (expected_ip is not None and device.ip != expected_ip):
+                raise Conflict("Device address changed during polling. Refresh and try again.")
+            prev = DeviceSnmpRow.objects.select_for_update().filter(device_id=device.pk).first()
             if is_poll or expected_ip is not None or snapshot is not None:
-                device = DeviceRow.objects.select_for_update().filter(pk=cfg.device_id).first()
-                if device is None or (expected_ip is not None and device.ip != expected_ip):
-                    raise Conflict("Device address changed during polling. Refresh and try again.")
-                prev = DeviceSnmpRow.objects.select_for_update().filter(device_id=device.pk).first()
+                if poll_token is not None and (prev is None or prev.poll_token != poll_token or not prev.enabled):
+                    raise Conflict("SNMP poll superseded or configuration changed")
                 if prev and not prev.enabled:
                     return _to_device_entity(prev)
                 if prev and prev.last_poll_at and prev.last_poll_at > cfg.last_poll_at:
@@ -301,6 +382,9 @@ class DjangoSnmpRepository:
             else:
                 # A poll or acknowledgement may have committed since the settings were read.
                 defaults = settings
+                if prev and any(getattr(prev, key) != value for key, value in settings.items()):
+                    # Relevant settings edits invalidate old evidence immediately.
+                    _invalidate_ip_reads(DeviceSnmpRow.objects.filter(pk=prev.pk))
                 if not cfg.enabled:
                     defaults.update(failed_since=None, psu_alert_open=False, slot_alert_open=False,
                                     cpu_alert_open=False, temp_alert_open=False)

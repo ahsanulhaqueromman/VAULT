@@ -438,8 +438,13 @@ class SnmpUseCases:
         return cfg, self._resolve_target(device, cfg, profile, default_profile)
 
     # ---------- polling & reboot detection ----------
-    def poll_device(self, device_id):
+    def prepare_poll(self, device_id):
+        """Register a latest-start attempt before resolving target or doing I/O."""
         device = self.devices.get_device(device_id)
+        cfg = self.repo.get_device_snmp(device_id)
+        if cfg is not None and not cfg.enabled:
+            raise ValidationError("SNMP polling is disabled on this device")
+        token = self.repo.begin_poll(device_id, device.ip)
         cfg, target = self._target_for_device(device)
         if cfg is not None and not cfg.enabled:
             raise ValidationError("SNMP polling is disabled on this device")
@@ -447,11 +452,15 @@ class SnmpUseCases:
             raise ValidationError(
                 "Configure an SNMP profile (or set a default profile / device credential override) first"
             )
+        return cfg, target, token
+
+    def poll_device(self, device_id):
+        _, target, token = self.prepare_poll(device_id)
         try:
             snapshot = self.client.poll_inventory(target)
         except Exception as exc:
-            return self.record_poll_result(device_id, error=str(exc), expected_ip=target.ip)
-        return self.record_poll_result(device_id, snapshot=snapshot, expected_ip=target.ip)
+            return self.record_poll_result(device_id, error=str(exc), expected_ip=target.ip, poll_token=token)
+        return self.record_poll_result(device_id, snapshot=snapshot, expected_ip=target.ip, poll_token=token)
 
     def due_targets(self, device_ids=None):
         """[(device_id, SnmpTarget)] for all enabled devices with valid SNMPv2c/v3 credentials."""
@@ -471,15 +480,16 @@ class SnmpUseCases:
                 targets.append((dev.id, target))
         return targets
 
-    def record_poll_result(self, device_id, snapshot=None, error="", *, expected_ip=None):
+    def record_poll_result(self, device_id, snapshot=None, error="", *, expected_ip=None, poll_token=None):
         now = self.clock()
         cfg = self.repo.get_device_snmp(device_id) or DeviceSnmp(device_id=device_id)
+        replacement = False
         if snapshot is not None:
             known_stack = bool(cfg.stack_inventory.get("members")) and (
                 snapshot.stack_checked or not snapshot.sys_object_id
             )
             if rules.replaced(cfg.serial_number, snapshot.serial_number) and not known_stack:
-                self._invalidate_live(device_id)
+                replacement = True
                 cfg = _keep_polling_settings(cfg)
             elapsed = (now - cfg.last_poll_at).total_seconds() if cfg.last_poll_at else None
             if rules.detect_reboot(cfg.uptime_cs, snapshot.uptime_cs, elapsed_seconds=elapsed):
@@ -555,7 +565,11 @@ class SnmpUseCases:
             cfg.last_poll_at = now
             cfg.last_status = "FAILED"
             cfg.last_error = str(error or "SNMP poll failed")[:255]
-        return self.repo.save_device_snmp(cfg, expected_ip=expected_ip, snapshot=snapshot, is_poll=True)
+        saved = self.repo.save_device_snmp(cfg, expected_ip=expected_ip, snapshot=snapshot, is_poll=True,
+                                          poll_token=poll_token)
+        if replacement:
+            self._invalidate_live(device_id)
+        return saved
 
     # ---------- on-demand live interface status & optical power ----------
     def _invalidate_live(self, device_id):

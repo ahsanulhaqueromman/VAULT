@@ -99,7 +99,13 @@ class FakeSnmpRepo:
             cfg = self.dev_snmp[device_id]
             cfg.port_count, cfg.ports_up, cfg.ports_other = counts
 
-    def save_device_snmp(self, cfg, *, expected_ip=None, snapshot=None, is_poll=False, reset_snapshot=False):
+    def begin_poll(self, device_id, expected_ip):
+        if self.devices.get_device(device_id).ip != expected_ip:
+            raise Conflict("Device address changed during polling")
+        return "test-attempt"
+
+    def save_device_snmp(self, cfg, *, expected_ip=None, snapshot=None, is_poll=False, reset_snapshot=False,
+                         poll_token=None):
         if expected_ip is not None and self.devices.get_device(cfg.device_id).ip != expected_ip:
             raise Conflict("Device address changed during polling")
         if cfg.profile_id and cfg.profile_id in self.profiles:

@@ -108,7 +108,7 @@ def claim_batch(now, minutes, interval_min):
             Device.objects.filter(pk__gt=state.get("cursor", 0))
             .exclude(snmp__enabled=False)
             .filter(~Exists(current))
-            .filter(Q(snmp__last_poll_at__isnull=True) | Q(snmp__last_poll_at__lt=cutoff))
+            .filter(Q(snmp__poll_scope_valid=False) | Q(snmp__last_poll_at__isnull=True) | Q(snmp__last_poll_at__lt=cutoff))
             .order_by("pk")
             .values_list("pk", flat=True)[: _BATCH + 1]
         )

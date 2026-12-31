@@ -16,6 +16,7 @@ from django.utils import timezone
 from application.snmp.use_cases import SnmpUseCases
 from core.alerts import send_alert
 from core.netguard import batch_policy
+from domain.shared.errors import Conflict, ValidationError
 from infrastructure.devices import queries as device_queries
 from infrastructure.devices.models import Device
 from infrastructure.scheduling.selectors import get_setting
@@ -196,30 +197,43 @@ def _run_due_batch(interval_min):
             return backlog > 0
         if any(device_id in resolved for device_id in due_ids):
             put_settings({"snmp_poll_last": str(int(now_ts))})
-        cfgs = uc.repo.list_device_snmp([d_id for d_id, _ in targets])
         client = _configured_client(policy=batch_policy(target.ip for _, target in targets))
         workers = max(1, min(int(settings.SNMP_WORKERS), len(targets), 5 if claim else 64))
 
         def _poll_one(pair):
-            device_id, target = pair
-            prev = cfgs.get(device_id)
+            device_id, scheduled_target = pair
+            try:
+                prev, target, token = uc.prepare_poll(device_id)
+                if target.ip != scheduled_target.ip:
+                    raise Conflict("Device address changed since scheduling")
+            except (Conflict, ValidationError):
+                # Configuration changed or was removed while waiting for a worker.
+                return device_id, None, "", None, None, None
+            except Exception:
+                logger.warning("SNMP attempt could not be registered for device %s", device_id, exc_info=True)
+                return device_id, None, "", None, None, None
+            finally:
+                # The attempt transaction is over before UDP traffic. Do not
+                # keep per-worker PostgreSQL connections idle on slow routers.
+                connections.close_all()
             need_static = not (
                 prev and prev.last_status == "OK" and (prev.model_name or prev.os_version) and not prev.reboot_open
             )
             try:
-                return device_id, client.poll_inventory(target, include_static=need_static), ""
+                return device_id, client.poll_inventory(target, include_static=need_static), "", token, target.ip, prev
             except Exception as exc:
-                return device_id, None, str(exc)
+                return device_id, None, str(exc), token, target.ip, prev
 
         close_old_connections()
 
-        targets_by_id = {d_id: target for d_id, target in targets}
         health_on = get_setting("snmp_health_alert") != "0"
         reboot_on = get_setting("snmp_reboot_alert") != "0"
         quiet = device_queries.maintenance_ids()
-        for device_id, snap, err in _poll_results(_poll_one, targets, workers):
+        for device_id, snap, err, token, target_ip, prev in _poll_results(_poll_one, targets, workers):
             if sys.is_finalizing():
                 break
+            if token is None:
+                continue
             attempted += 1
             if device_id in claimed_ids:
                 claimed_attempted += 1
@@ -229,12 +243,11 @@ def _run_due_batch(interval_min):
                             "timeout" if "timeout" in (err or "").lower() else "failed")
             saved = None
             try:
-                prev = cfgs.get(device_id)
-                target = targets_by_id[device_id]
-                saved = uc.record_poll_result(device_id, snapshot=snap, error=err, expected_ip=target.ip)
+                saved = uc.record_poll_result(device_id, snapshot=snap, error=err,
+                                              expected_ip=target_ip, poll_token=token)
                 _UNSAVED_RETRY_AT.pop(device_id, None)
-                label = saved.sys_name or (target.ip if target else f"device-{device_id}")
-                ip = target.ip if target else ""
+                label = saved.sys_name or target_ip
+                ip = target_ip
                 if device_id in quiet:
                     continue
                 if health_on:
@@ -271,6 +284,10 @@ def _run_due_batch(interval_min):
                         f"Unexpected SNMP uptime reset detected on {label} ({ip})",
                         dedup_key=f"snmp:reboot:{device_id}",
                     )
+            except Conflict:
+                # A newer attempt or settings edit superseded the reading.
+                # Never alarm or delay the newly configured device on this basis.
+                logger.debug("Discarding superseded SNMP result for device %s", device_id)
             except Exception:
                 if saved is None:
                     _UNSAVED_RETRY_AT[device_id] = time.monotonic() + interval_min * 60

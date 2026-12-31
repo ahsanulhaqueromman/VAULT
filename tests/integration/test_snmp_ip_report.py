@@ -56,14 +56,14 @@ class SnmpReportTests(TestCase):
         self.assertNotContains(self.client.get("/dashboard", secure=True), 'href="/ip-search"')
         self.assertEqual(self.client.get("/ip-search", secure=True).status_code, 403)
 
-    def save(self, number, address="10.1.1.1", state="up", context="", agent=None):
+    def save(self, number, address="10.1.1.1", state="up", context="", agent=None, complete_families=(4, 6), authority_incomplete=False):
         ip = f"192.0.2.{number}"
         device, _ = Device.objects.get_or_create(ip=ip, defaults={"name":f"Router-{number}", "device_type":"cisco_ios"})
         row = dict(address=address, if_index=123, interface="Port-channel10", description=f"Uplink-{number}",
                    state=state, aggregate="Port-channel10", member_count=2,
                    members=[{"name":"Gi0/1", "state":"up", "lacp":"forwarding"},
                             {"name":"Gi0/2", "state":"up", "lacp":"forwarding"}])
-        snap = SnmpSnapshot(ip_inventory=AddressInventory(agent or ip, context, "ipAddressTable", (row,)))
+        snap = SnmpSnapshot(ip_inventory=AddressInventory(agent or ip, context, "ipAddressTable", (row,), complete_families, authority_incomplete))
         container.snmp().record_poll_result(device.pk, snapshot=snap, expected_ip=ip)
         return device
 
@@ -377,7 +377,7 @@ class SnmpReportTests(TestCase):
              patch.object(services,"batch_policy"), patch.object(services,"UdpSnmpClient"), \
              patch.object(services.device_queries,"maintenance_ids",return_value=set()), \
              patch.object(services,"close_old_connections"),patch.object(services.connections,"close_all"), \
-             patch.object(services,"_poll_results",return_value=[(oldest.pk,None,"timeout"),(due.pk,None,"timeout")]) as poll:
+             patch.object(services,"_poll_results",return_value=[(oldest.pk,None,"timeout","a",oldest.ip,None),(due.pk,None,"timeout","b",due.ip,None)]) as poll:
             services.snmp_poll_tick()
         uc.due_targets.assert_called_once_with([oldest.pk,due.pk])
         self.assertEqual([d for d,_ in poll.call_args.args[1]],[oldest.pk,due.pk])
@@ -402,7 +402,7 @@ class SnmpReportTests(TestCase):
              patch.object(services,"batch_policy"), patch.object(services,"UdpSnmpClient"), \
              patch.object(services.device_queries,"maintenance_ids",return_value=set()), \
              patch.object(services,"close_old_connections"),patch.object(services.connections,"close_all"), \
-             patch.object(services,"_poll_results",return_value=[(device.pk,None,"timeout")]) as poll:
+             patch.object(services,"_poll_results",return_value=[(device.pk,None,"timeout","a",device.ip,None)]) as poll:
             services.snmp_poll_tick()
             self.assertIn(device.pk,services._UNSAVED_RETRY_AT)
             services.snmp_poll_tick()
@@ -451,11 +451,11 @@ class SnmpReportTests(TestCase):
              patch.object(services,"batch_policy"), patch.object(services,"UdpSnmpClient"), \
              patch.object(services.device_queries,"maintenance_ids",return_value=set()), \
              patch.object(services,"close_old_connections"),patch.object(services.connections,"close_all"), \
-             patch.object(services,"_poll_results",return_value=[(stale.pk,None,"timeout")]) as poll:
+             patch.object(services,"_poll_results",return_value=[(stale.pk,None,"timeout","a",stale.ip,None)]) as poll:
             services.snmp_poll_tick()
         uc.due_targets.assert_called_once_with([stale.pk])
         self.assertLessEqual(poll.call_args.args[2],5)
-        uc.record_poll_result.assert_called_once_with(stale.pk,snapshot=None,error="timeout",expected_ip=stale.ip)
+        uc.record_poll_result.assert_called_once_with(stale.pk,snapshot=None,error="timeout",expected_ip=stale.ip,poll_token="a")
         self.assertEqual(ip_refresh.status()["status"],"complete")
 
     def test_member_paging_and_access(self):
@@ -1197,6 +1197,155 @@ access-list 10 permit host 198.51.100.10
         container.snmp().record_poll_result(second.pk, error="timeout", expected_ip=second.ip)
         self.save(3)
         self.assertNotEqual(self.report()["revision"], first["revision"])
+
+    def test_late_failed_manual_poll_cannot_erase_newer_success(self):
+        from domain.shared.errors import Conflict
+        from infrastructure.snmp.services import _build_use_cases
+
+        uc = container.snmp()
+        uc.create_profile({"name": "audit-safe", "community": "fixture", "is_default": True})
+        device = self.save(1)
+        row = dict(address="2001:db8::9", if_index=11, interface="Eth11", description="",
+                   state="up", aggregate="", member_count=0, members=[])
+        fresh = SnmpSnapshot(ip_inventory=AddressInventory(device.ip, "", "ipAddressTable", (row,), (6,)))
+
+        def older_attempt(_target):
+            # A concurrent automatic poll wins after an earlier manual poll
+            # has started, before that earlier UDP call returns a timeout.
+            other = _build_use_cases()  # separate like the periodic worker
+            _, target, token = other.prepare_poll(device.pk)
+            other.record_poll_result(device.pk, snapshot=fresh, expected_ip=target.ip, poll_token=token)
+            raise TimeoutError("synthetic old attempt timeout")
+
+        with patch.object(uc.client, "poll_inventory", side_effect=older_attempt):
+            with self.assertRaisesRegex(Conflict, "superseded"):
+                uc.poll_device(device.pk)
+        cfg = DeviceSnmp.objects.get(device=device)
+        self.assertEqual(cfg.last_status, "OK")
+        self.assertEqual(list(SnmpAddress.objects.filter(device=device).values_list("address", flat=True)),
+                         ["2001:db8::9"])
+        self.assertEqual(self.search("2001:db8::9")["count"], 1)
+        # The reverse completion ordering is equally unsafe: an older
+        # success cannot resurrect addresses after a newer genuine failure.
+        _, _, old_token = uc.prepare_poll(device.pk)
+        _, _, new_token = _build_use_cases().prepare_poll(device.pk)
+        uc.record_poll_result(device.pk, error="new timeout", expected_ip=device.ip, poll_token=new_token)
+        with self.assertRaises(Conflict):
+            uc.record_poll_result(device.pk, snapshot=fresh, expected_ip=device.ip, poll_token=old_token)
+        self.assertEqual(DeviceSnmp.objects.get(device=device).last_status, "FAILED")
+        self.assertFalse(SnmpAddress.objects.filter(device=device).exists())
+
+    def test_context_change_invalidates_old_evidence_and_inflight_attempt(self):
+        from domain.shared.errors import Conflict
+
+        uc = container.snmp()
+        profile = uc.create_profile({"name":"audit-v3","version":"v3","sec_level":"noAuthNoPriv",
+                                     "username":"fixture","context_name":"old","is_default":True})
+        unaffected = uc.create_profile({"name":"other","community":"fixture"})
+        first = self.save(1, address="10.1.1.1", context="old")
+        second = self.save(2, address="10.1.1.2")
+        uc.assign_device_profile(second.pk, unaffected.id)
+        self.save(2, address="10.1.1.2")  # current under its explicit profile
+        # A notes/name-only edit must not invalidate evidence.
+        post = uc.prepare_poll(first.pk)
+        uc.update_profile(profile.id, {"name":"audit-v3-renamed", "notes":"display only"})
+        self.assertEqual(DeviceSnmp.objects.get(device=first).poll_token, post[2])
+        self.assertEqual(self.search("10.1.1.1")["count"], 1)
+        uc.update_profile(profile.id, {"name":"audit-v3-renamed","context_name":"new"})
+        after = DeviceSnmp.objects.get(device=first)
+        self.assertIsNotNone(after.last_poll_at)  # actual collection history is retained
+        self.assertFalse(after.poll_scope_valid)
+        self.assertFalse(after.ip_v4_complete)
+        self.assertEqual(self.search("10.1.1.1")["count"], 0)
+        self.assertEqual(self.search("10.1.1.2")["count"], 1)
+        with self.assertRaisesRegex(Conflict, "superseded"):
+            uc.record_poll_result(first.pk, error="old context timeout", expected_ip=first.ip, poll_token=post[2])
+        target = uc.prepare_poll(first.pk)
+        self.assertEqual(target[1].context_name,"new")
+        row = dict(address="10.1.1.3", if_index=11, interface="Eth11", description="",
+                   state="up", aggregate="", member_count=0, members=[])
+        snap = SnmpSnapshot(ip_inventory=AddressInventory(first.ip,"new","ipAddressTable",(row,), (4,)))
+        uc.record_poll_result(first.pk, snapshot=snap, expected_ip=first.ip, poll_token=target[2])
+        self.assertEqual(self.search("10.1.1.3")["count"], 1)
+        # A per-device override is a separate source of scope change as well.
+        _, _, token = uc.prepare_poll(first.pk)
+        uc.update_device_snmp(first.pk, {"enabled":True, "version_override":"v3",
+                                        "sec_level_override":"noAuthNoPriv","username_override":"fixture",
+                                        "context_override":"tenant-b"})
+        self.assertEqual(self.search("10.1.1.3")["count"], 0)
+        with self.assertRaises(Conflict):
+            uc.record_poll_result(first.pk, snapshot=snap, expected_ip=first.ip, poll_token=token)
+
+    def test_partial_family_does_not_resolve_dual_stack_history(self):
+        from infrastructure.snmp.ip_report import analysis_tick
+        from infrastructure.snmp.models import IpAnalysis, IpConflictHistory
+
+        address = "2001:db8::25"
+        first = self.save(1, address)
+        self.save(2, address)
+        analysis_tick()
+        self.assertEqual(self.report()["total"], 1)
+        # The newer inventory returned authoritative IPv4 but could not
+        # complete IPv6. Valid IPv4 remains available; old IPv6 is not live.
+        self.save(1, "10.2.2.1", complete_families=(4,))
+        IpAnalysis.objects.all().delete()
+        analysis_tick()
+        self.assertEqual(self.search("10.2.2.1")["count"], 1)
+        self.assertEqual(self.report()["total"], 0)
+        self.assertTrue(self.report()["coverage"]["pending_possible"])
+        self.assertEqual(self.report(tier="pending", subnet="2001:db8::/32")["total"], 1)
+        self.assertIsNone(IpConflictHistory.objects.get(address=address).resolved_at)
+        coverage = self.client.get("/api/snmp/duplicate-counts?coverage=1", secure=True).json()["coverage"]
+        self.assertEqual(coverage["devices"], coverage["total"])
+        self.assertTrue(coverage["pending_possible"])
+        # A later completed family can prove IPv6 absence, even if no
+        # eligible IPv6 addresses remain.
+        uc = container.snmp()
+        snap = SnmpSnapshot(ip_inventory=AddressInventory(first.ip,"","ipAddressTable",(),(6,)))
+        uc.record_poll_result(first.pk, snapshot=snap, expected_ip=first.ip)
+        IpAnalysis.objects.all().delete()
+        analysis_tick()
+        self.assertFalse(self.report()["coverage"]["pending_possible"])
+        self.assertEqual(self.report(tier="pending")["total"], 0)
+        self.assertIsNotNone(IpConflictHistory.objects.get(address=address).resolved_at)
+
+    def test_dashboard_does_not_claim_healthy_when_family_walk_failed_without_history(self):
+        self.save(1, "10.2.2.1", complete_families=(4,), authority_incomplete=True)
+        r = self.client.get("/api/snmp/duplicate-counts?coverage=1", secure=True).json()
+        self.assertEqual(r["all"], 0)
+        self.assertEqual(r["coverage"]["devices"], r["coverage"]["total"])
+        self.assertTrue(r["coverage"]["authority_incomplete"])
+        self.save(1, "10.2.2.1", complete_families=(4,))
+        r = self.client.get("/api/snmp/duplicate-counts?coverage=1", secure=True).json()
+        self.assertFalse(r["coverage"]["authority_incomplete"])
+
+    def test_changed_context_never_proves_absence_in_old_scope(self):
+        from infrastructure.snmp.ip_report import analysis_tick
+        from infrastructure.snmp.models import IpAnalysis, IpConflictHistory
+
+        self.save(1, context="old")
+        self.save(2, context="old")
+        analysis_tick()
+        self.save(1, address="10.1.1.2", context="new", complete_families=(4,6))
+        IpAnalysis.objects.all().delete()
+        analysis_tick()
+        self.assertIsNone(IpConflictHistory.objects.get(address="10.1.1.1").resolved_at)
+        self.assertEqual(self.report(tier="pending")["total"], 1)
+        self.assertTrue(self.report()["coverage"]["pending_possible"])
+
+    def test_ignored_partial_pair_not_flagged_pending(self):
+        from infrastructure.snmp.ip_report import analysis_tick
+        from infrastructure.snmp.models import IpAnalysis
+
+        first = self.save(1)
+        second = self.save(2)
+        analysis_tick()
+        self.change_ignore(action="ignore", devices=[first.pk,second.pk], address="10.1.1.1")
+        self.save(1, "2001:db8::2", complete_families=(6,))
+        IpAnalysis.objects.all().delete()
+        analysis_tick()
+        self.assertFalse(self.report()["coverage"]["pending_possible"])
+        self.assertEqual(self.report(tier="pending")["total"], 0)
 
     def test_verified_resolution_stays_closed_on_later_timeout(self):
         from infrastructure.snmp.ip_report import analysis_tick

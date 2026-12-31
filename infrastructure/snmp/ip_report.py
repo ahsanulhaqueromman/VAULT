@@ -25,7 +25,7 @@ from django.db.models.fields.json import KeyTextTransform
 from domain.shared.errors import Conflict, NotFound
 from domain.snmp.config_inventory import port_key, safe
 from infrastructure.devices.models import Device, Replacement
-from infrastructure.snmp.models import IpAnalysis, IpConflictIgnore, IpConflictHistory, SnmpAddress
+from infrastructure.snmp.models import DeviceSnmp, IpAnalysis, IpConflictIgnore, IpConflictHistory, SnmpAddress
 
 ANALYSIS_LOCK = 0x5641554C544950
 GROUP_SIZE = 10
@@ -58,6 +58,7 @@ def _current(since, now):
         device_ip=F("device__ip"),
         device__snmp__enabled=True,
         device__snmp__last_status="OK",
+        device__snmp__poll_scope_valid=True,
         polled_at=F("device__snmp__last_poll_at"),
         polled_at__range=(since, now),
         polled_at__gte=F("device__created_at"),
@@ -65,6 +66,19 @@ def _current(since, now):
         device_id__in=Replacement.objects.filter(detected_at__gt=F("device__snmp__last_poll_at")).values(
             "device_id"
         )
+    )
+
+
+def _fresh_authority(since, now):
+    """Fresh authority is independent of the requested IP/subnet and of
+    whether a completed family currently contains *any* usable address."""
+    replaced = Replacement.objects.filter(device_id=OuterRef("device_id"),
+                                           detected_at__gt=OuterRef("last_poll_at"))
+    return DeviceSnmp.objects.filter(
+        enabled=True, last_status="OK", poll_scope_valid=True, last_poll_at__range=(since, now),
+        last_poll_at__gte=F("device__created_at"),
+    ).filter(~Exists(replaced)).order_by().values(
+        "device_id", "ip_v4_complete", "ip_v6_complete", "ip_snapshot_context"
     )
 
 
@@ -80,7 +94,9 @@ def _coverage(rows):
 def device_coverage(since, now):
     """Count inventory devices with current IP readings, including zero coverage."""
     current = _current(since, now).filter(device_id=OuterRef("pk"))
-    return Device.objects.aggregate(total=Count("pk"), devices=Count("pk", filter=Exists(current)))
+    coverage = Device.objects.aggregate(total=Count("pk"), devices=Count("pk", filter=Exists(current)))
+    coverage["authority_incomplete"] = _fresh_authority(since, now).filter(ip_authority_incomplete=True).exists()
+    return coverage
 
 
 def missing_devices(since, now, page, size):
@@ -96,6 +112,7 @@ def missing_devices(since, now, page, size):
             When(snmp__isnull=True, then=Value("No SNMP poll recorded")),
             When(snmp__enabled=False, then=Value("SNMP polling disabled")),
             When(snmp__last_poll_at__isnull=True, then=Value("Not polled yet")),
+            When(snmp__poll_scope_valid=False, then=Value("SNMP settings changed since last poll")),
             When(
                 Q(snmp__last_poll_at__lt=F("created_at")) | Exists(replaced),
                 then=Value("Device changed since last poll"),
@@ -189,6 +206,7 @@ def _port_evidence(items, since, now):
         device_id__in={dev for dev, _ in wanted},
         device__snmp__enabled=True,
         device__snmp__last_status="OK",
+        device__snmp__poll_scope_valid=True,
         device__ports_polled_at__gte=F("device__created_at"),
         device__ports_polled_at__lte=now,
     ).exclude(
@@ -500,7 +518,7 @@ def _search(since, now, query, page, size, suggest, kind, direction, include_con
 # Compare narrow ownership rows before fetching any member payloads. The
 # only interpolated SQL comes from the ORM or fixed predicates below.
 _LIVE_EVIDENCE = """
-WITH ranked AS MATERIALIZED (
+WITH fresh_authority AS MATERIALIZED ({fresh_authority}), ranked AS MATERIALIZED (
     SELECT r.*,
            dense_rank() OVER (PARTITION BY agent, context, if_index ORDER BY polled_at DESC, device_id) AS rank,
            bool_or(device_match) OVER (PARTITION BY agent, context) AS alias_match
@@ -556,10 +574,10 @@ _DUPLICATES = """, grouped AS (
     FROM evidence
     GROUP BY address,context,scope
     HAVING (bool_or(status='duplicate') OR min(agent)<>max(agent)) AND bool_or(matched)
-), candidates AS MATERIALIZED (
+), ignored_pairs AS MATERIALIZED ({ignores}), candidates AS MATERIALIZED (
     SELECT g.* FROM grouped g
     WHERE g.devices<>2 OR g.scope<>'' OR g.confirmed>0 OR NOT EXISTS (
-        SELECT 1 FROM ({ignores}) i
+        SELECT 1 FROM ignored_pairs i
         WHERE (i.address,i.context,i.first_id,i.second_id)=(g.address,g.context,g.first_id,g.second_id)
     )
 ), stats AS (
@@ -579,7 +597,8 @@ _HISTORY = """, remembered AS (
     SELECT c.address,c.context,c.scope,%s,
            CASE WHEN c.confirmed>0 THEN 'reported' WHEN c.up_agents>=2 THEN 'high' ELSE 'review' END,
            jsonb_agg(jsonb_build_object('device_id',r.device_id,'device',coalesce(nullif(d.name,''),d.ip),
-               'device_ip',d.ip,'interface',coalesce(a.interface,b.interface,'')) ORDER BY r.device_id,r.live_id,r.backup_id)
+               'device_ip',d.ip,'interface',coalesce(a.interface,b.interface,''),
+               'snmp_context',a.context) ORDER BY r.device_id,r.live_id,r.backup_id)
     FROM candidates c JOIN evidence r USING (address,context,scope)
     JOIN devices_device d ON d.id=r.device_id
     LEFT JOIN snmp_snmpaddress a ON a.id=r.live_id
@@ -608,7 +627,7 @@ _PUBLISH_FINDINGS = """, removed AS (
     SET risk=excluded.risk, agents=excluded.agents, assignments=excluded.assignments
     WHERE (f.risk,f.agents,f.assignments) IS DISTINCT FROM (excluded.risk,excluded.agents,excluded.assignments)
 )
-SELECT total,priority,confirmed_total,filtered FROM stats
+SELECT total,priority,confirmed_total,filtered,{check_pending} AS pending_possible FROM stats
 """
 
 _DUPLICATE_PAGE = """, selected AS MATERIALIZED (
@@ -630,18 +649,41 @@ ORDER BY confirmed DESC,up_agents DESC,up DESC,assignments DESC,address::inet,co
 
 _NOT_ACTIVE = """NOT EXISTS (SELECT FROM candidates c
     WHERE (c.address,c.context,c.scope)=(h.address,h.context,h.scope))"""
-_MEMBER_MISSING = """EXISTS (
-    SELECT FROM jsonb_to_recordset(h.members) m(device_id bigint, device_ip text)
+# If a historical member switched to a different SNMP context, or this
+# family was only partially read, absence is not verified. Legacy history
+# without raw SNMP context falls back conservatively to its recorded scope.
+_AUTHORITY_MATCH = """f.device_id=m.device_id
+    AND f.ip_snapshot_context=coalesce(m.snmp_context,h.context)
+    AND CASE family(h.address::inet)
+        WHEN 4 THEN f.ip_v4_complete WHEN 6 THEN f.ip_v6_complete ELSE false END"""
+_MEMBER_MISSING = f"""EXISTS (
+    SELECT FROM jsonb_to_recordset(h.members) m(device_id bigint, device_ip text, snmp_context text)
     JOIN devices_device d ON d.id=m.device_id AND d.ip=m.device_ip
     JOIN snmp_devicesnmp s ON s.device_id=d.id AND s.enabled
-    WHERE NOT EXISTS (SELECT FROM ranked r WHERE r.device_id=m.device_id)
+    WHERE NOT EXISTS (SELECT FROM fresh_authority f WHERE {_AUTHORITY_MATCH})
 )"""
 
-# Avoid an extra request and fleet comparison when there is no relevant history.
-# The pending page rechecks eligibility, ignores and subnet before display.
+# Keep the dashboard/quick indicator and detailed pending report on the
+# same eligibility predicate, including exact ignore rules and replacement.
+_PENDING_MEMBERS = f"""CROSS JOIN LATERAL (
+    SELECT count(DISTINCT m.device_id) AS devices, min(m.device_id) AS first_id,
+           max(m.device_id) AS second_id, bool_or(f.device_id IS NULL) AS missing,
+           bool_and(d.id IS NOT NULL AND coalesce(s.enabled,false)) AS valid
+    FROM jsonb_to_recordset(h.members) m(device_id bigint, device_ip text, snmp_context text)
+    LEFT JOIN devices_device d ON d.id=m.device_id AND d.ip=m.device_ip
+    LEFT JOIN snmp_devicesnmp s ON s.device_id=d.id
+    LEFT JOIN fresh_authority f ON {_AUTHORITY_MATCH}
+) p"""
+_PENDING_VALID = f"""p.valid AND p.missing AND {_NOT_ACTIVE}
+    AND NOT EXISTS (SELECT FROM devices_replacement x
+        WHERE x.detected_at>h.last_seen
+        AND h.members @> jsonb_build_array(jsonb_build_object('device_id',x.device_id)))
+    AND (p.devices<>2 OR h.scope<>'' OR h.risk='reported' OR NOT EXISTS (
+        SELECT FROM ignored_pairs i
+        WHERE (i.address,i.context,i.first_id,i.second_id)=(h.address,h.context,p.first_id,p.second_id)))"""
 _CHECK_PENDING = f"""EXISTS (
-    SELECT FROM snmp_ipconflicthistory h
-    WHERE h.resolved_at IS NULL AND {_NOT_ACTIVE} AND {_MEMBER_MISSING}
+    SELECT FROM snmp_ipconflicthistory h {_PENDING_MEMBERS}
+    WHERE h.resolved_at IS NULL AND {_PENDING_VALID}
 )"""
 
 # Only the whole-fleet worker may retire observations. A missing poll is
@@ -654,37 +696,22 @@ _RESOLVE = f""", resolved AS (
 """
 
 
-def _pending(cursor, statement, arguments, since, now, subnet, page, size, coverage, ignores, ignore_params):
+def _pending(cursor, statement, arguments, subnet, page, size, coverage):
     """Page unverified observations independently of all active counts and notifications."""
     history = IpConflictHistory.objects.filter(resolved_at__isnull=True)
     if subnet:
         history = history.alias(host_ip=Cast("address", GenericIPAddressField())).filter(_address_filter(subnet))
     saved, saved_args = history.query.sql_with_params()
-    fresh, fresh_args = _current(since, now).values("device_id").distinct().query.sql_with_params()
-    cursor.execute(statement + f""", fresh AS MATERIALIZED ({fresh}), pending AS MATERIALIZED (
+    cursor.execute(statement + f""", pending AS MATERIALIZED (
         SELECT h.* FROM ({saved}) h
-        CROSS JOIN LATERAL (
-            SELECT count(DISTINCT m.device_id) AS devices, min(m.device_id) AS first_id,
-                   max(m.device_id) AS second_id, bool_or(f.device_id IS NULL) AS missing,
-                   bool_and(d.id IS NOT NULL AND coalesce(s.enabled,false)) AS valid
-            FROM jsonb_to_recordset(h.members) m(device_id bigint, device_ip text)
-            LEFT JOIN devices_device d ON d.id=m.device_id AND d.ip=m.device_ip
-            LEFT JOIN snmp_devicesnmp s ON s.device_id=d.id
-            LEFT JOIN fresh f ON f.device_id=m.device_id
-        ) p
-        WHERE p.valid AND p.missing
-          AND {_NOT_ACTIVE}
-          AND NOT EXISTS (SELECT FROM devices_replacement x
-              WHERE x.detected_at>h.last_seen AND h.members @> jsonb_build_array(jsonb_build_object('device_id',x.device_id)))
-          AND (p.devices<>2 OR h.scope<>'' OR h.risk='reported' OR NOT EXISTS (
-              SELECT FROM ({ignores}) i
-              WHERE (i.address,i.context,i.first_id,i.second_id)=(h.address,h.context,p.first_id,p.second_id)))
+        {_PENDING_MEMBERS}
+        WHERE {_PENDING_VALID}
     ), totals AS (SELECT count(*) AS n FROM pending)
     SELECT n,address,context,scope,last_seen,risk,members::text FROM totals LEFT JOIN (
         SELECT * FROM pending ORDER BY last_seen DESC,id DESC
         LIMIT %s OFFSET (SELECT least(%s,greatest(0,(n-1)/%s))*%s FROM totals)
     ) entries ON true ORDER BY last_seen DESC,id DESC
-    """, (*arguments, *fresh_args, *saved_args, *ignore_params, size, page-1, size, size))
+    """, (*arguments, *saved_args, size, page-1, size, size))
     rows = cursor.fetchall()
     total = rows[0][0]
     pages = max(1, (total + size - 1) // size)
@@ -729,6 +756,7 @@ def _member(row, live, backup):
         state=row["state"],
         address_status=row["status"],
         source=reading.source if reading else "backup",
+        _snmp_context=reading.context if reading else None,
         polled_at=reading.polled_at if reading else None,
         backup_at=None if reading else (config.snapshot.captured_at if config else None),
         ownership=row["ownership"],
@@ -832,7 +860,8 @@ def _remember_visible(groups, now):
     observations = [
         dict(address=g["address"], context=g["context"], scope=g["scope"],
              risk="reported" if g["confirmed"] else "high" if g["up_agents"] >= 2 else "review",
-             members=[{k: m[k] for k in ("device_id", "device", "device_ip", "interface")} for m in g["members"]])
+             members=[{**{k: m[k] for k in ("device_id", "device", "device_ip", "interface")},
+                       "snmp_context": m.get("_snmp_context")} for m in g["members"]])
         for g in groups
     ]
     with connection.cursor() as cursor:
@@ -856,6 +885,11 @@ def duplicate_ips(since, now, query, tier, page, group, subnet=None, size=GROUP_
         report = _compare(since, now, query, tier, page, group, subnet, size)
     if not group and tier not in ("history", "pending", "ignored", "backup") and report["groups"]:
         _remember_visible(report["groups"], now)
+    # Scope metadata belongs only to internal proof of absence, not search UI.
+    for group in report["groups"]:
+        for member in group["members"]:
+            member.pop("_snmp_context", None)
+            member.pop("snmp_context", None)
     return report
 
 
@@ -940,6 +974,7 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
     pinned = SnmpAddress.objects.filter(
         device_id=OuterRef("snapshot__device_id"),
         device_ip=OuterRef("snapshot__device_ip"),
+        device__snmp__poll_scope_valid=True,
         polled_at__range=(now - timedelta(days=7), now),
     )
     configs = configs.values(
@@ -965,23 +1000,27 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
     }[tier]
     if tier == "backup":
         evidence, sql, params = _BACKUP_EVIDENCE, "", ()
+        fresh_sql, fresh_params = "", ()
     else:
         evidence = _LIVE_EVIDENCE
         sql, params = current.query.sql_with_params()
+        fresh_sql, fresh_params = _fresh_authority(since, now).query.sql_with_params()
     config_sql, config_params = configs.query.sql_with_params()
     ignores, ignore_params = _valid_ignores().values("address", "context", "first_id", "second_id").query.sql_with_params()
-    arguments = (*params, *config_params, group, *ignore_params)
+    arguments = (*fresh_params, *params, *config_params, group, *ignore_params)
     with connection.cursor() as cursor:
-        statement = (evidence + _DUPLICATES).format(current=sql, configured=config_sql, tier=predicate, ignores=ignores)
+        statement = (evidence + _DUPLICATES).format(current=sql, fresh_authority=fresh_sql,
+                                                   configured=config_sql, tier=predicate, ignores=ignores)
         if tier == "pending":
-            return _pending(cursor, statement, arguments, since, now, subnet, page, size, coverage, ignores, ignore_params)
+            return _pending(cursor, statement, arguments, subnet, page, size, coverage)
         if counts_only:
-            cursor.execute(statement + " SELECT total, priority, confirmed_total FROM stats", arguments)
+            cursor.execute(statement + f" SELECT total, priority, confirmed_total, {_CHECK_PENDING} AS pending_possible FROM stats", arguments)
             return dict(zip([f.name for f in cursor.description], cursor.fetchone()))
         if publish:
-            cursor.execute(statement + _HISTORY + _RESOLVE + _PUBLISH_FINDINGS, (*arguments, now, now, now))
+            cursor.execute(statement + _HISTORY + _RESOLVE + _PUBLISH_FINDINGS.format(check_pending=_CHECK_PENDING),
+                           (*arguments, now, now, now))
             return dict(zip([f.name for f in cursor.description], cursor.fetchone()))
-        check_pending = tier == "all" and not group and coverage["devices"] < coverage["total"]
+        check_pending = tier == "all" and not group
         cursor.execute(
             statement + _DUPLICATE_PAGE.format(tier=predicate, check_pending=_CHECK_PENDING if check_pending else "false"),
             (*arguments, not group, only_context is None, only_context, size, 0 if group else page - 1, size, size),
@@ -1066,5 +1105,6 @@ def analysis_tick():
             total=report["total"],
             priority=report["priority"],
             confirmed=report["confirmed_total"],
+            pending=report["pending_possible"],
         ),
     )
