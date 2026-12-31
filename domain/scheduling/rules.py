@@ -325,15 +325,17 @@ def retention_cutoff(months, now):
 
 
 # ---------- retries ----------
-def apply_job_results(pending, info, results, intended, cancelled, now, reconnect_seconds, max_days):
+def apply_job_results(pending, info, results, intended, cancelled, now, reconnect_seconds, max_days, *, interrupted=False):
     """One job's results applied to the retry queue -> (pending ids, info). Nothing is stored here.
 
     success or a permanent failure -> leaves the queue (a person must fix a permanent one);
     offline -> waits for its ping (every reconnect_seconds) for at most max_days;
     transient / auth -> retried after RETRY_BACKOFF, then dropped;
-    devices the job never reached (crash, power cut) -> retried like offline ones, unless an operator stopped it.
+    devices the job never reached (crash, power cut), or cancelled by service shutdown -> retried like
+    offline ones, unless an operator stopped the job.
     info: {"<id>": {"kind", "n" (queued attempts), "since", "next", "msg"}}."""
     pending, info, attempted = set(pending), dict(info), set()
+    retry_interrupted = set()
     for row in results if isinstance(results, list) else []:
         if not isinstance(row, dict) or not str(row.get("device_id", "")).isdigit():
             continue
@@ -341,11 +343,15 @@ def apply_job_results(pending, info, results, intended, cancelled, now, reconnec
         key, status = str(dev), row.get("status")
         attempted.add(dev)
         prev = info.get(key) or {}
+        retry_interrupted.discard(dev)
         if status in ("SUCCESS", "UNCHANGED"):
             pending.discard(dev)
             info.pop(key, None)
             continue
-        if status != "FAILED":                      # CANCELLED: an operator stopped it; leave its queue state as is
+        if status != "FAILED":
+            # Only a durable shutdown marker turns explicit cancellations into recoverable work.
+            if status == "CANCELLED" and interrupted and not cancelled:
+                retry_interrupted.add(dev)
             continue
         kind = row.get("failure") or ("offline" if row.get("offline") is True else "permanent")
         msg = str(row.get("message", ""))[:200]
@@ -372,12 +378,19 @@ def apply_job_results(pending, info, results, intended, cancelled, now, reconnec
             pending.discard(dev)
             info.pop(key, None)
     if not cancelled:
-        for dev in {int(i) for i in intended if str(i).isdigit()} - attempted:
+        for dev in ({int(i) for i in intended if str(i).isdigit()} - attempted) | retry_interrupted:
             prev = info.get(str(dev)) or {}
+            # An interrupted attempt has not consumed an SSH retry or earned an early attempt.
+            try:
+                deadline = max(now, float(prev.get("next", now)))
+            except (ValueError, TypeError):
+                deadline = now
             pending.add(dev)
-            info[str(dev)] = {"kind": prev.get("kind", "offline"), "n": int(prev.get("n", 0)),
-                              "since": prev.get("since", now), "next": now,
-                              "msg": "The backup job stopped before it reached this device."}
+            info[str(dev)] = {**prev, "kind": prev.get("kind", "offline"), "n": int(prev.get("n", 0)),
+                              "since": prev.get("since", now), "next": deadline,
+                              "msg": ("The backup was interrupted by service shutdown."
+                                      if dev in retry_interrupted else
+                                      "The backup job stopped before it reached this device.")}
     return pending, {k: v for k, v in info.items() if str(k).isdigit() and int(k) in pending}
 
 

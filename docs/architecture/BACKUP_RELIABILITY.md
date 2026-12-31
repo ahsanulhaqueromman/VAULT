@@ -104,6 +104,13 @@ Every job, manual or automatic, ends by updating the queue (`pending_backup_devi
 - `transient` → retried after 10 min, 30 min and 2 h, then dropped;
 - `auth` → retried once after 15 min, then dropped;
 - devices a crashed job never reached → retried like `offline`.
+- a service shutdown/restart is recorded separately from **Stop backup**. Explicitly interrupted rows
+  and devices not reached remain eligible for retry after restart. A deliberate operator Stop still
+  suppresses recovery of work it cancelled. The shutdown marker survives a process crash.
+- if a successful snapshot was published before the coordinator flushed job progress, recovery uses
+  the device's atomically saved RecoveryPoint and successful log to avoid collecting that device again.
+  Job creation and the scheduled-run marker commit together, preventing a crash just after dispatch from
+  rescheduling the entire fleet.
 The scheduler (every 30 s) pings only the devices that are due and starts one "retry-after-reconnect" job
 for those that answer. The earliest per-device deadline sets `pending_retry_after`. The scheduler
 reserves due probes under the queue lock before sending pings. An unrelated job can finish

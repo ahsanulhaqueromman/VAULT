@@ -28,10 +28,10 @@ def graceful_shutdown(timeout_s=8.0):
     """Stop periodic loops and signal any active backup job to flush & exit before process teardown."""
     stop_background()
     try:
-        from infrastructure.backups.backup_jobs import cancel_job
+        from infrastructure.backups.backup_jobs import interrupt_job
         from infrastructure.backups.models import BackupJob
 
-        job_id = cancel_job()
+        job_id = interrupt_job()
         if job_id:
             deadline = time.monotonic() + max(0.5, float(timeout_s))
             while time.monotonic() < deadline:

@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone as dt_timezone
 from django.conf import settings
 from django.db import InterfaceError, OperationalError, close_old_connections, connections, transaction
 from django.utils import timezone
+from django.db.models import F, OuterRef, Subquery
 
 from infrastructure.scheduling.services import put_settings, update_retry_queue
 from infrastructure.scheduling.selectors import get_id_list, get_setting, retry_info
@@ -18,7 +19,7 @@ from core.netguard import batch_policy, resolve_allowed_host
 from infrastructure.shared.db_locks import advisory_xact_lock
 
 from infrastructure.backups import ssh_client
-from infrastructure.backups.models import BackupJob
+from infrastructure.backups.models import BackupJob, BackupLog, RecoveryPoint
 from domain.backups.config_guard import ReductionApproval
 from domain.backups.job_alert import job_alert
 from domain.backups.job_summary import summarize
@@ -34,6 +35,8 @@ _PENDING_KEY = "pending_backup_device_ids"
 _QUEUE_KEY = "queued_backup_device_ids"
 _HEARTBEAT_KEY = "backup_job_heartbeat"      # "<job id>:<unix time>", written by the running job every few seconds
 _CANCEL_KEY = "backup_job_cancel"            # id of the job an operator asked to stop
+_INTERRUPT_KEY = "backup_job_interrupt"     # id of the job interrupted by service shutdown
+INTERRUPTED_MESSAGE = "Backup interrupted by service shutdown. This device will wait for an automatic retry."
 STALE_AFTER = timedelta(hours=24)            # hard upper limit for one job, whatever its heartbeat says
 HEARTBEAT_EVERY = 15                         # seconds between two heartbeats of a running job
 HEARTBEAT_STALE = timedelta(minutes=3)       # no heartbeat for this long = the process died (restart, crash, power cut)
@@ -59,14 +62,53 @@ def _beat(job_id):
         logger.warning("Job %s heartbeat write failed", job_id, exc_info=True)
 
 
-def _cancel_requested(job_id):
+def _stop_reason(job_id):
+    """An explicit Stop always takes precedence over a service shutdown."""
     try:
-        return get_setting(_CANCEL_KEY) == job_id
+        if get_setting(_CANCEL_KEY) == job_id:
+            return "cancelled"
+        if get_setting(_INTERRUPT_KEY) == job_id:
+            return "interrupted"
     except Exception:
-        return False
+        pass
+    return ""
 
 
-def _finish_job(job_id, results=None, intended=None, *, cancelled=False, stale=False, force=False):
+def _restore_completed_results(job, results, intended):
+    """A process can die after publishing a successful collection but before flushing job progress.
+
+    RecoveryPoint is bound atomically to the successful BackupLog, with device identity and collection
+    time. A collection since this job began is definitive evidence that this device no longer needs
+    recovery. One job is active at a time; do not infer success from status or older backup files.
+    """
+    rows = list(results)
+    present = {int(row["device_id"]): i for i, row in enumerate(rows)
+               if isinstance(row, dict) and str(row.get("device_id", "")).isdigit()}
+    good = {device_id for device_id, i in present.items()
+            if rows[i].get("status") in ("SUCCESS", "UNCHANGED")}
+    missing = {int(i) for i in intended if str(i).isdigit()} - good
+    if not missing:
+        return rows
+    logs = BackupLog.objects.filter(ip=OuterRef("ip"), ts=OuterRef("collected_at"),
+                                    status__in=("SUCCESS", "UNCHANGED")).order_by("-id")
+    points = (RecoveryPoint.objects.filter(device_id__in=missing, device__ip=F("ip"),
+                                          collected_at__gte=job.created)
+              .annotate(result_status=Subquery(logs.values("status")[:1]))
+              .values("device_id", "ip", "device__name", "file", "result_status"))
+    for point in points.order_by("device_id"):
+        device_id = point["device_id"]
+        row = {"device_id": device_id, "ip": point["ip"],
+               "hostname": point["device__name"] or point["ip"],
+               "status": point["result_status"] or "SUCCESS", "file": point["file"],
+               "message": "Successful collection recovered from its durable snapshot reference."}
+        if device_id in present:
+            rows[present[device_id]] = row
+        else:
+            rows.append(row)
+    return rows
+
+
+def _finish_job(job_id, results=None, intended=None, *, cancelled=False, interrupted=False, stale=False, force=False):
     """Commit completion and its retry bookkeeping together, once per job.
 
     A queue write or database commit failure leaves the job unfinished. Its next recovery
@@ -85,8 +127,14 @@ def _finish_job(job_id, results=None, intended=None, *, cancelled=False, stale=F
         if intended is None:
             intended = [int(value) for value in (job.device_ids or []) if str(value).isdigit()]
         stop_requested = get_setting(_CANCEL_KEY) == job.pk
+        interrupt_requested = get_setting(_INTERRUPT_KEY) == job.pk
+        operator_stopped = cancelled or stop_requested
+        service_interrupted = not operator_stopped and (interrupted or interrupt_requested)
+        if stale or service_interrupted or operator_stopped:
+            results = _restore_completed_results(job, results, intended)
         before = _offline_ids() if not stale else None
-        waiting = update_retry_queue(results, intended=intended, cancelled=cancelled or stop_requested)
+        waiting = update_retry_queue(results, intended=intended, cancelled=operator_stopped,
+                                     interrupted=service_interrupted)
         BackupJob.objects.filter(pk=job.pk, finished=False).update(
             finished=True, finished_at=now, done=len(results), results=results,
             summary=summarize(results, total=job.total))
@@ -95,6 +143,8 @@ def _finish_job(job_id, results=None, intended=None, *, cancelled=False, stale=F
             put_settings({_CANCEL_KEY: job.pk})
         elif stop_requested:
             put_settings({_CANCEL_KEY: ""})
+        if interrupt_requested:
+            put_settings({_INTERRUPT_KEY: ""})
         phase = str(get_setting(_PHASE_KEY) or "")
         if phase.partition("|")[0] == job.pk:
             put_settings({_PHASE_KEY: ""})
@@ -155,6 +205,22 @@ def cancel_job():
     return job.pk
 
 
+@transaction.atomic
+def interrupt_job():
+    """Persist service shutdown separately from an operator Stop.
+
+    If the process dies before it flushes final rows, stale recovery sees this marker and retains
+    cancelled/unattempted devices. Never override a deliberate operator stop.
+    """
+    job = (BackupJob.objects.select_for_update().filter(finished=False)
+           .only("id", "created").order_by("-created").first())
+    if job is None:
+        return None
+    if get_setting(_CANCEL_KEY) != job.pk:
+        put_settings({_INTERRUPT_KEY: job.pk})
+    return job.pk
+
+
 @contextmanager
 def _start_guard():
     """Only one "is a backup running? then start one" at a time, in this process AND across processes.
@@ -208,9 +274,24 @@ def start_job(devices, reason="", started_by="", *, confirmed_address=None):
             devices = [d for d in queries.devices_with_pks([d.id for d in devices if d.id in waiting]) if d.backup_enabled]
             if not devices:
                 return None
+        if reason == "scheduled":
+            # A competing scheduler can have finished while this caller waited for the start lock.
+            from infrastructure.scheduling.services import is_due
+            from infrastructure.scheduling.selectors import all_settings
+            if not is_due(all_settings()):
+                return None
+        elif reason == "initial-rollout" and get_setting("initial_backup_pending") != "1":
+            return None
         job = BackupJob.objects.create(id=uuid.uuid4().hex[:8], total=len(devices),
                                        device_ids=[int(d.id) for d in devices], reason=str(reason)[:40],
                                        started_by=str(started_by or "")[:150])
+        # The schedule and intended workload are one transaction: a crash immediately after
+        # dispatch must recover missing devices, not start the whole fleet again.
+        if reason in ("scheduled", "initial-rollout"):
+            marks = {"sched_last": str(job.created.timestamp())}
+            if reason == "initial-rollout":
+                marks["initial_backup_pending"] = "0"
+            put_settings(marks)
         if confirmed_address is not None:
             from infrastructure.audit.models import AuditEvent
             AuditEvent.objects.create(username=started_by, action="backup.shrink_approved", target=confirmed_address,
@@ -303,6 +384,7 @@ class JobControl(threading.Event):
     defer_retryable = False
     login_guard = None
     shrink_approval = None
+    job_id = None
 
 
 def _finalize_deferred(results, devices, reason, job_id=None):
@@ -316,7 +398,7 @@ def _finalize_deferred(results, devices, reason, job_id=None):
         if isinstance(row, dict) and row.pop("deferred", False) and str(row.get("device_id", "")).isdigit():
             device = by_id.get(int(row["device_id"]))
             if device is not None:
-                finalize_failure(device, row.get("name") or device.ip, row.get("message", ""))
+                finalize_failure(device, row.get("name") or device.ip, row.get("message", ""), job_id=job_id)
             if job_id and time.monotonic() - last_beat > HEARTBEAT_EVERY:
                 _beat(job_id)
                 last_beat = time.monotonic()
@@ -373,8 +455,10 @@ def _run_pass(job_id, batch, reason, workers, ping_workers, force, record, stall
     Pipeline: every device is resolved and pinged in a small ping pool; as soon as ONE device answers its SSH
     backup is queued on the SSH pool, so a big run starts at once. Offline devices are recorded without ever
     using an SSH worker. Explicit "Force SSH" skips the ping step.
-    Returns "" (done), "cancelled" (Stop backup) or "stalled" (no device finished for stall_limit seconds:
-    the remaining sessions hang; they are recorded and the pass stops waiting for them)."""
+    Returns "" (done), "cancelled" (operator Stop), "interrupted" (service shutdown) or "stalled".
+    The remaining sessions are recorded and the pass stops waiting for them."""
+    if stopped := _stop_reason(job_id):
+        return stopped
     policy = None if force else batch_policy(device.ip for device in batch)
     ssh_pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="dbms-ssh")
     pre_pool = ThreadPoolExecutor(max_workers=ping_workers, thread_name_prefix="dbms-pre")
@@ -420,8 +504,7 @@ def _run_pass(job_id, batch, reason, workers, ping_workers, force, record, stall
                     _beat(job_id)
             if now - last_stop_check >= TICK:      # at most one small query every TICK seconds
                 last_stop_check = now
-                if _cancel_requested(job_id):
-                    stopped = "cancelled"
+                if stopped := _stop_reason(job_id):
                     break
 
         if stopped:
@@ -429,7 +512,8 @@ def _run_pass(job_id, batch, reason, workers, ping_workers, force, record, stall
             logger.warning("Backup job %s %s with %s device(s) unfinished", job_id, stopped, len(pending))
             for future, (kind, device) in list(pending.items()):
                 future.cancel()
-                record(_unfinished_row(device, "CANCELLED", STOPPED_MESSAGE) if stopped == "cancelled" else
+                record(_unfinished_row(device, "CANCELLED", INTERRUPTED_MESSAGE if stopped == "interrupted"
+                                       else STOPPED_MESSAGE) if stopped in ("cancelled", "interrupted") else
                        dict(_unfinished_row(device, "FAILED", f"The device's backup session gave no answer for "
                                             f"{stall_limit // 60} minutes, so the job stopped waiting. Nothing was "
                                             "saved and the device record was not changed."), failure="transient"),
@@ -444,7 +528,7 @@ def _run_pass(job_id, batch, reason, workers, ping_workers, force, record, stall
 def _second_pass(job_id, results, devices, reason, workers, ping_workers, force, stall_limit, abort):
     """Try again, in the same job, the devices whose failure was temporary (timeout, silence, dropped session,
     login rejected by a busy AAA server): after a cool-down, with few parallel sessions and widely spaced logins.
-    A device that now succeeds replaces its failed row. Returns "" or "cancelled" / "stalled"."""
+    A device that now succeeds replaces its failed row. Returns "" or a stop reason."""
     if not settings.RETRY_PASS:
         return ""
     by_id = {int(d.id): d for d in devices}
@@ -468,8 +552,8 @@ def _second_pass(job_id, results, devices, reason, workers, ping_workers, force,
     logger.info("Backup job %s: second pass for %s device(s) after %s s", job_id, n, cooldown)
     end = time.monotonic() + cooldown
     while time.monotonic() < end:                       # cool-down; Stop backup still works
-        if _cancel_requested(job_id):
-            return "cancelled"
+        if stopped := _stop_reason(job_id):
+            return stopped
         _beat(job_id)
         time.sleep(max(0.0, min(TICK, end - time.monotonic())))
     _set_phase(job_id, f"Retrying {n} device{'s' if n != 1 else ''} that failed")
@@ -536,6 +620,7 @@ def run_job(job_id, devices, reason="", *, approval=None):
         # Set when the job stops early. SSH sessions that are still open cannot be killed, but a session
         # that answers after this point discards what it read: no file and no database change.
         abort = JobControl()
+        abort.job_id = job_id
         abort.defer_retryable = bool(settings.RETRY_PASS)
         abort.login_guard = LoginGuard(settings.AUTH_REJECT_LIMIT)
         abort.shrink_approval = approval
@@ -571,7 +656,7 @@ def run_job(job_id, devices, reason="", *, approval=None):
         for attempt in range(2):
             try:
                 completed = _finish_job(job_id, results, [d.id for d in devices],
-                                        cancelled=stopped == "cancelled")
+                                        cancelled=stopped == "cancelled", interrupted=stopped == "interrupted")
                 break                       # None means another recovery already finished it.
             except Exception:
                 logger.exception("Job %s completion/retry-queue transaction failed (attempt %s/2)", job_id, attempt + 1)

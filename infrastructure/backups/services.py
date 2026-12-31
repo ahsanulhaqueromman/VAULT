@@ -18,13 +18,13 @@ import threading
 from datetime import datetime
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
 from infrastructure.backups import recovery, ssh_client
 from infrastructure.backups import repositories as storage
-from infrastructure.backups.models import BackupLog, ConfigChange, Status
+from infrastructure.backups.models import BackupJob, BackupLog, ConfigChange, Status
 from domain.backups import change_alert
 from domain.backups.config_guard import content_problem, shrink_problem
 from domain.backups.folder_ownership import NAME_MAX, folder_for
@@ -111,6 +111,23 @@ def _stopped(abort):
     return abort is not None and abort.is_set()
 
 
+def _job_can_publish(job_id):
+    """Hold a shared row lock until publication commits; recovery takes FOR UPDATE.
+
+    PostgreSQL KEY SHARE allows parallel device publishers and ordinary progress updates while
+    still conflicting with the coordinator's exclusive recovery lock. Once the job is closed,
+    a late worker must not overwrite a retry's status or publish an obsolete configuration.
+    """
+    if not job_id:
+        return True  # direct, non-job service calls
+    if connection.vendor != "postgresql":
+        return BackupJob.objects.select_for_update().filter(pk=job_id, finished=False).exists()
+    table = connection.ops.quote_name(BackupJob._meta.db_table)
+    with connection.cursor() as cur:
+        cur.execute(f"SELECT 1 FROM {table} WHERE id=%s AND NOT finished FOR KEY SHARE", [job_id])
+        return cur.fetchone() is not None
+
+
 def _devices():
     """The device store (the devices app's adapter): last status, time and hostname of a backed-up device."""
     from infrastructure.devices.repositories import DjangoDeviceRepository
@@ -125,7 +142,11 @@ def commit_result(device, name, status, message, *, staged=None, abort=None, rep
     name = (name or "")[:100]              # BackupLog.name / Device.name are 100 chars; PostgreSQL rejects more
     try:
         with transaction.atomic(), recovery.folder_lock(name):
-            if _stopped(abort):
+            # Serialize publication with recovery finishing the owning job. A surviving worker
+            # cannot publish behind stale-job recovery (and overwrite a later retry). Recovery
+            # can also see every successful snapshot whose publication won this lock.
+            job_id = getattr(abort, "job_id", None)
+            if not _job_can_publish(job_id) or _stopped(abort):
                 raise BackupStopped()
             # An in-flight worker must win ownership before exposing its file.
             # A losing worker never publishes into another device history.
@@ -219,21 +240,23 @@ def review_all_changes(username):
                                                                        reviewed_by=username[:150])
 
 
-def record_failure(device, label, message):
+def record_failure(device, label, message, *, abort=None, job_id=None):
     """Log a backup that did NOT complete. Only the log line and the FAILED status are written:
     the device name and its saved configurations are left untouched. Never raises."""
     try:
         with transaction.atomic():
+            if not _job_can_publish(job_id or getattr(abort, "job_id", None)) or _stopped(abort):
+                return
             BackupLog.objects.create(ip=device.ip, name=(label or "")[:100], status=Status.FAILED, message=message)
             _devices().record_backup_status(device.id, Status.FAILED, expected_ip=device.ip)
     except Exception:
         logger.exception("Could not write the failure log for %s", device.ip)
 
 
-def finalize_failure(device, label, message):
+def finalize_failure(device, label, message, *, abort=None, job_id=None):
     """Write a FINAL failure: the log line and the FAILED status. The alert is sent once per job, for all its
     devices together (backup_jobs.send_job_alert)."""
-    record_failure(device, label, message)
+    record_failure(device, label, message, abort=abort, job_id=job_id)
 
 
 def _result(device, name, status, **extra):
@@ -256,6 +279,8 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
     label = device.name or device.ip
     suffix = f" ({reason})" if reason else ""
     try:
+        if _stopped(abort):
+            return _stopped_result(device, label)
         from infrastructure.devices.queries import backup_disabled_ids
         if not getattr(device, "backup_enabled", True) or device.id in backup_disabled_ids([device.id]):
             return _result(device, label, "CANCELLED", message="Configuration backups paused; no SSH attempted.")
@@ -267,7 +292,9 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
         if not approved_ip:
             message = ("The device address could not be resolved, or it is a reserved address that backups may "
                        "not connect to. Check the IP address or hostname. " + NOTHING_SAVED)
-            record_failure(device, label, message)
+            if _stopped(abort):
+                return _stopped_result(device, label)
+            record_failure(device, label, message, abort=abort)
             return _result(device, label, Status.FAILED, message=message, offline=False, failure="permanent")
 
         # Normal automatic/manual backup: ICMP pre-check prevents pointless SSH attempts
@@ -281,7 +308,9 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
             if not reachability.get("up"):
                 message = ("Device is offline: it did not answer ping, so no SSH login was attempted. "
                            + NOTHING_SAVED + " It waits in the retry queue and is backed up as soon as it answers.")
-                record_failure(device, label, message)
+                if _stopped(abort):
+                    return _stopped_result(device, label)
+                record_failure(device, label, message, abort=abort)
                 return _result(device, label, Status.FAILED, message=message, offline=True, failure="offline")
 
         if _stopped(abort):
@@ -376,10 +405,12 @@ def backup_device(device, reason="", preflight=None, abort=None, defer_retryable
                                           detail=f"device={device.id} port={device.port or 22} {message}")
             except Exception:
                 logger.error("Could not persist SSH refusal audit for device %s", device.id)
+    if _stopped(abort):
+        return _stopped_result(device, label)
     if defer_retryable and kind in ("transient", "auth"):
         # Not final yet: the job tries this device again; nothing is written to the database now.
         return _result(device, label, Status.FAILED, message=message, failure=kind, deferred=True)
-    finalize_failure(device, label, message)
+    finalize_failure(device, label, message, abort=abort)
     return _result(device, label, Status.FAILED, message=message, failure=kind)
 
 

@@ -137,8 +137,9 @@ class WhenTests(unittest.TestCase):
 
 
 class RetryTests(unittest.TestCase):
-    def apply(self, pending, info, results, intended=(), cancelled=False, now=1000.0):
-        return rules.apply_job_results(pending, info, results, intended, cancelled, now, 60, 7)
+    def apply(self, pending, info, results, intended=(), cancelled=False, now=1000.0, interrupted=False):
+        return rules.apply_job_results(pending, info, results, intended, cancelled, now, 60, 7,
+                                       interrupted=interrupted)
 
     def test_success_leaves_and_transient_backs_off_then_gives_up(self):
         pending, info = self.apply({1}, {}, [{"device_id": 1, "status": "SUCCESS"},
@@ -161,6 +162,30 @@ class RetryTests(unittest.TestCase):
     def test_unreached_devices_wait_unless_cancelled(self):
         self.assertEqual(self.apply(set(), {}, [], intended=[4, 5])[0], {4, 5})
         self.assertEqual(self.apply(set(), {}, [], intended=[4, 5], cancelled=True)[0], set())
+
+    def test_shutdown_retries_cancelled_and_unreached_without_retrying_completed(self):
+        results = [{"device_id": 1, "status": "SUCCESS"},
+                   {"device_id": 2, "status": "UNCHANGED"},
+                   {"device_id": 3, "status": "CANCELLED"},
+                   {"device_id": 5, "status": "FAILED", "failure": "permanent"}]
+        pending, info = self.apply({1, 2}, {}, results, intended=[1, 2, 3, 4, 5], interrupted=True)
+        self.assertEqual(pending, {3, 4})
+        self.assertEqual(info["3"]["next"], 1000.0)
+        self.assertIn("service shutdown", info["3"]["msg"])
+        # An operator stopping the same job wins over an interruption request.
+        self.assertEqual(self.apply(set(), {}, results, intended=[1, 2, 3, 4, 5],
+                                    cancelled=True, interrupted=True)[0], set())
+        # A later success must not leave a pending interruption.
+        self.assertEqual(self.apply(set(), {}, results + [{"device_id": 3, "status": "SUCCESS"}],
+                                    intended=[1, 2, 3, 4, 5], interrupted=True)[0], {4})
+
+    def test_interrupted_retry_preserves_auth_backoff_attempt_count(self):
+        old = {"kind": "auth", "n": 1, "since": 500.0, "next": 1300.0, "msg": "login", "offline_since": 600.0}
+        pending, info = self.apply({3}, {"3": old}, [{"device_id": 3, "status": "CANCELLED"}],
+                                   intended=[3], interrupted=True)
+        self.assertEqual(pending, {3})
+        self.assertEqual((info["3"]["kind"], info["3"]["n"], info["3"]["since"]), ("auth", 1, 500.0))
+        self.assertEqual((info["3"]["next"], info["3"]["offline_since"]), (1300.0, 600.0))
 
     def test_permanent_failure_needs_a_person(self):
         self.assertEqual(self.apply({6}, {}, [{"device_id": 6, "status": "FAILED", "failure": "permanent"}])[0], set())

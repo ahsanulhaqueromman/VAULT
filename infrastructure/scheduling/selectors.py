@@ -20,6 +20,7 @@ RUNTIME_DEFAULTS = {
     "initial_backup_pending": "0",
     "backup_job_heartbeat": "",
     "backup_job_cancel": "",
+    "backup_job_interrupt": "",
 }
 RETRY_INFO_KEY = "retry_info"
 

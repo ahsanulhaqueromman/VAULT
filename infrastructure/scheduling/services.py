@@ -38,13 +38,13 @@ def _retry_guard():
 # ---------- retry queue (docs/architecture/BACKUP_RELIABILITY.md); reading it: selectors.retry_info ----------
 # Membership: "pending_backup_device_ids" (a list of device ids). Per device, "retry_info" keeps why it waits
 # and when it is tried next. The rules: domain/scheduling/rules.py apply_job_results.
-def update_retry_queue(results, intended=(), cancelled=False):
+def update_retry_queue(results, intended=(), cancelled=False, *, interrupted=False):
     """Apply one job's results to the retry queue and store it. Returns the ids that now wait for a retry."""
     now = time.time()
     with _retry_guard():
         pending, info = rules.apply_job_results(get_id_list("pending_backup_device_ids"), retry_info(), results,
                                                 intended, cancelled, now, settings.RECONNECT_RETRY_SECONDS,
-                                                settings.RETRY_MAX_DAYS)
+                                                settings.RETRY_MAX_DAYS, interrupted=interrupted)
         from infrastructure.devices.queries import backup_disabled_ids
         paused = backup_disabled_ids(pending)
         pending = set(pending) - paused
@@ -197,15 +197,17 @@ def scheduler_tick():
         if not all_devices:
             put_settings({"initial_backup_pending": "0"})
         elif start_job(all_devices, reason="initial-rollout"):
-            put_settings({"initial_backup_pending": "0", "sched_last": str(time.time())})
-            return
+            return  # job creation commits the schedule marker with the workload
 
     # One global schedule applies to every configured device (re-read settings after ping_many).
     values = all_settings()
     due_global = is_due(values)
     due_devices = [d for d in devices.devices_by_id() if d.backup_enabled] if due_global else []
-    if due_global and (not due_devices or start_job(due_devices, "scheduled")):
-        put_settings({"sched_last": str(time.time())})
+    if due_global:
+        if due_devices:
+            start_job(due_devices, "scheduled")  # start_job advances the schedule atomically
+        else:
+            put_settings({"sched_last": str(time.time())})
 
 
 # ---------- backup on configuration change (System Settings switch "change_backup") ----------

@@ -8,7 +8,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from infrastructure.backups import backup_jobs, selectors
-from infrastructure.backups.models import BackupJob
+from infrastructure.backups.models import BackupJob, BackupLog, RecoveryPoint
 from infrastructure.audit.models import AuditEvent
 from infrastructure.scheduling.selectors import get_id_list, get_setting, retry_info
 from infrastructure.devices.models import Device
@@ -120,6 +120,178 @@ class BackupRecoveryTests(TransactionTestCase):
                 self.assertTrue(job.finished)
                 self.assertEqual(get_setting(backup_jobs._CANCEL_KEY), job.pk)
                 self.assertEqual(self.pending(), [])
+
+    def test_service_shutdown_queues_cancelled_devices_and_preserves_good_results(self):
+        devices = [Device.objects.create(ip=f"192.0.2.{i}", device_type="cisco_ios")
+                   for i in range(1, 6)]
+        ids = [d.pk for d in devices]
+        job = BackupJob.objects.create(id="restart1", total=5, device_ids=ids, reason="scheduled")
+        self.assertEqual(backup_jobs.interrupt_job(), job.pk)
+        self.assertEqual(backup_jobs._stop_reason(job.pk), "interrupted")
+        results = [
+            {"device_id": ids[0], "status": "SUCCESS"},
+            {"device_id": ids[1], "status": "UNCHANGED"},
+            {"device_id": ids[2], "status": "CANCELLED"},
+            {"device_id": ids[4], "status": "FAILED", "failure": "permanent"}]
+        backup_jobs._finish_job(job.pk, results, ids, interrupted=True)
+        job.refresh_from_db()
+        self.assertTrue(job.finished)
+        self.assertEqual(set(self.pending()), {ids[2], ids[3]})
+        self.assertEqual(get_setting(backup_jobs._INTERRUPT_KEY), "")
+        # On startup the scheduler pings ONLY incomplete work, then dispatches it.
+        with patch("infrastructure.monitoring.services.ping_many", return_value=[{"up": True}] * 2) as ping, \
+                patch.object(backup_jobs, "start_job", return_value="retry") as start:
+            scheduler_tick()
+            self.assertEqual(set(ping.call_args.args[0]), {devices[2].ip, devices[3].ip})
+            self.assertEqual({d.id for d in start.call_args.args[0]}, {ids[2], ids[3]})
+            self.assertEqual(start.call_args.args[1], "retry-after-reconnect")
+
+    def test_graceful_shutdown_before_worker_dispatch_uses_recoverable_stop(self):
+        from config.background import graceful_shutdown
+        from infrastructure.devices import queries
+        device = Device.objects.create(ip="192.0.2.1", device_type="cisco_ios")
+        job = BackupJob.objects.create(id="restart3", total=1, device_ids=[device.pk], reason="scheduled")
+        with patch("config.background.stop_background"), patch("config.container.audit"), \
+                patch("config.background.time") as clock:
+            clock.monotonic.side_effect = [0.0, 1.0]
+            graceful_shutdown(timeout_s=0.5)
+        self.assertEqual(get_setting(backup_jobs._INTERRUPT_KEY), job.pk)
+        self.assertNotEqual(get_setting(backup_jobs._CANCEL_KEY), job.pk)
+        with patch.object(backup_jobs, "_preflight_task") as ping, \
+                patch.object(backup_jobs, "_backup_task") as ssh, \
+                patch.object(backup_jobs, "send_job_alert"):
+            backup_jobs.run_job(job.pk, [queries.get_device(device.pk)], reason="scheduled")
+        ping.assert_not_called()
+        ssh.assert_not_called()
+        job.refresh_from_db()
+        self.assertTrue(job.finished)
+        self.assertEqual(self.pending(), [device.pk])
+
+    def test_crash_during_shutdown_recovers_published_but_unflushed_success_and_cancelled(self):
+        devices = [Device.objects.create(ip=f"192.0.2.{i}", device_type="cisco_ios")
+                   for i in range(1, 6)]
+        ids = [d.pk for d in devices]
+        job = BackupJob.objects.create(id="restart2", total=5, device_ids=ids, reason="scheduled",
+                                       results=[{"device_id": ids[0], "status": "SUCCESS"},
+                                                {"device_id": ids[1], "status": "CANCELLED"},
+                                                {"device_id": ids[2], "status": "CANCELLED"}], done=3)
+        # A successful unchanged collection was committed before the progress flush.
+        collected_at = timezone.now()
+        log = BackupLog.objects.create(ip=devices[1].ip, name="edge", status="UNCHANGED", ts=collected_at)
+        RecoveryPoint.objects.create(device=devices[1], ip=devices[1].ip, folder="edge", file="config.txt",
+                                     collected_at=log.ts, captured_at=log.ts)
+        # An older success cannot prove completion of this interrupted job.
+        before = job.created - timedelta(minutes=1)
+        RecoveryPoint.objects.create(device=devices[2], ip=devices[2].ip, folder="other", file="old.txt",
+                                     collected_at=before, captured_at=before)
+        Device.objects.filter(pk=ids[4]).update(backup_enabled=False)
+        backup_jobs.interrupt_job()
+        # Queue transaction failure must not lose the durable shutdown marker.
+        with patch.object(backup_jobs, "update_retry_queue", side_effect=self.fail_after_queue_write):
+            backup_jobs.close_stale_jobs(force=True)
+        self.assertEqual(get_setting(backup_jobs._INTERRUPT_KEY), job.pk)
+        self.assertEqual(self.pending(), [])
+        backup_jobs.close_stale_jobs(force=True)
+        job.refresh_from_db()
+        self.assertTrue(job.finished)
+        self.assertEqual(set(self.pending()), {ids[2], ids[3]})
+        recovered = next(row for row in job.results if row["device_id"] == ids[1])
+        self.assertEqual(recovered["status"], "UNCHANGED")
+        self.assertEqual(get_setting(backup_jobs._INTERRUPT_KEY), "")
+        backup_jobs.close_stale_jobs(force=True)
+        self.assertEqual(set(self.pending()), {ids[2], ids[3]})
+
+    def test_explicit_operator_stop_wins_even_if_shutdown_was_requested(self):
+        devices = [Device.objects.create(ip=f"192.0.2.{i}", device_type="cisco_ios") for i in range(1, 4)]
+        ids = [d.pk for d in devices]
+        for first in ("operator", "service"):
+            with self.subTest(first=first):
+                job = BackupJob.objects.create(id=f"stop{first[0]}", total=3, device_ids=ids,
+                                               results=[{"device_id": ids[0], "status": "CANCELLED"}], done=1)
+                backup_jobs._beat(job.pk)
+                if first == "operator":
+                    backup_jobs.cancel_job()
+                    backup_jobs.interrupt_job()
+                else:
+                    backup_jobs.interrupt_job()
+                    backup_jobs.cancel_job()
+                self.assertEqual(backup_jobs._stop_reason(job.pk), "cancelled")
+                backup_jobs.close_stale_jobs(force=True)
+                self.assertEqual(self.pending(), [])
+                job.refresh_from_db()
+                self.assertTrue(job.finished)
+
+    def test_late_publication_cannot_overwrite_recovered_job(self):
+        from infrastructure.backups.services import BackupStopped, commit_result, record_failure
+        from infrastructure.devices import queries
+        device = Device.objects.create(ip="192.0.2.21", device_type="cisco_ios")
+        job = BackupJob.objects.create(id="late0001", total=1, device_ids=[device.pk], finished=True)
+        abort = backup_jobs.JobControl()
+        abort.job_id = job.pk
+        with self.assertRaises(BackupStopped):
+            commit_result(queries.get_device(device.pk), "edge", "UNCHANGED", "late", abort=abort)
+        record_failure(queries.get_device(device.pk), "edge", "late failure", abort=abort)
+        self.assertFalse(BackupLog.objects.filter(ip=device.ip).exists())
+
+    def test_publication_locks_allow_parallel_devices_and_recovery_waits_for_commit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from django.db import connections, transaction
+        from infrastructure.backups.services import _job_can_publish
+        device = Device.objects.create(ip="192.0.2.21", device_type="cisco_ios")
+        job = BackupJob.objects.create(id="lock0001", total=1, device_ids=[device.pk])
+
+        def second_publisher():
+            try:
+                with transaction.atomic():
+                    return _job_can_publish(job.pk)
+            finally:
+                connections.close_all()
+
+        def recover():
+            try:
+                return backup_jobs._finish_job(job.pk, stale=True, force=True)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            with transaction.atomic():
+                self.assertTrue(_job_can_publish(job.pk))
+                # The shared publication lock cannot serialize ordinary parallel workers.
+                self.assertTrue(pool.submit(second_publisher).result(timeout=5))
+                now = timezone.now()
+                BackupLog.objects.create(ip=device.ip, status="SUCCESS", ts=now)
+                RecoveryPoint.objects.create(device=device, ip=device.ip, folder="edge", file="config",
+                                             collected_at=now, captured_at=now)
+                # Recovery's exclusive job lock has to wait for this transaction before reading receipts.
+                recovered = pool.submit(recover)
+            self.assertIsNotNone(recovered.result(timeout=5))
+        job.refresh_from_db()
+        self.assertEqual(job.results[0]["status"], "SUCCESS")
+        self.assertEqual(self.pending(), [])
+
+    def test_scheduled_marker_and_job_commit_together(self):
+        from infrastructure.devices import queries
+        device = Device.objects.create(ip="192.0.2.1", device_type="cisco_ios")
+        with patch("infrastructure.scheduling.services.is_due", return_value=True):
+            # Crash before dispatch: the durable job and marker must already exist.
+            with patch.object(backup_jobs.threading.Thread, "start", side_effect=RuntimeError("interrupted")):
+                with self.assertRaises(RuntimeError):
+                    backup_jobs.start_job([queries.get_device(device.pk)], "scheduled")
+            job = BackupJob.objects.get()
+            self.assertEqual(float(get_setting("sched_last")), job.created.timestamp())
+        backup_jobs.close_stale_jobs(force=True)
+        self.assertEqual(self.pending(), [device.pk])
+
+    def test_failed_job_creation_does_not_advance_schedule(self):
+        from infrastructure.devices import queries
+        device = Device.objects.create(ip="192.0.2.1", device_type="cisco_ios")
+        put_settings({"sched_last": "123"})
+        with patch("infrastructure.scheduling.services.is_due", return_value=True), \
+             patch.object(backup_jobs, "_beat", side_effect=OperationalError("before commit")):
+            with self.assertRaises(OperationalError):
+                backup_jobs.start_job([queries.get_device(device.pk)], "scheduled")
+        self.assertFalse(BackupJob.objects.exists())
+        self.assertEqual(get_setting("sched_last"), "123")
 
     def test_failed_reconnect_probes_expire_even_after_auth_or_transient_failure(self):
         devices = [Device.objects.create(ip=f"192.0.2.{i}", device_type="cisco_ios") for i in (1, 2)]
