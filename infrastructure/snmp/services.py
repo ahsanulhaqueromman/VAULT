@@ -166,11 +166,13 @@ def snmp_poll_tick():
                     pass
         completed = not sys.is_finalizing()
     finally:
-        if claim:
-            try:
+        try:
+            if claim:
                 ip_refresh.finish_batch(claim, attempted, completed)
-            except Exception:
-                logger.exception("Could not complete IP refresh batch")
+            elif regular_due and completed and ip_refresh.pending():
+                ip_refresh.finish_sweep(now_ts, attempted)
+        except Exception:
+            logger.exception("Could not complete IP refresh")
         try:
             connections.close_all()
         except Exception:

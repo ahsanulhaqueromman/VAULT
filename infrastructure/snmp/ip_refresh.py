@@ -74,6 +74,19 @@ def pending():
     return _state().get("status") in ("queued", "running")
 
 
+def finish_sweep(started, attempted):
+    """A complete fleet sweep covers refresh requests already queued at its start."""
+    with advisory_xact_lock(_LOCK):
+        state = _state()
+        if state.get("status") not in ("queued", "running") or state.get("requested", 0) > started:
+            return
+        if state.get("claim") and state.get("lease_until", 0) > time.time():
+            return
+        state.update(status="complete", finished=time.time(), claim="", lease_until=0,
+                     attempted=state["attempted"] + attempted, examined=state["examined"] + attempted)
+        _save(state)
+
+
 def claim_batch(now, minutes, interval_min):
     """Select only missing/stale devices, skipping recently attempted or disabled ones.
 

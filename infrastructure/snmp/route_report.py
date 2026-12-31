@@ -36,7 +36,7 @@ from infrastructure.devices.models import Device, Replacement, PortReading
 from infrastructure.snmp.models import RouteEntry, RouteSnapshot
 
 logger = logging.getLogger("dbms")
-BACKUP_INDEX_VERSION = 1
+BACKUP_INDEX_VERSION = 2
 MAX_BACKUP_BYTES = 128 * 1024 * 1024
 # Allow for Fernet base64 expansion and envelope metadata.
 MAX_STORED_BYTES = (MAX_BACKUP_BYTES * 4 // 3) + 4096
@@ -91,13 +91,17 @@ def _valid_points(folder=None):
 
 def _entry_values(row):
     net = ipaddress.ip_network(row.prefix, strict=True)
+    # All producers share this boundary. The next-hop index casts to inet,
+    # which accepts an address without its IPv6 zone identifier.
+    hop, _, zone = row.next_hop.partition("%")
+    interface = row.interface or zone
     details = {k: safe(v) if isinstance(v, str) else v for k, v in row.details.items()}
     start = ipaddress.ip_address(details["first"]) if "first" in details else net.network_address
     end = ipaddress.ip_address(details["last"]) if "last" in details else net.broadcast_address
     return (
         str(net), net.prefixlen, net.version, int(start), int(end), json.dumps(details),
-        details.get("fixed"), row.ownership, port_key(row.interface), row.protocol[:40],
-        row.context[:128], row.interface[:120], row.next_hop[:45], safe(row.description)[:255],
+        details.get("fixed"), row.ownership, port_key(interface), row.protocol[:40],
+        row.context[:128], interface[:120], hop[:45], safe(row.description)[:255],
         row.route_key[:512],
     )
 
@@ -213,6 +217,23 @@ def index_backup(point):
                 )
 
 
+@transaction.atomic
+def _record_index_failure(point):
+    # A failed COPY rolls back the entire publish transaction. In a fresh
+    # transaction, record a retry deadline only for the still-current file.
+    if not Device.objects.select_for_update().filter(pk=point.device_id, ip=point.ip).exists():
+        return
+    identity = dict(folder=point.folder, file=point.file, captured_at=point.captured_at)
+    if not _valid_points(point.folder).filter(device_id=point.device_id, ip=point.ip, **identity).exists():
+        return
+    snapshot, _ = RouteSnapshot.objects.update_or_create(
+        device_id=point.device_id, source="backup",
+        defaults=dict(**identity, device_ip=point.ip, checked_at=timezone.now(), status="failed",
+                      index_version=BACKUP_INDEX_VERSION),
+    )
+    snapshot.entries.all().delete()
+
+
 @_single_worker(0x5641554C544942)
 def backup_route_tick():
     """Bounded incremental indexing; no original backup files modified."""
@@ -236,6 +257,10 @@ def backup_route_tick():
         except Exception:
             # Never log exception text containing raw configuration material.
             logger.warning("IP indexing interrupted for device %s", point.device_id)
+            try:
+                _record_index_failure(point)
+            except Exception:
+                logger.warning("Could not record IP indexing failure for device %s", point.device_id)
 
 
 @_single_worker(0x5641554C544952)

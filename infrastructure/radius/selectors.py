@@ -754,16 +754,17 @@ def _limit_diagnostic(hours=24):
 
 
 def paged_nas(query, paging):
-    from django.db.models import OuterRef, Q, Subquery, Value
-    from django.db.models.functions import Coalesce
+    from django.db.models import Case, CharField, F, OuterRef, Q, Subquery, Value, When
+    from django.db.models.functions import Coalesce, Concat
 
     roles = NasRole.objects.filter(nasname=OuterRef("nasname")).values("role")[:1]
     rows = Nas.objects.defer("secret").annotate(network_role=Coalesce(Subquery(roles), Value("Other")))
     unfiltered = rows.count()
     if query:
-        vendors = [k for k, label in rules.VENDORS if query.lower() in label.lower()]
-        rows = rows.filter(Q(shortname__icontains=query) | Q(nasname__icontains=query) |
-                           Q(type__in=vendors) | Q(type__icontains=query) | Q(network_role__icontains=query))
+        vendor = Case(*(When(type=key, then=Value(label)) for key, label in rules.VENDORS),
+                      default=F("type"), output_field=CharField())
+        display = Concat("shortname", Value(" "), "nasname", Value(" "), vendor, Value(" "), "network_role")
+        rows = rows.alias(display=display).filter(Q(display__icontains=query) | Q(type__icontains=query))
     window, meta = paging.window(rows.count() if query else unfiltered)
     meta["unfiltered"] = unfiltered
     return [{"id": d.pk, "name": d.shortname, "nasname": d.nasname, "vendor": d.type,

@@ -163,6 +163,10 @@ class SnmpReportTests(TestCase):
         self.assertEqual((scope["count"], scope["devices"], scope["interfaces"]), (3, 2, 2))
         self.assertEqual(self.report(q="Router-1")["total"], 1)
         self.assertEqual(self.report(subnet="10.1.0.1")["priority"], 1)
+        for query in ("Router-1", first.ip):
+            scoped = self.report(q=query, subnet="10.1.0.0/24")
+            self.assertEqual([g["address"] for g in scoped["groups"]], ["10.1.0.1"])
+            self.assertEqual(self.report(q=query, subnet="10.0.0.0/24")["total"], 0)
 
     def test_duplicate_filter_canonical_hosts_and_networks(self):
         for i, address in enumerate(("10.1.1.1", "10.1.1.10", "2001:db8::1", "2001:db8::10")):
@@ -297,6 +301,34 @@ class SnmpReportTests(TestCase):
         self.assertEqual(self.client.post("/api/snmp/ip-refresh",{},content_type="application/json",secure=True).json()["status"],"complete")
         self.client.force_login(User.objects.create(username="refresh-viewer",role="viewer"))
         self.assertEqual(self.client.post("/api/snmp/ip-refresh",{},content_type="application/json",secure=True).status_code,403)
+
+    def test_regular_sweep_finishes_pending_refresh_but_not_newer_requests(self):
+        from unittest.mock import Mock
+        from infrastructure.snmp import ip_refresh, services
+        from infrastructure.scheduling.services import put_settings
+
+        put_settings({"snmp_poll_on": "1", "snmp_poll_last": "0", "snmp_poll_minutes": "30"})
+        ip_refresh.request()
+        state = ip_refresh._state()
+        ip_refresh.finish_sweep(state["requested"] - 1, 1)
+        self.assertTrue(ip_refresh.pending())
+        uc = Mock()
+        uc.due_targets.return_value = []
+        with patch.object(services, "_build_use_cases", return_value=uc), patch.object(services.connections, "close_all"):
+            services.snmp_poll_tick()
+        self.assertEqual(ip_refresh.status()["status"], "complete")
+        uc.due_targets.assert_called_once_with()
+
+    def test_live_port_counts_and_readings_rollback_together(self):
+        from infrastructure.snmp.repositories import DjangoSnmpRepository
+        device = self.save(1)
+        def update(*args, **kwargs):
+            DeviceSnmp.objects.filter(device=device).update(sys_name="intermediate")
+            return True
+        with patch("infrastructure.snmp.repositories.operations.update_ports", side_effect=update):
+            with self.assertRaises(ValueError):
+                DjangoSnmpRepository().save_live_ports(device.pk, device.ip, [], timezone.now(), ("bad", 1, 1))
+        self.assertNotEqual(DeviceSnmp.objects.get(device=device).sys_name, "intermediate")
 
     def test_auto_refresh_disabled_respects_global_setting(self):
         from infrastructure.snmp import ip_refresh
@@ -791,6 +823,37 @@ access-list 10 permit host 198.51.100.10
         point.state = "mismatch"
         point.save()
         self.assertEqual(self.report(tier="backup")["total"], 0)
+
+    def test_scoped_ipv6_gateway_indexes_as_address_and_outgoing_port(self):
+        device = self.save(1)
+        with TemporaryDirectory() as folder, self.settings(BACKUP_DIR=Path(folder)):
+            point = self.config(device, "")
+            root = Path(folder) / device.name
+            root.mkdir()
+            (root / point.file).write_text("/ipv6 route\nadd dst-address=2001:db8:1::/64 gateway=fe80::1%ether1\n")
+            index_backup(point)
+        row, = self.search("fe80::1", kind="route")["rows"]
+        self.assertEqual((row["next_hop"], row["outgoing_interface"]), ("fe80::1", "ether1"))
+
+    def test_failed_publication_backs_off_and_does_not_overwrite_a_new_point(self):
+        from infrastructure.snmp import route_report
+        devices = [self.save(n) for n in (1, 2)]
+        points = [self.config(device, "") for device in devices]
+        RouteSnapshot.objects.filter(source="backup").update(index_version=0)
+        with TemporaryDirectory() as folder, self.settings(BACKUP_DIR=Path(folder)):
+            for point in points:
+                root = Path(folder) / point.folder
+                root.mkdir()
+                (root / point.file).write_text("interface Lo0\n ip address 10.77.22.1/32\n")
+            with patch.object(route_report, "BACKUP_BATCH", 1):
+                with patch.object(route_report, "publish", side_effect=ValueError("bad copy")):
+                    route_report.backup_route_tick()
+                route_report.backup_route_tick()
+        snapshots = RouteSnapshot.objects.filter(source="backup").order_by("device_id")
+        self.assertEqual(list(snapshots.values_list("status", flat=True)), ["failed", "ready"])
+        RecoveryPoint.objects.filter(pk=points[1].pk).update(file="different.txt")
+        route_report._record_index_failure(points[1])
+        self.assertEqual(snapshots.last().status, "ready")
 
     def test_duplicate_at_end_of_large_compressed_backup_is_searchable(self):
         import gzip

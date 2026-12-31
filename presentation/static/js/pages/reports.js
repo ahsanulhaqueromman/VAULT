@@ -74,9 +74,13 @@ mcal.addEventListener("click",e=>{
 document.addEventListener("click",e=>{if(!mcal.hidden&&!mcal.contains(e.target)&&!e.target.closest(".mpick"))closeMcal()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!mcal.hidden)closeMcal()});
 addEventListener("resize",()=>{if(!mcal.hidden)closeMcal()});
-const repPeriodText=()=>repData?`${fmtBdDateTime(repData.from).split(",")[0]} – ${fmtBdDateTime(repData.to).split(",")[0]}`:"";
+const repPeriodText=(report=repData)=>report?`${fmtBdDateTime(report.from).split(",")[0]} – ${fmtBdDateTime(report.to).split(",")[0]}`:"";
 
 let reportTimer;
+function setReportData(data){
+  repData=data;
+  $("#repExport").disabled=$("#repPdf").disabled=!data;
+}
 async function loadReport(){
   clearTimeout(reportTimer);
   const from=getMonth($("#repFrom")),to=getMonth($("#repTo"));
@@ -85,7 +89,7 @@ async function loadReport(){
   if(from>to)return toast("The From month must be the same as or before the To month.",{type:"warning",title:"Month range is reversed"});
   try{localStorage.setItem("dbms_report_range",JSON.stringify({from,to,at:ym(new Date())}))}catch(e){}
   const request=++repRequest;
-  repData=null;
+  setReportData(null);
   $("#repKpis").replaceChildren();
   $("#repRange").textContent="";
   $("#repCount").textContent="";
@@ -95,28 +99,33 @@ async function loadReport(){
     const data=await api("/api/reports/changes?"+params);
     data.range={from,to};
     if(request!==repRequest)return;
-    repData=data;
+    setReportData(data);
     renderReport();
   }catch(e){
     if(request!==repRequest)return;
-    repData=null;
+    setReportData(null);
     $("#repList").innerHTML=errorState("Could not build the change report",e);
   }
 }
 $o("#repForm").onsubmit=e=>{e.preventDefault();PAGES.reports=1;loadReport()};
 $o("#repRefresh").onclick=loadReport;
-$o("#repQ").oninput=$o("#repOnly").onchange=()=>{PAGES.reports=1;repRequest++;clearTimeout(reportTimer);reportTimer=setTimeout(loadReport,250)};
+$o("#repQ").oninput=$o("#repOnly").onchange=()=>{
+  PAGES.reports=1;repRequest++;
+  setReportData(null);
+  clearTimeout(reportTimer);reportTimer=setTimeout(loadReport,250);
+};
 
-async function exportRows(){
+async function exportReport(){
   const snapshot=repData;
-  let devices=snapshot.devices;
+  let report=snapshot;
   if(snapshot.pagination?.pages>1){
-    try{devices=(await api("/api/reports/changes?"+new URLSearchParams(snapshot.range))).devices}
+    try{report=await api("/api/reports/changes?"+new URLSearchParams(snapshot.range))}
     catch(e){toast(e.message,{type:"error"});return null}
     if(snapshot!==repData)return null;
   }
   const q=$("#repQ").value.trim().toLowerCase(),only=$("#repOnly").checked;
-  return devices.filter(r=>(!only||r.changes)&&(!q||`${r.device} ${r.ip}`.toLowerCase().includes(q)));
+  const rows=report.devices.filter(r=>(!only||r.changes)&&(!q||`${r.device} ${r.ip}`.toLowerCase().includes(q)));
+  return {report,rows};
 }
 
 function renderReport(){
@@ -131,7 +140,7 @@ function renderReport(){
      <div class="kpi"><small>Lines removed</small><strong class="r">${s.removed?"−":""}${fmtNum(s.removed)}</strong><span class="d">Across all changes</span></div>`);
   $("#repCount").textContent=`${repData.pagination?.total??list.length} of ${s.devices} devices`;
   if(!list.length){
-    $("#repList").innerHTML=`<div class="empty"><b>${s.devices?(s.changed?"No matching devices":"No configuration changes in this period"):"No backups yet"}</b>${s.devices?(s.changed?"Try another search.":`None of the ${repData.devices.length} devices changed between ${esc(repPeriodText())}. Untick "Only devices with changes" to list them all.`):"Run a backup first; changes appear here once a device's configuration is saved twice."}</div>`;
+    $("#repList").innerHTML=`<div class="empty"><b>${s.devices?(s.changed?"No matching devices":"No configuration changes in this period"):"No backups yet"}</b>${s.devices?(s.changed?"Try another search.":`None of the ${s.devices} devices changed between ${esc(repPeriodText())}. Untick "Only devices with changes" to list them all.`):"Run a backup first; changes appear here once a device's configuration is saved twice."}</div>`;
     return;
   }
   const rows=list,bar=serverBar("reports",repData.pagination);
@@ -176,15 +185,16 @@ $o("#repExport").onclick=async()=>{
   const cols=["Device","IP","Type","Period","From","To","Changes","Lines added","Lines removed","Last change","Change time","Change +","Change -","Changed lines (preview)"];
   const q=csvCell;
   const out=[cols.map(q).join(",")];
-  const rows=await exportRows();if(!rows)return;
+  const data=await exportReport();if(!data)return;
+  const {report,rows}=data;
   rows.forEach(r=>{
-    const base=[r.device,r.ip,r.type,repPeriodText(),repData.from,repData.to,r.changes,r.added,r.removed,r.last_change];
+    const base=[r.device,r.ip,r.type,repPeriodText(report),report.from,report.to,r.changes,r.added,r.removed,r.last_change];
     const real=r.timeline.filter(c=>!c.first);
     if(!real.length)out.push([...base,"","","",""].map(q).join(","));
     real.forEach(c=>out.push([...base,c.time,c.added,c.removed,c.preview.join(" | ")].map(q).join(",")));
   });
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["﻿",out.join("\r\n")],{type:"text/csv;charset=utf-8"}));
-  a.download=`dbms-change-report-${repData.from}_to_${repData.to}.csv`;document.body.append(a);a.click();a.remove();
+  a.download=`dbms-change-report-${report.from}_to_${report.to}.csv`;document.body.append(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href),4000);
   toast("The CSV has one row per configuration change.",{type:"info",title:"Report exported"});
 };
@@ -195,8 +205,9 @@ $o("#repExport").onclick=async()=>{
 let repPdfHtml="";     /* the last generated PDF document (kept for checking the layout) */
 $o("#repPdf").onclick=async()=>{
   if(!repData)return toast("Load the report first, then export it.",{type:"warning",title:"Nothing to export"});
-  const rows=await exportRows();if(!rows)return;
-  const s=repData.summary,period=repPeriodText();
+  const data=await exportReport();if(!data)return;
+  const {report,rows}=data;
+  const s=report.summary,period=repPeriodText(report);
   const who=(typeof ME!=="undefined"&&ME&&(ME.username||ME.name))||"";
   const now=new Date(),stamp=now.toLocaleString("en-GB",{timeZone:"Asia/Dhaka",day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
   const n=v=>Number(v||0).toLocaleString("en-US");
@@ -207,8 +218,8 @@ $o("#repPdf").onclick=async()=>{
     <p class="meta">${r.changes} change${r.changes===1?"":"s"} · <span class="add">+${n(r.added)}</span> / <span class="del">−${n(r.removed)}</span> lines${r.baseline?` · compared with the version saved before the period (${esc(r.baseline.split("/").pop())})`:""}</p>
     ${r.timeline.filter(c=>!c.first).map(c=>`<div class="chgrow"><div class="when"><b>${day(c.time)}</b><span>${esc(bdClock(c.time))}</span></div>
       <div class="what"><p class="delta"><span class="add">+${n(c.added)} added</span> <span class="del">−${n(c.removed)} removed</span></p>
-      ${c.preview.length?`<pre>${c.preview.map(l=>`<span class="${l[0]==="+"?"a":"r"}">${esc(l)}</span>`).join("\n")}</pre>${c.added+c.removed>c.preview.length?`<p class="more">… ${n(c.added+c.removed-c.preview.length)} more changed line(s); see the full comparison in the application.</p>`:""}`:`<p class="more">${repData.preview_hidden?"The changed lines are shown to Operators and Administrators only.":"Only formatting or volatile lines changed."}</p>`}</div></div>`).join("")}</section>`).join("");
-  const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Configuration Change Report ${esc(repData.from)} to ${esc(repData.to)}</title><style>
+      ${c.preview.length?`<pre>${c.preview.map(l=>`<span class="${l[0]==="+"?"a":"r"}">${esc(l)}</span>`).join("\n")}</pre>${c.added+c.removed>c.preview.length?`<p class="more">… ${n(c.added+c.removed-c.preview.length)} more changed line(s); see the full comparison in the application.</p>`:""}`:`<p class="more">${report.preview_hidden?"The changed lines are shown to Operators and Administrators only.":"Only formatting or volatile lines changed."}</p>`}</div></div>`).join("")}</section>`).join("");
+  const html=`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Configuration Change Report ${esc(report.from)} to ${esc(report.to)}</title><style>
     @page{size:A4;margin:16mm 14mm 18mm}
     @page{@bottom-right{content:"Page " counter(page) " of " counter(pages);font:9px Arial,sans-serif;color:#64748b}@bottom-left{content:"VAULT - Configuration Change Report";font:9px Arial,sans-serif;color:#64748b}}
     *{box-sizing:border-box}body{margin:0;font:11px/1.45 "Segoe UI",Arial,sans-serif;color:#0f1b2d;-webkit-print-color-adjust:exact;print-color-adjust:exact}

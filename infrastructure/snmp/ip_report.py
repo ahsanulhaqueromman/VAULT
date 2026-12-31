@@ -728,9 +728,13 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
         if tier in ("history", "ignored"):
             return _saved_report(tier, subnet, page, size, coverage)
     rows = _current(since, now)
-    if subnet:
-        rows = _latest_assignments(rows, subnet)
     matched, device_match = _duplicate_match(query)
+    if subnet:
+        # An older inventory alias may carry the searched name but a different
+        # address. Restrict evidence to current bindings, not alias discovery.
+        if isinstance(device_match, Q):
+            device_match = Exists(rows.filter(device_match, agent=OuterRef("agent"), context=OuterRef("context")))
+        rows = _latest_assignments(rows, subnet)
     current = rows.alias(host_ip=Cast("address", GenericIPAddressField())).values(
         "id",
         "device_id",

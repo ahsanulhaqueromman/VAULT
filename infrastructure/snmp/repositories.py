@@ -163,7 +163,6 @@ class DjangoSnmpRepository:
             qs = qs.filter(device_id__in=ids)
         return {row.device_id: _to_device_entity(row) for row in qs}
 
-    @transaction.atomic
     def live_port_window(self, eligible, page, size):
         # Live ports belong to an immutable, operator-specific poll. Query its
         # ordered eligibility flags without sending descriptions or mixing
@@ -184,6 +183,7 @@ class DjangoSnmpRepository:
             """, [eligible, size, min(page - 1, len(eligible)), size, size])
             return cursor.fetchone()
 
+    @transaction.atomic
     def save_live_ports(self, device_id, ip, ports, at, counts=None):
         if operations.update_ports(device_id, ip, ports, at, live=True) and counts:
             DeviceSnmpRow.objects.filter(device_id=device_id).update(port_count=counts[0], ports_up=counts[1], ports_other=counts[2])

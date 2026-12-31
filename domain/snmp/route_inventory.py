@@ -144,6 +144,11 @@ def _words(line):
 def _fact(net, protocol, context="", hop="", interface="", desc=""):
     if net is None:
         return None
+    # RouterOS uses address%interface for scoped IPv6 gateways. Split
+    # before applying field limits so the full outgoing port is retained.
+    if ":" in hop and "%" in hop:
+        hop, _, scope = hop.partition("%")
+        interface = interface or scope
     return RouteFact(str(net), protocol, context[:128], interface[:120], hop[:45], desc[:255])
 
 

@@ -67,7 +67,7 @@ def _commands(text):
                 elif chunk.endswith("}"):
                     if stack:
                         stack.pop()
-                elif label and not any(x.startswith("inactive:") for x in stack):
+                elif label and not label.startswith("inactive:") and not any(x.startswith("inactive:") for x in stack):
                     yield number, "set " + " ".join([*stack, label]), raw
             continue
         yield number, raw.rstrip(";"), raw
@@ -621,19 +621,27 @@ def inventory(text, vendor="", *, bindings=None):
                 _span(host)[0], "BGP Neighbor", context, description=info.pop("description", ""), details=info
             )
 
-    def resolve(name, seen):
-        if name in seen or len(seen) >= 16:
-            return
-        seen.add(name)
-        for member in objects.get(name, ()):
+    def resolve(name):
+        # Explicit traversal preserves command order and bounds work by the
+        # object graph, even for cycles, deep nesting and wide sibling lists.
+        seen = {name}
+        pending = [iter(objects.get(name, ()))]
+        while pending:
+            try:
+                member = next(pending[-1])
+            except StopIteration:
+                pending.pop()
+                continue
             if isinstance(member, str):
-                yield from resolve(member, seen)
+                if member not in seen:
+                    seen.add(member)
+                    pending.append(iter(objects.get(member, ())))
             elif member:
                 yield member
 
     for name, row in references:
         key = ("prefix", name) if row.details.get("role") in ("prefix-list", "ip-prefix", "ipv6-prefix") else name
-        for prefix, extra in resolve(key, set()):
+        for prefix, extra in resolve(key):
             yield replace(row, prefix=prefix, details={**row.details, **extra, "object": name})
 
 

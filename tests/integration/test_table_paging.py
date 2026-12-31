@@ -72,6 +72,10 @@ class TablePagingTests(TestCase):
                 self.assertEqual(len(result["devices"]), 3)
             else:
                 self.assertEqual(len(result["racks"]), 3)
+        device = Device.objects.get(name="R01")
+        RackItem.objects.filter(label__in=["Switch 01", "Switch 02"]).update(device=device)
+        summary = self.page("racks", view="mounted")["summary"]
+        self.assertEqual((summary["linked_units"], summary["linked_devices"], summary["importable"]), (2, 1, 12))
         self.assertEqual(self.page("racks", view="mounted", q="Switch 11")["pagination"]["total"], 1)
         self.assertEqual(self.page("racks", view="unracked", q="R13")["pagination"]["total"], 1)
         self.assertEqual(self.page("racks", view="capacity", tier="crit")["pagination"]["total"], 0)
@@ -82,6 +86,11 @@ class TablePagingTests(TestCase):
         with patch("infrastructure.backups.selectors.storage.summaries", return_value=folders):
             self.assertEqual(len(self.page("backups", q="2026-11", names=1)["names"]), 13)
             self.assertEqual(self.page("backups", q="192.0.2.13", names=1)["names"], ["R13"])
+        from infrastructure.backups.selectors import folder_page
+        from domain.shared.pagination import PageRequest
+        rows = [dict(device="R01", name="R01", device_id=device.pk)]
+        self.assertEqual(folder_page(rows, PageRequest(1, 10), "r01 192.0", report=True)[0], rows)
+        self.assertEqual(folder_page(rows, PageRequest(1, 10), "r01 192.0")[0], [])
         with patch("infrastructure.backups.change_reports.storage.device_folders", return_value=[]):
             self.assertEqual(self.page("reports/changes", months=1)["pagination"]["total"], 0)
 
@@ -117,12 +126,16 @@ class TablePagingTests(TestCase):
             c.execute("INSERT INTO radusergroup(username,groupname,priority) SELECT username,'read-only',1 FROM radcheck")
             c.execute("""INSERT INTO nas(shortname,nasname,type,secret)
                          SELECT 'r'||n,'192.0.2.'||n,'cisco','hidden' FROM generate_series(1,13) n""")
+            c.execute("INSERT INTO dbms_nas_role(nasname,role) VALUES ('192.0.2.1','Core router')")
         with patch.object(selectors, "limit_diagnostic", return_value=("checked", [])), \
                 patch.object(selectors, "deactivation_diagnostic", return_value=("checked", [])):
             result = self.page("radius/users", level="read-only")
             self.assertEqual(result["pagination"]["levels"], {"read-only": 13})
             self.assertEqual(len(result["users"]), 3)
         with patch("infrastructure.radius.services.reload_permission_ok", return_value=False):
+            for term in ("r1 192.0.2.1", "Cisco Core", "192.0.2.1 Cisco Core router"):
+                filtered = self.page("radius/nas", q=term)
+                self.assertEqual([r["name"] for r in filtered["devices"]], ["r1"])
             nas = self.page("radius/nas", q="192.0.2.")
             self.assertEqual(len(nas["devices"]), 3)
             self.assertNotIn("secret", nas["devices"][0])

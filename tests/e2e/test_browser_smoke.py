@@ -384,6 +384,25 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(self.page.locator("#auditList")).to_contain_text("No audit events")
         self.assert_no_page_errors()
 
+    def test_radius_first_request_is_invalidated_by_typing(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        for directory, search in (("users", "#radQ"), ("nas", "#radNasQ")):
+            calls = []
+
+            def respond(route):
+                calls.append(parse_qs(urlparse(route.request.url).query).get("q", [""])[0])
+                if len(calls) == 1:
+                    self.page.locator(search).fill("alice")
+                route.fulfill(json=dict(users=[], levels=[], devices=[], roles=[], vendors=[],
+                                        pagination=dict(total=0, unfiltered=2, page=1, pages=1, size=10)))
+
+            with self.page.expect_request(f"**/api/radius/{directory}?*q=alice*"):
+                self.page.route(f"**/api/radius/{directory}?*", respond)
+                self.page.goto(f"{BASE_URL}/radius/{directory}")
+            self.page.wait_for_function("radReady")
+            self.assertEqual(calls, ["", "alice"])
+        self.assert_no_page_errors()
+
     def test_radius_outage_filter_retry_and_failed_refresh(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         for path, prefix, search, add, data in (
@@ -1272,6 +1291,108 @@ class BrowserSmokeTests(unittest.TestCase):
             expect(self.page.locator("#dpGroup")).to_contain_text("No configuration backup saved yet")
             expect(self.page.locator("#dpDelAll")).to_be_hidden()
             self.assertEqual(requests, [])
+        self.assert_no_page_errors()
+
+    def test_rack_editor_keeps_occupied_slots_across_filter_reload(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        sites = []
+
+        def reply(route):
+            args = parse_qs(urlparse(route.request.url).query)
+            if args:
+                sites.append(args["site"][0])
+            site = "New" if len(sites) > 1 else "Old"
+            racks = [dict(id=i, name=f"R{i}", site=site, u_height=42, items=[],
+                          stats={"item_count": 0}) for i in (1, 2)]
+            data = dict(racks=racks, sites=[dict(site=site, items=1)], groups={}, devices=[],
+                        categories={"switch": dict(label="Switch", default_u=1, default_ports=24)},
+                        summary=dict(items=1, racks=2, linked_units=0, network_compute=1, importable=0))
+            if args:
+                data["pagination"] = dict(page=1, pages=1, size=10, total=0)
+            else:
+                racks[1]["items"] = [dict(id=9, face="both", start_u=42, u_size=1)]
+            route.fulfill(json=data)
+
+        self.page.route("**/api/racks**", reply)
+        self.page.goto(f"{BASE_URL}/racks/equipment")
+        expect(self.page.locator("#rkMountBtn")).to_be_enabled()
+        # Hold the filtered response until the full inventory has reached the editor.
+        self.page.evaluate("""() => {
+            const original=api;
+            api=(path,...args)=>path.startsWith('/api/racks?')
+                ? new Promise(resolve=>{window.release=()=>resolve(original(path,...args))})
+                : original(path,...args);
+            $("#rkEqSite").value="Old";
+            $("#rkEqSite").dispatchEvent(new Event("change"));
+            $("#rkMountBtn").click();
+            window.finishFilter=()=>{api=original;window.release()};
+        }""")
+        expect(self.page.locator("#rackItemDlg")).to_be_visible()
+        self.page.evaluate("window.finishFilter()")
+        expect(self.page.locator("#rkEqSite")).to_contain_text("New")
+        self.assertEqual(sites, ["all", "Old", "all"])
+        self.page.locator("#rkItemRack").select_option("2")
+        expect(self.page.locator('#rkItemFrm [name="start_u"]')).to_have_value("41")
+        self.assert_no_page_errors()
+
+    def test_backup_selection_respects_pending_queries_and_manual_changes(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        row = {"name": "Core", "count": 1,
+               "latest": {"file": "core.txt", "size": 500, "time": "2026-01-01 12:00:00"}}
+        self.page.route("**/api/backups?*", lambda route: route.fulfill(json={
+            "rows": [row], "pagination": {"pages": 2, "page": 1, "total": 12, "size": 10, "unfiltered": 12},
+        }))
+        self.page.goto(f"{BASE_URL}/backups")
+        self.page.locator(".bksel").wait_for()
+        result = self.page.evaluate("""async () => {
+            const original=api, all=$("#bkAll"), core=$(".bksel");
+            try {
+                let release;
+                api=()=>new Promise(resolve=>{release=resolve});
+                core.click();
+                all.click();
+                core.click();
+                release({names:["Core","Edge"]});
+                await Promise.resolve();
+                const selected=[...selBk];
+                bkPage.pages=1;
+                $("#bkSearch").value="Other";
+                $("#bkSearch").dispatchEvent(new Event("input"));
+                all.click();
+                return [selected,all.disabled,[...selBk]];
+            } finally {api=original}
+        }""")
+        self.assertEqual(result, [["Edge"], True, ["Edge"]])
+        self.assert_no_page_errors()
+
+    def test_report_exports_use_one_snapshot_and_wait_for_filters(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        self.page.goto(f"{BASE_URL}/reports")
+        self.page.locator("#repRange b").first.wait_for()
+        result = self.page.evaluate("""async () => {
+            const original=api;
+            try {
+                repData.summary={...repData.summary,devices:13,changed:0,added:11};
+                repData.devices=[];
+                renderReport();
+                const message=$("#repList").textContent;
+                repData.pagination={pages:2};
+                api=async()=>({...repData,from:"2025-01-01",to:"2025-01-31",
+                    summary:{...repData.summary,added:12,changed:1},
+                    devices:[{device:"Core",changes:1,added:12,removed:0,timeline:[]}]});
+                await $("#repPdf").onclick();
+                const pdf=new DOMParser().parseFromString(repPdfHtml,"text/html");
+                repData.pagination={pages:1};
+                $("#repQ").value="";
+                $("#repQ").dispatchEvent(new Event("input"));
+                return [message,pdf.title,pdf.querySelector(".kpis .add").textContent,
+                        pdf.querySelector("tbody .add").textContent,
+                        !repData && $("#repPdf").disabled && $("#repExport").disabled];
+            } finally {api=original}
+        }""")
+        self.assertIn("None of the 13 devices changed", result[0])
+        self.assertIn("2025-01-01 to 2025-01-31", result[1])
+        self.assertEqual(result[2:], ["+12", "+12", True])
         self.assert_no_page_errors()
 
     def test_only_latest_report_request_can_replace_the_results(self):
@@ -2283,6 +2404,8 @@ class BrowserSmokeTests(unittest.TestCase):
         completed=[False]
         def auto_refresh(route):
             requests.append(route.request.method)
+            if requests == ["POST", "GET"]:
+                return route.fulfill(status=503, json={"error": "Temporary outage"})
             if route.request.method=="GET":completed[0]=True
             return route.fulfill(json={"status":"complete" if completed[0] else "queued",
                 "attempted":1 if completed[0] else 0,"examined":1 if completed[0] else 0})
@@ -2313,10 +2436,20 @@ class BrowserSmokeTests(unittest.TestCase):
         self.page.locator("#sdCoverageClose").click()
         expect(panel).to_be_hidden()
         self.page.clock.fast_forward(21000)
+        expect(self.page.locator("#sdRefreshStatus")).to_contain_text("Retrying")
+        self.page.clock.fast_forward(5100)
         expect(self.page.locator("#sdCoverage")).to_contain_text("20 of 20 devices")
         expect(self.page.get_by_role("button",name="Missing 1",exact=True)).to_have_count(0)
         expect(self.page.locator("#sdRefreshStatus")).to_be_hidden()
-        self.assertEqual(requests,["POST","GET"])
+        self.assertEqual(requests,["POST","GET","GET"])
+        history = self.page.locator('[data-sd-tier="history"]')
+        self.page.route("**/api/snmp/duplicate-ips?*", lambda r: r.fulfill(
+            status=503, json={"error": "Temporary outage"}), times=1)
+        history.click()
+        expect(self.page.locator("#sdSummary")).to_have_text("Readings unavailable")
+        expect(history).to_have_attribute("aria-pressed", "true")
+        history.click()
+        expect(self.page.locator("#sdSummary")).to_contain_text("recorded conflicts")
         self.assert_no_page_errors()
 
     def test_hybrid_ip_search_route_status_backup_date_and_type_filter(self):

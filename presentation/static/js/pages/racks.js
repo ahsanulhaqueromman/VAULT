@@ -91,7 +91,7 @@
 
   // Modal & Drag state
   let rkEditRackId = null;
-  let rkEditItemId = null;
+  let rkEditItemId = null, editorState = null, editorRequest = 0;
   let rkDrag = null;
   let rkMoving = false;
 
@@ -1182,7 +1182,7 @@
 
   function renderEquipmentPage() {
     if (!rkState) return;
-    const {items:unitCount, linked_devices:linkedCnt, network_compute:netCompCnt, importable} = rkState.summary;
+    const {items:unitCount, linked_units:linkedCnt, network_compute:netCompCnt, importable} = rkState.summary;
     const passPwrCnt = unitCount - netCompCnt;
 
     rkMorph($("#rkEqKpis"), `
@@ -1521,6 +1521,13 @@
       if(seq!==rackRequest)return;
       rkState=data;
       initParamsForPage();
+      // Normalize against the new inventory before accepting a filtered page.
+      if(PAGE==="racks-capacity" && !data.sites.some(s=>s.site===capSite))capSite="all";
+      if(PAGE==="racks-equipment"){
+        if(!data.sites.some(s=>s.site===eqSite))eqSite="all";
+        if(!data.racks.some(r=>String(r.id)===eqRack && (eqSite==="all"||r.site===eqSite)))eqRack="all";
+        if(!data.groups[eqLayer])eqLayer="all";
+      }
       if(requested!==url())return loadRacks();
       renderActiveView();
     } catch (e) {
@@ -1585,17 +1592,17 @@
 
   function populateItemDeviceSelect(linkedId = null) {
     const sel = $("#rkItemDev");
-    if (!sel || !rkState) return;
+    if (!sel || !editorState) return;
     sel.innerHTML = '<option value="">Manual / Rack-Only (enter details below &mdash; not added to Backup Inventory)</option>' +
-      rkState.devices.map(d => {
+      editorState.devices.map(d => {
         const tag = d.mounted && d.id !== linkedId ? " (already mounted)" : "";
         return `<option value="${d.id}">${esc(d.name || d.ip)} &middot; ${esc(d.ip)}${tag}</option>`;
       }).join("");
   }
 
   function applyDeviceDefaultsToItemForm(devId, f, { overwrite = false } = {}) {
-    if (!devId || !rkState) return;
-    const d = rkState.devices.find(x => x.id === devId);
+    if (!devId || !editorState) return;
+    const d = editorState.devices.find(x => x.id === devId);
     if (!d) return;
     const info = vInfo(d.device_type);
     if (overwrite || !f.label.value.trim()) f.label.value = d.name || d.ip;
@@ -1611,7 +1618,7 @@
       else if (low.includes("olt") || low.includes("vsol")) f.category.value = "olt";
       else if (low.includes("mikrotik") || low.includes("juniper")) f.category.value = "router";
       else f.category.value = "switch";
-      const meta = rkState.categories[f.category.value];
+      const meta = editorState.categories[f.category.value];
       if (meta) {
         f.u_size.value = meta.default_u;
         f.port_count.value = (d.snmp && d.snmp.port_count > 0) ? Math.min(128, d.snmp.port_count) : meta.default_ports;
@@ -1620,38 +1627,36 @@
   }
 
   async function openItemModal({ item = null, startU = null, face = null, rackId = null, deviceId = null } = {}) {
-    // The editor needs every occupied slot and all inventory choices.
-    if(rkState?.pagination){
-      const seq=++rackRequest;
-      try{
-        const full=await api("/api/racks");
-        if(seq!==rackRequest)return;
-        rkState={...full,pagination:rkState.pagination};
-        if(item) {
-          item=findItem(item.id);
-          if(!item)return loadRacks();
-        }
-      }catch(e){toast(e.message,{type:"error"});return}
-    }
-    const rack = (rackId ? rkState?.racks?.find(r => r.id === Number(rackId)) : null)
-      || (item ? rkState?.racks?.find(r => r.id === item.rack_id) : null)
-      || (eqRack !== "all" ? rkState?.racks?.find(r => String(r.id) === String(eqRack)) : null)
-      || activeRack()
-      || rkState?.racks?.[0];
+    // Keep the editor's complete slot inventory separate from paged search results.
+    const seq=++editorRequest;
+    try{
+      const full=rkState?.pagination ? await api("/api/racks") : rkState;
+      if(seq!==editorRequest || !full)return;
+      editorState=full;
+      if(item){
+        item=full.racks.flatMap(r=>r.items).find(i=>i.id===item.id);
+        if(!item)return loadRacks();
+      }
+    }catch(e){toast(e.message,{type:"error"});return}
+    const rack = (rackId ? editorState?.racks?.find(r => r.id === Number(rackId)) : null)
+      || (item ? editorState?.racks?.find(r => r.id === item.rack_id) : null)
+      || (eqRack !== "all" ? editorState?.racks?.find(r => String(r.id) === String(eqRack)) : null)
+      || (PAGE==="racks" ? activeRack() : null)
+      || editorState?.racks?.[0];
     if (!rack) return toast("Add a rack first before mounting equipment.", { type: "warning" });
     rkEditItemId = item ? item.id : null;
     $("#rkItemDlgTitle").textContent = item ? `Edit ${item.label}` : `Mount equipment in ${rack.name}`;
 
-    $("#rkItemRack").innerHTML = rkState.racks.map(r =>
+    $("#rkItemRack").innerHTML = editorState.racks.map(r =>
       `<option value="${r.id}">${esc(r.site)} &middot; ${esc(r.name)} (${r.u_height}U)</option>`).join("");
-    $("#rkItemCat").innerHTML = Object.entries(rkState.categories).map(([k, v]) =>
+    $("#rkItemCat").innerHTML = Object.entries(editorState.categories).map(([k, v]) =>
       `<option value="${k}">${esc(v.label)} (${v.default_u}U default)</option>`).join("");
     const linkedId = item ? item.device_id : (deviceId ? Number(deviceId) : null);
     populateItemDeviceSelect(linkedId);
 
     const f = itemFrm.elements;
     const cat = item ? item.category : "switch";
-    const meta = rkState.categories[cat] || rkState.categories.switch;
+    const meta = editorState.categories[cat] || editorState.categories.switch;
     const useFace = item ? item.face : (face || (rkFace === "rear" ? "rear" : "front"));
     f.rack_id.value = String(rack.id);
     f.category.value = cat;
@@ -2308,10 +2313,11 @@
     }
   });
 
+  itemDlg?.addEventListener("close",()=>{editorState=null;});
   /* ---- Dialog form listeners ---- */
   itemFrm?.elements.rack_id.addEventListener("change", e => {
-    if (rkEditItemId != null || !rkState) return;
-    const target = rkState.racks.find(r => r.id === Number(e.target.value));
+    if (rkEditItemId != null || !editorState) return;
+    const target = editorState.racks.find(r => r.id === Number(e.target.value));
     if (!target) return;
     itemFrm.elements.start_u.value = nextFreeForForm(
       target,
@@ -2322,7 +2328,7 @@
 
   itemFrm?.elements.category.addEventListener("change", e => {
     if (rkEditItemId != null) return;
-    const meta = rkState?.categories?.[e.target.value];
+    const meta = editorState?.categories?.[e.target.value];
     if (!meta) return;
     itemFrm.elements.u_size.value = meta.default_u;
     itemFrm.elements.port_count.value = meta.default_ports;
@@ -2332,8 +2338,8 @@
     const id = Number(e.target.value);
     if (!id) return;
     applyDeviceDefaultsToItemForm(id, itemFrm.elements, { overwrite: rkEditItemId == null });
-    if (rkEditItemId == null && rkState) {
-      const target = rkState.racks.find(r => r.id === Number(itemFrm.elements.rack_id.value));
+    if (rkEditItemId == null && editorState) {
+      const target = editorState.racks.find(r => r.id === Number(itemFrm.elements.rack_id.value));
       if (target) {
         itemFrm.elements.start_u.value = nextFreeForForm(
           target,

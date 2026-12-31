@@ -21,17 +21,25 @@ let bkData=[],selBk=new Set(),targetBackupDevice=null;
 /* bkFocus = folder name of the ONE device opened from the Devices list (null = show every device) */
 let bkFocus=null;
 let bkPage=null,bkRequest=0,bkTimer,bkSelectedFilter=null;
+let bkLoadedFilter=null,bkSelectionEdits=null;
+function invalidateBackupSelection(){
+  bkLoadedFilter=null;
+  bkSelectionEdits=null;
+  $("#bkAll").disabled=true;
+}
 const bkSelectionKey=()=>JSON.stringify([bkFocus,$("#bkSearch")?.value.trim()]);
 const bkParams=()=>pageParams("backups",{q:($("#bkSearch")?.value||"").trim(),focus:bkFocus||""});
 async function loadBackups(){
   clearTimeout(bkTimer);
-  const seq=++bkRequest;
+  const seq=++bkRequest,filter=bkSelectionKey();
+  invalidateBackupSelection();
   try{
     const data=await api("/api/backups?"+bkParams());
     if(seq!==bkRequest)return;
     bkPage=data.pagination;
     bkData=data.rows||data;
     if(bkFocus&&!bkData.length){bkFocus=null;return loadBackups()}
+    bkLoadedFilter=filter;
     renderBackups();
   }catch(err){
     if(seq!==bkRequest)return;
@@ -154,7 +162,11 @@ if(PAGE==="backups"){
   showBackupView();
 }
 const bkSearchInput=$("#bkSearch");
-if(bkSearchInput){bkSearchInput.addEventListener("input",()=>{bkFocus=null;PAGES.backups=1;bkRequest++;clearTimeout(bkTimer);bkTimer=setTimeout(loadBackups,250)});}
+bkSearchInput?.addEventListener("input",()=>{
+  bkFocus=null;PAGES.backups=1;bkRequest++;
+  invalidateBackupSelection();
+  clearTimeout(bkTimer);bkTimer=setTimeout(loadBackups,250);
+});
 const bkSearchClear=$("#bkSearchClear");
 if(bkSearchClear){bkSearchClear.addEventListener("click",()=>{if(bkSearchInput)bkSearchInput.value="";bkFocus=null;PAGES.backups=1;loadBackups();bkSearchInput?.focus()});}
 /* ---- Config search (#cfgForm): operators and administrators find text in the saved configurations of every device (/api/config-search):
@@ -236,25 +248,39 @@ function updBk(){
   const n=[...selBk].length;$("#bkCount").textContent=n?n+" selected":"";
   const visible=bkData.filter(d=>d.count>0), control=$("#bkAll");
   const selected=visible.filter(d=>selBk.has(d.name)).length;
+  control.disabled=bkLoadedFilter!==bkSelectionKey()||!!bkSelectionEdits;
   control.checked=bkPage?.pages>1 ? n>0 && bkSelectedFilter===bkSelectionKey() && selected===visible.length :
     !!visible.length && selected===visible.length;
   control.indeterminate=!control.checked && selected>0;
   ["#bkDlSel","#bkDlAll","#bkDelSel"].forEach(i=>$(i).disabled=!n);
   $("#bkBar").hidden=!(bkPage?.unfiltered??bkData.length);
 }
-$o("#bkList").addEventListener("change",e=>{if(!e.target.classList.contains("bksel"))return;bkSelectedFilter=null;e.target.checked?selBk.add(e.target.value):selBk.delete(e.target.value);updBk()});
+$o("#bkList").addEventListener("change",e=>{
+  if(!e.target.classList.contains("bksel"))return;
+  bkSelectionEdits?.add(e.target.value);
+  bkSelectedFilter=null;
+  e.target.checked?selBk.add(e.target.value):selBk.delete(e.target.value);
+  updBk();
+});
 $o("#bkAll").onchange=async e=>{
   const control=e.target,checked=control.checked,seq=bkRequest;
+  if(bkLoadedFilter!==bkSelectionKey()||bkSelectionEdits)return updBk();
+  const edits=new Set();
+  bkSelectionEdits=edits;
   control.disabled=true;
   try{
     const names=bkPage?.pages>1?(await api("/api/backups?"+bkParams()+"&names=1")).names:
       bkData.filter(d=>d.count>0).map(d=>d.name);
-    if(seq!==bkRequest)return;
-    bkSelectedFilter=checked?bkSelectionKey():null;
-    names.forEach(name=>checked?selBk.add(name):selBk.delete(name));
+    if(seq!==bkRequest||bkLoadedFilter!==bkSelectionKey())return;
+    bkSelectedFilter=checked&&!edits.size?bkLoadedFilter:null;
+    for(const name of names){
+      if(!edits.has(name))checked?selBk.add(name):selBk.delete(name);
+    }
     renderBackups();
-  }catch(err){updBk();toast(err.message,{type:"error"})}
-  finally{control.disabled=false}
+  }catch(err){if(seq===bkRequest)toast(err.message,{type:"error"})}
+  finally{
+    if(bkSelectionEdits===edits){bkSelectionEdits=null;updBk()}
+  }
 };
 async function dlZip(all){
   const names=[...selBk];

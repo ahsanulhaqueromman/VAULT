@@ -5,7 +5,7 @@ const loadIpDuplicates=(()=>{
   const filters=root.querySelectorAll("[data-sd-tier]");
   const coverageDetails=$("#sdCoverageDetails"),coverageRows=$("#sdCoverageRows"),coverageSummary=$("#sdCoverage");
   let coverageSeq=0,coverageSize=10;
-  let autoRequested=false, autoTimer=null, lastProgress=-1;
+  let autoRequested=false, autoTimer=null, lastProgress=-1, retryDelay=5000;
   const autoStatus=$("#sdRefreshStatus");
   const labels={all:"All",risk:"High Risk",other:"Review",backup:"Backup review",history:"History",ignored:"Ignored"};
   const scope=$("#sdScope"), subnetField=$("#sdSubnet"), resetScope=scope.querySelector('[type="reset"]');
@@ -72,6 +72,7 @@ const loadIpDuplicates=(()=>{
     clearTimeout(autoTimer);
     try {
       const r=await api("/api/snmp/ip-refresh",start?J("POST",{}):undefined);
+      retryDelay=5000;
       const active=["queued","running"].includes(r.status);
       autoStatus.hidden=!active;
       if(active)autoStatus.textContent="Refreshing missing readings in background · "+r.attempted+" polled";
@@ -82,7 +83,17 @@ const loadIpDuplicates=(()=>{
       lastProgress=r.attempted;
       if(active)autoTimer=setTimeout(()=>checkAutoRefresh(),20000);
 
-    }catch(_){autoStatus.hidden=true}
+    }catch(e){
+      if(e.status>=400 && e.status<500 && ![408,429].includes(e.status)){
+        autoStatus.hidden=true;
+        return;
+      }
+      autoStatus.hidden=false;
+      autoStatus.textContent="Refresh status unavailable. Retrying…";
+      // A failed status GET never queues a second refresh.
+      autoTimer=setTimeout(()=>checkAutoRefresh(start),retryDelay);
+      retryDelay=Math.min(60000,retryDelay*2);
+    }
   }
   function render(r){
     const c=r.coverage;
@@ -145,7 +156,10 @@ const loadIpDuplicates=(()=>{
       error.hidden=true;
       $("#sdSummary").textContent="Readings unavailable";
       $("#sdCoverage").textContent="";closeCoverage();
-      filters.forEach(b=>{b.textContent=labels[b.dataset.sdTier]});
+      filters.forEach(b=>{
+        b.textContent=labels[b.dataset.sdTier];
+        b.setAttribute("aria-pressed",String(tier===b.dataset.sdTier));
+      });
       results.innerHTML=errorState("Could not load duplicate IPs",e);
     }finally{
       if(id===seq){refresh.disabled=false;results.removeAttribute("aria-busy")}
@@ -200,7 +214,7 @@ const loadIpDuplicates=(()=>{
     size=Number(e.target.value);
     load(Math.floor(first/size)+1,true);
   });
-  filters.forEach(b=>b.onclick=()=>{if(!refresh.disabled&&tier!==b.dataset.sdTier){tier=b.dataset.sdTier;load()}});
+  filters.forEach(b=>b.onclick=()=>{if(!refresh.disabled&&(!displayed||tier!==b.dataset.sdTier)){tier=b.dataset.sdTier;load()}});
   results.addEventListener("click",async e=>{
     const b=e.target.closest("button");
     if(!b||b.disabled)return;

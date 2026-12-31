@@ -233,10 +233,17 @@ def folder_page(rows, paging, query, *, report=False, names_only=False):
     source = """
         FROM unnest(%s::text[], %s::bigint[], %s::text[]) WITH ORDINALITY AS f(folder, owner_id, saved, pos)
         LEFT JOIN devices_device d ON d.id = f.owner_id
-        WHERE strpos(lower(f.folder), lower(%s)) > 0 OR strpos(lower(d.ip), lower(%s)) > 0
-           OR strpos(lower(f.saved), lower(%s)) > 0
     """
-    args = (keys, owners, times, query, query, query)
+    args = (keys, owners, times)
+    if report:
+        source += " WHERE strpos(lower(f.folder || ' ' || coalesce(d.ip, '')), lower(%s)) > 0"
+        args += (query,)
+    else:
+        source += """
+            WHERE strpos(lower(f.folder), lower(%s)) > 0 OR strpos(lower(d.ip), lower(%s)) > 0
+               OR strpos(lower(f.saved), lower(%s)) > 0
+        """
+        args += (query, query, query)
     with connection.cursor() as cursor:
         if names_only:
             cursor.execute("SELECT folder " + source + " ORDER BY pos", args)

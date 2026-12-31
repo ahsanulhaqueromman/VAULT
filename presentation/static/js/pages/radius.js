@@ -230,7 +230,7 @@ function openRadUser(u){
 }
 $o("#radAddUser").onclick=()=>radDown?toast(radDown):openRadUser();
 $o("#radUserRefresh").onclick=loadRadUsers;
-$o("#radQ").oninput=$o("#radLevel").onchange=()=>{PAGES.radUsers=1;if(radUserPage)filterDirectory(loadRadUsers);else renderRadUsers()};
+$o("#radQ").oninput=$o("#radLevel").onchange=()=>{PAGES.radUsers=1;if(!radReady||radUserPage)filterDirectory(loadRadUsers);else renderRadUsers()};
 rufrm.onsubmit=async e=>{
   e.preventDefault();const f=rufrm.elements;
   const b={username:f.username.value.trim(),level:f.level.value,password:f.password.value};
@@ -328,7 +328,7 @@ function rnFromLink(registered){
   rnfrm.reset();rnfrm.elements.nasname.value=ip;rnCount();rndlg.showModal();rnfrm.elements.name.focus();
 }
 $o("#radNasRefresh").onclick=loadRadNas;
-$o("#radNasQ").oninput=()=>{PAGES.radNas=1;if(radNasPage)filterDirectory(loadRadNas);else renderRadNas()};
+$o("#radNasQ").oninput=()=>{PAGES.radNas=1;if(!radReady||radNasPage)filterDirectory(loadRadNas);else renderRadNas()};
 rnfrm.onsubmit=async e=>{
   e.preventDefault();const f=rnfrm.elements;
   const b={name:f.name.value.trim(),nasname:f.nasname.value.trim(),vendor:f.vendor.value,role:f.role.value,secret:f.secret.value.trim()};

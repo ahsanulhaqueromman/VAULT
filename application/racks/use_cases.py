@@ -175,6 +175,7 @@ class RackUseCases:
             r["items"] = []
         devices = []
         if view in ("mounted", "unracked"):
+            summary["linked_units"] = sum(i.device_id is not None for i in layout)
             summary["network_compute"] = sum(rules.CATEGORIES.get(i.category, rules.CATEGORIES["other"])["group"]
                                              in ("network", "security", "compute") for i in layout)
             if view == "mounted":

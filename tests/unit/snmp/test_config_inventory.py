@@ -3,6 +3,23 @@ from domain.snmp.config_inventory import inventory, port_key
 
 
 class ConfigInventoryTests(TestCase):
+    def test_inactive_junos_leaf_and_parent_do_not_create_bindings(self):
+        text = """interfaces { ge-0/0/0 { unit 0 { family inet {
+          inactive: address 10.1.2.3/24;
+          address 10.1.2.4/24;
+        } } inactive: unit 2 { family inet { address 10.1.2.5/24; } } } }"""
+        rows = [r.prefix for r in inventory(text, "juniper_junos") if r.ownership == "assigned"]
+        self.assertEqual(rows, ["10.1.2.4/32"])
+
+    def test_wide_nested_groups_keep_all_hosts_and_stop_cycles(self):
+        text = "".join(f"object-group network H{i}\n network-object host 192.0.2.{i}\n!\n"
+                       for i in range(1, 26))
+        text += "object-group network ROOT\n" + "".join(f" group-object H{i}\n" for i in range(1, 26))
+        text += " group-object SUB\nobject-group network SUB\n group-object ROOT\n group-object H1\n"
+        text += "access-list OUTSIDE extended permit ip object-group ROOT any\n"
+        hosts = [r.prefix for r in inventory(text, "cisco_ios") if r.protocol == "Access List"]
+        self.assertEqual(hosts, [f"192.0.2.{i}/32" for i in range(1, 26)])
+
     def test_vendor_bindings_are_hosts_with_context(self):
         for vendor, text, port, context in (
             (
