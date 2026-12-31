@@ -37,6 +37,15 @@ def _oid_tuple(oid: str) -> tuple:
     return tuple(int(p) for p in oid.split("."))
 
 
+def _response_from(src, expected_ip, expected_port):
+    """Match both parts of the pinned UDP peer, including nonstandard agent ports."""
+    try:
+        return (ipaddress.ip_address(src[0].split("%", 1)[0]) == expected_ip
+                and src[1] == expected_port)
+    except (ValueError, TypeError, IndexError, AttributeError):
+        return False
+
+
 def _complete_interfaces(types, opers, names, descriptions):
     indexes = types.keys()
     return (bool(indexes) and indexes == opers.keys() and indexes == (names.keys() | descriptions.keys())
@@ -114,8 +123,9 @@ class UdpSnmpClient:
             raise ValidationError("Target address is invalid or disallowed by network policy", field="ip")
         return pinned
 
-    def _exchange(self, sock, addr, pinned_ip: str, packet: bytes, req_id: int, retries: int):
+    def _exchange(self, sock, addr, pinned_ip: str, packet: bytes, req_id: int, retries: int, *, community: str):
         expected_ip = ipaddress.ip_address(pinned_ip)
+        expected_community = (community or "").encode("utf-8")
         timeout_s = float(sock.gettimeout() or 3.0)
         last_err = None
         try:
@@ -131,14 +141,7 @@ class UdpSnmpClient:
                             raise socket.timeout("SNMP attempt timed out")
                         sock.settimeout(remaining)
                         raw, src = sock.recvfrom(MAX_UDP_PACKET)
-                        try:
-                            src_ip = ipaddress.ip_address(src[0].split("%", 1)[0])
-                        except ValueError:
-                            ignored += 1
-                            if ignored >= 64:
-                                raise socket.timeout("SNMP stray packet limit exceeded")
-                            continue
-                        if src_ip != expected_ip:
+                        if not _response_from(src, expected_ip, addr[1]):
                             ignored += 1
                             if ignored >= 64:
                                 raise socket.timeout("SNMP stray packet limit exceeded")
@@ -150,11 +153,16 @@ class UdpSnmpClient:
                             if ignored >= 64:
                                 raise socket.timeout("SNMP malformed packet limit exceeded")
                             continue
-                        if resp.request_id == req_id:
+                        # The parser has checked the v2c version and response PDU type.
+                        # Associate with this exchange's request ID and exact community bytes.
+                        # A v2c community is not cryptographic authentication; never log it.
+                        if resp.request_id == req_id and secrets.compare_digest(
+                            resp.community.encode("utf-8"), expected_community
+                        ):
                             return resp
                         ignored += 1
                         if ignored >= 64:
-                            raise socket.timeout("SNMP mismatched request id limit exceeded")
+                            raise socket.timeout("SNMP mismatched response limit exceeded")
                 except socket.timeout as exc:
                     last_err = exc
                 except OSError as exc:
@@ -233,14 +241,7 @@ class UdpSnmpClient:
                             raise socket.timeout("SNMPv3 attempt timed out")
                         sock.settimeout(remaining)
                         raw, src = sock.recvfrom(MAX_UDP_PACKET)
-                        try:
-                            src_ip = ipaddress.ip_address(src[0].split("%", 1)[0])
-                        except ValueError:
-                            ignored += 1
-                            if ignored >= 64:
-                                raise socket.timeout("SNMPv3 stray packet limit exceeded")
-                            continue
-                        if src_ip != expected_ip:
+                        if not _response_from(src, expected_ip, addr[1]):
                             ignored += 1
                             if ignored >= 64:
                                 raise socket.timeout("SNMPv3 stray packet limit exceeded")
@@ -402,7 +403,7 @@ class UdpSnmpClient:
             pkt = codec.build_getbulk_request(
                 target.community, req_id, oids, non_repeaters=field1, max_repetitions=field2
             )
-        return self._exchange(sock, addr, pinned_ip, pkt, req_id, target.retries)
+        return self._exchange(sock, addr, pinned_ip, pkt, req_id, target.retries, community=target.community)
 
     def _get(self, sock, addr, pinned_ip: str, target, oids) -> dict:
         resp = self._pdu_request(sock, addr, pinned_ip, target, codec.TAG_GET_REQUEST, oids)

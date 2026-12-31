@@ -417,7 +417,12 @@ def parse_response(packet: bytes) -> SnmpResponse:
     c_tag, c_raw, pos = _read_tlv(msg_body, pos)
     if c_tag != TAG_OCTET_STRING:
         raise SnmpCodecError("Missing SNMP community")
-    community = c_raw.decode("utf-8", errors="replace")
+    # Requests encode the configured community as UTF-8. Lossy decoding would
+    # let malformed bytes compare equal to a configured replacement character.
+    try:
+        community = c_raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise SnmpCodecError("Invalid SNMP community encoding") from None
 
     pdu_tag, pdu_body, pos = _read_tlv(msg_body, pos)
     if pdu_tag != TAG_GET_RESPONSE:
