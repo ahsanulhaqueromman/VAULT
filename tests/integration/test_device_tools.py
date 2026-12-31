@@ -315,6 +315,7 @@ class DeviceToolsTests(TestCase):
         # close TestCase's transaction connection.
         with patch.object(services, "get_setting", side_effect=lambda key: config.get(key)), \
              patch.object(services, "_build_use_cases", return_value=uc), \
+             patch.object(services, "_regular_due_ids", return_value=[self.pk]), \
              patch.object(services, "put_settings"), patch.object(services, "batch_policy"), \
              patch.object(services.device_queries, "maintenance_ids", return_value=set()), \
              patch.object(services, "close_old_connections"), patch.object(services.connections, "close_all"), \

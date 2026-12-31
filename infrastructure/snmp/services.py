@@ -4,26 +4,32 @@ import sys
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from datetime import timedelta
 from itertools import islice
 
 from django.conf import settings
 from django.db import close_old_connections, connections
+from django.db.models import F, Q
 from django.utils import timezone
 
 from application.snmp.use_cases import SnmpUseCases
 from core.alerts import send_alert
 from core.netguard import batch_policy
 from infrastructure.devices import queries as device_queries
+from infrastructure.devices.models import Device
 from infrastructure.scheduling.selectors import get_setting
 from infrastructure.scheduling.services import put_settings
 from infrastructure.scheduling.store import DjangoSettingsStore
 from infrastructure.shared.secret_box import FernetSecretBox
 from infrastructure.snmp.client import UdpSnmpClient
+from infrastructure.snmp.models import SnmpProfile
 from infrastructure.snmp import ip_refresh
 from infrastructure.snmp.repositories import DjangoRackSyncAdapter, DjangoSnmpRepository
 
 logger = logging.getLogger("dbms")
 _POLL_LOCK = threading.Lock()
+# Failed DB publications must not cause repeated network requests every tick.
+_UNSAVED_RETRY_AT = {}
 
 
 def _build_use_cases():
@@ -54,43 +60,82 @@ def _poll_results(poll, targets, workers):
                     pending.add(pool.submit(poll, item))
 
 
+def _regular_due_ids(now, interval_min):
+    """Select eligible devices whose *own* last attempt is due.
+
+    First failure gets one early retry after five minutes; subsequent failures
+    wait the regular interval. Oldest attempts (and never-polled devices) lead
+    the queue, so down routers cannot repeatedly jump ahead of healthy ones.
+    """
+    interval = timedelta(minutes=interval_min)
+    retry = timedelta(minutes=min(5, interval_min))
+    rows = Device.objects.exclude(snmp__enabled=False)
+    if not SnmpProfile.objects.filter(is_default=True).exists():
+        # Avoid repeatedly resolving credentials for wholly unconfigured
+        # inventory. The use case still validates all actual targets.
+        rows = rows.filter(
+            Q(snmp__profile_id__isnull=False)
+            | (Q(snmp__community_override__isnull=False) & ~Q(snmp__community_override=""))
+            | (Q(snmp__username_override__isnull=False) & ~Q(snmp__username_override=""))
+        )
+    due = (
+        Q(snmp__last_poll_at__isnull=True)
+        | Q(snmp__last_poll_at__lte=now - interval)
+        | Q(snmp__last_status="FAILED", snmp__failed_since=F("snmp__last_poll_at"),
+            snmp__last_poll_at__lte=now - retry)
+    )
+    return list(rows.filter(due).order_by(F("snmp__last_poll_at").asc(nulls_first=True), "pk")
+                .values_list("pk", flat=True))
+
+
 def snmp_poll_tick():
-    """Run one periodic SNMPv2c inventory + uptime sweep when enabled in System Settings."""
-    if sys.is_finalizing():
-        return
-    if get_setting("snmp_poll_on") != "1":
+    """Run the bounded worker over due per-device attempts and any shared IP refresh."""
+    if sys.is_finalizing() or get_setting("snmp_poll_on") != "1":
         return
     try:
-        interval_min = max(15, int(get_setting("snmp_poll_minutes") or 30))
+        interval_min = max(15, min(360, int(get_setting("snmp_poll_minutes") or 30)))
     except (TypeError, ValueError):
         interval_min = 30
-    try:
-        last_ts = float(get_setting("snmp_poll_last") or 0)
-    except (TypeError, ValueError):
-        last_ts = 0.0
-    now_ts = time.time()
-    regular_due = now_ts - last_ts >= interval_min * 60
-    if not regular_due and not ip_refresh.pending():
-        return
     if not _POLL_LOCK.acquire(blocking=False):
         return
     claim = None
     attempted = 0
+    claimed_attempted = 0
+    failures = 0
     completed = False
+    started = time.monotonic()
+    now_ts = time.time()
     try:
         uc = _build_use_cases()
-        if regular_due:
-            targets = uc.due_targets()
-            put_settings({"snmp_poll_last": str(int(now_ts))})
-        else:
-            now, minutes = uc._ip_window()
+        now = timezone.now()
+        due_ids = _regular_due_ids(now, interval_min)
+        if ip_refresh.pending():
+            _, minutes = uc._ip_window()
             claim = ip_refresh.claim_batch(now, minutes, interval_min)
-            if not claim:
-                return
-            targets = uc.due_targets(claim["ids"])
+        claimed_ids = set(claim["ids"]) if claim else set()
+        # A save error leaves the DB timestamp unchanged. Cool that device down
+        # locally, otherwise a DB outage could hammer it each scheduler tick.
+        monotonic_now = time.monotonic()
+        for device_id, deadline in list(_UNSAVED_RETRY_AT.items()):
+            if deadline <= monotonic_now:
+                _UNSAVED_RETRY_AT.pop(device_id, None)
+        ordered_ids = [
+            device_id for device_id in dict.fromkeys(due_ids + (claim["ids"] if claim else []))
+            if device_id not in _UNSAVED_RETRY_AT
+        ]
+        if not ordered_ids:
+            completed = True
+            return
+        # Preserve database oldest-first selection, even though the use case
+        # resolves configured devices in inventory ID order. A page refresh
+        # and the periodic worker never submit the same device twice per batch.
+        resolved = dict(uc.due_targets(ordered_ids))
+        targets = [(device_id, resolved[device_id]) for device_id in ordered_ids if device_id in resolved]
         if not targets:
             completed = True
             return
+        if any(device_id in resolved for device_id in due_ids):
+            put_settings({"snmp_poll_last": str(int(now_ts))})
         cfgs = uc.repo.list_device_snmp([d_id for d_id, _ in targets])
         client = UdpSnmpClient(policy=batch_policy(target.ip for _, target in targets))
         workers = max(1, min(int(settings.SNMP_WORKERS), len(targets), 5 if claim else 64))
@@ -116,10 +161,18 @@ def snmp_poll_tick():
             if sys.is_finalizing():
                 break
             attempted += 1
+            if device_id in claimed_ids:
+                claimed_attempted += 1
+            if snap is None:
+                failures += 1
+                logger.info("SNMP poll failed for device %s (%s)", device_id,
+                            "timeout" if "timeout" in (err or "").lower() else "failed")
+            saved = None
             try:
                 prev = cfgs.get(device_id)
                 target = targets_by_id[device_id]
                 saved = uc.record_poll_result(device_id, snapshot=snap, error=err, expected_ip=target.ip)
+                _UNSAVED_RETRY_AT.pop(device_id, None)
                 label = saved.sys_name or (target.ip if target else f"device-{device_id}")
                 ip = target.ip if target else ""
                 if device_id in quiet:
@@ -159,7 +212,9 @@ def snmp_poll_tick():
                         dedup_key=f"snmp:reboot:{device_id}",
                     )
             except Exception:
-                logger.warning("Failed to save SNMP snapshot for device %s", device_id, exc_info=True)
+                if saved is None:
+                    _UNSAVED_RETRY_AT[device_id] = time.monotonic() + interval_min * 60
+                logger.warning("Failed to save SNMP snapshot or report health for device %s", device_id, exc_info=True)
                 try:
                     connections.close_all()
                 except Exception:
@@ -168,9 +223,10 @@ def snmp_poll_tick():
     finally:
         try:
             if claim:
-                ip_refresh.finish_batch(claim, attempted, completed)
-            elif regular_due and completed and ip_refresh.pending():
-                ip_refresh.finish_sweep(now_ts, attempted)
+                ip_refresh.finish_batch(claim, claimed_attempted, completed)
+            if attempted:
+                logger.info("SNMP batch: attempted=%s failed=%s elapsed=%.1fs completed=%s",
+                            attempted, failures, time.monotonic() - started, completed)
         except Exception:
             logger.exception("Could not complete IP refresh")
         try:

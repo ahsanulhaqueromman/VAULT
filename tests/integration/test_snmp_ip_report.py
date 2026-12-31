@@ -301,7 +301,7 @@ class SnmpReportTests(TestCase):
         self.client.force_login(User.objects.create(username="refresh-viewer",role="viewer"))
         self.assertEqual(self.client.post("/api/snmp/ip-refresh",{},content_type="application/json",secure=True).status_code,403)
 
-    def test_regular_sweep_finishes_pending_refresh_but_not_newer_requests(self):
+    def test_empty_due_batch_finishes_pending_refresh_but_not_newer_requests(self):
         from unittest.mock import Mock
         from infrastructure.snmp import ip_refresh, services
         from infrastructure.scheduling.services import put_settings
@@ -313,10 +313,100 @@ class SnmpReportTests(TestCase):
         self.assertTrue(ip_refresh.pending())
         uc = Mock()
         uc.due_targets.return_value = []
+        uc._ip_window.return_value = (timezone.now(), 60)
         with patch.object(services, "_build_use_cases", return_value=uc), patch.object(services.connections, "close_all"):
             services.snmp_poll_tick()
         self.assertEqual(ip_refresh.status()["status"], "complete")
-        uc.due_targets.assert_called_once_with()
+        uc.due_targets.assert_not_called()
+
+    def test_individual_due_schedule_prioritizes_oldest_and_cools_failures(self):
+        from infrastructure.snmp.models import SnmpProfile
+        from infrastructure.snmp.services import _regular_due_ids
+
+        now = timezone.now()
+        SnmpProfile.objects.create(name="scheduler-fixture", is_default=True)
+        never = Device.objects.create(ip="192.0.2.20",name="Never",device_type="cisco_ios")
+        oldest = self.save(1)
+        due = self.save(2)
+        fresh = self.save(3)
+        first_failure = self.save(4)
+        repeated_failure = self.save(5)
+        disabled = self.save(6)
+        failing_recent = self.save(7)
+        for dev, ago in ((oldest,44),(due,16),(fresh,3),(disabled,60)):
+            DeviceSnmp.objects.filter(device=dev).update(last_poll_at=now-timedelta(minutes=ago))
+        for dev, ago, failed_ago in ((first_failure,6,6),(repeated_failure,6,12),(failing_recent,2,2)):
+            DeviceSnmp.objects.filter(device=dev).update(last_status="FAILED",
+                last_poll_at=now-timedelta(minutes=ago), failed_since=now-timedelta(minutes=failed_ago))
+        DeviceSnmp.objects.filter(device=disabled).update(enabled=False)
+        self.assertEqual(_regular_due_ids(now,15),[never.pk,oldest.pk,due.pk,first_failure.pk])
+        # A successful manual/published reading shifts that device's own deadline.
+        DeviceSnmp.objects.filter(device=oldest).update(last_poll_at=now)
+        DeviceSnmp.objects.filter(device=first_failure).update(last_poll_at=now,last_status="FAILED",
+            failed_since=now-timedelta(minutes=6))
+        self.assertEqual(_regular_due_ids(now+timedelta(minutes=1),15),[never.pk,due.pk])
+        # After another regular interval the repeatedly failed device is eligible.
+        self.assertIn(repeated_failure.pk,_regular_due_ids(now+timedelta(minutes=9),15))
+
+    def test_regular_and_refresh_targets_coalesce_without_repolling_fresh_devices(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from infrastructure.snmp import services, ip_refresh
+        from infrastructure.snmp.models import SnmpProfile
+        from infrastructure.scheduling.services import put_settings
+
+        now = timezone.now()
+        SnmpProfile.objects.create(name="scheduler-fixture",is_default=True)
+        fresh = self.save(1)
+        oldest = self.save(2)
+        due = self.save(3)
+        for device, ago in ((oldest,80),(due,40)):
+            DeviceSnmp.objects.filter(device=device).update(last_poll_at=now-timedelta(minutes=ago))
+        put_settings({"snmp_poll_on":"1","snmp_poll_minutes":"15","snmp_poll_last":str(now.timestamp())})
+        ip_refresh.request()
+        uc=Mock()
+        uc._ip_window.return_value=(now,30)
+        by_id = {d.pk:SimpleNamespace(ip=d.ip) for d in (oldest,due)}
+        # The use case returns inventory order; scheduler must preserve oldest-first.
+        uc.due_targets.return_value=[(due.pk,by_id[due.pk]),(oldest.pk,by_id[oldest.pk])]
+        uc.repo.list_device_snmp.return_value={}
+        uc.record_poll_result.return_value=SimpleNamespace(sys_name="fixture",psu_alert_open=False,
+            slot_alert_open=False,temp_alert_open=False,cpu_alert_open=False,reboot_open=False)
+        with self.settings(SNMP_WORKERS=5), patch.object(services,"_build_use_cases",return_value=uc), \
+             patch.object(services,"batch_policy"), patch.object(services,"UdpSnmpClient"), \
+             patch.object(services.device_queries,"maintenance_ids",return_value=set()), \
+             patch.object(services,"close_old_connections"),patch.object(services.connections,"close_all"), \
+             patch.object(services,"_poll_results",return_value=[(oldest.pk,None,"timeout"),(due.pk,None,"timeout")]) as poll:
+            services.snmp_poll_tick()
+        uc.due_targets.assert_called_once_with([oldest.pk,due.pk])
+        self.assertEqual([d for d,_ in poll.call_args.args[1]],[oldest.pk,due.pk])
+        self.assertLessEqual(poll.call_args.args[2],5)
+        self.assertEqual(ip_refresh.status()["attempted"],2)
+        self.assertEqual(ip_refresh.status()["status"],"complete")
+
+    def test_failed_snapshot_publication_does_not_trigger_a_network_retry_every_tick(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from infrastructure.snmp import services
+        from infrastructure.scheduling.services import put_settings
+        device = self.save(1)
+        put_settings({"snmp_poll_on":"1","snmp_poll_minutes":"15"})
+        uc = Mock()
+        uc.due_targets.return_value=[(device.pk,SimpleNamespace(ip=device.ip))]
+        uc.repo.list_device_snmp.return_value={}
+        uc.record_poll_result.side_effect=RuntimeError("synthetic database failure")
+        with patch.dict(services._UNSAVED_RETRY_AT, clear=True), \
+             patch.object(services,"_regular_due_ids",return_value=[device.pk]), \
+             patch.object(services,"_build_use_cases",return_value=uc), \
+             patch.object(services,"batch_policy"), patch.object(services,"UdpSnmpClient"), \
+             patch.object(services.device_queries,"maintenance_ids",return_value=set()), \
+             patch.object(services,"close_old_connections"),patch.object(services.connections,"close_all"), \
+             patch.object(services,"_poll_results",return_value=[(device.pk,None,"timeout")]) as poll:
+            services.snmp_poll_tick()
+            self.assertIn(device.pk,services._UNSAVED_RETRY_AT)
+            services.snmp_poll_tick()
+            poll.assert_called_once()
+            uc.record_poll_result.assert_called_once()
 
     def test_live_port_counts_and_readings_rollback_together(self):
         from infrastructure.snmp.repositories import DjangoSnmpRepository
