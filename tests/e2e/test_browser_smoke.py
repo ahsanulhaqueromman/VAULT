@@ -991,8 +991,8 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assert_no_page_errors()
 
     def test_dashboard_dad_counts_and_filtered_links(self):
-        counts = {"all": 19, "risk": 14}
-        self.page.route("**/api/snmp/duplicate-counts", lambda route: route.fulfill(json=counts))
+        counts = {"all": 19, "risk": 14, "coverage":{"devices":5,"total":5}}
+        self.page.route("**/api/snmp/duplicate-counts?*", lambda route: route.fulfill(json=counts))
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         expect(self.page.locator("#dashDadRisk strong")).to_have_text("14")
         expect(self.page.locator("#dashDadAll strong")).to_have_text("19")
@@ -1005,6 +1005,20 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(self.page.locator("#dashDadRisk strong")).to_have_text("0")
         expect(self.page.locator("#dashDadAll strong")).to_have_text("4")
         expect(self.page.locator("#dashDad .stat-gauge")).to_have_text("0%")
+        expect(self.page.locator("#dashDad")).to_have_class("network-stat dad healthy")
+        counts.update(all=0, risk=0, coverage={"devices":0,"total":5})
+        self.page.locator("#dashRefresh").click()
+        expect(self.page.locator("#dashDadRisk strong")).to_have_text("—")
+        expect(self.page.locator("#dashDad small")).to_have_text("No current IP readings")
+        expect(self.page.locator("#dashDad")).not_to_have_class("network-stat dad healthy")
+        counts.update(coverage={"devices":2,"total":5})
+        self.page.locator("#dashRefresh").click()
+        expect(self.page.locator("#dashDadRisk strong")).to_have_text("0")
+        expect(self.page.locator("#dashDad small")).to_have_text("2 of 5 devices checked")
+        expect(self.page.locator("#dashDad")).to_have_class("network-stat dad pending")
+        counts.update(all=4, risk=0, coverage={"devices":5,"total":5})
+        self.page.locator("#dashRefresh").click()
+        expect(self.page.locator("#dashDadAll strong")).to_have_text("4")
         for tier, link in (("risk", "#dashDadRisk"), ("all", "#dashDadAll")):
             if tier == "all":
                 self.page.set_viewport_size({"width": 320, "height": 840})

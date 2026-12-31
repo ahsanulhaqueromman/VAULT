@@ -174,3 +174,54 @@ class BatchNasNamingTests(TestCase):
                 services.record([], stats)
             self.assertEqual(len(repeat_queries), 0)
         self.assertEqual(SyslogSource.objects.filter(received=2).count(), 1000)
+
+
+class ReceiverSocketTests(TestCase):
+    def test_dual_stack_udp_tcp_preserve_nas_allowlist(self):
+        import socket
+
+        if not socket.has_ipv6:
+            self.skipTest("IPv6 unavailable")
+        r = syslog_receiver.Receiver(port=0)
+        try:
+            r.bind()
+            if r.host != "::":
+                self.skipTest("IPv6 unavailable on this host")
+            self.assertIsNotNone(r.listener)
+            self.assertEqual(r.sock.getsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY), 0)
+            self.assertEqual(r.listener.getsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY), 0)
+            self.assertEqual(r.sock.getsockname()[1], r.listener.getsockname()[1])
+            r.exact = {"127.0.0.1":"mikrotik", "::1":"mikrotik"}
+            for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+                with socket.socket(family, socket.SOCK_DGRAM) as udp:
+                    udp.sendto(ORDINARY, (address, r.port))
+                r.read_udp()
+                with socket.socket(family, socket.SOCK_STREAM) as tcp:
+                    tcp.settimeout(2)
+                    tcp.connect((address, r.port))
+                    r.accept()
+                    self.assertEqual(len(r.conns), 1)
+                    conn = next(iter(r.conns))
+                    tcp.sendall(ORDINARY + b"\n")
+                    r.receive(conn)
+                    r.drop(conn)
+            self.assertEqual(r.stats["127.0.0.1"]["received"], 2)
+            self.assertEqual(r.stats["::1"]["received"], 2)
+            r.handle(ORDINARY, "2001:db8::77")
+            self.assertEqual(r.rejected, 1)
+            self.assertNotIn("2001:db8::77", r.stats)
+        finally:
+            for conn in list(r.conns): r.drop(conn)
+            for sock in (r.sock, r.listener):
+                if sock is not None: sock.close()
+
+    def test_explicit_ipv4_bind_is_preserved(self):
+        import socket
+        r = syslog_receiver.Receiver(host="127.0.0.1", port=0, udp=False)
+        try:
+            r.bind()
+            self.assertIsNone(r.sock)
+            self.assertEqual(r.listener.family, socket.AF_INET)
+            self.assertEqual(r.listener.getsockname()[0], "127.0.0.1")
+        finally:
+            if r.listener is not None: r.listener.close()

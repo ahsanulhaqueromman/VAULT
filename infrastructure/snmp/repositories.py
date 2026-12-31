@@ -198,11 +198,16 @@ class DjangoSnmpRepository:
 
         return IpAnalysis.objects.filter(pk=1, analyzed_at__range=(now-timedelta(minutes=3), now)).first()
 
-    def duplicate_counts(self, since, now):
+    def duplicate_counts(self, since, now, *, coverage=False):
         result = self._recent_analysis(now)
         if result:
-            return {"total": result.total, "priority": result.priority, "confirmed_total": result.confirmed}
-        return ip_report.duplicate_counts(since, now)
+            counts = {"total": result.total, "priority": result.priority, "confirmed_total": result.confirmed}
+        else:
+            counts = ip_report.duplicate_counts(since, now)
+        if coverage:
+            counts["coverage"] = {**ip_report.device_coverage(since, now),
+                                  "analyzed_at": result.analyzed_at if result else now}
+        return counts
 
     def analysis_summary(self, now):
         from infrastructure.snmp.models import IpConflict

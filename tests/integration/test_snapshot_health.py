@@ -124,6 +124,18 @@ class SnapshotHealthTests(TestCase):
         self.addCleanup(services._release_claim, claimed, third.ip)
         self.assertEqual(claimed, "edge_192_0_2_9_2")
 
+    def test_dashboard_backup_age_requires_current_device_identity(self):
+        from config import container
+
+        old = BackupLog.objects.create(ip=self.d.ip, name="prior-owner", status=Status.SUCCESS)
+        BackupLog.objects.filter(pk=old.pk).update(ts=self.d.created_at-timedelta(days=1))
+        age = container.monitoring().backup_age()
+        self.assertEqual((age["buckets"]["day"], age["buckets"]["never"]), (0, 1))
+        self.collect()
+        age = container.monitoring().backup_age()
+        self.assertEqual((age["buckets"]["day"], age["buckets"]["never"]), (1, 0))
+        self.assertTrue(BackupLog.objects.filter(pk=old.pk).exists())
+
     def test_unknown_then_verified_then_deleted_with_history_intact(self):
         point = self.collect()
         self.assertEqual(selectors.recovery_points()[self.d.pk]["state"], "unknown")

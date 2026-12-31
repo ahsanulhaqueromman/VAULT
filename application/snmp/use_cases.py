@@ -912,10 +912,13 @@ class SnmpUseCases:
         return {**self.repo.missing_ip_devices(since=now-timedelta(minutes=minutes),now=now,page=page,size=size),
                 "minutes":minutes}
 
-    def duplicate_counts(self):
+    def duplicate_counts(self, *, coverage=False):
         now, minutes = self._ip_window()
-        counts = self.repo.duplicate_counts(since=now - timedelta(minutes=minutes), now=now)
-        return {"all": counts["total"], "risk": counts["priority"] + counts["confirmed_total"]}
+        counts = self.repo.duplicate_counts(since=now - timedelta(minutes=minutes), now=now, coverage=coverage)
+        result = {"all": counts["total"], "risk": counts["priority"] + counts["confirmed_total"]}
+        if coverage:
+            result["coverage"] = counts["coverage"]
+        return result
 
     def duplicate_notices(self):
         """Operator-only bell summaries, derived from the current readings."""

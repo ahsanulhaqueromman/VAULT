@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Switches added on RADIUS / AAA -> NAS Clients work IMMEDIATELY, without restarting FreeRADIUS.
+# Single IPv4 switches added on RADIUS / AAA -> NAS Clients work IMMEDIATELY, without restarting FreeRADIUS.
 #
 # Why: FreeRADIUS reads the switch list only when it starts, so the app used to restart it after every
 # switch added. During that second the switches get no answer, and many then ignore the RADIUS server
@@ -40,7 +40,7 @@ client dbms_dynamic {
 }
 CONF
 fi
-ok "new switches are looked up in NAS on their first request"
+ok "new single IPv4 switches are looked up in NAS on their first request"
 
 CHECK_LOG="$(mktemp)"
 chmod 600 "$CHECK_LOG"
@@ -54,16 +54,16 @@ sleep 2
 systemctl is-active --quiet freeradius || { restore; die "FreeRADIUS did not start; previous configuration restored."; }
 ok "FreeRADIUS restarted (the last restart needed for adding switches)"
 
-# tell the app: adding a switch needs no restart any more
+# tell the app: adding a single IPv4 switch needs no restart
 if [ -f "$ENV_FILE" ]; then
   if grep -qE '^RADIUS_DYNAMIC_CLIENTS=' "$ENV_FILE"; then sed -i 's/^RADIUS_DYNAMIC_CLIENTS=.*/RADIUS_DYNAMIC_CLIENTS=1/' "$ENV_FILE"
   else printf 'RADIUS_DYNAMIC_CLIENTS=1\n' >> "$ENV_FILE"; fi
   systemctl is-active --quiet vault && systemctl restart vault
-  ok "the application no longer restarts FreeRADIUS when a switch is added"
+  ok "single IPv4 switches no longer require a FreeRADIUS restart; IPv6 and networks do"
 fi
 
 # a "cache" in authorize would make new users / changes appear only after it expires
 if awk '/^authorize[ \t]*\{/{a=1} a&&/^[ \t]*-?cache([_a-z]*)?[ \t]*$/{f=1} a&&/^\}/{a=0} END{exit !f}' "$(readlink -f "$R/sites-enabled/default")"; then
   warn "a 'cache' module is used in authorize { } of sites-enabled/default: new users may need until it expires"
 fi
-printf '\nDone. Add a switch on NAS: it can log users in at once.\n'
+printf '\nDone. Add a single IPv4 switch on NAS: it can log users in at once.\n'

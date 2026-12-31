@@ -77,6 +77,12 @@ def _coverage(rows):
     return coverage
 
 
+def device_coverage(since, now):
+    """Count inventory devices with current IP readings, including zero coverage."""
+    current = _current(since, now).filter(device_id=OuterRef("pk"))
+    return Device.objects.aggregate(total=Count("pk"), devices=Count("pk", filter=Exists(current)))
+
+
 def missing_devices(since, now, page, size):
     """Explain exactly which inventory devices are absent from current IP evidence.
 

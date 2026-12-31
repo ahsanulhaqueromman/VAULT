@@ -296,6 +296,7 @@ main .tbl td,main .group h3{overflow-wrap:anywhere}
 #kpis:has(#dashDad){grid-template-columns:repeat(5,minmax(0,1fr))}
 .network-stat.dad{--meter:light-dark(#008373,#43d9bd)}
 .network-stat.dad.issue{--meter:var(--bad)}
+.network-stat.dad.pending{--meter:var(--warn)}
 .dad a{color:inherit;text-decoration:none}
 .dad-label::after{content:"";position:absolute;inset:0}
 .dad-ratio{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 5px}

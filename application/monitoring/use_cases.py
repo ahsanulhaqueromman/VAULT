@@ -175,16 +175,18 @@ class DashboardUseCases:
         inventory = self.devices.backup_inventory()
         devices = [(d.id, d.name, d.ip) for d in inventory if getattr(d, "backup_enabled", True)]
         now = self.clock()
-        # Cache only the expensive historical aggregation. Verification uses a fresh device binding.
-        collected = self.cache.remember("dash-newest-good", 120, self.backups.newest_good)
-        age = rules.backup_age(devices, collected, now)
-        age["paused"] = len(inventory) - len(devices)
         try:
-            points = self.backups.recovery_points() if storage_available else {}
+            points = self.backups.recovery_points()
         except Exception:
             logger.exception("Dashboard: recovery records unavailable")
             points = {}
-        age["recovery"] = rules.recovery_summary(devices, points, now)
+        # A collection belongs to a device at a specific address. An IP-only
+        # log can belong to a previous owner, even immediately after an edit.
+        collected = {ip: point["collected_at"] for device_id, _, ip in devices
+                     if (point := points.get(device_id)) and point["ip"] == ip}
+        age = rules.backup_age(devices, collected, now)
+        age["paused"] = len(inventory) - len(devices)
+        age["recovery"] = rules.recovery_summary(devices, points if storage_available else {}, now)
         return age
 
     def response_times(self, latest=None):

@@ -1,7 +1,7 @@
 """`python manage.py syslog_receive`: the syslog receiver for Command History (see infrastructure/commandlog/syslog_receiver.py).
 
 Production: started by systemd (deploy/systemd/vault-syslog.service), which gives it the right to use port 514
-without running as root. Settings in .env: SYSLOG_HOST (default 0.0.0.0), SYSLOG_PORT (default 514, UDP and TCP)
+without running as root. Settings in .env: SYSLOG_HOST (default dual-stack IPv4/IPv6; explicit 0.0.0.0 keeps IPv4 only), SYSLOG_PORT (default 514, UDP and TCP)
 and DBMS_SYSLOG_UDP (default 1; 0 = TCP only, when every device sends over TCP).
 DBMS_SYSLOG_RATE_PER_SECOND configures per-device parsing capacity (default 2000, 0 = no per-device limit).
 """
@@ -36,7 +36,7 @@ class Command(BaseCommand):
     help = "Receive syslog from the network devices and keep the commands users ran (Command History)."
 
     def add_arguments(self, parser):
-        parser.add_argument("--host", default=os.environ.get("SYSLOG_HOST", "0.0.0.0"))
+        parser.add_argument("--host", default=os.environ.get("SYSLOG_HOST"))
         parser.add_argument("--port", type=int, default=int(os.environ.get("SYSLOG_PORT", "514")))
 
     def handle(self, *args, **opts):

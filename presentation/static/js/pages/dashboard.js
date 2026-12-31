@@ -46,19 +46,27 @@ async function loadDashboardDad(request){
   const status=dad.querySelector("small"),risk=$("#dashDadRisk");
   dad.setAttribute("aria-busy","true");
   try{
-    const counts=await api("/api/snmp/duplicate-counts");
+    const counts=await api("/api/snmp/duplicate-counts?coverage=1");
     if(request!==dashboardRequest)return;
-    risk.querySelector("strong").textContent=fmtNum(counts.risk);
-    $("#dashDadAll strong").textContent=fmtNum(counts.all);
-    dad.classList.toggle("issue",counts.risk>0);
-    dad.classList.toggle("healthy",counts.risk===0);
-    const share=counts.all?100*counts.risk/counts.all:0;
+    const coverage=counts.coverage, available=coverage?.devices>0;
+    const complete=available&&coverage.devices===coverage.total;
+    risk.querySelector("strong").textContent=available?fmtNum(counts.risk):"—";
+    $("#dashDadAll strong").textContent=available?fmtNum(counts.all):"—";
+    dad.classList.toggle("issue",available&&counts.risk>0);
+    dad.classList.toggle("healthy",complete&&counts.risk===0);
+    dad.classList.toggle("pending",(!available||!complete)&&!(available&&counts.risk>0));
+    const share=available&&counts.all?100*counts.risk/counts.all:0;
     const gauge=dad.querySelector(".stat-gauge");
     gauge.style.setProperty("--share",share+"%");
-    gauge.textContent=share>0&&share<0.5?"<1%":dashboardPercent(share);
-    status.hidden=true;
+    gauge.textContent=!available?"—":share>0&&share<0.5?"<1%":dashboardPercent(share);
+    status.textContent=!available?(coverage?.total===0?"No devices":"No current IP readings"):
+      `${fmtNum(coverage.devices)} of ${fmtNum(coverage.total)} devices checked`;
+    status.hidden=Boolean(complete);
+    dad.title=coverage?.analyzed_at?"Last analysis: "+new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit",hour12:true}).format(new Date(coverage.analyzed_at)).replace(/\b(am|pm)\b/gi,x=>x.toUpperCase())+" BDT":"";
   }catch{
     if(request!==dashboardRequest)return;
+    dad.classList.remove("healthy","issue");
+    dad.classList.add("pending");
     status.textContent=risk.querySelector("strong").textContent==="—"?"Counts unavailable":"Showing previous counts";
     status.hidden=false;
   }finally{

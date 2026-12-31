@@ -15,6 +15,7 @@ server never needs the privileged port. Rules:
   * neither UDP nor plain TCP authenticates the device. A recent TCP sender suppresses UDP copies;
     exact_only can require a single-host NAS entry instead of trusting an entire network.
 """
+import errno
 import ipaddress
 import logging
 import selectors as io_select
@@ -49,16 +50,21 @@ TCP_DEVICE_TTL = 86400                   # seconds before forgetting an idle TCP
 
 
 def _plain(ip):
-    return ip[7:] if ip.startswith("::ffff:") else ip
+    try:
+        addr = ipaddress.ip_address(ip)
+        return str(getattr(addr, "ipv4_mapped", None) or addr)
+    except ValueError:
+        return ip
 
 
 class Receiver:
-    def __init__(self, host="0.0.0.0", port=514, out=None, udp=True, *, exact_only=False, rate_limit=RATE_PER_SECOND):
+    def __init__(self, host=None, port=514, out=None, udp=True, *, exact_only=False, rate_limit=RATE_PER_SECOND):
         if not isinstance(rate_limit, int) or not 0 <= rate_limit <= GLOBAL_RATE_PER_SECOND:
             raise ValueError(f"syslog rate limit must be between 0 and {GLOBAL_RATE_PER_SECOND}")
         self.rate_limit = rate_limit
         self.exact_only = exact_only
-        self.host, self.port, self.out, self.udp = host, port, out or (lambda msg: None), udp
+        self._default_host = host is None
+        self.host, self.port, self.out, self.udp = host or ("::" if socket.has_ipv6 else "0.0.0.0"), port, out or (lambda msg: None), udp
         self.exact, self.networks, self.net_cache = {}, [], {}
         self.events, self.stats = [], {}
         self.alarms, self.alarms_on = [], True     # hardware alarms waiting to be written; the Settings switch
@@ -73,33 +79,52 @@ class Receiver:
         self.poll = None
 
     # ---- setup -------------------------------------------------------------------------------------------
-    def bind(self):
-        """UDP (unless turned off) and TCP on the same port. TCP that cannot start is reported, not fatal,
-        while UDP runs."""
-        family = socket.AF_INET6 if ":" in self.host else socket.AF_INET
-        if self.udp:
-            sock = socket.socket(family, socket.SOCK_DGRAM)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            try:
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
-            except OSError:
-                pass
-            sock.bind((self.host, self.port))
-            sock.setblocking(False)
-            self.sock = sock
-        listener = socket.socket(family, socket.SOCK_STREAM)
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    def _listener_socket(self, family, kind):
+        sock = socket.socket(family, kind)
         try:
-            listener.bind((self.host, self.port))
-            listener.listen(128)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if family == socket.AF_INET6 and self.host == "::":
+                # Explicitly retain IPv4 reception even on hosts with v6-only
+                # defaults. Mapped peers are normalized before the NAS check.
+                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            if kind == socket.SOCK_DGRAM:
+                try:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
+                except OSError:
+                    pass
+            sock.bind((self.host, self.port))
+            if kind == socket.SOCK_STREAM:
+                sock.listen(128)
+            sock.setblocking(False)
+            return sock
+        except BaseException:
+            sock.close()
+            raise
+
+    def bind(self):
+        """Default to dual-stack; keep an explicit IPv4 or IPv6 bind unchanged."""
+        family = socket.AF_INET6 if ":" in self.host else socket.AF_INET
+        try:
+            self._bind_family(family)
         except OSError as exc:
-            listener.close()
-            if not self.udp:
+            unsupported = (errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT, errno.EADDRNOTAVAIL, errno.ENOPROTOOPT)
+            if not self._default_host or family != socket.AF_INET6 or exc.errno not in unsupported:
+                raise
+            self.host = "0.0.0.0"
+            self.out("IPv6 unavailable; receiving syslog on IPv4 only")
+            self._bind_family(socket.AF_INET)
+
+    def _bind_family(self, family):
+        if self.udp:
+            self.sock = self._listener_socket(family, socket.SOCK_DGRAM)
+            self.port = self.sock.getsockname()[1]
+        try:
+            self.listener = self._listener_socket(family, socket.SOCK_STREAM)
+            self.port = self.listener.getsockname()[1]
+        except OSError as exc:
+            if self.sock is None:
                 raise
             self.out(f"TCP {self.port} is not available ({exc}): receiving over UDP only")
-            return
-        listener.setblocking(False)
-        self.listener = listener
 
     def refresh(self):
         """Re-read the allowed devices (NAS Clients) and the Hardware alarms switch; keeps the old values on a

@@ -10,7 +10,7 @@
 #  block in clients.conf:
 #      client dbms_dynamic { ipaddr = 0.0.0.0/0  dynamic_clients = dbms_dynamic_clients  lifetime = 60 }
 #
-#  Only single addresses are looked up here; a network entry (10.0.0.0/24) added later still needs one
+#  The installed catch-all covers single IPv4 addresses; IPv6 and network entries still need one
 #  FreeRADIUS restart, which the application does by itself.
 
 server dbms_dynamic_clients {

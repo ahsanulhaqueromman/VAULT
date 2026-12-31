@@ -2,6 +2,7 @@
 
 Every change to the `radius` database (see infrastructure/radius/repositories.py), the same one FreeRADIUS reads. Reads are in selectors.py.
 """
+import ipaddress
 import logging
 import secrets
 import shlex
@@ -522,7 +523,7 @@ def add_nas_devices(addresses_text, names_text, vendor, secret="", description="
     with no names the addresses are used as names. Every entry is checked first: one invalid address or name
     saves nothing. Addresses already in NAS Clients (or listed twice) are skipped, not changed.
     All devices of one batch share one secret, vendor and network role (free text; empty = "Other").
-    FreeRADIUS is restarted at most once, and only when needed (a network entry, or dynamic clients turned off).
+    FreeRADIUS is restarted at most once, when dynamic lookup cannot handle the new entry.
     Returns {"added": [...], "skipped": [...], "secret", "reloaded", "restarted"}."""
     entries = rules.nas_batch(addresses_text, names_text, vendor, secret, description)
     role = _checked_role(role)
@@ -546,7 +547,12 @@ def add_nas_devices(addresses_text, names_text, vendor, secret="", description="
             resync_devices([d["nasname"] for d in added])   # users allowed on this type can use them at once
 
     dynamic = getattr(settings, "RADIUS_DYNAMIC_CLIENTS", False)
-    needs_restart = bool(added) and (not dynamic or any(not is_single_ip(d["nasname"]) for d in added))
+    # The installed dynamic catch-all covers only IPv4. IPv6 NAS entries and
+    # networks must be loaded from the static SQL client list at startup.
+    needs_restart = bool(added) and (not dynamic or any(
+        not is_single_ip(d["nasname"]) or ipaddress.ip_address(d["nasname"]).version != 4
+        for d in added
+    ))
     reloaded = reload_radius() if needs_restart else True
     if added:
         sync_firewall()                 # open RADIUS in the firewall for the new addresses

@@ -1087,6 +1087,19 @@ access-list 10 permit host 198.51.100.10
         self.assertEqual((observed["address"], observed["previous_risk"]), ("10.1.1.1", "high"))
         self.assertEqual(len(observed["members"]), 2)
 
+    def test_dashboard_dad_coverage_distinguishes_unknown_partial_and_complete(self):
+        url = "/api/snmp/duplicate-counts?coverage=1"
+        Device.objects.create(ip="192.0.2.99", name="Not polled", device_type="cisco_ios")
+        r = self.client.get(url, secure=True).json()
+        self.assertEqual((r["all"], r["risk"], r["coverage"]["devices"], r["coverage"]["total"]), (0, 0, 0, 1))
+        self.assertIsNotNone(r["coverage"]["analyzed_at"])
+        self.save(1)
+        r = self.client.get(url, secure=True).json()
+        self.assertEqual((r["coverage"]["devices"], r["coverage"]["total"]), (1, 2))
+        self.save(99, "198.51.100.2")
+        r = self.client.get(url, secure=True).json()
+        self.assertEqual((r["coverage"]["devices"], r["coverage"]["total"]), (2, 2))
+
     def test_dashboard_dad_counts_match_live_filters_and_use_published_summary(self):
         from infrastructure.snmp.ip_report import analysis_tick
         from infrastructure.snmp.models import IpAnalysis, IpConflictHistory

@@ -526,15 +526,15 @@ def recovery_points():
     # Old collections may have shared a folder. Never present an ambiguous restore as verified.
     conflicts = (RecoveryPoint.objects.filter(device__ip=F("ip")).values(key=Lower("folder"))
                  .annotate(owners=Count("device_id")).filter(owners__gt=1).values("key"))
-    points = (RecoveryPoint.objects.filter(~Exists(replaced), device__ip=F("ip"), device__last_run__isnull=False)
+    points = (RecoveryPoint.objects.filter(~Exists(replaced), device__ip=F("ip"), device__last_run__isnull=False,
+                                           collected_at__gte=F("device__created_at"))
               .alias(folder_key=Lower("folder")).exclude(folder_key__in=conflicts))
     return {p["device_id"]: p for p in points.values(
         "device_id", "ip", "collected_at", "captured_at", "state", "checked_at")}
 
 
 def newest_good_backups(ips=None):
-    """{ip: time of that device's newest successful collection}, independent of file integrity (Dashboard collection age;
-    backup on change, for the changed addresses only)."""
+    """Historical collections by address for change tracking. Not an inventory identity check."""
     rows = BackupLog.objects.filter(status__in=GOOD)
     if ips is not None:
         rows = rows.filter(ip__in=list(ips))

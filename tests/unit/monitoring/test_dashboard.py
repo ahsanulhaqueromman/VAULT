@@ -59,7 +59,7 @@ class Backups:
         return {"10.0.0.1": NOW - timedelta(hours=30)}               # sw2 was never backed up
 
     def recovery_points(self):
-        return {}
+        return {1: dict(ip="10.0.0.1", collected_at=NOW - timedelta(hours=30), state="unknown")}
 
     def recent_changes(self, limit):
         return [{"ip": "10.0.0.1", "name": "sw1", "ts": "2026-11-30 10:00:00"}, {"ip": "10.9.9.9", "name": "x", "ts": ""}]
@@ -209,7 +209,8 @@ class RuleTests(unittest.TestCase):
 
     def test_dashboard_separates_successful_collection_from_deleted_file(self):
         uc = make()
-        uc.backups.recovery_points = lambda: {1: dict(ip="10.0.0.1", state="missing", checked_at=NOW)}
+        uc.backups.recovery_points = lambda: {1: dict(ip="10.0.0.1", state="missing", checked_at=NOW,
+                                                    collected_at=NOW - timedelta(hours=30))}
         age = uc.dashboard(False)["age"]
         self.assertEqual(age["buckets"]["week"], 1)
         self.assertEqual(age["recovery"]["counts"]["verified"], 0)
@@ -232,9 +233,12 @@ class RuleTests(unittest.TestCase):
 
     def test_missing_storage_overrides_a_previous_successful_check(self):
         uc = make()
-        uc.backups.recovery_points = lambda: {1: dict(ip="10.0.0.1", state="verified", checked_at=NOW, captured_at=NOW)}
+        uc.backups.recovery_points = lambda: {1: dict(ip="10.0.0.1", state="verified", checked_at=NOW,
+                                                    collected_at=NOW, captured_at=NOW)}
         uc.health.backup_dir_exists = lambda: False
-        result = uc.dashboard(False)["age"]["recovery"]
+        age = uc.dashboard(False)["age"]
+        self.assertEqual(age["buckets"]["day"], 1)
+        result = age["recovery"]
         self.assertEqual(result["counts"]["unknown"], 2)
         self.assertEqual(result["counts"]["verified"], 0)
 

@@ -129,3 +129,30 @@ class RadiusAuditPagingTests(TestCase):
             self.assertEqual(branch["pagination"]["total"], 1)
             self.assertEqual(branch["logins"][0]["device"], "Branch Switches")
             self.assertEqual(self.page(q="west wing")["logins"][0]["username"], "amy")
+
+
+class NasRegistrationTests(TestCase):
+    def test_ipv6_and_network_nas_restart_static_clients_once(self):
+        from infrastructure.radius import services
+        from types import SimpleNamespace
+
+        with self.settings(RADIUS_DYNAMIC_CLIENTS=True), patch.object(services, "DB", "default"), \
+                patch.object(services.selectors, "nas_exists", return_value=False), \
+                patch.object(services.selectors, "distinct_roles", return_value=[]), \
+                patch.object(services, "create_nas", return_value=SimpleNamespace(pk=1)), \
+                patch.object(services, "set_nas_roles"), patch.object(services, "resync_devices"), \
+                patch.object(services, "sync_firewall"), patch.object(services, "reload_radius", return_value=True) as reload:
+            ipv4 = services.add_nas_devices("192.0.2.7", "router", "cisco")
+            self.assertFalse(ipv4["restarted"])
+            self.assertTrue(ipv4["reloaded"])
+            reload.assert_not_called()
+            both = services.add_nas_devices("2001:db8::7,192.0.2.8", "v6,v4", "cisco")
+            self.assertTrue(both["restarted"])
+            self.assertTrue(both["reloaded"])
+            reload.assert_called_once()
+            reload.reset_mock(return_value=True)
+            reload.return_value = False
+            failed = services.add_nas_devices("2001:db8:1::/64", "network", "cisco")
+            self.assertTrue(failed["restarted"])
+            self.assertFalse(failed["reloaded"])
+            reload.assert_called_once()
