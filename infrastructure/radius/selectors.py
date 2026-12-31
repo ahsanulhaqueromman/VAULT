@@ -736,9 +736,17 @@ def _limit_diagnostic(hours=24):
     if "nasipaddress" not in _login_columns():
         return "unsupported", []
     cutoff = _db_clock(datetime.now(dt_tz.utc) - timedelta(hours=int(hours)))
+    with connections[DB].cursor() as cur:
+        cur.execute("SELECT to_regclass('radcheck') IS NOT NULL")
+        has_radcheck = bool(cur.fetchone()[0])
+    known_user_sql = (
+        "SELECT 1 FROM radcheck rc WHERE LOWER(BTRIM(rc.username)) = LOWER(BTRIM(p.username))"
+        if has_radcheck
+        else "SELECT 1 FROM dbms_user_nas a WHERE LOWER(a.username) = LOWER(BTRIM(p.username))"
+    )
     # A later policy edit invalidates earlier samples. Apply it before both COUNT and LIMIT
     # so stale groups cannot displace a current warning. Both tables use the RADIUS connection.
-    sql = """
+    sql = f"""
         WITH user_changes AS (
             SELECT LOWER(target) AS username, MAX(created_at) AS changed
             FROM radius_auditlog
@@ -757,7 +765,7 @@ def _limit_diagnostic(hours=24):
         WHERE p.reply = 'Access-Accept' AND p.nasipaddress <> '' AND p.authdate >= %s
           AND (u.changed IS NULL OR p.authdate >= u.changed)
           AND (n.changed IS NULL OR p.authdate >= n.changed)
-          AND EXISTS (SELECT 1 FROM radcheck rc WHERE LOWER(BTRIM(rc.username)) = LOWER(BTRIM(p.username)))
+          AND EXISTS ({known_user_sql})
           AND NOT EXISTS (SELECT 1 FROM dbms_user_nas d WHERE LOWER(d.username) = LOWER(BTRIM(p.username))
                           AND d.nasname IN (%s, p.nasipaddress))
         GROUP BY p.username, p.nasipaddress

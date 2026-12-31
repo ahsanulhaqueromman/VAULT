@@ -483,7 +483,7 @@ def ping_monitor_tick():
     try:
         _ping_monitor_sweep(interval)
     finally:
-        if locked_conn is not None:
+        if locked_conn is not None and locked_conn.connection is not None:
             try:
                 with locked_conn.cursor() as cur:
                     cur.execute("SELECT pg_advisory_unlock(%s)", [0x5641554C54504E])
