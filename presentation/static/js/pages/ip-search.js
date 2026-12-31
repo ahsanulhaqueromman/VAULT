@@ -19,7 +19,6 @@ const loadIpSearch=(()=>{
       const addressNote={duplicate:"Duplicate address",deprecated:"Deprecated address",tentative:"Tentative address",invalid:"Invalid address",inaccessible:"Inaccessible address",optimistic:"Optimistic address"}[reported];
       const showAddressNote=addressNote&&!(reported==="inaccessible"&&["down","admin-down"].includes(m.state));
       const backup=m.state==="backup";
-      const d=m.details||{};
       const when=t=>stamp.format(new Date(t)).replace(/\b(am|pm)\b/gi,part=>part.toUpperCase())+" BDT";
       const isInterface=m.kind==="interface"||!m.kind;
       const statusCell=backup||!isInterface?'<span class="ip-na">N/A</span>':
@@ -28,19 +27,15 @@ const loadIpSearch=(()=>{
       const captured=backup?m.backup_at:m.polled_at||m.stale_at;
       const location=source?`<b>${source}</b>${captured?`<small>${when(captured)}</small>`:""}`:"—";
       const address=m.address+(m.prefix_length==null?"":"/"+m.prefix_length);
-      const isRoute=m.kind==="route"||m.protocol==="BGP";
       const type=m.kind==="route"?"Static Router":m.protocol==="BGP"?"BGP Prefix":m.protocol;
-      const info=[d.name,d.local_as?"Local AS "+d.local_as:"",d.remote_as?"Peer AS "+d.remote_as:"",d.family].filter(Boolean).join(" · ");
       const protocol=isInterface?`<span class="m ip-interface-name">${esc(m.interface||"—")}</span>`:
         `<span class="ip-result-type route-type">${esc(type||"—")}</span>${m.outgoing_interface?`<small>Out: <span class="m">${esc(m.outgoing_interface)}</span></small>`:""}`;
-      const detail=d.line?`<details class="ip-config"><summary>Configuration</summary><code><mark>${esc(d.line)}</mark></code></details>`:"";
       const context=m.context?.trim();
-      const relation=[isRoute?"Destination subnet":"",m.relation].filter(Boolean).join(" · ");
       return `<tr>
-        <td><a class="sd-link" href="/devices/${m.device_id}" title="${esc(m.device_ip)}">${esc(m.device)}</a>${m.vendor?`<small>${esc(m.vendor)}</small>`:""}</td>
-        <td data-label="Interface / Protocol">${protocol}${info?`<small>${esc(info)}</small>`:""}</td>
-        <td class="m" data-label="IP / Subnet">${esc(address)}${relation?`<small class="ip-address-role">${esc(relation)}</small>`:""}${context?`<small>Context · ${esc(context)}</small>`:""}${showAddressNote?`<small>${addressNote}</small>`:""}</td>
-        <td>${esc(m.description||"—")}${m.snmp_description&&m.snmp_description!==m.description?`<small>SNMP · ${esc(m.snmp_description)}</small>`:""}${detail}</td>
+        <td><a class="sd-link" href="/devices/${m.device_id}" title="${esc(m.device_ip)}">${esc(m.device)}</a></td>
+        <td data-label="Interface / Protocol">${protocol}</td>
+        <td class="m" data-label="IP / Subnet">${esc(address)}${context?`<small>Context · ${esc(context)}</small>`:""}${showAddressNote?`<small>${addressNote}</small>`:""}</td>
+        <td>${esc(m.description||"—")}${m.snmp_description&&m.snmp_description!==m.description?`<small>SNMP · ${esc(m.snmp_description)}</small>`:""}</td>
         <td data-label="Status" class="ip-port-status">${statusCell}</td>
         <td data-label="Location" class="ip-location">${location}</td>
       </tr>`;

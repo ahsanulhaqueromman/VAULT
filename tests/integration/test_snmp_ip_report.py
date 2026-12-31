@@ -402,12 +402,14 @@ router bgp 64512
         self.assertEqual(data["counts"], dict(all=4, interface=2, route=1, bgp=1))
         self.assertEqual([r["kind"] for r in data["rows"]], ["interface", "route", "bgp", "interface"])
         self.assertEqual(data["rows"][0]["address"], "100.100.0.18")
-        self.assertTrue(all("next_hop" not in r for r in data["rows"]))
+        self.assertTrue(all(not {"next_hop", "details", "relation", "vendor"}.intersection(r) for r in data["rows"]))
         for kind, protocol in (("route", "Static"), ("bgp", "BGP")):
             result = self.search("100.100.", kind=kind, **opts)
             self.assertEqual([r["protocol"] for r in result["rows"]], [protocol])
             self.assertEqual(result["devices"], 1)
-        self.assertEqual(self.search("100.100.0.1", kind="route", **opts)["rows"][0]["relation"], "Covering route")
+        covering = self.search("100.100.0.1", kind="route", **opts)["rows"][0]
+        self.assertEqual((covering["address"], covering["prefix_length"]), ("100.100.0.0", 24))
+        self.assertNotIn("relation", covering)
         self.assertEqual(self.search(".0.1", **opts)["count"], 0)
         self.assertEqual(self.search("10", **opts)["count"], 1)
         self.assertEqual(self.search("2001:db8::1", **opts)["count"], 0)
@@ -568,7 +570,10 @@ router bgp 64512
             for mode in (False, True):
                 data = self.search("198.51.100.0/24", destinations_only=mode)
                 self.assertEqual([r["state"] for r in data["rows"]], ["backup", "up"])
-                self.assertEqual(data["rows"][0]["relation"], "Exact prefix")
+                if mode:
+                    self.assertNotIn("relation", data["rows"][0])
+                else:
+                    self.assertEqual(data["rows"][0]["relation"], "Exact prefix")
                 self.assertEqual(data["coverage"]["backup_route_devices"], 1)
                 for key in ("route_missing", "route_limited", "route_devices", "route_covered"):
                     self.assertNotIn(key, data["coverage"])
@@ -736,6 +741,16 @@ ip nat inside source static 192.0.2.1 198.51.100.200"""
         rows = self.search("192.0.2.1",size=50)["rows"]
         self.assertEqual({r["protocol"] for r in rows},{"BGP Neighbor","BGP","Prefix List","Route Policy","Static","NAT"})
         self.assertEqual(next(r["relation"] for r in rows if r["protocol"]=="Static"),"Next hop")
+        compact = self.search("192.0.2.1", kind="bgp", destinations_only=True, size=50)["rows"]
+        self.assertEqual(len(compact), 4)
+        neighbors = [r for r in compact if r["protocol"] == "BGP Neighbor"]
+        self.assertEqual(len(neighbors), 2)
+        for neighbor in neighbors:
+            self.assertEqual((neighbor["address"], neighbor["prefix_length"], neighbor["description"]),
+                             ("192.0.2.1", 32, "Transit"))
+            self.assertEqual(neighbor["state"], "backup")
+            self.assertTrue(neighbor["backup_at"])
+            self.assertFalse({"details", "vendor", "relation", "next_hop"}.intersection(neighbor))
         self.assertEqual(self.search("10.0.4.5")["count"],2)
         self.assertEqual(self.search("10.0.2.5")["count"],0)
         self.assertEqual(self.search("10.0.4.0/23")["rows"][0]["description"],"Lab computers")

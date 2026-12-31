@@ -391,10 +391,15 @@ def _search(since, now, query, page, size, suggest, kind, direction, include_con
             if item["polled_at"] < since:
                 item.update(state="stale", address_status="unknown")
             item["kind"] = "interface"
-            item["vendor"] = item.pop("device__device_type")
+            vendor = item.pop("device__device_type")
+            if not destinations_only:
+                item["vendor"] = vendor
             item["description"] = safe(item["description"])
             hydrated[(0, item.pop("id"))] = item
-        for route in RouteEntry.objects.filter(pk__in=rid).select_related("snapshot__device"):
+        route_page = RouteEntry.objects.filter(pk__in=rid).select_related("snapshot__device")
+        if destinations_only:
+            route_page = route_page.defer("details")
+        for route in route_page:
             hydrated[(1, route.pk)] = serialize_route(route, query, destinations_only=destinations_only)
         results = [
             hydrated[(k["sort_kind"], k["row_id"])] for k in page_keys if (k["sort_kind"], k["row_id"]) in hydrated

@@ -336,6 +336,27 @@ def _prefix_policy_relation(row, requested, net):
 def serialize_route(row, query, *, destinations_only=False):
     snap = row.snapshot
     net = ipaddress.ip_network(row.prefix)
+    # The destination-only search is the compact UI contract. Keep the indexed
+    # evidence intact, but do not transfer configuration or diagnostic metadata.
+    if destinations_only:
+        kind = "bgp" if row.protocol in BGP else "route"
+        return {
+            "device_id": snap.device_id,
+            "device": snap.device.name or snap.device_ip,
+            "device_ip": snap.device_ip,
+            "interface": row.interface,
+            "protocol": row.protocol,
+            "outgoing_interface": row.interface if kind == "route" else "",
+            "address": str(net.network_address),
+            "prefix_length": net.prefixlen,
+            "description": row.description,
+            "context": row.context,
+            "state": "backup",
+            "kind": kind,
+            "polled_at": None,
+            "source": snap.source,
+            "backup_at": snap.captured_at,
+        }
     requested = query.target
     overlaps = requested is not None and net.version == requested.version and net.overlaps(requested)
     details = row.details.copy()
@@ -374,7 +395,7 @@ def serialize_route(row, query, *, destinations_only=False):
         match = _prefix_policy_relation(row, requested, net)
     elif row.protocol in REFERENCES and net.prefixlen == 0 and not details.get("last"):
         match = "Broad policy scope (not address ownership)"
-    if not destinations_only and row.next_hop and (
+    if row.next_hop and (
         (requested and ipaddress.ip_address(row.next_hop) in requested)
         or (query.suffix and row.next_hop.endswith(query.suffix_text))
     ):
@@ -397,6 +418,6 @@ def serialize_route(row, query, *, destinations_only=False):
         "polled_at": None,
         "source": snap.source,
         "backup_at": snap.captured_at,
-        **({} if destinations_only else {"next_hop": row.next_hop}),
+        "next_hop": row.next_hop,
         "relation": match,
     }
