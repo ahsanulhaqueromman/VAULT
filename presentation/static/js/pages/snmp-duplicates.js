@@ -12,7 +12,8 @@ const loadIpDuplicates=(()=>{
   let subnet="", displayed=null;
   const error=$("#sdLoadError");
   const statuses={up:"Up",down:"Down","admin-down":"Admin Down",unknown:"Unknown",backup:"Backup Only",stale:"Stale"};
-  const stamp=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
+  const formatter=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Dhaka",day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit",hour12:true});
+  const stamp=date=>formatter.format(date).replace(/\b(am|pm)\b/gi,part=>part.toUpperCase());
   // The dashboard can still open a High Risk report directly.
   const initialTier=new URLSearchParams(location.search).get("tier");
   let tier=["risk","other","ignored"].includes(initialTier)?initialTier:"all";
@@ -25,9 +26,9 @@ const loadIpDuplicates=(()=>{
       <div>${esc(m.description||"—")}</div>
       <div class="sd-state"><b class="sd-badge ${m.state==="admin-down"?"admin":esc(m.state)}">${statuses[m.state]||"Unknown"}</b>
         ${m.address_status==="duplicate"?'<small>Duplicate address</small>':""}
-        ${m.port_state?`<small>Port ${statuses[m.port_state]||"Unknown"} · SNMP ${stamp.format(new Date(m.port_polled_at))} BDT</small>`:""}
-        ${m.polled_at?`<small>${stamp.format(new Date(m.polled_at))} BDT</small>`:""}
-        ${m.backup_at?`<small>Backup · ${stamp.format(new Date(m.backup_at))} BDT</small>`:""}</div>
+        ${m.port_state?`<small>Port ${statuses[m.port_state]||"Unknown"} · SNMP ${stamp(new Date(m.port_polled_at))} BDT</small>`:""}
+        ${m.polled_at?`<small>${stamp(new Date(m.polled_at))} BDT</small>`:""}
+        ${m.backup_at?`<small>Backup · ${stamp(new Date(m.backup_at))} BDT</small>`:""}</div>
     </li>`;
   }
   function groupAddress(g){
@@ -35,7 +36,7 @@ const loadIpDuplicates=(()=>{
     return `<b class="m">${esc(g.address)}</b>${context?`<span>Context · ${esc(context)}</span>`:""}`;
   }
   function ignoredGroup(g,index){
-    const when=stamp.format(new Date(g.ignored_at))+" BDT";
+    const when=stamp(new Date(g.ignored_at))+" BDT";
     return `<section class="sd-group">
       <header>${groupAddress(g)}<strong>Ignored since ${esc(when)}</strong>
         <button class="b" type="button" data-sd-action="${index}">Restore</button></header>
@@ -105,7 +106,7 @@ const loadIpDuplicates=(()=>{
       if(!r.total){container.remove();return}
       container.innerHTML=`<p class="sd-reason"><b>Verification pending · ${Number(r.total).toLocaleString()}</b> Missing IP readings. Last known duplicates are excluded from live counts and alerts.</p>`+
         r.groups.map(g=>`<section class="sd-group">
-          <header>${groupAddress(g)}<strong>Last seen ${stamp.format(new Date(g.last_seen))} BDT</strong></header>
+          <header>${groupAddress(g)}<strong>Last seen ${stamp(new Date(g.last_seen))} BDT</strong></header>
           <ul>${g.members.map(m=>`<li class="sd-row"><div>${esc(m.device)}<small>${esc(m.device_ip)}</small></div><div class="m">${esc(m.interface)}</div></li>`).join("")}</ul>
         </section>`).join("")+
         (r.pages>1?`<button type="button" class="b" data-pending-page="${r.page-1}" ${r.page===1?"disabled":""}>Previous</button>
@@ -126,7 +127,7 @@ const loadIpDuplicates=(()=>{
     const missing=Math.max(0,c.total-c.devices);
     coverageSummary.textContent=`${c.devices} of ${c.total} devices with IP readings · ${c.addresses} addresses · Last ${r.minutes} min`+
       (c.legacy?` · ${c.legacy} legacy IPv4`:"")+` · ${c.indexed||0} indexed backups`+
-      (c.analysis_at?` · Last analysis ${stamp.format(new Date(c.analysis_at))} BDT`:"");
+      (c.analysis_at?` · Last analysis ${stamp(new Date(c.analysis_at))} BDT`:"");
     if(missing&&!autoRequested){autoRequested=true;checkAutoRefresh(true)}
     if(missing){const button=document.createElement("button");button.type="button";button.className="b sd-coverage-btn";button.textContent=`Missing ${missing}`;button.setAttribute("aria-expanded",String(coverageDetails.open));button.setAttribute("aria-haspopup","dialog");button.setAttribute("aria-controls","sdCoverageDetails");button.addEventListener("click",()=>openCoverage(1));coverageSummary.append(" ",button)}
     else closeCoverage();
@@ -230,7 +231,7 @@ const loadIpDuplicates=(()=>{
         "Latest SNMP poll unsuccessful":"Poll unsuccessful","IP reading outside freshness window":"Stale reading",
         "SNMP poll OK; no current eligible IP-MIB addresses":"No IP data"
       };
-      const rows=r.rows.map(m=>`<tr><td data-coverage-label="Device"><a class="sd-link" href="/devices/${m.id}">${esc(m.name)}</a><small class="m sd-device-ip">${esc(m.ip)}</small></td><td data-coverage-label="Last poll">${m.last_poll_at?stamp.format(new Date(m.last_poll_at))+" BDT":"Never"}</td><td data-coverage-label="Reason"><span class="sd-coverage-reason">${esc(reasonLabels[m.reason]||"Review")}</span><small class="sd-reason-detail">${esc(m.reason)}</small></td></tr>`).join("");
+      const rows=r.rows.map(m=>`<tr><td data-coverage-label="Device"><a class="sd-link" href="/devices/${m.id}">${esc(m.name)}</a><small class="m sd-device-ip">${esc(m.ip)}</small></td><td data-coverage-label="Last poll">${m.last_poll_at?stamp(new Date(m.last_poll_at))+" BDT":"Never"}</td><td data-coverage-label="Reason"><span class="sd-coverage-reason">${esc(reasonLabels[m.reason]||"Review")}</span><small class="sd-reason-detail">${esc(m.reason)}</small></td></tr>`).join("");
       coverageRows.innerHTML=`<div class="sd-coverage-overview"><div><b>${r.missing} missing</b><span>${Math.max(0,r.total-r.missing)} of ${r.total} devices covered · Last ${r.minutes} min</span></div><button type="button" class="b" data-coverage-refresh>Refresh</button></div>`+
         (rows?`<div class="sd-coverage-table"><table aria-label="Missing IP readings"><thead><tr><th>Device / management IP</th><th>Last poll</th><th>Reason</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="sd-empty">All inventory devices have current IP readings.</p>')+
         pagerBar("snmpCoverage",{page:r.page,pages:r.pages,total:r.missing,size:r.size||coverageSize})

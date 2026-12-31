@@ -2464,11 +2464,11 @@ class BrowserSmokeTests(unittest.TestCase):
             params = parse_qs(urlparse(route.request.url).query)
             member = {"device": "Core", "device_id": 1, "device_ip": "192.0.2.1", "id": 1,
                       "interface": "Eth-Trunk12", "if_index": 100, "description": "Campus <uplink>",
-                      "state": "up", "polled_at": "2026-12-28T06:43:00Z", "source": "ipAddressTable",
+                      "state": "up", "polled_at": "2026-12-28T17:06:00Z", "source": "ipAddressTable",
                       "aggregate": "Eth-Trunk12", "member_count": 1,
                       "members": [{"name": "GE0/1", "state": "up", "lacp": "forwarding", "source": "LAG-MIB"}]}
             peer = {**member, "device": "Edge", "device_id": 2, "device_ip": "192.0.2.2", "id": 2,
-                    "interface": "Vlan10", "members": [], "aggregate": "", "member_count": 0}
+                    "interface": "Vlan10", "polled_at": "2026-12-28T18:03:00Z", "members": [], "aggregate": "", "member_count": 0}
             groups = [{"address": "10.10.10.1", "context": "", "count": 2, "agents": 2, "up": 2, "up_agents": 2, "members": [member, peer]}]
             current_page=int(params.get("page",["1"])[0])
             size=int(params.get("size",["10"])[0])
@@ -2483,7 +2483,8 @@ class BrowserSmokeTests(unittest.TestCase):
         panel = self.page.locator("#snmpDuplicates")
         expect(panel).to_contain_text("Both ports Up")
         expect(panel.locator(".sd-group header")).not_to_contain_text("Context")
-        expect(panel.locator(".sd-state").first).to_contain_text("28 Dec 2026")
+        expect(panel.locator(".sd-state").first).to_contain_text("28 Dec 2026, 11:06 PM BDT")
+        expect(panel.locator(".sd-state").nth(1)).to_contain_text("29 Dec 2026, 12:03 AM BDT")
         expect(panel.locator(".sd-state").first).not_to_contain_text("SNMP")
         expect(panel.locator("#snmpDupTitle")).to_have_text("Duplicate Address Detection")
         expect(panel.locator("#sdFind, [data-sd-tier=confirmed]")).to_have_count(0)
