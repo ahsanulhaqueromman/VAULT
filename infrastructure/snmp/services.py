@@ -1,4 +1,5 @@
 """Background periodic SNMPv2c inventory & uptime/reboot polling sweep."""
+from contextlib import contextmanager
 import logging
 import sys
 import threading
@@ -28,15 +29,58 @@ from infrastructure.snmp.repositories import DjangoRackSyncAdapter, DjangoSnmpRe
 
 logger = logging.getLogger("dbms")
 _POLL_LOCK = threading.Lock()
+_SCHEDULER_LEASE_KEY = 0x5641554C54534E50  # independent PostgreSQL session lock
 # Failed DB publications must not cause repeated network requests every tick.
 _UNSAVED_RETRY_AT = {}
+
+
+@contextmanager
+def _scheduler_lease():
+    """Single fleet coordinator across processes without holding a DB transaction.
+    The dedicated connection survives regular connection cleanup during a poll.
+    Its close (including a process crash) releases the session advisory lock.
+    """
+    conn = connections["default"].copy()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT pg_try_advisory_lock(%s)", [_SCHEDULER_LEASE_KEY])
+            acquired = bool(cursor.fetchone()[0])
+        yield acquired
+    finally:
+        conn.close()
+
+
+def _bounded_batch(due_ids, claim_ids, cooling_ids, limit):
+    """Reserve room for one durable refresh claim, then fill with oldest due
+    work. Retain oldest-first order for the regular queue and never duplicate IDs.
+    Return remaining regular backlog independently of excluded cooldown entries.
+    """
+    due_ids = list(dict.fromkeys(i for i in due_ids if i not in cooling_ids))
+    claim_ids = list(dict.fromkeys(i for i in claim_ids if i not in cooling_ids))
+    if len(claim_ids) > limit:
+        raise ValueError("SNMP refresh claim exceeds batch capacity")
+    selected = set(claim_ids)
+    for device_id in due_ids:
+        if len(selected) >= limit:
+            break
+        selected.add(device_id)
+    due_set = set(due_ids)
+    ordered = [i for i in due_ids if i in selected] + [i for i in claim_ids if i not in due_set]
+    return ordered, len(due_set - selected)
+
+
+def _configured_client(policy=None):
+    return UdpSnmpClient(policy=policy, max_walk_rows=settings.SNMP_MAX_WALK_ROWS,
+                         address_walk_packets=settings.SNMP_ADDRESS_WALK_PACKETS,
+                         address_walk_seconds=settings.SNMP_ADDRESS_WALK_SECONDS,
+                         poll_deadline_seconds=settings.SNMP_POLL_DEADLINE_SECONDS)
 
 
 def _build_use_cases():
     return SnmpUseCases(
         repo=DjangoSnmpRepository(),
         devices=device_queries,
-        client=UdpSnmpClient(),
+        client=_configured_client(),
         box=FernetSecretBox(),
         clock=timezone.now,
         rack_sync=DjangoRackSyncAdapter(),
@@ -89,16 +133,27 @@ def _regular_due_ids(now, interval_min):
 
 
 def snmp_poll_tick():
-    """Run the bounded worker over due per-device attempts and any shared IP refresh."""
+    """Run one bounded batch. Return True only when the due queue has more work."""
     if sys.is_finalizing() or get_setting("snmp_poll_on") != "1":
-        return
+        return False
     try:
         interval_min = max(15, min(360, int(get_setting("snmp_poll_minutes") or 30)))
     except (TypeError, ValueError):
         interval_min = 30
     if not _POLL_LOCK.acquire(blocking=False):
-        return
+        return False
+    try:
+        with _scheduler_lease() as acquired:
+            if acquired:
+                return _run_due_batch(interval_min)
+            return False
+    finally:
+        _POLL_LOCK.release()
+
+
+def _run_due_batch(interval_min):
     claim = None
+    backlog = 0
     attempted = 0
     claimed_attempted = 0
     failures = 0
@@ -119,25 +174,30 @@ def snmp_poll_tick():
         for device_id, deadline in list(_UNSAVED_RETRY_AT.items()):
             if deadline <= monotonic_now:
                 _UNSAVED_RETRY_AT.pop(device_id, None)
-        ordered_ids = [
-            device_id for device_id in dict.fromkeys(due_ids + (claim["ids"] if claim else []))
-            if device_id not in _UNSAVED_RETRY_AT
-        ]
+        ordered_ids, backlog = _bounded_batch(
+            due_ids, claim["ids"] if claim else [], _UNSAVED_RETRY_AT,
+            settings.SNMP_BATCH_DEVICES,
+        )
         if not ordered_ids:
             completed = True
-            return
+            return False
         # Preserve database oldest-first selection, even though the use case
         # resolves configured devices in inventory ID order. A page refresh
         # and the periodic worker never submit the same device twice per batch.
         resolved = dict(uc.due_targets(ordered_ids))
         targets = [(device_id, resolved[device_id]) for device_id in ordered_ids if device_id in resolved]
+        # Missing/invalid/decrypt-failed configurations must not hog the oldest
+        # positions in every short backlog batch. Retry at the normal cadence.
+        for device_id in ordered_ids:
+            if device_id not in resolved:
+                _UNSAVED_RETRY_AT[device_id] = monotonic_now + interval_min * 60
         if not targets:
             completed = True
-            return
+            return backlog > 0
         if any(device_id in resolved for device_id in due_ids):
             put_settings({"snmp_poll_last": str(int(now_ts))})
         cfgs = uc.repo.list_device_snmp([d_id for d_id, _ in targets])
-        client = UdpSnmpClient(policy=batch_policy(target.ip for _, target in targets))
+        client = _configured_client(policy=batch_policy(target.ip for _, target in targets))
         workers = max(1, min(int(settings.SNMP_WORKERS), len(targets), 5 if claim else 64))
 
         def _poll_one(pair):
@@ -220,17 +280,23 @@ def snmp_poll_tick():
                 except Exception:
                     pass
         completed = not sys.is_finalizing()
+        return completed and backlog > 0
     finally:
         try:
             if claim:
                 ip_refresh.finish_batch(claim, claimed_attempted, completed)
             if attempted:
-                logger.info("SNMP batch: attempted=%s failed=%s elapsed=%.1fs completed=%s",
-                            attempted, failures, time.monotonic() - started, completed)
+                elapsed = time.monotonic() - started
+                logger.info("SNMP batch: attempted=%s failed=%s elapsed=%.1fs completed=%s due_remaining=%s",
+                            attempted, failures, elapsed, completed, backlog)
+                # Report capacity rather than silently raising concurrency/network load.
+                if backlog and attempted and elapsed * backlog / attempted > interval_min * 60:
+                    logger.warning("SNMP due backlog may exceed configured cadence: remaining=%s workers=%s; "
+                                   "measure device latency and adjust capacity/interval safely",
+                                   backlog, settings.SNMP_WORKERS)
         except Exception:
             logger.exception("Could not complete IP refresh")
         try:
             connections.close_all()
         except Exception:
             pass
-        _POLL_LOCK.release()

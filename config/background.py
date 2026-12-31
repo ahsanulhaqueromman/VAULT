@@ -52,13 +52,16 @@ def graceful_shutdown(timeout_s=8.0):
             pass
 
 
-def _run_forever(name, func, interval, first_delay):
+def _run_forever(name, func, interval, first_delay, backlog_delay=None):
     def loop():
         if _STOP_EVENT.wait(first_delay):
             return
         while not _STOP_EVENT.is_set() and not sys.is_finalizing():
+            delay = interval
             try:
-                func()
+                more = func()
+                if backlog_delay is not None and more is True:
+                    delay = backlog_delay
             except Exception:
                 # Interpreter shutdown can begin while daemon background threads are alive.
                 # Avoid noisy shutdown tracebacks; log normal runtime failures as before.
@@ -71,7 +74,7 @@ def _run_forever(name, func, interval, first_delay):
                     pass
             if sys.is_finalizing():
                 break
-            _STOP_EVENT.wait(interval)
+            _STOP_EVENT.wait(delay)
     threading.Thread(target=loop, name=name, daemon=True).start()
 
 
@@ -146,7 +149,7 @@ def start_background():
     from config import container
     _run_forever("blocked-login-audit", container.audit().flush_blocked, 60, first_delay=60)
     _run_forever("break-glass", lambda: container.session_log().check_break_glass(), 60, first_delay=100)
-    _run_forever("snmp-poll", snmp_poll_tick, 60, first_delay=45)
+    _run_forever("snmp-poll", snmp_poll_tick, 60, first_delay=45, backlog_delay=settings.SNMP_BACKLOG_DELAY)
     _run_forever("backup-route-index", backup_route_tick, 30, first_delay=60)
     _run_forever("ip-conflicts", analysis_tick, 60, first_delay=70)
     if settings.PING_SECONDS > 0:

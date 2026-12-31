@@ -143,6 +143,7 @@ def ip_refresh():
 @lru_cache(maxsize=1)
 def snmp():
     """SNMPv2c profiles, inventory/uptime polling, live interface status & optical power."""
+    from django.conf import settings
     from django.utils import timezone
     from application.snmp.use_cases import SnmpUseCases
     from infrastructure.monitoring.adapters import DjangoCache
@@ -150,7 +151,11 @@ def snmp():
     from infrastructure.shared.secret_box import FernetSecretBox
     from infrastructure.snmp.client import UdpSnmpClient
     from infrastructure.snmp.repositories import DjangoRackSyncAdapter, DjangoSnmpRepository
-    return SnmpUseCases(repo=DjangoSnmpRepository(), devices=device_directory(), client=UdpSnmpClient(),
+    return SnmpUseCases(repo=DjangoSnmpRepository(), devices=device_directory(),
+                        client=UdpSnmpClient(max_walk_rows=settings.SNMP_MAX_WALK_ROWS,
+                                             address_walk_packets=settings.SNMP_ADDRESS_WALK_PACKETS,
+                                             address_walk_seconds=settings.SNMP_ADDRESS_WALK_SECONDS,
+                                             poll_deadline_seconds=settings.SNMP_POLL_DEADLINE_SECONDS),
                         box=FernetSecretBox(), clock=timezone.now, cache=DjangoCache(),
                         rack_sync=DjangoRackSyncAdapter(), settings_store=DjangoSettingsStore())
 

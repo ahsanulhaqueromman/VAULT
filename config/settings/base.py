@@ -263,6 +263,15 @@ PING_WORKERS = max(1, min(env_int("DBMS_PING_WORKERS", 20), 64))   # ping_many()
 PING_TIMEOUT_MS = max(250, min(env_int("DBMS_PING_TIMEOUT_MS", 1000), 5000))
 PING_ATTEMPTS = max(1, min(env_int("DBMS_PING_ATTEMPTS", 1), 3))
 SNMP_WORKERS = max(1, min(env_int("DBMS_SNMP_WORKERS", 5), 64))
+# Bounded fleet work: a large due queue is processed in finite batches, without
+# waiting a full minute between batches. Concurrency remains operator-configured.
+SNMP_BATCH_DEVICES = max(64, min(env_int("DBMS_SNMP_BATCH_DEVICES", 256), 2048))
+SNMP_BACKLOG_DELAY = max(2, min(env_int("DBMS_SNMP_BACKLOG_DELAY", 5), 60))
+# Large-chassis table budgets are opt-in; the established defaults stay intact.
+SNMP_MAX_WALK_ROWS = max(5000, min(env_int("DBMS_SNMP_MAX_WALK_ROWS", 5000), 50000))
+SNMP_ADDRESS_WALK_PACKETS = max(256, min(env_int("DBMS_SNMP_ADDRESS_WALK_PACKETS", 256), 4096))
+SNMP_ADDRESS_WALK_SECONDS = max(15, min(env_int("DBMS_SNMP_ADDRESS_WALK_SECONDS", 15), 120))
+SNMP_POLL_DEADLINE_SECONDS = max(30, min(env_int("DBMS_SNMP_POLL_DEADLINE_SECONDS", 180), 600))
 SLOW_DEVICES = env_flag("DBMS_SLOW_DEVICES")          # more patient CLI handling for old switches
 # ---- patient backups (docs/architecture/BACKUP_RELIABILITY.md) ----
 # Reading a configuration: keep waiting while the device sends data; give up only after it was SILENT for

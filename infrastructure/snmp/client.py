@@ -43,6 +43,28 @@ def _complete_interfaces(types, opers, names, descriptions):
             and all(i.isdecimal() and 0 < int(i) <= 2147483647 for i in indexes))
 
 
+class _PollDeadlineSocket:
+    """Bound total device I/O, including retries of individual optional walks."""
+    def __init__(self, sock, deadline):
+        self._sock = sock
+        self.deadline = deadline
+
+    def sendto(self, *args, **kwargs):
+        if time.monotonic() >= self.deadline:
+            raise OperationFailed("SNMP device deadline reached")
+        return self._sock.sendto(*args, **kwargs)
+
+    def recvfrom(self, *args, **kwargs):
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise socket.timeout("SNMP device deadline reached")
+        self._sock.settimeout(min(float(self._sock.gettimeout() or remaining), remaining))
+        return self._sock.recvfrom(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._sock, name)
+
+
 class _OptionalTableSocket:
     """Limit actual outbound datagrams, including retries and SNMPv3 discovery."""
     def __init__(self, sock, limit, *, deadline=None):
@@ -76,8 +98,13 @@ class _OptionalTableSocket:
 class UdpSnmpClient:
     """Synchronous UDP SNMPv2c client (pure stdlib socket + domain.snmp.codec)."""
 
-    def __init__(self, *, policy=None):
+    def __init__(self, *, policy=None, max_walk_rows=MAX_WALK_ROWS, address_walk_packets=256,
+                 address_walk_seconds=15, poll_deadline_seconds=180):
         self.policy = policy
+        self.max_walk_rows = max(1, min(int(max_walk_rows), 50000))
+        self.address_walk_packets = max(1, min(int(address_walk_packets), 4096))
+        self.address_walk_seconds = max(1, min(float(address_walk_seconds), 120))
+        self.poll_deadline_seconds = max(1, min(float(poll_deadline_seconds), 600))
         self._batch_lock = threading.Lock()
         self._batch_fallback_until = {}
 
@@ -384,8 +411,9 @@ class UdpSnmpClient:
             raise OperationFailed(f"SNMP agent returned {err_name}")
         return dict(resp.varbinds)
 
-    def _walk(self, sock, addr, pinned_ip: str, target, root_oid: str, max_rows: int = MAX_WALK_ROWS, *, strict=False, allow_getnext_fallback=True) -> dict:
+    def _walk(self, sock, addr, pinned_ip: str, target, root_oid: str, max_rows: int = None, *, strict=False, allow_getnext_fallback=True) -> dict:
         """Walk `root_oid` using GETBULK with automatic fallback to GETNEXT -> {suffix: value}."""
+        max_rows = self.max_walk_rows if max_rows is None else min(max_rows, self.max_walk_rows)
         prefix = root_oid + "."
         current = root_oid
         out = {}
@@ -489,7 +517,7 @@ class UdpSnmpClient:
                 suffix = oid[len(prefix):]
                 tables[root][suffix] = val
                 cursors[root] = oid
-                if len(tables[root]) >= MAX_WALK_ROWS:
+                if len(tables[root]) >= self.max_walk_rows:
                     raise OperationFailed("SNMP multi-column walk reached its safety limit")
         return tables
 
@@ -1368,6 +1396,7 @@ class UdpSnmpClient:
     def poll_inventory(self, target, include_static: bool = True) -> SnmpSnapshot:
         pinned_ip = self._resolve_pinned(target.ip)
         sock, addr = self._open_socket(pinned_ip, target.port, target.timeout_s)
+        sock = _PollDeadlineSocket(sock, time.monotonic() + self.poll_deadline_seconds)
         try:
             sys_vb = self._get(sock, addr, pinned_ip, target, mib.SYSTEM_OIDS)
             if not any(mib.is_valid_val(v) for v in sys_vb.values()):
@@ -1613,6 +1642,7 @@ class UdpSnmpClient:
     def poll_live(self, target) -> tuple:
         pinned_ip = self._resolve_pinned(target.ip)
         sock, addr = self._open_socket(pinned_ip, target.port, target.timeout_s)
+        sock = _PollDeadlineSocket(sock, time.monotonic() + self.poll_deadline_seconds)
         try:
             # Verify reachability + community first via sysUpTime + sysObjectID
             sys_vb = self._get(sock, addr, pinned_ip, target, (mib.OID_SYS_UPTIME, mib.OID_SYS_OBJECT_ID))
@@ -1646,7 +1676,7 @@ class UdpSnmpClient:
                 r.is_physical or r.if_type == 161 for r in interfaces
             ):
                 try:
-                    row_budget = min(MAX_WALK_ROWS, max(64, len(interfaces) * 4 + 32))
+                    row_budget = min(self.max_walk_rows, max(64, len(interfaces) * 4 + 32))
                     packet_budget = min(64, max(8, (row_budget + 19) // 20 + 4))
                     shared = _OptionalTableSocket(sock, packet_budget)
                     stack = self._walk(
