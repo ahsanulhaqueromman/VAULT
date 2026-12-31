@@ -2488,7 +2488,7 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(panel.locator(".sd-state").first).not_to_contain_text("SNMP")
         expect(panel.locator("#snmpDupTitle")).to_have_text("Duplicate Address Detection")
         expect(panel.locator("#sdFind, [data-sd-tier=confirmed]")).to_have_count(0)
-        expect(panel.locator("[data-sd-tier]")).to_have_text(["All 16", "Review 0", "Ignored"])
+        expect(panel.locator("[data-sd-tier]")).to_have_text(["All 16", "High Risk 16", "Review 0", "Ignored"])
         expect(panel).not_to_contain_text("Backup review")
         expect(panel).not_to_contain_text("History")
         expect(panel.locator(".pager[data-pager=snmpDuplicates]")).to_contain_text("Page 1 of 2")

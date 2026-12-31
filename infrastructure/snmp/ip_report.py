@@ -661,7 +661,7 @@ def _member(row, live, backup):
     reading = live.get(row["live_id"])
     config = backup.get(row["backup_id"])
     device = reading.device if reading else config.snapshot.device
-    description = (reading.description if reading else "") or (config.description if config else "")
+    description = reading.description if reading else (config.description if config else "")
     return dict(
         id=reading.pk if reading else -config.pk,
         device_id=device.pk,
@@ -674,7 +674,7 @@ def _member(row, live, backup):
         address_status=row["status"],
         source=reading.source if reading else "backup",
         polled_at=reading.polled_at if reading else None,
-        backup_at=config.snapshot.captured_at if config else None,
+        backup_at=None if reading else (config.snapshot.captured_at if config else None),
         ownership=row["ownership"],
         if_index=reading.if_index if reading else None,
         aggregate=reading.aggregate if reading else "",

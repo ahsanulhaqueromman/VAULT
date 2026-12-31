@@ -7,7 +7,7 @@ const loadIpDuplicates=(()=>{
   let coverageSeq=0,coverageSize=10;
   let autoRequested=false, autoTimer=null, lastProgress=-1, retryDelay=5000;
   const autoStatus=$("#sdRefreshStatus");
-  const labels={all:"All",other:"Review",ignored:"Ignored"};
+  const labels={all:"All",risk:"High Risk",other:"Review",ignored:"Ignored"};
   const scope=$("#sdScope"), subnetField=$("#sdSubnet"), resetScope=scope.querySelector('[type="reset"]');
   let subnet="", displayed=null;
   const error=$("#sdLoadError");
@@ -28,7 +28,7 @@ const loadIpDuplicates=(()=>{
         ${m.address_status==="duplicate"?'<small>Duplicate address</small>':""}
         ${m.port_state?`<small>Port ${statuses[m.port_state]||"Unknown"} · SNMP ${stamp(new Date(m.port_polled_at))} BDT</small>`:""}
         ${m.polled_at?`<small>${stamp(new Date(m.polled_at))} BDT</small>`:""}
-        ${m.backup_at?`<small>Backup · ${stamp(new Date(m.backup_at))} BDT</small>`:""}</div>
+        ${!m.polled_at&&m.backup_at?`<small>Backup · ${stamp(new Date(m.backup_at))} BDT</small>`:""}</div>
     </li>`;
   }
   function groupAddress(g){
