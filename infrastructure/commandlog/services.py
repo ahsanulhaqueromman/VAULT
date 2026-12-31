@@ -1,8 +1,9 @@
 """Writes for Command History: what the syslog receiver hands over, and the daily clean-up."""
 import logging
 import time
+from datetime import datetime
 
-from django.db import connection, transaction
+from django.db import DatabaseError, connection, transaction
 from django.db.models import F
 from django.utils import timezone
 
@@ -11,7 +12,8 @@ from domain.commandlog import hardware_alarms
 from infrastructure.radius import services as radius
 from infrastructure.scheduling.selectors import get_setting, retention_cutoff
 
-from infrastructure.commandlog.models import BreakGlassLogin, CommandEvent, HardwareAlarm, ReceiverState, SyslogLoss, SyslogSource
+from infrastructure.commandlog.models import (BreakGlassLogin, CommandEvent, HardwareAlarm, ReceiverState,
+                                              SyslogLoss, SyslogSource, SyslogSpoolCheckpoint)
 from domain.commandlog.rules import REJECTED_FOR
 from domain.commandlog.syslog_parsers import redact_command
 
@@ -23,7 +25,7 @@ _named = set()   # (ip, hostname) already offered to NAS Clients by this receive
 _radius_retry_at = 0.0
 
 
-def record(events, stats, now=None):
+def record(events, stats, now=None, *, defer_names=False):
     """Save one batch from the receiver.
     events: [{"device_ip", "username", "kind", ...}]   stats: {ip: {"received": n, "recognized": n, "sample": str}}"""
     now = now or timezone.now()
@@ -36,6 +38,14 @@ def record(events, stats, now=None):
                                               for e in events], batch_size=500)
         if stats:
             _upsert_sources(stats, now)
+    if defer_names:
+        transaction.on_commit(lambda: _name_sources(stats), robust=True)
+    else:
+        _name_sources(stats)
+
+
+def _name_sources(stats):
+    """Best-effort RADIUS label sync, only after a spooled batch commits."""
     now_mono = time.monotonic()
     if now_mono >= _radius_retry_at:
         keys = {(ip, s["hostname"]) for ip, s in stats.items() if s.get("hostname")}
@@ -96,7 +106,7 @@ def alarm_sound_on():
     return get_setting("alarm_sound") != "0"
 
 
-def record_alarms(alarms):
+def record_alarms(alarms, *, defer_alerts=False):
     """Open, repeat or close hardware alarms, in the order they arrived.
     alarms: [{"device_ip", "kind", "part", "state" ("raise" | "clear"), "text", "at"}]. A raise of an alarm that is
     open already only counts again; a "fine again" for a part closes that part (and an open one with no part),
@@ -117,6 +127,14 @@ def record_alarms(alarms):
                 HardwareAlarm.objects.create(device_ip=a["device_ip"], kind=a["kind"], part=a["part"], text=a["text"],
                                              first_at=a["at"], last_at=a["at"])
                 created.append(a)
+    if defer_alerts:
+        transaction.on_commit(lambda: _send_alarm_alerts(created), robust=True)
+    else:
+        _send_alarm_alerts(created)
+
+
+def _send_alarm_alerts(created):
+    """Notifications are best effort, not part of the durable audit record."""
     from infrastructure.devices.operations import muted_ips
     quiet = muted_ips() if created else set()
     for a in created:
@@ -208,6 +226,38 @@ def heartbeat(port, rejected=0, rejected_ip="", dropped=0, started=False, now=No
     if rejected_ip:
         changes["rejected_last_ip"] = rejected_ip[:45]
     ReceiverState.objects.filter(pk=1).update(**changes)
+
+
+@transaction.atomic
+def record_spooled_batch(stream, sequence, batch, port):
+    """Claim a FIFO batch exactly once *in the application database*.
+
+    The receipt, audit events, source increments, alarm updates and loss
+    counters share one transaction. A replay after commit but before local
+    deletion is a no-op, including for alarms and counters. The receiver
+    serializes local batches; a second worker cannot double-apply a receipt.
+    """
+    SyslogSpoolCheckpoint.objects.get_or_create(stream=stream)
+    checkpoint = SyslogSpoolCheckpoint.objects.select_for_update().get(stream=stream)
+    if checkpoint.sequence >= sequence:
+        return False
+    if sequence != checkpoint.sequence + 1:
+        # The local exclusive FIFO never skips a committed sequence. A gap
+        # could mean a restored database or a broken/copied spool; do not
+        # silently mark an intervening batch as already processed.
+        logger.error("Syslog spool sequence gap; preserve the spool and reconcile the database receipt")
+        raise DatabaseError("Syslog spool sequence gap; reconcile the spool and database receipt")
+    captured = datetime.fromisoformat(batch["captured_at"])
+    events = [dict(e, at=datetime.fromisoformat(e["at"])) for e in batch["events"]]
+    alarms = [dict(a, at=datetime.fromisoformat(a["at"])) for a in batch["alarms"]]
+    record(events, batch["stats"], now=captured, defer_names=True)
+    if alarms:
+        record_alarms(alarms, defer_alerts=True)
+    # The heartbeat is current even when queued events are much older.
+    heartbeat(port, batch["rejected"], batch["rejected_ip"], batch["dropped"])
+    checkpoint.sequence = sequence
+    checkpoint.save(update_fields=["sequence"])
+    return True
 
 
 DISMISSABLE = {   # Session Log notes an administrator may clear; each comes back with the next such message

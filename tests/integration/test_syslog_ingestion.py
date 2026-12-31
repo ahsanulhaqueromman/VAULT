@@ -1,18 +1,22 @@
 """Syslog receiver -> PostgreSQL storage; no sockets, real-device traffic, or production databases."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Barrier
 from time import perf_counter
 from unittest.mock import patch
 
-from django.db import connection, connections
+from django.db import DatabaseError, connection, connections
 from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from domain.commandlog.sessions import assemble
 from infrastructure.commandlog import services, syslog_receiver
-from infrastructure.commandlog.models import CommandEvent, ReceiverState, SyslogSource
+from infrastructure.commandlog.models import (CommandEvent, HardwareAlarm, ReceiverState, SyslogLoss,
+                                              SyslogSource, SyslogSpoolCheckpoint)
+from infrastructure.commandlog.syslog_spool import DurableSpool
 from infrastructure.commandlog.store import DjangoSessionLogStore
 from infrastructure.radius.models import AuditLog, Nas
 
@@ -225,3 +229,108 @@ class ReceiverSocketTests(TestCase):
             self.assertEqual(r.listener.getsockname()[0], "127.0.0.1")
         finally:
             if r.listener is not None: r.listener.close()
+
+
+class DurableReceiverTests(TransactionTestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name) / "spool"
+        self.capacity = 16 * 1024 * 1024
+        # Real PostgreSQL commits (including replay after local restart),
+        # isolated from external notification and RADIUS side effects.
+        self.name_sources = self.enterContext(patch.object(services, "_name_sources"))
+        self.send_alarms = self.enterContext(patch.object(services, "_send_alarm_alerts"))
+
+    def receiver(self, spool):
+        r = syslog_receiver.Receiver(spool=spool)
+        r.exact = {DEVICE: "mikrotik", "192.0.2.2": "cisco"}
+        return r
+
+    def test_db_outage_and_restart_replay_rapid_login_logout_in_order(self):
+        with DurableSpool(self.path, self.capacity) as spool:
+            receiver = self.receiver(spool)
+            receiver.handle(LOGIN, DEVICE, tcp=True)
+            receiver.handle(LOGOUT, DEVICE, tcp=True)
+            with patch.object(services, "record_spooled_batch", side_effect=DatabaseError("test outage")), \
+                    patch.object(syslog_receiver.connections, "close_all"), self.assertLogs("dbms", "WARNING"):
+                self.assertFalse(receiver.flush(beat=True))
+            self.assertTrue(spool.has_pending())
+            self.assertEqual(receiver.events, [])
+            self.assertEqual(CommandEvent.objects.count(), 0)
+            # DB backoff must not stop local checkpointing.
+            receiver.handle(LOGIN, DEVICE, tcp=True)
+            receiver.handle(LOGOUT, DEVICE, tcp=True)
+            receiver.handle(ORDINARY, DEVICE, tcp=True)
+            self.assertTrue(receiver.checkpoint(force=True))
+            stream = spool.stream
+        # Restart before PostgreSQL is available; all checkpointed data stays.
+        with DurableSpool(self.path, self.capacity) as restarted:
+            self.assertEqual(restarted.stream, stream)
+            receiver = self.receiver(restarted)
+            with patch.object(syslog_receiver.connections, "close_all"):
+                self.assertTrue(receiver.flush(beat=True))
+            self.assertFalse(restarted.has_pending())
+        self.assertEqual(list(CommandEvent.objects.order_by("received_at", "id").values_list("kind", flat=True)),
+                         ["login", "logout", "login", "logout"])
+        source = SyslogSource.objects.get(ip=DEVICE)
+        self.assertEqual((source.received, source.recognized), (5, 4))
+        self.assertGreater(SyslogSpoolCheckpoint.objects.get(stream=stream).sequence, 0)
+
+    def test_db_commit_before_local_ack_is_idempotent_for_all_records(self):
+        alarm = b"<185>Dec 18 10:00:00 rtr %IOSXE_PEM-3-PEMFAIL: The PEM in slot P0 failed"
+        with DurableSpool(self.path, self.capacity) as spool:
+            receiver = self.receiver(spool)
+            receiver.handle(LOGIN, DEVICE, tcp=True)
+            receiver.handle(alarm, "192.0.2.2", tcp=True)
+            receiver.handle(alarm, "192.0.2.2", tcp=True)
+            receiver.handle(ORDINARY, "192.0.2.9")  # rejected source
+            receiver.dropped = 3
+            self.assertTrue(receiver.checkpoint(force=True))
+            seq, batch = spool.peek()
+            stream = spool.stream
+            # Stop after the database commit, before the spool delete.
+            self.assertTrue(services.record_spooled_batch(stream, seq, batch, 514))
+            self.assertEqual(HardwareAlarm.objects.get().count, 2)
+            self.assertEqual(ReceiverState.objects.get(pk=1).dropped, 3)
+            self.assertTrue(spool.has_pending())
+            self.name_sources.assert_called_once()
+            self.send_alarms.assert_called_once()
+            # Close the committed database connection too, not just SQLite.
+            connections.close_all()
+        with DurableSpool(self.path, self.capacity) as restarted:
+            with patch.object(syslog_receiver.connections, "close_all"):
+                self.assertTrue(self.receiver(restarted).flush(beat=True))
+            self.assertFalse(restarted.has_pending())
+        self.assertEqual(CommandEvent.objects.count(), 1)
+        self.assertEqual(HardwareAlarm.objects.get().count, 2)
+        self.assertEqual(SyslogSource.objects.get(ip=DEVICE).received, 1)
+        self.assertEqual(SyslogSource.objects.get(ip="192.0.2.2").received, 2)
+        state = ReceiverState.objects.get(pk=1)
+        self.assertEqual((state.rejected, state.dropped), (1, 3))
+        self.assertEqual(SyslogLoss.objects.count(), 1)
+        self.assertEqual(SyslogSpoolCheckpoint.objects.get(stream=stream).sequence, seq)
+        self.name_sources.assert_called_once()
+        self.send_alarms.assert_called_once()
+        with self.assertRaises(DatabaseError):
+            services.record_spooled_batch(stream, seq + 2, batch, 514)
+        self.assertEqual(SyslogSpoolCheckpoint.objects.get(stream=stream).sequence, seq)
+
+    def test_failed_transaction_does_not_advance_receipt_or_partially_apply(self):
+        with DurableSpool(self.path, self.capacity) as spool:
+            receiver = self.receiver(spool)
+            receiver.handle(LOGIN, DEVICE, tcp=True)
+            self.assertTrue(receiver.checkpoint(force=True))
+            seq, batch = spool.peek()
+            with patch.object(services, "heartbeat", side_effect=DatabaseError("simulated write failure")):
+                with self.assertRaises(DatabaseError):
+                    services.record_spooled_batch(spool.stream, seq, batch, 514)
+            self.assertEqual(CommandEvent.objects.count(), 0)
+            self.assertEqual(SyslogSource.objects.count(), 0)
+            self.assertFalse(SyslogSpoolCheckpoint.objects.filter(stream=spool.stream).exists())
+            self.assertTrue(spool.has_pending())
+            with patch.object(syslog_receiver.connections, "close_all"):
+                self.assertTrue(receiver.flush(beat=True))
+            self.assertFalse(spool.has_pending())
+        self.assertEqual(CommandEvent.objects.count(), 1)
+        self.assertEqual(SyslogSource.objects.get(ip=DEVICE).received, 1)

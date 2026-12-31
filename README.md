@@ -541,10 +541,12 @@ Python packages and their version limits are in [requirements.txt](requirements.
   protects the process from storms with a bounded reserve for audit actions and hardware alarms.
   Skipped classifications and overflow are counted as drops; keep receiver health under observation.
   Ordinary device messages are counted with the last redacted unrecognized sample, not retained as a raw archive.
-  Parsed user actions are stored without time-only deduplication. UDP cannot guarantee delivery and the bounded
-  in-memory backlog cannot guarantee preservation through prolonged database or process failure.
-- TCP: at most 4 open connections per device and 4,000 in all; a connection silent for an hour is closed (the
-  device opens a new one)
+  Parsed user actions are stored without time-only deduplication. A bounded private spool persists redacted
+  batches before DB delivery and replays them after a receiver restart. A DB receipt prevents duplicate application
+  of the same committed batch; UDP, uncheckpointed records, full spool or disk failure can still cause loss.
+- TCP: at most 4 open connections per device, 4,000 total by default; higher capacity requires a validated
+  `DBMS_SYSLOG_TCP_TOTAL` and file-descriptor budget. A connection silent for an hour is closed (the device
+  opens a new one). See [durability and capacity sizing](docs/operations/SYSLOG_DURABILITY.md).
 - Cisco: the event manager applet from Device Setup catches view commands only (show, ping, configure, ...),
   so a password typed in a configuration command never leaves the device in clear text; configuration
   commands come from the archive log with `hidekeys`
@@ -725,6 +727,9 @@ Settings live in `/opt/vault/.env`; [.env.example](.env.example) documents every
 | `DBMS_SSH_ENROLLMENT` | `compat` | `verified` requires independent approval of every SSH endpoint and enabled host-key checks |
 | `DBMS_SYSLOG_EXACT_ONLY` | `0` | `1` ignores NAS network ranges for syslog, retaining individual addresses |
 | `DBMS_SYSLOG_UDP` | `1` | `0` stops listening on UDP, once every device sends its syslog over TCP |
+| `DBMS_SYSLOG_TCP_TOTAL` | `4000` | Persistent TCP connection cap; validate OS descriptors/memory before increasing |
+| `DBMS_SYSLOG_STATS_SOURCES` | `10000` | Bounded distinct source accounting in a buffer/per-second window |
+| `DBMS_SYSLOG_SPOOL_MIB` | `256` | Durable SQLite main-file cap (16–4096 MiB; 0 explicitly disables spool) |
 | `DBMS_FORCE_HTTPS` | set by installer with HTTPS | Redirects to HTTPS; also turns on secure cookies and HSTS |
 | `DBMS_TELEGRAM_*`, `DBMS_ALERT_EMAILS`, `DBMS_EMAIL_*` | not set | Optional backup-failure alerts by Telegram or email |
 

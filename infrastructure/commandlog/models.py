@@ -148,3 +148,13 @@ class SyslogLoss(models.Model):
     """Receiver-wide loss observed at heartbeat, independent of banner dismissal."""
     recorded_at = models.DateTimeField(db_index=True)
     dropped = models.PositiveBigIntegerField()
+
+
+class SyslogSpoolCheckpoint(models.Model):
+    """Last committed batch of one durable receiver stream.
+
+    Retain the small per-stream receipt even when audit records are pruned:
+    an old unacknowledged local batch must not become eligible for replay.
+    """
+    stream = models.CharField(max_length=32, primary_key=True)
+    sequence = models.PositiveBigIntegerField(default=0)

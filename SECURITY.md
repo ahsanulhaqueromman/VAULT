@@ -36,7 +36,7 @@ cd ~/BdREN-VAULT && git pull && sudo bash deploy/install.sh
 | RADIUS service | UDP 1812 / 1813 open only to NAS Clients; the firewall is changed by a root-owned script that takes no arguments, so the website cannot choose a rule |
 | RADIUS protocol | BlastRADIUS (CVE-2024-3596) protection set by the installer (`require_message_authenticator`, `limit_proxy_state`) |
 | RADIUS login records | Typed passwords are never stored: the installer makes FreeRADIUS write an empty `radpostauth.pass` and clears old ones. Rejected logins are kept for 24 hours |
-| Session Log (syslog) | TCP and UDP 514 open only to NAS Clients, and the receiver drops every other sender. A TCP sender cannot be forged; once a device sends over TCP its UDP is refused, and `DBMS_SYSLOG_UDP=0` closes UDP. Limits: 200 messages a second and 4 TCP connections per device, 4,000 connections in all |
+| Session Log (syslog) | TCP and UDP 514 open only to NAS Clients; neither plain transport authenticates the sender. Recent TCP activity suppresses UDP copies; `DBMS_SYSLOG_UDP=0` closes UDP. By default 2,000 messages/s and 4 TCP connections per device, 4,000 connections total; bounded global storm protection and private redacted durable spool. Review [capacity and spool protection](docs/operations/SYSLOG_DURABILITY.md). |
 | Audit | Every portal sign-in, every change and every device login is recorded with time, user and source address; a failed change is not recorded as done |
 | Secrets in Git | `.env`, `data/` and `*.key` are git-ignored; the installer creates them on the server (`.env` mode 600) |
 | Server | Runs as the unprivileged `vault` user; the syslog receiver gets only the right to use port 514; unattended security updates |

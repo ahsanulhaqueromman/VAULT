@@ -3,6 +3,7 @@ import os
 import sys
 import unittest
 from types import SimpleNamespace
+from pathlib import Path
 from unittest import mock
 
 from application.radius.use_cases import RadiusUseCases
@@ -85,13 +86,132 @@ class SyslogTests(unittest.TestCase):
             cmd = isolated("core.management.commands.syslog_receive")
         cmd.signal = mock.Mock()
         cmd.Receiver = mock.Mock()
+        cmd.DurableSpool = mock.Mock()
+        cmd.settings = SimpleNamespace(DATA_DIR=Path("/unused"))
+        cmd._tcp_capacity = mock.Mock(return_value=4000)
         obj = cmd.Command()
         obj.stdout = mock.Mock()
-        with mock.patch.dict(os.environ, {"DBMS_SYSLOG_UDP": "off", "DBMS_SYSLOG_EXACT_ONLY": "1"}):
+        obj.stderr = mock.Mock()
+        with mock.patch.dict(os.environ, {"DBMS_SYSLOG_UDP": "off", "DBMS_SYSLOG_EXACT_ONLY": "1",
+                                          "DBMS_SYSLOG_SPOOL_MIB": "16"}):
             obj.handle(host="fixture", port=514)
             self.assertIs(cmd.Receiver.call_args.kwargs["udp"], False)
             self.assertIs(cmd.Receiver.call_args.kwargs["exact_only"], True)
+            cmd.DurableSpool.assert_called_once_with(Path("/unused/syslog-spool"), 16 * 1024 * 1024)
+            cmd.DurableSpool.return_value.close.assert_called_once()
             os.environ["DBMS_SYSLOG_UDP"] = "invalid"
             with self.assertRaises(ValueError):
                 obj.handle(host="fixture", port=514)
             cmd.Receiver.assert_called_once()
+
+
+    def test_synthetic_thirty_thousand_tcp_admissions_and_source_counters(self):
+        # No sockets or actual file descriptors: test the receiver's accounting
+        # and admission logic at the target scale, not kernel or wire throughput.
+        import ipaddress
+        from time import perf_counter
+
+        class Conn:
+            def __init__(self):
+                self.closed = False
+
+            def setblocking(self, *_):
+                pass
+
+            def setsockopt(self, *_):
+                pass
+
+            def close(self):
+                self.closed = True
+
+        class Listener:
+            def __init__(self, rows):
+                self.rows = iter(rows)
+
+            def accept(self):
+                return next(self.rows)
+
+        count = 30000
+        ips = [str(ipaddress.IPv6Address(int(ipaddress.IPv6Address("2001:db8::1")) + i)) for i in range(count + 1)]
+        receiver = self.module.Receiver(tcp_total=count, stats_sources=count)
+        receiver.exact = dict.fromkeys(ips, "cisco")
+        rows = [(Conn(), (ip, 514)) for ip in ips]
+        receiver.listener = Listener(rows)
+        start = perf_counter()
+        for _ in rows:
+            receiver.accept()
+        self.assertEqual(len(receiver.conns), count)
+        self.assertTrue(rows[-1][0].closed)
+        self.assertEqual(receiver.dropped, 1)
+        receiver.drop(rows[0][0])
+        self.assertNotIn(ips[0], receiver.connection_counts)
+        print(f"synthetic TCP admission: {count} fake connections in {perf_counter()-start:.3f}s")
+        receiver.alarms_on = False
+        with mock.patch.object(self.module.syslog_parsers, "hostname", lambda *_: ""), \
+                mock.patch.object(self.module.syslog_parsers, "parse", lambda *_: None), \
+                mock.patch.object(self.module.time, "monotonic", return_value=10):
+            start = perf_counter()
+            for ip in ips:
+                receiver.handle(b"fixture", ip, tcp=True)
+        self.assertEqual(len(receiver.stats), count)
+        self.assertEqual(sum(x["received"] for x in receiver.stats.values()), count)
+        self.assertEqual(receiver.dropped, 2)
+        print(f"synthetic source counters: {count} sources in {perf_counter()-start:.3f}s")
+
+    def test_durable_spool_full_keeps_fifo_and_counts_new_overflow(self):
+        from infrastructure.commandlog.syslog_spool import SpoolFull
+
+        spool = mock.Mock()
+        spool.append.side_effect = SpoolFull("test full")
+        receiver = self.module.Receiver(spool=spool)
+        receiver.events = [{"n": n} for n in range(5)]
+        receiver.alarms = [{"n": n} for n in range(3)]
+        with mock.patch.object(self.module, "MAX_PENDING", 2), self.assertLogs("dbms", "ERROR"):
+            self.assertFalse(receiver.checkpoint(force=True))
+        self.assertEqual(receiver.events, [{"n": 0}, {"n": 1}])
+        self.assertEqual(receiver.alarms, [{"n": 0}, {"n": 1}])
+        spool.note_loss.assert_called_once_with(rejected=0, rejected_ip="", dropped=4)
+        self.assertEqual(receiver.dropped, 0)  # reserved durably until capacity frees up
+
+
+    def test_incomplete_frame_budget_and_udp_identity_limit_fail_closed(self):
+        receiver = self.module.Receiver()
+        receiver.exact = {"192.0.2.1": "cisco", "192.0.2.2": "cisco", "192.0.2.3": "cisco"}
+        a, b = mock.Mock(), mock.Mock()
+        receiver.conns = {a: {"ip": "192.0.2.1", "buf": b"", "seen": 1},
+                          b: {"ip": "192.0.2.2", "buf": b"", "seen": 1}}
+        receiver.connection_counts.update(("192.0.2.1", "192.0.2.2"))
+        with mock.patch.object(self.module, "TCP_BUFFER_BYTES", 10):
+            receiver.feed(receiver.conns[a], b"<13>abc", a)
+            self.assertEqual(receiver.buffered_bytes, 7)
+            receiver.feed(receiver.conns[b], b"<13>xyz", b)
+            b.close.assert_called_once()
+            self.assertNotIn(b, receiver.conns)
+            self.assertEqual(receiver.buffered_bytes, 7)
+            receiver.drop(a)
+            self.assertEqual(receiver.buffered_bytes, 0)
+        with mock.patch.object(self.module, "TCP_RECENT_LIMIT", 1), self.assertLogs("dbms", "ERROR"):
+            receiver._remember_tcp("192.0.2.1")
+            receiver._remember_tcp("192.0.2.2")
+        self.assertEqual(len(receiver.tcp_devices), 1)
+        before = receiver.dropped
+        receiver.handle(b"fixture", "192.0.2.3")
+        self.assertEqual(receiver.dropped, before + 1)
+        self.assertEqual(receiver.stats, {})
+
+    def test_explicit_tcp_capacity_requires_fd_headroom(self):
+        try:
+            import resource
+        except ImportError:
+            self.skipTest("POSIX fd limits unavailable")
+        base = SimpleNamespace(BaseCommand=object, CommandError=ValueError)
+        module = "infrastructure.commandlog.syslog_receiver"
+        with mock.patch.dict(sys.modules, {"django.core.management.base": base, module: self.module}):
+            cmd = isolated("core.management.commands.syslog_receive")
+        with mock.patch.dict(os.environ, {"DBMS_SYSLOG_TCP_TOTAL": "30000"}), \
+                mock.patch.object(resource, "getrlimit", return_value=(8192, 8192)):
+            with self.assertRaises(ValueError):
+                cmd._tcp_capacity(lambda _: None)
+        with mock.patch.dict(os.environ, {"DBMS_SYSLOG_TCP_TOTAL": "30000"}), \
+                mock.patch.object(resource, "getrlimit", return_value=(40000, 40000)):
+            self.assertEqual(cmd._tcp_capacity(lambda _: None), 30000)
