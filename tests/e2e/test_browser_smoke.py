@@ -2201,7 +2201,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), 320)
         self.assert_no_page_errors()
 
-    def test_ip_pagers_keep_options_below_control_and_show_complete_pages(self):
+    def test_ip_pagers_open_without_moving_the_page_and_show_complete_pages(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         self.page.set_viewport_size({"width": 1280, "height": 620})
         total = 113
@@ -2238,13 +2238,24 @@ class BrowserSmokeTests(unittest.TestCase):
         dad = self.page.locator("#sdResults")
         size = dad.locator("#sdPageSize")
         expect(dad.locator(".sd-group")).to_have_count(10)
-        if self.page.evaluate("CSS.supports('appearance','base-select')"):
-            size.evaluate("el => el.scrollIntoView({block:'end'})")
+        custom_picker = self.page.evaluate("CSS.supports('appearance','base-select')")
+        geometry = """el => [el.getBoundingClientRect().top,
+            el.closest('.pager').offsetHeight, document.scrollingElement.scrollHeight]"""
+        if custom_picker:
+            # The DAD pager is at the bottom of the document.
+            size.evaluate("el => el.scrollIntoView({block:'end',behavior:'instant'})")
+            before = size.evaluate(geometry)
             size.click()
             options = size.locator("option")
+            expect(options.first).to_be_in_viewport(ratio=1)
             expect(options.last).to_be_in_viewport(ratio=1)
-            box = size.bounding_box()
-            self.assertGreaterEqual(options.first.bounding_box()["y"], box["y"] + box["height"] - 1)
+            self.assertEqual(size.evaluate(geometry), before)
+            last = options.last.bounding_box()
+            self.assertLessEqual(last["y"] + last["height"], before[0] + 1)
+            self.page.keyboard.press("Escape")
+            expect(options.first).not_to_be_visible()
+            self.assertEqual(size.evaluate(geometry), before)
+            size.click()
             options.nth(1).click()
         else:
             size.select_option("50")
@@ -2275,10 +2286,17 @@ class BrowserSmokeTests(unittest.TestCase):
         results = self.page.locator(".snmp-results")
         control = results.locator("select[data-ip-size]")
         expect(results.locator("tbody tr")).to_have_count(10)
-        if self.page.evaluate("CSS.supports('appearance','base-select')"):
+        if custom_picker:
+            # The search pager has the whole DAD report below it.
             control.focus()
+            control.evaluate("el => el.scrollIntoView({block:'center',behavior:'instant'})")
+            before = control.evaluate(geometry)
             control.press("Space")
             expect(control.locator("option").last).to_be_in_viewport(ratio=1)
+            self.assertEqual(control.evaluate(geometry), before)
+            box = control.bounding_box()
+            first = control.locator("option").first.bounding_box()
+            self.assertGreaterEqual(first["y"], box["y"] + box["height"] - 1)
             self.page.keyboard.press("End")
             self.page.keyboard.press("Enter")
         else:

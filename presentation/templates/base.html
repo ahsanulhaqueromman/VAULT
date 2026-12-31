@@ -18,7 +18,7 @@
 <link rel="icon" type="image/png" href="{% static 'img/bdren-logo.png' %}">
 {% include "components/_web_app.html" %}
 <link rel="preload" href="{% static 'fonts/inter-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="{% static 'css/app.css' %}?v=1374">
+<link rel="stylesheet" href="{% static 'css/app.css' %}?v=1375">
 <link rel="stylesheet" href="{% static 'css/workspace.css' %}?v=38">
 <script src="{% static 'js/core/transition.js' %}?v=125"></script>
 </head>
@@ -100,7 +100,7 @@
 {{ vmeta|json_script:"vendors-data" }}
 {{ page_urls|json_script:"page-urls" }}
 {# core first, then one file per screen, then search / start / responsive (start.js must stay after every loader) #}
-<script src="{% static 'js/core/helpers.js' %}?v=163" defer></script>
+<script src="{% static 'js/core/helpers.js' %}?v=164" defer></script>
 <script src="{% static 'js/core/menu.js' %}?v=132" defer></script>
 <script src="{% static 'js/core/account.js' %}?v=128" defer></script>
 <script src="{% static 'js/core/alarm.js' %}?v=129" defer></script>

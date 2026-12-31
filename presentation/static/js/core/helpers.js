@@ -464,15 +464,6 @@ function sortHeading(sort,k,label,cls=""){
 /* ---- pagination for the Devices, Backups and Logs lists ----
    Each list has its own current page AND its own rows-per-page choice (10, 50 or 100), remembered in this browser. */
 const PAGE_SIZES=[10,50,100],PAGES={devices:1,backups:1,logs:1,audit:1,radUsers:1,radNas:1,radLogins:1,reports:1,signins:1,jobs:1,retry:1,rackSites:1,rackEquip:1,rackCap:1,snmpPorts:1,snmpUnpolled:1},SIZES={};
-// Chrome focuses an option as its in-page picker opens. Wait for :open
-// layout before making room below the select for mouse and keyboard users.
-document.addEventListener("focusin",event=>{
-  if(!event.target.matches(".pager select option") || !CSS.supports("selector(select:open)"))return;
-  const pager=event.target.closest(".pager");
-  requestAnimationFrame(()=>{
-    if(pager.querySelector("select:open"))pager.scrollIntoView({block:"nearest",behavior:"instant"});
-  });
-});
 for(const k of Object.keys(PAGES)){let v=0;try{v=+localStorage.getItem("dbms_page_size_"+k)}catch(e){}SIZES[k]=PAGE_SIZES.includes(v)?v:10}
 /* the pager bar for list `key` at page `page` of `pages` ({total} rows, {size} per page); also used by lists the
    server pages itself (Device Inventory). Always shown when there is something to list, so "Rows per page"
