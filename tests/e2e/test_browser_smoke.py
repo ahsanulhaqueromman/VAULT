@@ -2656,8 +2656,8 @@ class BrowserSmokeTests(unittest.TestCase):
     def test_hybrid_ip_search_route_status_backup_date_and_type_filter(self):
         self.sign_in(ADMIN_USERNAME,ADMIN_PASSWORD)
         base={"device_id":1,"device":"Fixture router","device_ip":"192.0.2.1","context":"",
-              "address":"2001:db8::","prefix_length":64,"description":"","polled_at":"2026-12-29T06:43:00Z"}
-        rows=[{**base,"state":"installed","interface":"BGP","protocol":"BGP","kind":"bgp","relation":"Covering route"},
+              "address":"2001:db8::","prefix_length":64,"description":"","backup_at":"2026-12-28T04:30:00Z"}
+        rows=[{**base,"state":"backup","interface":"BGP","protocol":"BGP","kind":"bgp","relation":"Covering route"},
               {**base,"state":"backup","interface":"Static · TenGigabitEthernet0/0/21.802","protocol":"Static","outgoing_interface":"TenGigabitEthernet0/0/21.802","kind":"route","relation":"Covering route",
                "details":{"line":"ipv6 route 2001:db8::/64 <hidden>"},"backup_at":"2026-12-28T04:30:00Z"}]
         scopes=[]
@@ -2669,7 +2669,7 @@ class BrowserSmokeTests(unittest.TestCase):
             found=rows if kind=="all" else [r for r in rows if r["kind"]==kind]
             return route.fulfill(json={"query":p["q"],"kind":kind,"count":len(found),"devices":1,
                 "interfaces":0,"counts":{"all":2,"interface":0,"route":1,"bgp":1},
-                "coverage":{"devices":1,"total":1,"route_devices":1,"backup_route_devices":1},
+                "coverage":{"devices":1,"total":1,"indexed":1,"backup_route_devices":1},
                 "minutes":35,"rows":found,"page":1,"pages":1,"size":10})
         def duplicates(route):
             scopes.append(parse_qs(urlparse(route.request.url).query).get("subnet",[]))
@@ -2691,7 +2691,9 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(results.locator("tbody tr").nth(1)).to_contain_text("Out: TenGigabitEthernet0/0/21.802")
         expect(results.locator("tbody tr").nth(1)).to_contain_text("Destination subnet")
         expect(results.locator("tbody tr").first.locator(".ip-port-status")).to_have_text("N/A")
-        expect(results.locator("tbody tr").first.locator(".ip-location")).to_contain_text("SNMP")
+        expect(results.locator("tbody tr").first.locator(".ip-location")).to_contain_text("Backup")
+        expect(results).not_to_contain_text("recent route readings")
+        expect(results).not_to_contain_text("route limit")
         results.locator(".ip-config summary").click()
         expect(results.locator(".ip-config mark")).to_have_text("ipv6 route 2001:db8::/64 <hidden>")
         expect(results.locator(".ip-config mark hidden")).to_have_count(0)
@@ -2700,7 +2702,8 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertTrue(all(not scope for scope in scopes))
         results.locator('[data-ip-kind="bgp"]').click()
         expect(results.locator("tbody tr")).to_have_count(1)
-        expect(results.locator(".ip-location")).not_to_contain_text("Backup")
+        expect(results.locator(".ip-location")).to_contain_text("Backup")
+        expect(results.locator(".ip-location")).to_contain_text("28 Dec 2026, 10:30 BDT")
         expect(results.locator("[data-ip-kind]")).to_have_text(
             ["All 2", "Interfaces 0", "Static Router 1", "BGP 1"])
         results.locator('[data-ip-kind="route"]').click()

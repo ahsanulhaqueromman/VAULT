@@ -41,13 +41,6 @@ for offset in range(0, N, 1000):
     DeviceSnmp.objects.bulk_create(
         [DeviceSnmp(device=d, enabled=True, last_status="OK", last_poll_at=now) for d in devices], batch_size=500
     )
-    snapshots = RouteSnapshot.objects.bulk_create(
-        [
-            RouteSnapshot(device=d, source="snmp", device_ip=d.ip, captured_at=now, checked_at=now, status="ready")
-            for d in devices
-        ],
-        batch_size=500,
-    )
     RecoveryPoint.objects.bulk_create(
         [
             RecoveryPoint(
@@ -81,7 +74,7 @@ for offset in range(0, N, 1000):
     )
     addresses = []
     routes = []
-    for i, (d, s) in enumerate(zip(devices, snapshots), start=offset):
+    for i, (d, s) in enumerate(zip(devices, configs), start=offset):
         for j, addr in enumerate(
             (
                 str(IPv4Address(int(IPv4Address("10.0.0.1")) + i)),
@@ -113,7 +106,7 @@ for offset in range(0, N, 1000):
             n = int(IPv4Address(addr))
             routes.append(
                 RouteEntry(
-                    snapshot=configs[i - offset],
+                    snapshot=s,
                     prefix=addr + "/32",
                     prefix_length=32,
                     family=4,

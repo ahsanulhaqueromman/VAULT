@@ -1,4 +1,4 @@
-"""IP-FORWARD-MIB route evidence and strict configured-prefix extraction.
+"""Strict configured-prefix extraction from device backups.
 
 Configured BGP announcements are not learned BGP paths. Never infer routes
 from an ACL, peer address, interface IP or an unrecognised command.
@@ -9,32 +9,6 @@ import ipaddress
 import re
 import shlex
 from dataclasses import dataclass, field, replace
-
-# RFC 4292; IANAipRouteProtocol.
-MODERN_COUNT = "1.3.6.1.2.1.4.24.6.0"
-LEGACY_COUNT = "1.3.6.1.2.1.4.24.3.0"
-MODERN = ("1.3.6.1.2.1.4.24.7.1.7", "1.3.6.1.2.1.4.24.7.1.9", "1.3.6.1.2.1.4.24.7.1.17")
-LEGACY = ("1.3.6.1.2.1.4.24.4.1.5", "1.3.6.1.2.1.4.24.4.1.7", "1.3.6.1.2.1.4.24.4.1.16")
-PROTOCOLS = {
-    1: "Other",
-    2: "Connected",
-    3: "Static",
-    4: "ICMP",
-    5: "EGP",
-    6: "GGP",
-    7: "Hello",
-    8: "RIP",
-    9: "IS-IS",
-    10: "ES-IS",
-    11: "Cisco IGRP",
-    12: "BBN SPF IGP",
-    13: "OSPF",
-    14: "BGP",
-    15: "IDPR",
-    16: "EIGRP",
-    17: "DVMRP",
-}
-
 
 @dataclass(frozen=True)
 class RouteFact:
@@ -69,67 +43,6 @@ def _net(addr, mask=None):
         return result
     except (ValueError, TypeError):
         return None
-
-
-def modern_index(suffix):
-    values = list(map(int, suffix.split(".")))
-
-    def address(pos, allow_empty=False):
-        family, size = values[pos : pos + 2]
-        octets = values[pos + 2 : pos + 2 + size]
-        if len(octets) != size:
-            raise ValueError("Truncated route index")
-        if allow_empty and (family, size) == (0, 0):
-            return None, pos + 2
-        if (family, size) not in ((1, 4), (2, 16)):
-            raise ValueError("Unsupported scoped route index")
-        return ipaddress.ip_address(bytes(octets)), pos + 2 + size
-
-    addr, pos = address(0)
-    length = values[pos]
-    policy_size = values[pos + 1]
-    if not 0 <= length <= addr.max_prefixlen or not 2 <= policy_size <= 111:
-        raise ValueError("Invalid route index")
-    hop, end = address(pos + 2 + policy_size, True)
-    if end != len(values):
-        raise ValueError("Unexpected route index fields")
-    net = ipaddress.ip_network((addr, length), strict=True)
-    return str(net), str(hop) if hop is not None else ""
-
-
-def legacy_index(suffix):
-    values = list(map(int, suffix.split(".")))
-    if len(values) != 13:
-        raise ValueError("Invalid IPv4 route index")
-    addr = ipaddress.IPv4Address(bytes(values[:4]))
-    mask = ipaddress.IPv4Address(bytes(values[4:8]))
-    net = _net(str(addr), str(mask))
-    if net is None or net.network_address != addr:
-        raise ValueError("Invalid IPv4 netmask")
-    hop = ipaddress.IPv4Address(bytes(values[9:]))
-    return str(net), "" if hop.is_unspecified else str(hop)
-
-
-def parse_routes(tables, roots, context="", descriptions=None):
-    """Only active RowStatus routes; missing or inconsistent columns are incomplete."""
-    indices, protocols, states = (tables.get(root, {}) for root in roots)
-    if set(indices) != set(protocols) or set(states) != set(protocols):
-        raise ValueError("Incomplete routing table columns")
-    rows = []
-    for suffix, proto in protocols.items():
-        if states[suffix] != 1:
-            continue
-        index = indices[suffix]
-        if type(index) is not int or index < 0 or type(proto) is not int:
-            raise ValueError("Invalid route evidence")
-        prefix, hop = (modern_index if roots == MODERN else legacy_index)(suffix)
-        interface, description = (descriptions or {}).get(index, ("", ""))
-        rows.append(
-            RouteFact(
-                prefix, PROTOCOLS.get(proto, f"Protocol {proto}"), context, interface, hop, description, suffix
-            )
-        )
-    return rows
 
 
 def _words(line):

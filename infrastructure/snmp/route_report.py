@@ -1,14 +1,12 @@
-"""Fleet route evidence: background only collection and database-only search."""
+"""Backup configuration indexing and database-only route search."""
 
 from datetime import timedelta
 from functools import wraps
-from concurrent.futures import ThreadPoolExecutor
 import ipaddress
 import logging
 import json
 from tempfile import SpooledTemporaryFile
 
-from django.conf import settings
 from django.db import connection, transaction
 from django.db.models import (
     BigIntegerField,
@@ -21,7 +19,6 @@ from django.db.models import (
     GenericIPAddressField,
     OuterRef,
     Q,
-    Subquery,
     Value,
 )
 from django.db.models.functions import Cast, Upper, NullIf
@@ -32,7 +29,7 @@ from domain.snmp.config_inventory import indexed_inventory, port_key, safe
 from domain.snmp.route_inventory import RouteFact
 from infrastructure.backups import recovery, repositories as storage
 from infrastructure.backups.models import RecoveryPoint
-from infrastructure.devices.models import Device, Replacement, PortReading
+from infrastructure.devices.models import Device, Replacement
 from infrastructure.snmp.models import RouteEntry, RouteSnapshot
 
 logger = logging.getLogger("dbms")
@@ -42,7 +39,6 @@ MAX_BACKUP_BYTES = 128 * 1024 * 1024
 MAX_STORED_BYTES = (MAX_BACKUP_BYTES * 4 // 3) + 4096
 MAX_BACKUP_ROUTES = 1_000_000
 BACKUP_BATCH = 100
-READY = ("ready", "ipv4-only", "empty")
 
 
 def _single_worker(lock_id):
@@ -106,49 +102,31 @@ def _entry_values(row):
     )
 
 
-def _entries(rows, source):
-    seen = set()
-    for row in rows:
-        if source == "snmp":
-            key = (row.prefix, row.protocol, row.context, row.interface, row.next_hop, row.route_key)
-            if key in seen:
-                continue
-            seen.add(key)
-        yield _entry_values(row)
-
-
 @transaction.atomic
-def publish(device_id, ip, source, status, rows, captured_at, *, context="", folder="", file="", staged=None):
+def publish(device_id, ip, status, rows, captured_at, *, folder, file, staged=None):
     """Publish a complete bounded snapshot atomically; no old rows on a failed reading."""
     dev = Device.objects.select_for_update().filter(pk=device_id, ip=ip).first()
-    if (
-        dev is None
-        or Replacement.objects.filter(device_id=device_id, detected_at__gt=captured_at).exists()
-        and source == "snmp"
-    ):
+    if dev is None:
         return False
     snapshot, _ = RouteSnapshot.objects.select_for_update().get_or_create(
         device=dev,
-        source=source,
+        source="backup",
         defaults={"device_ip": ip, "captured_at": captured_at, "checked_at": timezone.now(), "status": status},
     )
-    if source == "snmp" and snapshot.captured_at > captured_at:
-        return False
     snapshot.device_ip = ip
     snapshot.captured_at = captured_at
     snapshot.checked_at = timezone.now()
-    snapshot.context = context
+    snapshot.context = ""
     snapshot.status = status
     snapshot.folder = folder
     snapshot.file = file
-    if source == "backup":
-        snapshot.index_version = BACKUP_INDEX_VERSION
+    snapshot.index_version = BACKUP_INDEX_VERSION
     snapshot.save()
     snapshot.entries.all().delete()
-    if status in READY:
+    if status == "ready":
         # COPY streams normalized rows into the same atomic replacement. No
         # per-row ORM objects or very large multi-value INSERT statements.
-        values = map(json.loads, staged) if staged is not None else _entries(rows, source)
+        values = map(json.loads, staged) if staged is not None else map(_entry_values, rows)
         with connection.cursor() as cursor, cursor.copy("""
             COPY snmp_routeentry (snapshot_id, prefix, prefix_length, family, start, "end",
                 details, fixed_bits, ownership, port_key, protocol, context, interface,
@@ -212,7 +190,7 @@ def index_backup(point):
                 logger.warning("Backup route indexing unavailable for device %s", point.device_id)
             if _valid_points(point.folder).filter(device_id=point.device_id, **identity).exists():
                 publish(
-                    point.device_id, point.ip, "backup", status, (), point.captured_at,
+                    point.device_id, point.ip, status, (), point.captured_at,
                     folder=point.folder, file=point.file, staged=staged,
                 )
 
@@ -263,93 +241,8 @@ def backup_route_tick():
                 logger.warning("Could not record IP indexing failure for device %s", point.device_id)
 
 
-@_single_worker(0x5641554C544952)
-def route_poll_tick():
-    """Bounded concurrent background batches. Select due devices before credentials."""
-    from infrastructure.scheduling.selectors import get_setting
-    from infrastructure.snmp.services import _build_use_cases
-    from infrastructure.snmp.client import UdpSnmpClient
-    from core.netguard import batch_policy
-
-    if get_setting("snmp_poll_on") != "1":
-        return
-    from infrastructure.snmp.models import DeviceSnmp
-
-    now = timezone.now()
-    interval = settings.ROUTE_POLL_MINUTES
-    checked = RouteSnapshot.objects.filter(
-        source="snmp", device_id=OuterRef("device_id"), device_ip=OuterRef("device__ip")
-    ).values("checked_at")[:1]
-    status_q = RouteSnapshot.objects.filter(
-        source="snmp", device_id=OuterRef("device_id"), device_ip=OuterRef("device__ip")
-    ).values("status")[:1]
-    due = DeviceSnmp.objects.filter(enabled=True, last_status="OK").annotate(
-        route_checked=Subquery(checked), route_status=Subquery(status_q)
-    )
-    ids = list(
-        due.filter(
-            Q(route_checked__isnull=True)
-            | Q(route_checked__lt=now - timedelta(minutes=interval))
-            | Q(
-                route_status__in=("no-profile", "failed", "incomplete"),
-                route_checked__lt=now - timedelta(minutes=15),
-            )
-        )
-        .order_by(F("route_checked").asc(nulls_first=True), "device_id")
-        .values_list("device_id", flat=True)[: settings.ROUTE_BATCH]
-    )
-    if not ids:
-        return
-    targets = _build_use_cases().due_targets(ids)
-    # Credentials may have changed after the last successful inventory poll.
-    # Record unavailable attempts so the earliest device IDs cannot monopolise
-    # every batch and starve the rest of the fleet.
-    absent = set(ids) - {device_id for device_id, _ in targets}
-    for device_id, ip in Device.objects.filter(pk__in=absent).values_list("id", "ip"):
-        publish(device_id, ip, "snmp", "no-profile", (), now)
-    if not targets:
-        return
-    client = UdpSnmpClient(policy=batch_policy(t.ip for _, t in targets))
-    labels = {}
-    for port in PortReading.objects.filter(device_id__in=ids, polled_at__gte=now - timedelta(minutes=60)).values(
-        "device_id", "index", "name", "description"
-    ):
-        labels.setdefault(port["device_id"], {})[port["index"]] = (port["name"], port["description"])
-
-    def read(pair):
-        device_id, target = pair
-        began = timezone.now()
-        try:
-            status, rows = client.poll_routes(target, labels.get(device_id, {}))
-        except Exception:
-            status, rows = "failed", ()
-        return device_id, target, began, status, rows
-
-    with ThreadPoolExecutor(
-        max_workers=min(settings.ROUTE_WORKERS, len(targets)), thread_name_prefix="vault-route"
-    ) as pool:
-        # Bound completed snapshots waiting for database publication to one worker batch.
-        width = settings.ROUTE_WORKERS
-        for start in range(0, len(targets), width):
-            for device_id, target, began, status, rows in pool.map(read, targets[start:start + width]):
-                publish(device_id, target.ip, "snmp", status, rows, began, context=target.context_name)
-
-
-def _snapshots(now, minutes):
-    """Reject stale/failed/replaced live snapshots, and obsolete backup pointers."""
-    age = settings.ROUTE_POLL_MINUTES + max(30, settings.ROUTE_POLL_MINUTES // 10)
-    replacement = Replacement.objects.filter(
-        device_id=OuterRef("device_id"), detected_at__gt=OuterRef("captured_at")
-    )
-    live = RouteSnapshot.objects.filter(
-        source="snmp",
-        status__in=READY,
-        device_ip=F("device__ip"),
-        device__snmp__enabled=True,
-        device__snmp__last_status="OK",
-        captured_at__range=(now - timedelta(minutes=age), now),
-        captured_at__gte=F("device__created_at"),
-    ).filter(~Exists(replacement))
+def backup_snapshots(now):
+    """Only current, valid recovery points can supply indexed evidence."""
     point = _valid_points().filter(
         device_id=OuterRef("device_id"),
         ip=OuterRef("device_ip"),
@@ -360,7 +253,7 @@ def _snapshots(now, minutes):
     backup = RouteSnapshot.objects.filter(
         source="backup", status="ready", device_ip=F("device__ip"), captured_at__lte=now
     ).filter(Exists(point))
-    return live, backup
+    return backup
 
 
 class InetOverlap(Func):
@@ -373,11 +266,9 @@ BGP = ("BGP", "BGP Neighbor")
 REFERENCES = ("Access List", "Prefix List", "Route Policy", "Firewall Rule", "NAT", "IP literal")
 
 
-def matching_routes(query, now, minutes, *, destinations_only=False):
-    live, backup = _snapshots(now, minutes)
-    eligible = RouteEntry.objects.filter(
-        Q(snapshot_id__in=live.values("pk")) | Q(snapshot_id__in=backup.values("pk"))
-    )
+def matching_routes(query, now, *, destinations_only=False):
+    backup = backup_snapshots(now)
+    eligible = RouteEntry.objects.filter(snapshot_id__in=backup.values("pk"))
     net = query.target
     if destinations_only:
         eligible = eligible.filter(prefix_length__gt=0, protocol__in=("Static", *BGP))
@@ -406,7 +297,7 @@ def matching_routes(query, now, minutes, *, destinations_only=False):
         if not destinations_only:
             match |= Q(next_hop__endswith=suffix)
             match |= Q(family=4, details__first__endswith=suffix) | Q(family=4, details__last__endswith=suffix)
-    return eligible.filter(match), live, backup
+    return eligible.filter(match), backup
 
 
 def _prefix_policy_relation(row, requested, net):
@@ -488,7 +379,6 @@ def serialize_route(row, query, *, destinations_only=False):
         or (query.suffix and row.next_hop.endswith(query.suffix_text))
     ):
         match = "Destination and next hop" if overlaps else "Next hop"
-    backup = snap.source == "backup"
     return {
         "device_id": snap.device_id,
         "device": snap.device.name or snap.device_ip,
@@ -500,13 +390,13 @@ def serialize_route(row, query, *, destinations_only=False):
         "details": details,
         "address": ip,
         "prefix_length": length,
-        "description": row.description if backup else "",
+        "description": row.description,
         "context": row.context,
-        "state": "backup" if backup else "installed",
+        "state": "backup",
         "kind": kind,
-        "polled_at": None if backup else snap.captured_at,
+        "polled_at": None,
         "source": snap.source,
-        "backup_at": snap.captured_at if backup else None,
+        "backup_at": snap.captured_at,
         **({} if destinations_only else {"next_hop": row.next_hop}),
         "relation": match,
     }

@@ -25,8 +25,8 @@ Enter a host, CIDR or partial IP. The search reads indexed database evidence.
 **All** combines the following groups in order.
 
 - **Interfaces** shows current SNMP IP-MIB addresses.
-- **Static Router** shows static destinations from the forwarding table and indexed backups.
-- **BGP** covers configured networks, neighbors and installed BGP routes.
+- **Static Router** shows static destinations in the latest valid indexed backup per device.
+- **BGP** covers configured networks and neighbors from the same backups.
 
 The page uses `destinations_only: true` for both results and suggestions.
 It excludes connected and aggregate routes, default routes (even for a /0 search), policies, literals, backup
@@ -44,10 +44,10 @@ search next hops and references and request configured addresses with
 `include_config: true`. For a comparison of configured interface addresses
 across routers, use `GET /api/snmp/duplicate-ips?tier=backup`.
 
-Configured routes and installed entries are separate observations, even for
-identical destinations. The forwarding MIB cannot establish every BGP path or
-prove advertisement to a particular peer. A missing match never proves that
-an IP is free.
+The worker never reads routing tables over SNMP. Existing SNMP route snapshots
+are retained and excluded from search, suggestions and coverage. A backup
+shows configuration at the time displayed. It cannot confirm installation
+or advertisement to a particular peer. A missing match never proves an IP is free.
 
 The parser recognizes common IOS, NX-OS, ASA, EOS, BDCOM, VRP and Comware
 commands, Junos set paths and selected hierarchical blocks, RouterOS exports,
@@ -84,13 +84,6 @@ Do not infer ownership from free text.
   Recent attempts remain subject to the existing retry interval. Disabled
   polling stays disabled. The optional address walk has a three-second,
   96-datagram limit.
-- Read-only IP-FORWARD-MIB collection allows six seconds and 128 datagrams
-  for known tables up to 1,000 routes. Larger or uncounted tables use paced
-  GETBULK pages with a 60-second, 2,200-datagram and 10,000-row ceiling per
-  device. Oversized, unavailable or incomplete
-  tables do not count as full route evidence. The legacy table is IPv4 only.
-  Defaults are `DBMS_ROUTE_WORKERS=8`, `DBMS_ROUTE_BATCH=64` and
-  `DBMS_ROUTE_POLL_MINUTES=360`. Failed attempts wait at least 15 minutes.
 - Every 60 seconds after the prior pass, a database-locked worker evaluates
   all ownership evidence and publishes changed findings and summary counts
   atomically. Operator notifications reuse recent summaries. The report
@@ -104,8 +97,8 @@ Use the repository's unit, integration and browser test workflows against
 isolated test databases. To run the separate scale fixture, first migrate
 an empty loopback database whose name starts with `vault_scale_`. Then run
 `python manage.py shell < tests/performance/ip_search_scale.py`.
-The fixture creates 30,000 devices, 90,000 SNMP addresses, 90,000 installed
-routes and 60,000 indexed backup rows. It expects the 15,000 backup-only
+The fixture creates 30,000 devices, 90,000 SNMP addresses, 90,000 configured
+routes and 60,000 additional indexed backup rows. It expects the 15,000 backup-only
 interface pairs in Backup review, one High Risk SNMP group and no ownership
 from the repeated ACL. It measures database
 search, grouping and automatic analysis. It does not simulate a fleet of live

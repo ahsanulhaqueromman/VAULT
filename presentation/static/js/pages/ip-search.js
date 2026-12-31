@@ -1,4 +1,4 @@
-/* Hybrid search of current address/route evidence and dated backup route configuration. */
+/* Search current SNMP addresses and dated backup configuration. */
 const loadIpSearch=(()=>{
   const ipSearchForm=$("#ipSearchForm");
   const input=$("#ipSearchQ"), panel=$("#ipSuggestPanel"), list=$("#ipSuggestions");
@@ -29,7 +29,7 @@ const loadIpSearch=(()=>{
       const location=source?`<b>${source}</b>${captured?`<small>${when(captured)}</small>`:""}`:"—";
       const address=m.address+(m.prefix_length==null?"":"/"+m.prefix_length);
       const isRoute=m.kind==="route"||m.protocol==="BGP";
-      const type=m.kind==="route"?"Static Router":m.protocol==="BGP"?(backup?"BGP Prefix":"BGP"):m.protocol;
+      const type=m.kind==="route"?"Static Router":m.protocol==="BGP"?"BGP Prefix":m.protocol;
       const info=[d.name,d.local_as?"Local AS "+d.local_as:"",d.remote_as?"Peer AS "+d.remote_as:"",d.family].filter(Boolean).join(" · ");
       const protocol=isInterface?`<span class="m ip-interface-name">${esc(m.interface||"—")}</span>`:
         `<span class="ip-result-type route-type">${esc(type||"—")}</span>${m.outgoing_interface?`<small>Out: <span class="m">${esc(m.outgoing_interface)}</span></small>`:""}`;
@@ -59,7 +59,7 @@ const loadIpSearch=(()=>{
       <div class="ip-results-toolbar">${tabs}<button type="button" class="b ip-mobile-sort" data-ip-sort aria-label="Change IP sort direction">${sortLabel[direction]}</button></div>
       ${rows?`<div class="snmp-result-table"><table aria-label="Matching IP and route evidence"><thead><tr>
       <th>Router Name</th><th>Interface / Protocol</th>${sortHeading(sort,"address","IP / Subnet")}<th>Description</th><th>Status</th><th>Location</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}`:`<p class="sd-empty">${empty}</p>`}
-      <p class="ip-search-note">${num(c.devices)} of ${num(c.total)} devices with IP readings · ${num(c.route_devices)} with recent route readings · ${num(c.backup_route_devices)} with indexed backup routes${c.route_missing!=null?` · ${num(c.route_missing)} without route evidence`:""}${c.route_limited?` · ${num(c.route_limited)} tables exceed the 10,000-route limit`:""}. ${num(c.indexed)} indexed backups · ${num(c.unsupported)} unreadable or unrecognized. Only installed routes have routing-table evidence.</p>
+      <p class="ip-search-note">${num(c.devices)} of ${num(c.total)} devices with IP readings · ${num(c.backup_route_devices)} with indexed backup routes · ${num(c.indexed)} indexed backups · ${num(c.unsupported)} unreadable or unrecognized.</p>
     </section>`;
   }
   function resetSearch(){

@@ -1,40 +1,8 @@
 import unittest
-import ipaddress
-from domain.snmp.route_inventory import MODERN, configured_routes, parse_routes
+from domain.snmp.route_inventory import configured_routes
 
 
 class RouteInventoryTests(unittest.TestCase):
-    def test_current_ipv4_ipv6_routes_and_missing_columns(self):
-        def key(prefix, hop):
-            n = ipaddress.ip_network(prefix)
-            h = ipaddress.ip_address(hop)
-            parts = [
-                1 if n.version == 4 else 2,
-                len(n.network_address.packed),
-                *n.network_address.packed,
-                n.prefixlen,
-                2,
-                0,
-                0,
-                1 if h.version == 4 else 2,
-                len(h.packed),
-                *h.packed,
-            ]
-            return ".".join(map(str, parts))
-
-        v4 = key("198.51.100.0/24", "192.0.2.1")
-        v6 = key("2001:db8::/48", "2001:db8:1::1")
-        tables = {MODERN[0]: {v4: 11, v6: 12}, MODERN[1]: {v4: 14, v6: 13}, MODERN[2]: {v4: 1, v6: 1}}
-        rows = parse_routes(tables, MODERN, "blue", {11: ("Gi0/1", "Uplink")})
-        self.assertEqual(
-            [(r.prefix, r.protocol, r.context) for r in rows],
-            [("198.51.100.0/24", "BGP", "blue"), ("2001:db8::/48", "OSPF", "blue")],
-        )
-        self.assertEqual(rows[0].description, "Uplink")
-        del tables[MODERN[2]][v6]
-        with self.assertRaises(ValueError):
-            parse_routes(tables, MODERN)
-
     def test_route_names_are_never_next_hops(self):
         routes = list(
             configured_routes(

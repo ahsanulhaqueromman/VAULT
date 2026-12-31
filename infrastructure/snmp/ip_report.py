@@ -204,7 +204,7 @@ def search_ips(since, now, query, page, size, suggest, kind="all", minutes=35, d
         if standalone:
             with connection.cursor() as cursor:
                 cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        return _search(since, now, query, page, size, suggest, kind, minutes, direction, include_config, destinations_only)
+        return _search(since, now, query, page, size, suggest, kind, direction, include_config, destinations_only)
 
 
 def _evidence_filters(query):
@@ -259,13 +259,13 @@ def _destination_order(query):
     return hosts, destinations + route_priority
 
 
-def _search(since, now, query, page, size, suggest, kind, minutes, direction, include_config, destinations_only):
+def _search(since, now, query, page, size, suggest, kind, direction, include_config, destinations_only):
     from infrastructure.snmp.models import RouteEntry
     from infrastructure.snmp.route_report import BGP, matching_routes, serialize_route
 
     rows = _current(since, now)
     assignments = _latest_assignments(rows, query)
-    routes, live, backup = matching_routes(query, now, minutes, destinations_only=destinations_only)
+    routes, backup = matching_routes(query, now, destinations_only=destinations_only)
     host_order, route_order = _destination_order(query) if destinations_only else (Value(0), Value(0))
     # Preserve the SNMP-only interface contract for older API clients.
     if not destinations_only and not include_config and kind != "configured":
@@ -344,7 +344,7 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction, in
         .annotate(
             sort_ip=host if destinations_only else Coalesce(Cast(KeyTextTransform("first", "details"), GenericIPAddressField()), host),
             sort_kind=Value(1),
-            sort_rank=Case(When(snapshot__source="snmp", then=0), default=1),
+            sort_rank=Value(1),
             sort_prefix=F("prefix_length"),
             sort_device=F("snapshot__device_id"),
             row_id=F("pk"),
@@ -418,25 +418,8 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction, in
     coverage["unsupported"] = RouteSnapshot.objects.filter(
         source="backup", status__in=["failed", "no-prefixes"]
     ).count()
-    # Each side is unique per device. Count coverage in one pass over eligible
-    # snapshots, without repeating the recovery-point and collision checks.
-    route_entries = RouteEntry.objects.filter(snapshot_id=OuterRef("pk"), protocol__in=("Static", "Aggregate", "BGP"))
-    backup_sql, backup_args = backup.values("device_id", has_route=Exists(route_entries)).query.sql_with_params()
-    live_sql, live_args = live.values("device_id").query.sql_with_params()
-    with connection.cursor() as cursor:
-        cursor.execute(f"""
-            SELECT count(b.device_id), count(l.device_id), count(*) FILTER (WHERE b.has_route),
-                   count(*) FILTER (WHERE l.device_id IS NOT NULL OR b.has_route)
-            FROM ({backup_sql}) b FULL JOIN ({live_sql}) l USING (device_id)
-        """, (*backup_args, *live_args))
-        indexed, recent, configured, covered = cursor.fetchone()
-    coverage.update(
-        indexed=indexed, route_devices=recent, backup_route_devices=configured, route_covered=covered,
-        route_missing=max(0, coverage["total"] - covered),
-        route_limited=RouteSnapshot.objects.filter(
-            source="snmp", status="limited", device_ip=F("device__ip")
-        ).count(),
-    )
+    route_entries = RouteEntry.objects.filter(snapshot_id=OuterRef("pk"), protocol__in=("Static", *BGP))
+    coverage.update(backup.aggregate(indexed=Count("pk"), backup_route_devices=Count("pk", filter=Exists(route_entries))))
     return {
         "count": total,
         "devices": devices,
@@ -823,9 +806,9 @@ def duplicate_counts(since, now):
 
 def _compare(since, now, query, tier, page, group, subnet, size, *, publish=False, only_context=None, counts_only=False):
     from infrastructure.snmp.models import RouteEntry
-    from infrastructure.snmp.route_report import _snapshots
+    from infrastructure.snmp.route_report import backup_snapshots
 
-    _, backup = _snapshots(now, 0)
+    backup = backup_snapshots(now)
     if not publish and not counts_only:
         coverage = _coverage(_current(since, now))
         coverage["indexed"] = backup.count()

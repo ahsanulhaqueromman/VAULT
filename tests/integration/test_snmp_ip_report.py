@@ -15,8 +15,7 @@ from infrastructure.accounts.models import User
 from infrastructure.devices.models import Device
 from infrastructure.snmp.models import DeviceSnmp, SnmpAddress, RouteSnapshot
 from infrastructure.backups.models import RecoveryPoint
-from domain.snmp.route_inventory import RouteFact
-from infrastructure.snmp.route_report import index_backup, publish, route_poll_tick
+from infrastructure.snmp.route_report import index_backup, publish
 
 
 class SnmpReportTests(TestCase):
@@ -394,15 +393,10 @@ class SnmpReportTests(TestCase):
 ip route 0.0.0.0 0.0.0.0 10.252.0.145
 ip route 192.0.2.0 255.255.255.0 100.100.0.1
 ip route 100.100.0.0 255.255.255.0 100.100.0.1
-ntp server 100.100.9.9""")
-        publish(device.pk, device.ip, "snmp", "ready", [
-            RouteFact("100.100.0.16/30", "Connected"),
-            RouteFact("100.100.0.0/16", "BGP"),
-            RouteFact("0.0.0.0/0", "Static", next_hop="10.252.0.145"),
-            RouteFact("0.0.0.0/0", "BGP"),
-            RouteFact("::/0", "Static", next_hop="2001:db8::1"),
-            RouteFact("2001:db8::/48", "Aggregate"),
-        ], timezone.now())
+ntp server 100.100.9.9
+router bgp 64512
+ address-family ipv4
+  network 100.100.0.0 mask 255.255.0.0""")
         opts = dict(destinations_only=True, direction="relevance")
         data = self.search("100.100", **opts)
         self.assertEqual(data["counts"], dict(all=4, interface=2, route=1, bgp=1))
@@ -425,8 +419,7 @@ ntp server 100.100.9.9""")
 
     def test_destination_priority_precedes_pagination_and_allows_ip_sort(self):
         device = self.save(1, "10.10.10.99")
-        publish(device.pk, device.ip, "snmp", "ready",
-                [RouteFact(f"10.10.10.{i}/32", "Static") for i in range(1, 13)], timezone.now())
+        self.config(device, "\n".join(f"ip route 10.10.10.{i} 255.255.255.255 192.0.2.1" for i in range(1, 13)))
         options = dict(destinations_only=True, direction="relevance")
         first = self.search("10", **options)
         second = self.search("10", page=2, **options)
@@ -464,8 +457,8 @@ ntp server 100.100.9.9""")
     def test_ip_numeric_sort_across_mixed_sources_and_pages(self):
         octets=[10,2,100,1,3,11,9,4,5,6,7,8]
         devices=[self.save(i,f"100.100.0.{octet}") for i,octet in enumerate(octets,1)]
-        publish(devices[0].pk,devices[0].ip,"snmp","ready",[
-            RouteFact("100.100.0.0/25","BGP"),RouteFact("100.100.0.128/25","Static")],timezone.now())
+        self.config(devices[0], "ip route 100.100.0.128 255.255.255.128 192.0.2.1\n"
+                    "router bgp 64512\n address-family ipv4\n  network 100.100.0.0 mask 255.255.255.128")
         expected=[f"100.100.0.{n}" for n in sorted([0,*octets,128])]
         for direction,order in (("asc",expected),("desc",list(reversed(expected)))):
             first=self.search("100.100.0",direction=direction)
@@ -540,7 +533,7 @@ ntp server 100.100.9.9""")
             self.assertEqual(self.search("198.51.100.0/24",kind="route")["rows"][0]["description"],"Customer")
             self.assertEqual(self.search("203.0.113.0/24",kind="bgp")["rows"][0]["state"],"backup")
 
-    def test_configured_and_installed_routes_keep_separate_evidence(self):
+    def test_legacy_snmp_routes_never_reappear_even_if_backup_is_invalid(self):
         device=self.save(1,"198.51.100.1")
         now=timezone.now()
         with TemporaryDirectory() as folder,self.settings(BACKUP_DIR=Path(folder)):
@@ -563,18 +556,29 @@ ntp server 100.100.9.9""")
             self.assertEqual(self.search("203.0.113.6",kind="interface")["count"],0)
             self.assertEqual(self.search("203.0.113.6",kind="bgp")["count"],1)
             self.assertEqual(self.search("2001:db8::10")["rows"][0]["state"],"backup")
-            publish(device.pk,device.ip,"snmp","ready",[RouteFact("198.51.100.0/24","Static"),RouteFact("0.0.0.0/0","Static")],timezone.now())
-            data=self.search("198.51.100.0/24")
-            self.assertEqual([r["state"] for r in data["rows"]],["installed","backup","up"])
-            self.assertEqual(self.search("0.0.0.0/0",kind="route")["count"],3)
-            self.assertEqual(data["rows"][0]["relation"],"Exact prefix")
-            self.assertEqual(data["coverage"]["route_missing"],0)
-            self.assertEqual(data["counts"]["default"],1)
-            self.assertEqual(self.search("198.51.100.1",kind="default")["rows"][0]["prefix_length"],0)
-            publish(device.pk,device.ip,"snmp","limited",[],timezone.now())
-            self.assertEqual(self.search("198.51.100.0/24",kind="route")["rows"][0]["state"],"backup")
+            # Simulate rows already stored before the live route collector was retired.
+            legacy = RouteSnapshot.objects.create(device=device, source="snmp", device_ip=device.ip,
+                captured_at=now, checked_at=now, status="ready")
+            from ipaddress import ip_network
+            for prefix, protocol in (("198.51.100.0/24", "Static"), ("0.0.0.0/0", "Static"),
+                                     ("198.51.100.128/25", "BGP"), ("2001:db8:ff::/48", "BGP")):
+                net = ip_network(prefix)
+                legacy.entries.create(prefix=prefix, protocol=protocol, family=net.version,
+                    prefix_length=net.prefixlen, start=int(net.network_address), end=int(net.broadcast_address))
+            for mode in (False, True):
+                data = self.search("198.51.100.0/24", destinations_only=mode)
+                self.assertEqual([r["state"] for r in data["rows"]], ["backup", "up"])
+                self.assertEqual(data["rows"][0]["relation"], "Exact prefix")
+                self.assertEqual(data["coverage"]["backup_route_devices"], 1)
+                for key in ("route_missing", "route_limited", "route_devices", "route_covered"):
+                    self.assertNotIn(key, data["coverage"])
+                self.assertEqual(self.search("2001:db8:ff::1", kind="bgp", destinations_only=mode)["count"], 0)
+                ips = self.search("198.51.100.", suggest=True, destinations_only=mode)["ips"]
+                self.assertNotIn("198.51.100.128/25", ips)
+            self.assertEqual(self.search("198.51.100.1",kind="default")["count"],0)
             point.state="missing";point.save()
             self.assertEqual(self.search("198.51.100.0/24",kind="route")["count"],0)
+            self.assertEqual(legacy.entries.count(), 4)
 
     def test_backup_with_only_interface_config_does_not_count_as_route_evidence(self):
         device=self.save(1)
@@ -592,21 +596,17 @@ ntp server 100.100.9.9""")
             self.assertEqual(result["count"],0)
             self.assertEqual(result["coverage"]["backup_route_devices"],0)
 
-    def test_route_tick_marks_unavailable_profile_without_polling_other_devices(self):
-        device=self.save(1)
-        with patch("infrastructure.scheduling.selectors.get_setting",return_value="1"), \
-             patch("infrastructure.snmp.services._build_use_cases") as uc:
-            uc.return_value.due_targets.return_value=[]
-            route_poll_tick()
-            first=RouteSnapshot.objects.get(device=device,source="snmp")
-            self.assertEqual(first.status,"no-profile")
-            self.assertFalse(first.entries.exists())
-            uc.return_value.due_targets.reset_mock()
-            route_poll_tick()
-            uc.return_value.due_targets.assert_not_called()
-            RouteSnapshot.objects.filter(pk=first.pk).update(checked_at=timezone.now()-timedelta(minutes=16))
-            route_poll_tick()
-            uc.return_value.due_targets.assert_called_once_with([device.pk])
+    def test_worker_schedules_inventory_and_backup_index_but_no_route_walk(self):
+        from config import background
+        from infrastructure.snmp.client import UdpSnmpClient
+        with (patch.object(background, "_started", False), patch.object(background, "_run_forever") as register,
+              patch.object(background.threading, "Thread"), patch.object(background.connections, "close_all"),
+              patch("infrastructure.backups.backup_jobs.close_stale_jobs")):
+            background.start_background()
+        jobs = {call.args[0] for call in register.call_args_list}
+        self.assertTrue({"snmp-poll", "backup-route-index", "ip-conflicts"} <= jobs)
+        self.assertNotIn("route-poll", jobs)
+        self.assertFalse(hasattr(UdpSnmpClient, "poll_routes"))
 
     def test_missing_devices_are_exact_complement_and_explain_status(self):
         self.save(1)
@@ -652,7 +652,7 @@ ntp server 100.100.9.9""")
         now = timezone.now()
         point, _ = RecoveryPoint.objects.update_or_create(device=device,defaults=dict(ip=device.ip,folder=device.name,
             file="config.txt",collected_at=now,captured_at=now,state="verified"))
-        publish(device.pk,device.ip,"backup","ready",list(inventory(text,device.device_type)),
+        publish(device.pk,device.ip,"ready",list(inventory(text,device.device_type)),
                 now,folder=point.folder,file=point.file)
         return point
 

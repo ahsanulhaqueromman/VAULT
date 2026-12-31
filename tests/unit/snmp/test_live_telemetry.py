@@ -69,33 +69,6 @@ class LiveTelemetryTests(unittest.TestCase):
             values = [row[i] for i in range(repetitions) for row in per_column]
         return SimpleNamespace(error_status=0, varbinds=values)
 
-    def test_route_poll_refuses_unbounded_table_and_uses_active_evidence(self):
-        from domain.snmp import route_inventory as ri
-        self.client._get=Mock(return_value={ri.MODERN_COUNT:100_001,mib.OID_SYS_UPTIME:5000})
-        self.assertEqual(self.client.poll_routes(self.target),("limited",()))
-        self.client._get=Mock(return_value={ri.MODERN_COUNT:1,mib.OID_SYS_UPTIME:5000})
-        suffix="1.4.198.51.100.0.24.2.0.0.1.4.192.0.2.1"
-        self.tables[ri.MODERN[0]]={suffix:11}
-        self.tables[ri.MODERN[1]]={suffix:14}
-        self.tables[ri.MODERN[2]]={suffix:1}
-        status,rows=self.client.poll_routes(self.target)
-        self.assertEqual(status,"ready")
-        self.assertEqual((rows[0].prefix,rows[0].protocol),("198.51.100.0/24","BGP"))
-        self.tables[ri.MODERN[2]]={}
-        self.assertEqual(self.client.poll_routes(self.target),("incomplete",()))
-
-    def test_extended_route_walk_validates_count_and_reboot(self):
-        from domain.snmp import route_inventory as ri
-        before = {ri.MODERN_COUNT: 1001, mib.OID_SYS_UPTIME: 5000}
-        self.client._get = Mock(return_value=before)
-        suffixes = [f"1.4.10.{n//256}.{n%256}.0.24.2.0.0.1.4.192.0.2.1" for n in range(1001)]
-        for root, value in zip(ri.MODERN, (11, 14, 1)):
-            self.tables[root] = dict.fromkeys(suffixes, value)
-        status, rows = self.client.poll_routes(self.target)
-        self.assertEqual((status, len(rows)), ("ready", 1001))
-        self.client._get = Mock(side_effect=[before, {**before, mib.OID_SYS_UPTIME: 1}])
-        self.assertEqual(self.client.poll_routes(self.target), ("incomplete", ()))
-
     def test_large_address_table_keeps_uptime_check_within_packet_budget(self):
         ports = mib.parse_interfaces({"type":{"11":6}, "name":{"11":"Eth11"}})
         total = 500
