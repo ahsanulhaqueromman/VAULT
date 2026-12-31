@@ -124,18 +124,31 @@ const loadIpDuplicates=(()=>{
       `<p class="sd-empty">${empty}</p>`);
   }
   async function load(page=1,focus=false){
-    if(root.hidden){refresh.disabled=false;results.removeAttribute("aria-busy");return}
+    if(root.hidden){refresh.disabled=false;results.inert=false;results.removeAttribute("aria-busy");return}
     const id=++seq;
     const params=new URLSearchParams({tier,page,size});
     if(subnet)params.set("subnet",subnet);
     refresh.disabled=true;
+    results.inert=true;
     results.setAttribute("aria-busy","true");
+    if(!displayed||tier!==displayed.tier||subnet!==displayed.subnet){
+      displayed=null;
+      listPage=1;
+      error.hidden=true;
+      results.replaceChildren();
+      $("#sdSummary").textContent="Checking duplicate IPs…";
+      filters.forEach(b=>{
+        b.textContent=labels[b.dataset.sdTier];
+        b.setAttribute("aria-pressed",String(tier===b.dataset.sdTier));
+      });
+    }
     try{
       const r=await api("/api/snmp/duplicate-ips?"+params);
       if(id!==seq)return;
       listPage=r.page;
       size=r.size||size;
       render(r);
+      results.inert=false;
       const sameList=displayed && tier===displayed.tier && subnet===displayed.subnet;
       const revision=sameList && listPage>1 ? displayed.revision : r.revision;
       displayed={tier,subnet,size,revision,groups:r.groups};
@@ -162,7 +175,7 @@ const loadIpDuplicates=(()=>{
       });
       results.innerHTML=errorState("Could not load duplicate IPs",e);
     }finally{
-      if(id===seq){refresh.disabled=false;results.removeAttribute("aria-busy")}
+      if(id===seq){refresh.disabled=false;results.inert=false;results.removeAttribute("aria-busy")}
     }
   }
   function closeCoverage(){
@@ -209,7 +222,7 @@ const loadIpDuplicates=(()=>{
   scope.onreset=()=>{subnet="";resetScope.hidden=true;load()};
   refresh.onclick=()=>load();
   results.addEventListener("change",e=>{
-    if(e.target.id!=="sdPageSize")return;
+    if(e.target.id!=="sdPageSize"||refresh.disabled||!displayed)return;
     const first=(listPage-1)*displayed.size;
     size=Number(e.target.value);
     load(Math.floor(first/size)+1,true);
@@ -225,9 +238,9 @@ const loadIpDuplicates=(()=>{
   });
   results.addEventListener("click",async e=>{
     const b=e.target.closest("button");
-    if(!b||b.disabled)return;
+    if(!b||b.disabled||refresh.disabled||!displayed)return;
     if(b.dataset.pg)load(Number(b.dataset.pg),true);
-    if(!b.hasAttribute("data-sd-action")||!displayed||refresh.disabled)return;
+    if(!b.hasAttribute("data-sd-action"))return;
     const g=displayed.groups[Number(b.dataset.sdAction)], restore=Boolean(g.ignore_id);
     const pair=new Map(g.members.map(m=>[m.device_id,m.device+" ("+m.device_ip+")"]));
     const payload=restore?{action:"restore",id:g.ignore_id}:{

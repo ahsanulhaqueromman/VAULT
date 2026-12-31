@@ -34,6 +34,8 @@ class ServerHealth(Protocol):
 
 
 class PingMonitor(Protocol):
+    def device_state(self, device_id: int) -> tuple[Optional[bool], Optional[float]]: ...  # up, down since (Unix seconds)
+
     def latest(self) -> Optional[dict]: ...                       # {device id: {up, ms}} of the last sweep, or None
 
     def sweeps(self, hours: int) -> list: ...                     # [(ts, total, up, avg_ms)] oldest first

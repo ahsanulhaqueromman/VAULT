@@ -14,6 +14,8 @@ from core.utils import fmt_dt
 from domain.shared.errors import Conflict
 from domain.snmp.entities import SnmpSnapshot
 from domain.snmp.mib import parse_interfaces
+from infrastructure.monitoring.cache_keys import DOWN_SINCE_KEY, LATEST_KEY
+from infrastructure.monitoring.ping_state import ping_cache
 from infrastructure.accounts.models import User
 from infrastructure.backups import repositories as storage
 from infrastructure.backups.services import backup_device
@@ -121,6 +123,54 @@ class DeviceToolsTests(TestCase):
         self.snmp.record_poll_result(self.pk, snapshot=SnmpSnapshot())
         data = self.client.get("/api/dashboard", secure=True).json()["snmp"]
         self.assertEqual((data["failed"], data["unpolled"]["total"]), (0, 0))
+
+    def test_snmp_failure_clock_survives_retries_but_resets_on_recovery(self):
+        self.client.force_login(self.viewer)
+        url = f"/api/snmp/devices/{self.pk}"
+        now = timezone.now().replace(microsecond=0)
+        first = now - timedelta(days=2, minutes=15)
+        monitor = container.monitoring()
+        ping_cache.set(LATEST_KEY, {str(self.pk): {"up": True}}, 120)
+        with patch.object(monitor, "clock", return_value=now):
+            with patch.object(self.snmp, "clock", return_value=first):
+                self.snmp.record_poll_result(self.pk, error="timeout")
+            with patch.object(self.snmp, "clock", return_value=now):
+                self.snmp.record_poll_result(self.pk, error="retry failed")
+                data = self.client.get(url, secure=True).json()
+                self.assertEqual(data["last_poll_at"], fmt_dt(now))
+                self.assertEqual(data["outage"], dict(source="snmp", since=fmt_dt(first), seconds=173700))
+                self.snmp.record_poll_result(self.pk, SnmpSnapshot())
+                self.assertIsNone(self.client.get(url, secure=True).json()["outage"])
+                self.snmp.record_poll_result(self.pk, error="new outage")
+                self.assertEqual(self.client.get(url, secure=True).json()["outage"]["seconds"], 0)
+                self.snmp.reset_device_snapshot(self.pk)
+                self.assertIsNone(DeviceSnmp.objects.get(device_id=self.pk).failed_since)
+                self.snmp.record_poll_result(self.pk, error="timeout")
+                self.assertIsNone(self.snmp.update_device_snmp(self.pk, {"enabled": False}).failed_since)
+                self.assertIsNone(self.client.get(url, secure=True).json()["outage"])
+
+    def test_ping_down_uses_current_monitor_not_poll_time_or_stale_cache(self):
+        self.client.force_login(self.viewer)
+        url = f"/api/snmp/devices/{self.pk}"
+        now = timezone.now().replace(microsecond=0)
+        first = now - timedelta(hours=30)
+        monitor = container.monitoring()
+        latest = {str(self.pk): {"up": False}}
+        ping_cache.set(LATEST_KEY, latest, 120)
+        ping_cache.set(DOWN_SINCE_KEY, {str(self.pk): first.timestamp()}, 120)
+        with patch.object(monitor, "clock", return_value=now):
+            with self.assertNumQueries(1):
+                self.assertEqual(monitor.pings.device_state(self.pk), (False, first.timestamp()))
+            self.assertEqual(self.client.get(url, secure=True).json()["outage"],
+                             dict(source="ping", since=fmt_dt(first), seconds=108000))
+            ping_cache.set(LATEST_KEY, latest, -1)
+            self.assertIsNone(self.client.get(url, secure=True).json()["outage"])
+            ping_cache.set(LATEST_KEY, latest, 120)
+            ping_cache.delete(DOWN_SINCE_KEY)
+            self.assertEqual(self.client.get(url, secure=True).json()["outage"],
+                             dict(source="ping", since="", seconds=None))
+            ping_cache.set(LATEST_KEY, {str(self.pk): {"up": True}}, 120)
+            self.assertIsNone(self.client.get(url, secure=True).json()["outage"])
 
     def test_partial_snmp_health_and_port_counts_survive_persistence(self):
         self.snmp.record_poll_result(self.pk, SnmpSnapshot(

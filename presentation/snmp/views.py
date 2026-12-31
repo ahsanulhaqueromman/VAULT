@@ -118,6 +118,18 @@ def profile_detail(request, pk):
     return JsonResponse({"ok": True, "profile": serializers.profile_json(profile)})
 
 
+def _device_readings(cfg, default_prof, threshold):
+    data = serializers.device_snmp_json(cfg, default_prof, threshold)
+    outage = container.monitoring().device_outage(
+        cfg.device_id, snmp_failed=cfg.enabled and cfg.last_status == "FAILED",
+        failed_since=cfg.failed_since,
+    )
+    if outage:
+        outage["since"] = fmt_dt(outage["since"])
+    data["outage"] = outage
+    return data
+
+
 @api(GET="viewer", PUT="operator")
 def device_snmp(request, device_id):
     """GET: cached SNMPv2c config/snapshot for one device. PUT: update profile / override / enabled."""
@@ -125,7 +137,8 @@ def device_snmp(request, device_id):
     if request.method == "GET":
         cfg = uc.get_device_snmp(device_id)
         default_prof = uc.default_profile()
-        return JsonResponse(serializers.device_snmp_json(cfg, default_prof, uc.cpu_threshold()))
+        return JsonResponse(_device_readings(cfg, default_prof, uc.cpu_threshold()),
+                            headers={"Cache-Control": "private, no-store"})
     data = parse_json(request)
     cfg = uc.update_device_snmp(device_id, data)
     default_prof = uc.default_profile()
@@ -136,7 +149,7 @@ def device_snmp(request, device_id):
         f"enabled={cfg.enabled}; profile={cfg.profile_name or 'default'}; override={cfg.has_override}",
     )
     clear_notif_cache()
-    return JsonResponse({"ok": True, "snmp": serializers.device_snmp_json(cfg, default_prof, uc.cpu_threshold())})
+    return JsonResponse({"ok": True, "snmp": _device_readings(cfg, default_prof, uc.cpu_threshold())})
 
 
 @api(POST="operator")
@@ -169,7 +182,7 @@ def device_poll(request, device_id):
         {
             "ok": cfg.last_status == "OK",
             "error": cfg.last_error,
-            "snmp": serializers.device_snmp_json(cfg, default_prof, uc.cpu_threshold()),
+            "snmp": _device_readings(cfg, default_prof, uc.cpu_threshold()),
         }
     )
 

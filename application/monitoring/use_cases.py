@@ -39,6 +39,21 @@ class DashboardUseCases:
             raise ValidationError(f"Ping at most {rules.PING_IDS_MAX} devices at a time")
         return self.pings.ping(ids)
 
+    def device_outage(self, device_id, *, snmp_failed, failed_since):
+        """Prefer the monitor's current outage. A failed poll alone only describes SNMP."""
+        now = self.clock()
+        up, stamp = self.pings.device_state(device_id)
+        if up is False:
+            source = "ping"
+            started = datetime.fromtimestamp(stamp, now.tzinfo) if stamp is not None else None
+        elif snmp_failed:
+            source, started = "snmp", failed_since
+        else:
+            return None
+        if not started or started > now:
+            return {"source": source, "since": None, "seconds": None}
+        return {"source": source, "since": started, "seconds": int((now - started).total_seconds())}
+
     # ---------- Dashboard cards ----------
     def uptime(self, hours=24):
         """[{ts, total, up, avg_ms}] for the uptime chart, oldest first, at most rules.CHART_POINTS."""

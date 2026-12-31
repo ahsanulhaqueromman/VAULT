@@ -59,6 +59,7 @@ def _to_device_entity(row) -> DeviceSnmp:
         os_version=row.os_version,
         uptime_cs=row.uptime_cs,
         last_poll_at=row.last_poll_at,
+        failed_since=row.failed_since,
         last_status=row.last_status,
         last_error=row.last_error,
         port_count=row.port_count,
@@ -247,6 +248,7 @@ class DjangoSnmpRepository:
             "os_version": cfg.os_version[:160],
             "uptime_cs": max(0, min(9223372036854775807, int(cfg.uptime_cs))) if cfg.uptime_cs is not None else None,
             "last_poll_at": cfg.last_poll_at,
+            "failed_since": None,
             "last_status": cfg.last_status[:16],
             "last_error": cfg.last_error[:255],
             "port_count": max(0, min(2147483647, int(cfg.port_count or 0))),
@@ -282,6 +284,10 @@ class DjangoSnmpRepository:
                     return _to_device_entity(prev)
                 if prev and prev.last_poll_at and prev.last_poll_at > cfg.last_poll_at:
                     raise Conflict("A newer poll is already available")
+                if cfg.last_status == "FAILED":
+                    # Use the locked row, not the state read before polling.
+                    since = prev.failed_since if prev and prev.last_status == "FAILED" else None
+                    defaults["failed_since"] = since or cfg.last_poll_at
                 # Polls own measurements only. Settings and reboot acknowledgments may have
                 # changed since the snapshot was read, including during a failed poll.
             elif reset_snapshot:
@@ -291,7 +297,7 @@ class DjangoSnmpRepository:
                 # A poll or acknowledgement may have committed since the settings were read.
                 defaults = settings
                 if not cfg.enabled:
-                    defaults.update(psu_alert_open=False, slot_alert_open=False,
+                    defaults.update(failed_since=None, psu_alert_open=False, slot_alert_open=False,
                                     cpu_alert_open=False, temp_alert_open=False)
             if snapshot is not None:
                 # A master change may expose a different member's serial. It

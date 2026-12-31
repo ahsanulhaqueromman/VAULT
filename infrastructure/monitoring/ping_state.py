@@ -1,6 +1,7 @@
 """PostgreSQL-backed ping cache. Only the fixed keys in cache_keys are stored."""
 from datetime import timedelta
 
+from django.db.models import Func, JSONField, Value
 from django.utils import timezone
 
 from infrastructure.monitoring.cache_keys import DOWN_SINCE_KEY, EVENTS_KEY, FAILS_KEY, LATEST_KEY
@@ -18,6 +19,16 @@ class PingCache:
     def get(key):
         return (PingState.objects.filter(pk=key, expires_at__gt=timezone.now())
                 .values_list("value", flat=True).first())
+
+    @staticmethod
+    def device_state(device_id):
+        # One statement sees both keys from the same sweep. Extract only this
+        # device in PostgreSQL, using the numeric ID as an object key.
+        field = Func("value", Value(str(device_id)), function="jsonb_extract_path", output_field=JSONField())
+        rows = PingState.objects.filter(pk__in=(LATEST_KEY, DOWN_SINCE_KEY), expires_at__gt=timezone.now())
+        values = dict(rows.values_list("pk", field))
+        up = (values.get(LATEST_KEY) or {}).get("up")
+        return up, values.get(DOWN_SINCE_KEY) if up is False else None
 
     @staticmethod
     def set(key, value, timeout):

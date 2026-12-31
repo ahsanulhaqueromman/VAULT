@@ -85,6 +85,9 @@ class ServerHealth:
 
 
 class PingMonitor:
+    def device_state(self, device_id):
+        return ping_cache.device_state(device_id)
+
     def latest(self):
         return ping_cache.get(LATEST_KEY)
 

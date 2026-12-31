@@ -61,6 +61,7 @@ class DeviceSnmp:
     os_version: str = ""
     uptime_cs: Optional[int] = None
     last_poll_at: Optional[datetime] = None
+    failed_since: Optional[datetime] = None
     last_status: str = ""               # "", "OK", "FAILED", "UNCONFIGURED"
     last_error: str = ""
     port_count: int = 0

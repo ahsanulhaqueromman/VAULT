@@ -953,7 +953,43 @@
     </div>`;
   }
 
-  function renderDeviceSnmp() {
+  function downtime(seconds, totalHours = false) {
+    if (!Number.isFinite(seconds) || seconds < 0) return "";
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 1) return "Under 1 min";
+    if (totalHours) {
+      const hours = Math.floor(minutes / 60);
+      return (hours ? hours + (hours === 1 ? " hour " : " hours ") : "") + minutes % 60 + " min";
+    }
+    const days = Math.floor(minutes / 1440);
+    const hours = Math.floor(minutes / 60) % 24;
+    return [days ? days + (days === 1 ? " day" : " days") : "",
+            hours || days ? hours + "h" : "", minutes % 60 + "m"].filter(Boolean).join(" ");
+  }
+
+  function outageNotice(s) {
+    const incident = s.outage;
+    const down = incident?.source === "ping";
+    const failed = s.enabled !== false && s.last_status === "FAILED";
+    if (!down && !failed) return {banner:"", item:""};
+    const since = incident?.since ? fmtBdDateTime(incident.since) + " BDT" : "";
+    const elapsed = since && downtime(incident.seconds);
+    const label = down ? "Device down" : "SNMP poll failed";
+    const reason = failed ? displayError(s.last_error, "SNMP did not return a valid response.") : "";
+    const message = [down ? "No ping response" : "", reason, failed && s.uptime_text ? "Showing last-known readings" : ""].filter(Boolean).join(" · ");
+    const banner = `<div class="snmp-alert-bar sev-bad snmp-outage" role="status" aria-atomic="true">
+      <span class="snmp-ab-ic" aria-hidden="true">${IC.alert}</span>
+      <div class="snmp-ab-tx"><b>${label}</b><span>${esc(message)}</span></div>
+      ${elapsed ? `<b class="snmp-elapsed">${down ? "Down for" : "Failing for"} ${elapsed}</b>` : ""}
+    </div>`;
+    const item = `<div class="snmp-ms-item snmp-since"><small>${down ? "Down since" : "SNMP failing since"}</small>
+      <b>${esc(since || "Start time unknown")}</b>
+      ${elapsed ? `<span class="snmp-total-hours">${down ? "Down for" : "Failing for"} ${downtime(incident.seconds, true)}</span>` : ""}
+    </div>`;
+    return {banner, item};
+  }
+
+  function renderDeviceSnmp(healthOnly = false) {
     if (!curSnmp) return;
     const s = curSnmp;
     renderTabBadgeAndGlance(s);
@@ -995,18 +1031,13 @@
         </div>`
       : "";
 
-    const errorBar = s.last_status === "FAILED" && s.last_error
-      ? `<div class="snmp-alert-bar sev-bad" role="alert">
-          <span class="snmp-ab-ic">${IC.alert}</span>
-          <div class="snmp-ab-tx"><b>Last Poll Failed · Showing last-known readings</b><span>${esc(displayError(s.last_error,"The device did not return a valid response."))}</span></div>
-        </div>`
-      : "";
+    const outage = outageNotice(s);
 
     const unconfigured = !s.last_status && !s.effective_profile_name && !s.has_override
       ? `<div class="snmp-hint-bar"><span>No SNMP profile or device credential override is assigned yet.</span>${isOp() ? '<button type="button" class="link" data-snmp-cfg>Configure SNMP</button>' : ""}</div>`
       : "";
 
-    snmpBox.innerHTML = `<div class="card snmp-card-panel">
+    const health = `<div class="card snmp-card-panel">
         <div class="snmp-head">
           <div class="snmp-title">
             <span class="snmp-head-ic">${IC.pulse}</span>
@@ -1020,17 +1051,50 @@
             <button type="button" class="b p snmp-btn-ic" data-snmp-poll>${IC.refresh}<span>Poll SNMP</span></button>
           </div>` : ""}
         </div>
-        ${rebootBanner}${alertBar}${errorBar}${unconfigured}
+        ${rebootBanner}${alertBar}${outage.banner}${unconfigured}
         ${healthCardsHTML(s)}
         ${slotsPanelHTML(s)}
         <div class="snmp-meta-strip">
           <div class="snmp-ms-item"><small>SNMP Profile</small><b title="${esc(cfgLabel + overrideText)}">${esc(cfgLabel)}${s.effective_version ? ` <span class="tag">${s.effective_version === "v3" ? "v3" : "v2c"}</span>` : ""}${s.has_override ? ' <span class="tag">Override</span>' : ""}${!s.enabled ? ' <span class="tag">Disabled</span>' : ""}</b></div>
           <div class="snmp-ms-item"><small>Model</small><b title="${esc(modelLabel)}">${esc(modelLabel)}</b></div>
-          <div class="snmp-ms-item"><small>Uptime</small><b class="m">${esc(s.uptime_text || "-")}</b></div>
+          <div class="snmp-ms-item"><small>${outage.item ? "Last known uptime" : "Uptime"}</small><b class="m">${esc(s.uptime_text || "-")}</b></div>
+          ${outage.item}
           <div class="snmp-ms-item"><small>Last Polled</small><b>${s.last_poll_at ? esc(fmtBdDateTime(s.last_poll_at)) : "Never"}</b></div>
         </div>
-      </div>
-      ${portsCardHTML(s)}`;
+      </div>`;
+    const previous = snmpBox.querySelector(".snmp-card-panel");
+    if (healthOnly && previous) {
+      const focused = previous.contains(document.activeElement)
+        ? document.activeElement.getAttributeNames().find(name => name.startsWith("data-snmp-"))
+        : null;
+      previous.outerHTML = health;
+      if (focused) snmpBox.querySelector(`[${focused}]`)?.focus({preventScroll:true});
+    } else snmpBox.innerHTML = health + portsCardHTML(s);
+  }
+
+  // This endpoint only reads the latest stored observations. Leave the live
+  // interfaces, their keyboard focus and the user's current page untouched.
+  let checkingHealth = false;
+  async function refreshHealth() {
+    if (checkingHealth || document.hidden || activeDpTab !== "snmp" || !curSnmp) return;
+    const before = curSnmp;
+    const panel = snmpBox.querySelector(".snmp-card-panel");
+    if (!panel || panel.querySelector("[aria-busy=true]")) return;
+    checkingHealth = true;
+    try {
+      const data = await api(`/api/snmp/devices/${curDeviceId}`);
+      if (before !== curSnmp || activeDpTab !== "snmp" || !panel.isConnected || panel.querySelector("[aria-busy=true]")) return;
+      if (JSON.stringify(before) === JSON.stringify(data) && !panel.dataset.refreshFailed) return;
+      curSnmp = data;
+      renderDeviceSnmp(true);
+    } catch {
+      panel.dataset.refreshFailed = "true";
+      panel.querySelectorAll(".snmp-elapsed,.snmp-total-hours").forEach(el => {
+        el.textContent = "Refresh unavailable";
+      });
+    } finally {
+      checkingHealth = false;
+    }
   }
 
   async function fetchLive(fresh = false, preferCached = !fresh) {
@@ -1182,6 +1246,8 @@
   }
 
   if (snmpBox) {
+    setInterval(refreshHealth, 60000);
+    document.addEventListener("visibilitychange", refreshHealth);
     snmpBox.addEventListener("click", async e => {
       if (e.target.closest("[data-snmp-jump]")) {
         const ports = snmpBox.querySelector(".snmp-ports-card");

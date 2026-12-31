@@ -1652,6 +1652,35 @@ class BrowserSmokeTests(unittest.TestCase):
         result.first.wait_for()
         return result
 
+    def test_device_down_since_and_snmp_only_recovery(self):
+        state = dict(enabled=True, effective_profile_name="test", model_name="ASR1002",
+                     last_poll_at="2026-12-31 16:08:00", uptime_text="13h 4m",
+                     last_status="FAILED", last_error="SNMP timeout",
+                     outage=dict(source="ping", since="2026-12-29 13:04:00", seconds=183840))
+        self.open_live_ports([dict(name="Eth1", is_physical=True, oper_status="up")], state)
+        panel = self.page.locator(".snmp-card-panel")
+        expect(panel.locator(".snmp-since")).to_contain_text("29 Dec 2026, 01:04 PM BDT")
+        expect(panel.locator(".snmp-outage")).to_contain_text("Device down")
+        expect(panel.locator(".snmp-elapsed")).to_have_text("Down for 2 days 3h 4m")
+        expect(panel.locator(".snmp-since .snmp-total-hours")).to_have_text("Down for 51 hours 4 min")
+        expect(panel.locator(".snmp-meta-strip")).to_contain_text("31 Dec 2026, 04:08 PM")
+        for width in (1024, 390, 320):
+            self.page.set_viewport_size({"width":width, "height":860})
+            self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"), width)
+            self.assertTrue(panel.locator(".snmp-since b").evaluate("e=>e.scrollWidth<=e.clientWidth"))
+        self.page.route("**/api/snmp/devices/1", lambda route: route.fulfill(json=state))
+        state["outage"] = dict(source="snmp", since="2026-12-31 16:08:00", seconds=60)
+        self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(panel.locator(".snmp-elapsed")).to_have_text("Failing for 1m")
+        expect(panel.locator(".snmp-total-hours")).to_have_text("Failing for 1 min")
+        expect(panel.locator(".snmp-outage")).not_to_contain_text("Device down")
+        state.update(outage=None, last_status="OK", last_error="")
+        self.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(panel.locator(".snmp-outage")).to_have_count(0)
+        expect(panel.locator(".snmp-since")).to_have_count(0)
+        self.assertEqual(len(self._live_requests), 1)
+        self.assert_no_page_errors()
+
     def test_snmp_counters_vlan_and_neighbor_panels_are_removed(self):
         self.open_live_ports([dict(name="Eth1", is_physical=True, oper_status="up",
                                    in_errors=0, out_errors=None, in_discards=7, out_discards=1,
@@ -2218,6 +2247,37 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertTrue(self.page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         self.page.keyboard.press("Escape")
         self.assertFalse(self.page.locator("#repPdf").is_visible())
+        self.assert_no_page_errors()
+
+    def test_dad_new_filter_clears_previous_results_and_pager_while_pending(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        pending = []
+        report = dict(total=11, priority=0, minutes=20, page=1, pages=2, size=10,
+                      coverage=dict(devices=2, total=2, addresses=22),
+                      groups=[dict(address="192.0.2.1", members=[], count=2, up=0)])
+
+        def respond(route):
+            if "subnet=" in route.request.url:
+                pending.append(route)
+            else:
+                route.fulfill(json=report)
+
+        self.page.route("**/api/snmp/duplicate-ips?*", respond)
+        self.page.goto(f"{BASE_URL}/ip-search")
+        results = self.page.locator("#sdResults")
+        expect(results.locator("[data-pg='2']")).to_be_enabled()
+        self.page.locator("#sdSubnet").fill("198.51.100.0/24")
+        with self.page.expect_request("**/api/snmp/duplicate-ips?*subnet=*"):
+            self.page.locator("#sdSubnet").press("Enter")
+        expect(results).to_have_attribute("aria-busy", "true")
+        expect(results).to_be_empty()
+        expect(self.page.locator("#sdSummary")).to_have_text("Checking duplicate IPs…")
+        expect(self.page.locator('[data-sd-tier="all"]')).to_have_text("All")
+        self.assertEqual(len(pending), 1)
+        self.assertIn("page=1", pending[0].request.url)
+        pending[0].fulfill(json={**report, "total":0, "groups":[], "pages":1})
+        expect(results).to_contain_text("No duplicate IPs")
+        expect(results).not_to_have_attribute("inert", "")
         self.assert_no_page_errors()
 
     def test_dad_ignore_restore_and_snmp_interface_filter(self):

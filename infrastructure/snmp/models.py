@@ -57,6 +57,7 @@ class DeviceSnmp(models.Model):
     os_version = models.CharField(max_length=160, blank=True, default="")
     uptime_cs = models.BigIntegerField(null=True, blank=True)
     last_poll_at = models.DateTimeField(null=True, blank=True)
+    failed_since = models.DateTimeField(null=True, blank=True)
     last_status = models.CharField(max_length=16, blank=True, default="")
     last_error = models.CharField(max_length=255, blank=True, default="")
     port_count = models.PositiveIntegerField(default=0)

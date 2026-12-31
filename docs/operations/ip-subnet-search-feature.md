@@ -1,9 +1,23 @@
 # IP search and conflict analysis on the testing branch
 
 Use a disposable PostgreSQL database with the normal VAULT environment.
-Apply migrations through `snmp.0018_duplicate_history_and_ignores`. Refresh static files
+Apply migrations through `snmp.0019_devicesnmp_failed_since`. Refresh static files
 and restart the test web process and existing background worker. No additional
 daemon or network writer is needed. The first pass builds the index incrementally.
+
+See [backup compression](backup-compression.md) for the optional storage setting.
+
+## Device availability
+
+In **Device details → Hardware & Ports**, **Down since** is the time the ping
+monitor first recorded the current outage. It may be later than the actual
+loss of connectivity. **SNMP failing since** tracks consecutive failed inventory
+polls separately. A successful poll, disabling SNMP or changing the device IP
+clears that timer. A failed poll saved before the migration has no reliable
+start time. The first new failure starts tracking it.
+
+The displayed times use Bangladesh time. While the tab is visible the page
+checks stored readings every minute without starting a new SNMP poll.
 
 ## Search scope
 

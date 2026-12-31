@@ -2588,6 +2588,8 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .snmp-ab-ic{flex:none;display:grid;place-items:center}
 .snmp-ab-tx{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;min-width:0;flex:1;font-size:13px}
 .snmp-ab-tx b{font-weight:700}
+.snmp-outage .snmp-ab-tx{flex:1 1 320px;overflow-wrap:anywhere}
+.snmp-elapsed{border:1px solid color-mix(in srgb,var(--bad) 27%,var(--line));border-radius:var(--r-sm);background:var(--panel);padding:5px 10px;font-size:13px;line-height:1.4;font-variant-numeric:tabular-nums}
 .snmp-hint-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:16px;border-radius:var(--r-sm);border:1px dashed var(--line-2);background:var(--soft);font-size:13px;color:var(--mute)}
 
 /* 4 Equal-Height Telemetry Cards (aligned with VAULT .kpi chip palette) */
@@ -2675,6 +2677,7 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 /* Single-row metadata footer strip */
 .snmp-meta-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 18px;padding:14px 18px;border:1px solid var(--line);border-radius:var(--r-sm);background:linear-gradient(180deg,var(--soft),color-mix(in srgb,var(--soft) 60%,var(--panel)));box-shadow:inset 0 1px 0 light-dark(rgba(255,255,255,.75),rgba(255,255,255,.03))}
 @media (min-width:1025px){
+  .snmp-meta-strip:has(.snmp-since){grid-template-columns:1.1fr .8fr .9fr 1.2fr 1.1fr}
   .snmp-meta-strip>.snmp-ms-item+.snmp-ms-item{border-left:1px solid var(--line);padding-left:18px}
 }
 .snmp-ms-item{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;min-width:0}
@@ -2682,6 +2685,21 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 .snmp-ms-item b{font-size:13.5px;font-weight:650;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .snmp-ms-item b.m{font-family:var(--mono);font-variant-numeric:tabular-nums}
 .snmp-ms-item .tag{margin-left:4px;font-size:10.5px;padding:1px 6px}
+.snmp-ms-item.snmp-since :is(small,b){color:var(--bad-ink)}
+.snmp-meta-strip:has(.snmp-since) .snmp-ms-item{align-content:start}
+.snmp-total-hours{color:var(--bad-ink);font-size:12.5px;font-weight:650;line-height:1.4;font-variant-numeric:tabular-nums}
+.snmp-ms-item.snmp-since small{display:flex;gap:6px;align-items:center}
+.snmp-since small::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--bad);flex:none}
+.snmp-meta-strip:has(.snmp-since) .snmp-ms-item b{white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+@media (min-width:501px) and (max-width:1024px){
+  .snmp-meta-strip .snmp-since{grid-column:1/-1;grid-row:1;border-bottom:1px solid var(--line);padding-bottom:10px}
+}
+@media (max-width:600px){
+  .snmp-alert-bar.snmp-outage{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start}
+  .snmp-outage .snmp-ab-ic{margin-top:2px}
+  .snmp-outage .snmp-ab-tx{display:grid;line-height:1.5}
+  .snmp-elapsed{grid-column:2;justify-self:start}
+}
 
 /* Ports table & Settings profile card */
 .snmp-live-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px}
