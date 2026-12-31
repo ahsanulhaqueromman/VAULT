@@ -841,7 +841,7 @@ class SnmpUseCases:
         return now, minutes
 
     def search_ips(self, *, query, page=1, size=10, suggest=False, kind="all", direction="asc",
-                   include_config=False, destinations_only=False):
+                   include_config=False, destinations_only=False, owner_id=None):
         if any(type(value) is not bool for value in (suggest, include_config, destinations_only)):
             raise ValidationError("Invalid search option")
         if destinations_only:
@@ -858,7 +858,8 @@ class SnmpUseCases:
         now, minutes = self._ip_window()
         report = self.repo.search_ips(since=now-timedelta(minutes=minutes), now=now, query=parsed,
                                       page=page, size=size, suggest=suggest, kind=kind, minutes=minutes, direction=direction,
-                                      include_config=include_config or kind == "configured", destinations_only=destinations_only)
+                                      include_config=include_config or kind == "configured", destinations_only=destinations_only,
+                                      owner_id=owner_id)
         return {**report, "minutes": minutes}
 
     def duplicate_ips(self, *, query="", tier="all", page=1, group=None, subnet="", size=10):

@@ -750,11 +750,24 @@ def verify_snapshot(device, filename):
     return status, message
 
 
-def checked_snapshot(path):
-    """Return the exact bytes checked, only for a usable snapshot."""
+def checked_snapshot(path, *, max_stored_bytes=None):
+    """Return exact checked bytes; bounded callers can reject oversized input before decrypting."""
     sidecar = path.with_suffix(path.suffix + ".sha256")
     try:
-        raw = path.read_bytes()
+        if max_stored_bytes is None:
+            raw = path.read_bytes()
+        else:
+            with path.open("rb") as stream:
+                size = os.fstat(stream.fileno()).st_size
+                if size > max_stored_bytes:
+                    return "too-large", "Stored configuration exceeds the index byte budget", None
+                # Allocate based on the opened file's size, not the possibly
+                # much larger configured allowance; still reject if it grew.
+                raw = stream.read(size + 1)
+            if len(raw) > max_stored_bytes:
+                return "too-large", "Stored configuration exceeds the index byte budget", None
+            if len(raw) != size:
+                return "unreadable", "Configuration changed while reading", None
         digest = hashlib.sha256(raw)
         try:
             plain = envelope.open_snapshot(raw)

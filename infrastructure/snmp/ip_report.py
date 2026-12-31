@@ -4,7 +4,7 @@ from datetime import timedelta
 import json
 from ipaddress import ip_address, ip_network
 
-from django.db import connection, transaction
+from django.db import DatabaseError, connection, transaction
 from django.db.models import (
     Case,
     CharField,
@@ -219,15 +219,22 @@ def _port_evidence(items, since, now):
 
 
 def search_ips(since, now, query, page, size, suggest, kind="all", minutes=35, direction="asc",
-               include_config=False, destinations_only=False):
+               include_config=False, destinations_only=False, owner_id=None):
     # Counts, sorted keys and their details must describe the same publication.
     # In an existing transaction its caller owns the isolation level.
+    from infrastructure.snmp.search_limits import search_budget, translate_search_timeout
+
     standalone = connection.get_autocommit()
-    with transaction.atomic():
-        if standalone:
-            with connection.cursor() as cursor:
-                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        return _search(since, now, query, page, size, suggest, kind, direction, include_config, destinations_only)
+    try:
+        with transaction.atomic():
+            if standalone:
+                with connection.cursor() as cursor:
+                    cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            with search_budget(connection, owner_id=owner_id, suggest=suggest, standalone=standalone):
+                return _search(since, now, query, page, size, suggest, kind, direction,
+                               include_config, destinations_only)
+    except DatabaseError as exc:
+        translate_search_timeout(exc)
 
 
 def _evidence_filters(query):
@@ -468,11 +475,10 @@ def _search(since, now, query, page, size, suggest, kind, direction, include_con
     else:
         devices = assignment_stats["devices"] if ic else 0
     coverage = _coverage(rows)
-    from infrastructure.snmp.models import RouteSnapshot
+    from infrastructure.snmp.route_report import backup_index_status_counts
 
-    coverage["unsupported"] = RouteSnapshot.objects.filter(
-        source="backup", status__in=["failed", "no-prefixes"]
-    ).count()
+    coverage["backup_index_statuses"] = backup_index_status_counts(now)
+    coverage["unsupported"] = sum(coverage["backup_index_statuses"].values())
     route_entries = RouteEntry.objects.filter(snapshot_id=OuterRef("pk"), protocol__in=("Static", *BGP))
     coverage.update(backup.aggregate(indexed=Count("pk"), backup_route_devices=Count("pk", filter=Exists(route_entries))))
     return {

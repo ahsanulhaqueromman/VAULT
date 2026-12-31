@@ -5,8 +5,12 @@ from functools import wraps
 import ipaddress
 import logging
 import json
+import shutil
+import tempfile
 from tempfile import SpooledTemporaryFile
+from time import monotonic
 
+from django.conf import settings
 from django.db import connection, transaction
 from django.db.models import (
     BigIntegerField,
@@ -19,6 +23,7 @@ from django.db.models import (
     GenericIPAddressField,
     OuterRef,
     Q,
+    Subquery,
     Value,
 )
 from django.db.models.functions import Cast, Upper, NullIf
@@ -34,11 +39,50 @@ from infrastructure.snmp.models import RouteEntry, RouteSnapshot
 
 logger = logging.getLogger("dbms")
 BACKUP_INDEX_VERSION = 2
-MAX_BACKUP_BYTES = 128 * 1024 * 1024
-# Allow for Fernet base64 expansion and envelope metadata.
-MAX_STORED_BYTES = (MAX_BACKUP_BYTES * 4 // 3) + 4096
-MAX_BACKUP_ROUTES = 1_000_000
+# Hard safety ceilings; the default settings remain conservative. An operator
+# can raise the per-file budget without having to alter code or a valid backup.
+MAX_BACKUP_BYTES = 256 * 1024 * 1024
+MAX_BACKUP_ROUTES = 3_000_000
+MAX_STAGE_BYTES = 4096 * 1024 * 1024
+STAGING_DISK_RESERVE_BYTES = 256 * 1024 * 1024
 BACKUP_BATCH = 100
+BACKUP_BATCH_SECONDS = 60
+LIMIT_FAILURES = ("limit-size", "limit-facts", "limit-staging", "invalid-backup")
+UNUSABLE_RECOVERY_STATES = ("missing", "mismatch", "invalid", "empty", "incomplete", "unreadable")
+
+
+class IndexBudgetExceeded(ValueError):
+    """Only fixed reason codes are logged, never source configuration text."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def _fact_limit():
+    return min(MAX_BACKUP_ROUTES, settings.IP_BACKUP_MAX_FACTS)
+
+
+class _StagingBudget:
+    """Account for the combined normalized and deferred-binding spill files."""
+    def __init__(self):
+        self.limit = min(MAX_STAGE_BYTES, settings.IP_BACKUP_STAGE_BYTES)
+        self.used = 0
+        self.check_at = 2 * 1024 * 1024
+
+    def write(self, stream, value):
+        line = json.dumps(value).encode("utf-8") + b"\n"
+        total = self.used + len(line)
+        if total > self.limit:
+            raise IndexBudgetExceeded("limit-staging")
+        if total >= self.check_at:
+            # Don't fill the disk during staging. The reserve also leaves room
+            # for other processes; COPY and the database still require space.
+            if shutil.disk_usage(tempfile.gettempdir()).free < STAGING_DISK_RESERVE_BYTES:
+                raise IndexBudgetExceeded("limit-staging")
+            self.check_at = total + 8 * 1024 * 1024
+        stream.write(line)
+        self.used = total
 
 
 def _single_worker(lock_id):
@@ -62,7 +106,7 @@ def _single_worker(lock_id):
     return decorate
 
 
-def _valid_points(folder=None):
+def _valid_points(folder=None, *, include_unusable=False):
     replaced = Replacement.objects.filter(
         device_id=OuterRef("device_id"), detected_at__gt=OuterRef("collected_at")
     )
@@ -75,14 +119,14 @@ def _valid_points(folder=None):
     )
     if folder:
         collisions = collisions.filter(key=Upper(Value(folder)))
-    return (
+    points = (
         RecoveryPoint.objects.filter(
             ~Exists(replaced), device__ip=F("ip"), collected_at__gte=F("device__created_at")
         )
         .alias(folder_key=Upper("folder"))
         .exclude(folder_key__in=collisions)
-        .exclude(state__in=("missing", "mismatch", "invalid", "empty", "incomplete", "unreadable"))
     )
+    return points if include_unusable else points.exclude(state__in=UNUSABLE_RECOVERY_STATES)
 
 
 def _entry_values(row):
@@ -140,15 +184,16 @@ def publish(device_id, ip, status, rows, captured_at, *, folder, file, staged=No
 class _BindingBuffer:
     """Replay pending interface facts after VRF and sharing metadata is known."""
 
-    def __init__(self, stream):
+    def __init__(self, stream, budget):
         self.stream = stream
         self.count = 0
+        self.budget = budget
 
     def append(self, row):
         self.count += 1
-        if self.count > MAX_BACKUP_ROUTES:
-            raise ValueError("Too many interface assignments")
-        self.stream.write(json.dumps(vars(row)) + "\n")
+        if self.count > _fact_limit():
+            raise IndexBudgetExceeded("limit-facts")
+        self.budget.write(self.stream, vars(row))
 
     def __iter__(self):
         self.stream.seek(0)
@@ -158,12 +203,14 @@ class _BindingBuffer:
 
 def _stage_backup(plain, vendor, staged):
     count = 0
-    with SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode="w+t", encoding="utf-8") as pending:
-        facts = indexed_inventory(plain, vendor, bindings=_BindingBuffer(pending))
+    budget = _StagingBudget()
+    limit = _fact_limit()
+    with SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode="w+b") as pending:
+        facts = indexed_inventory(plain, vendor, bindings=_BindingBuffer(pending, budget))
         for count, row in enumerate(facts, 1):
-            if count > MAX_BACKUP_ROUTES:
-                raise ValueError("Backup exceeds occurrence budget")
-            staged.write(json.dumps(_entry_values(row)) + "\n")
+            if count > limit:
+                raise IndexBudgetExceeded("limit-facts")
+            budget.write(staged, _entry_values(row))
     staged.seek(0)
     return "ready" if count else "no-prefixes"
 
@@ -175,19 +222,32 @@ def index_backup(point):
             return
         # Parse before locking the device. Only masked, normalized rows spill
         # to a private temporary file. Never publish a partial parse.
-        with SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode="w+t", encoding="utf-8") as staged:
+        with SpooledTemporaryFile(max_size=2 * 1024 * 1024, mode="w+b") as staged:
+            plain_limit = min(MAX_BACKUP_BYTES, settings.IP_BACKUP_MAX_BYTES)
+            # Allow Fernet base64 expansion and envelope metadata. Bound the
+            # actual read as well as the stat check in case an external actor
+            # replaces the file between them.
+            stored_limit = (plain_limit * 4 // 3) + 4096
             try:
                 path = storage.resolve(point.folder, point.file)
-                if path.stat().st_size > MAX_STORED_BYTES:
-                    raise ValueError("Backup exceeds stored size budget")
-                verified, _, plain = storage.checked_snapshot(path)
-                if verified not in ("verified", "unverified") or plain is None or len(plain) > MAX_BACKUP_BYTES:
-                    raise ValueError("Backup integrity or size check failed")
+                if path.stat().st_size > stored_limit:
+                    raise IndexBudgetExceeded("limit-size")
+                verified, _, plain = storage.checked_snapshot(path, max_stored_bytes=stored_limit)
+                if verified == "too-large" or (plain is not None and len(plain) > plain_limit):
+                    raise IndexBudgetExceeded("limit-size")
+                if verified not in ("verified", "unverified") or plain is None:
+                    raise IndexBudgetExceeded("invalid-backup")
                 status = _stage_backup(plain, point.device.device_type, staged)
-                del plain
+            except IndexBudgetExceeded as exc:
+                status = exc.code
             except (OSError, ApiError, ValueError, IndexError, OverflowError):
                 status = "failed"
-                logger.warning("Backup route indexing unavailable for device %s", point.device_id)
+            finally:
+                # Do not retain the plaintext during database publication,
+                # including the failed parse path.
+                plain = None
+            if status not in ("ready", "no-prefixes"):
+                logger.warning("Backup route indexing unavailable for device %s (%s)", point.device_id, status)
             if _valid_points(point.folder).filter(device_id=point.device_id, **identity).exists():
                 publish(
                     point.device_id, point.ip, status, (), point.captured_at,
@@ -215,7 +275,8 @@ def _record_index_failure(point):
 @_single_worker(0x5641554C544942)
 def backup_route_tick():
     """Bounded incremental indexing; no original backup files modified."""
-    matching = RouteSnapshot.objects.filter(
+    now = timezone.now()
+    same_file = RouteSnapshot.objects.filter(
         device_id=OuterRef("device_id"),
         source="backup",
         index_version=BACKUP_INDEX_VERSION,
@@ -223,13 +284,20 @@ def backup_route_tick():
         folder=OuterRef("folder"),
         file=OuterRef("file"),
         captured_at=OuterRef("captured_at"),
-    ).filter(
-        Q(status__in=("ready", "no-prefixes"))
-        | Q(status="failed", checked_at__gte=timezone.now() - timedelta(minutes=15))
     )
-    for point in (
-        _valid_points().filter(~Exists(matching)).select_related("device").order_by("device_id")[:BACKUP_BATCH]
-    ):
+    matching = same_file.filter(
+        Q(status__in=("ready", "no-prefixes"))
+        | Q(status="failed", checked_at__gte=now - timedelta(minutes=15))
+        | Q(status__in=LIMIT_FAILURES, checked_at__gte=now - timedelta(hours=1))
+    )
+    # Process new backups before retrying expensive failed files, and yield
+    # after the time budget between files instead of occupying the worker with
+    # an arbitrarily long batch. Individual complete snapshots remain atomic.
+    points = (_valid_points().filter(~Exists(matching)).select_related("device")
+              .annotate(last_index_attempt=Subquery(same_file.values("checked_at")[:1]))
+              .order_by(F("last_index_attempt").asc(nulls_first=True), "device_id")[:BACKUP_BATCH])
+    deadline = monotonic() + BACKUP_BATCH_SECONDS
+    for point in points:
         try:
             index_backup(point)
         except Exception:
@@ -239,10 +307,11 @@ def backup_route_tick():
                 _record_index_failure(point)
             except Exception:
                 logger.warning("Could not record IP indexing failure for device %s", point.device_id)
+        if monotonic() >= deadline:
+            break
 
 
-def backup_snapshots(now):
-    """Only current, valid recovery points can supply indexed evidence."""
+def _current_backup_snapshots(now):
     point = _valid_points().filter(
         device_id=OuterRef("device_id"),
         ip=OuterRef("device_ip"),
@@ -250,10 +319,31 @@ def backup_snapshots(now):
         file=OuterRef("file"),
         captured_at=OuterRef("captured_at"),
     )
-    backup = RouteSnapshot.objects.filter(
-        source="backup", status="ready", device_ip=F("device__ip"), captured_at__lte=now
+    return RouteSnapshot.objects.filter(
+        source="backup", device_ip=F("device__ip"), captured_at__lte=now
     ).filter(Exists(point))
-    return backup
+
+
+def backup_snapshots(now):
+    """Only current, valid recovery points can supply indexed evidence."""
+    return _current_backup_snapshots(now).filter(status="ready")
+
+
+def backup_index_status_counts(now):
+    """Failure reasons are current-file only; a superseded success/failure is not evidence."""
+    counts = dict(_current_backup_snapshots(now).order_by()
+                  .values("status").annotate(count=Count("pk")).values_list("status", "count"))
+    totals = _valid_points(include_unusable=True).filter(captured_at__lte=now).aggregate(
+        usable=Count("pk", filter=~Q(state__in=UNUSABLE_RECOVERY_STATES)),
+        invalid=Count("pk", filter=Q(state__in=UNUSABLE_RECOVERY_STATES)),
+    )
+    not_indexed = totals["usable"] - sum(counts.values())
+    counts.pop("ready", None)
+    if not_indexed > 0:
+        counts["not-indexed"] = not_indexed
+    if totals["invalid"]:
+        counts["invalid-recovery"] = totals["invalid"]
+    return counts
 
 
 class InetOverlap(Func):

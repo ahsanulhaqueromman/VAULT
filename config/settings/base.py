@@ -272,6 +272,16 @@ SNMP_MAX_WALK_ROWS = max(5000, min(env_int("DBMS_SNMP_MAX_WALK_ROWS", 5000), 500
 SNMP_ADDRESS_WALK_PACKETS = max(256, min(env_int("DBMS_SNMP_ADDRESS_WALK_PACKETS", 256), 4096))
 SNMP_ADDRESS_WALK_SECONDS = max(15, min(env_int("DBMS_SNMP_ADDRESS_WALK_SECONDS", 15), 120))
 SNMP_POLL_DEADLINE_SECONDS = max(30, min(env_int("DBMS_SNMP_POLL_DEADLINE_SECONDS", 180), 600))
+# Keep the existing low-memory backup-index budgets by default. Larger deployments
+# may deliberately raise them; one bounded index worker stages rows on private disk.
+IP_BACKUP_MAX_FACTS = max(1000, min(env_int("DBMS_IP_BACKUP_MAX_FACTS", 1_000_000), 3_000_000))
+IP_BACKUP_MAX_BYTES = max(8, min(env_int("DBMS_IP_BACKUP_MAX_MIB", 128), 256)) * 1024 * 1024
+IP_BACKUP_STAGE_BYTES = max(64, min(env_int("DBMS_IP_BACKUP_STAGE_MIB", 1024), 4096)) * 1024 * 1024
+# Expensive searches share nonblocking DB advisory slots across web processes.
+IP_SEARCH_CONCURRENT = max(1, min(env_int("DBMS_IP_SEARCH_CONCURRENT", 4), 8))
+IP_SEARCH_PER_USER = max(1, min(env_int("DBMS_IP_SEARCH_PER_USER", 2), IP_SEARCH_CONCURRENT))
+IP_SEARCH_TIMEOUT_SECONDS = max(15, min(env_int("DBMS_IP_SEARCH_TIMEOUT_SECONDS", 90), 300))
+IP_SUGGEST_TIMEOUT_SECONDS = max(2, min(env_int("DBMS_IP_SUGGEST_TIMEOUT_SECONDS", 15), 60))
 SLOW_DEVICES = env_flag("DBMS_SLOW_DEVICES")          # more patient CLI handling for old switches
 # ---- patient backups (docs/architecture/BACKUP_RELIABILITY.md) ----
 # Reading a configuration: keep waiting while the device sends data; give up only after it was SILENT for

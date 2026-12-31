@@ -202,9 +202,10 @@ class SnmpReportTests(TestCase):
             file.write_text("ip route 198.51.100.0 255.255.255.0 Null0 name Customer 192.0.2.8\n")
             point = RecoveryPoint.objects.create(device=device, ip=device.ip, folder=root.name, file=file.name,
                                                  captured_at=now, collected_at=now, state="unverified")
-            with patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as read:
+            with patch.object(Path, "open", autospec=True, side_effect=Path.open) as read:
                 index_backup(point)
-                read.assert_called_once_with(file)
+                reads = [args for args, kwargs in read.call_args_list if args[0] == file]
+                self.assertEqual(reads, [(file, "rb")])
             result = self.search("198.51.100.20")
             self.assertEqual(result["rows"][0]["next_hop"], "")
             self.assertEqual(result["rows"][0]["state"], "backup")
@@ -959,12 +960,13 @@ ip route 0.0.0.0 0.0.0.0 192.0.2.254
                 now=timezone.now()
                 RecoveryPoint.objects.update_or_create(device=device,defaults=dict(ip=device.ip,folder=root.name,
                     file=file.name,captured_at=now,collected_at=now,state="unverified"))
-                with patch.object(Path,"read_bytes",autospec=True,side_effect=Path.read_bytes) as read:
+                with patch.object(Path,"open",autospec=True,side_effect=Path.open) as read:
                     backup_route_tick()
                     backup_route_tick()
                     self.assertEqual(self.search("10.55.0.0/24")["count"],0)
                     self.assertEqual(list(RouteSnapshot.objects.get(device=device,source="backup").entries.values_list("prefix",flat=True)),[f"10.55.0.{i}/32"])
-                    self.assertEqual(sum(args[0]==file for args,_ in read.call_args_list),1)
+                    self.assertEqual([args for args, _ in read.call_args_list if args[0] == file],
+                                     [(file, "rb")])
                 self.assertEqual(file.read_bytes(),raw)
 
     def test_configured_interfaces_and_suffix_matches_are_dated_and_separate(self):
@@ -1089,18 +1091,89 @@ access-list 10 permit host 198.51.100.10
             RouteSnapshot.objects.filter(pk=snapshot.pk).update(index_version=0)
             path = root / point.file
             path.write_text("ntp server 2001:db8::1\nip helper-address 10.77.0.2\n")
-            with patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as read:
+            from infrastructure.backups import repositories as storage
+            with patch.object(storage, "checked_snapshot", wraps=storage.checked_snapshot) as read:
                 backup_route_tick()
                 backup_route_tick()
-                read.assert_called_once_with(path)
+                self.assertEqual(read.call_count, 1)
+                self.assertEqual(read.call_args.args, (path,))
+                self.assertIn("max_stored_bytes", read.call_args.kwargs)
             row, = self.search("10.77.0.2", kind="reference")["rows"]
             self.assertEqual(row["details"], {"number": 2})
             self.assertEqual(self.search("2001:db8::1")["count"], 1)
             with patch("infrastructure.snmp.route_report.MAX_BACKUP_ROUTES", 1):
                 index_backup(point)
             snapshot.refresh_from_db()
-            self.assertEqual(snapshot.status, "failed")
+            self.assertEqual(snapshot.status, "limit-facts")
             self.assertFalse(snapshot.entries.exists())
+            coverage = self.search("2001:db8::1")["coverage"]
+            self.assertEqual(coverage["indexed"], 0)
+            self.assertEqual(coverage["backup_index_statuses"], {"limit-facts": 1})
+            self.assertEqual(coverage["unsupported"], 1)
+            self.assertEqual(path.read_text(), "ntp server 2001:db8::1\nip helper-address 10.77.0.2\n")
+
+            # Raising a deliberately low test budget recovers the same latest
+            # valid file in one atomic publication, not from a stale snapshot.
+            with self.settings(IP_BACKUP_MAX_FACTS=2_000_000):
+                index_backup(point)
+            snapshot.refresh_from_db()
+            self.assertEqual(snapshot.status, "ready")
+            self.assertEqual(snapshot.entries.count(), 2)
+
+            # A new backup that has not been indexed cannot claim old coverage.
+            point.file = "later.txt"
+            point.save(update_fields=["file"])
+            coverage = self.search("2001:db8::1")["coverage"]
+            self.assertEqual(coverage["indexed"], 0)
+            self.assertEqual(coverage["backup_index_statuses"], {"not-indexed": 1})
+            point.state = "mismatch"
+            point.save(update_fields=["state"])
+            coverage = self.search("2001:db8::1")["coverage"]
+            self.assertEqual(coverage["indexed"], 0)
+            self.assertEqual(coverage["backup_index_statuses"], {"invalid-recovery": 1})
+
+    def test_size_and_combined_stage_budgets_never_publish_partial_evidence(self):
+        device = self.save(1)
+        with TemporaryDirectory() as folder, self.settings(BACKUP_DIR=Path(folder)):
+            root = Path(folder) / device.name
+            root.mkdir()
+            text = "interface Gi0/1\n ip address 10.77.99.7/24\nip route 192.0.2.0 255.255.255.0 10.77.99.1\n"
+            point = self.config(device, text)
+            path = root / point.file
+            path.write_text(text)
+            for setting, reason in (("IP_BACKUP_MAX_BYTES", "limit-size"),
+                                    ("IP_BACKUP_STAGE_BYTES", "limit-staging")):
+                with self.settings(**{setting: 8}):
+                    index_backup(point)
+                snapshot = RouteSnapshot.objects.get(device=device, source="backup")
+                self.assertEqual(snapshot.status, reason)
+                self.assertFalse(snapshot.entries.exists())
+                coverage = self.search("192.0.2.1")["coverage"]
+                self.assertEqual(coverage["backup_index_statuses"], {reason: 1})
+                self.assertEqual(coverage["indexed"], 0)
+                self.assertEqual(path.read_text(), text)
+                index_backup(point)
+                snapshot.refresh_from_db()
+                self.assertEqual(snapshot.status, "ready")
+
+    def test_index_retries_do_not_starve_new_backups_and_limit_failures_back_off(self):
+        from infrastructure.snmp.route_report import backup_route_tick
+        first, second = self.save(1), self.save(2)
+        self.config(first, "ip route 10.10.0.0 255.255.0.0 Null0")
+        new = self.config(second, "ip route 10.20.0.0 255.255.0.0 Null0")
+        RouteSnapshot.objects.filter(device=first).update(status="limit-facts",
+            checked_at=timezone.now() - timedelta(minutes=61))
+        RouteSnapshot.objects.filter(device=second).delete()
+        with patch("infrastructure.snmp.route_report.BACKUP_BATCH", 1), \
+                patch("infrastructure.snmp.route_report.index_backup") as index:
+            backup_route_tick()
+            self.assertEqual(index.call_count, 1)
+            self.assertEqual(index.call_args.args[0].pk, new.pk)
+        RouteSnapshot.objects.filter(device=first).update(checked_at=timezone.now())
+        self.config(second, "ip route 10.20.0.0 255.255.0.0 Null0")
+        with patch("infrastructure.snmp.route_report.index_backup") as index:
+            backup_route_tick()
+            index.assert_not_called()
 
     def test_risk_detail_only_returns_the_requested_group(self):
         for i in (1, 2):
