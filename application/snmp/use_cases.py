@@ -838,10 +838,18 @@ class SnmpUseCases:
         now = self.clock()
         return now, minutes
 
-    def search_ips(self, *, query, page=1, size=10, suggest=False, kind="all", direction="asc", include_config=False):
-        if (type(suggest) is not bool or type(include_config) is not bool
-                or kind not in ("all", "interface", "configured", "route", "bgp", "reference", "default", "broad")
-                or direction not in ("asc", "desc")):
+    def search_ips(self, *, query, page=1, size=10, suggest=False, kind="all", direction="asc",
+                   include_config=False, destinations_only=False):
+        if any(type(value) is not bool for value in (suggest, include_config, destinations_only)):
+            raise ValidationError("Invalid search option")
+        destinations_only = destinations_only or kind == "subnet"
+        if destinations_only:
+            kinds = ("all", "interface", "subnet", "route", "bgp")
+            directions = ("relevance", "asc", "desc")
+        else:
+            kinds = ("all", "interface", "configured", "route", "bgp", "reference", "default", "broad")
+            directions = ("asc", "desc")
+        if kind not in kinds or direction not in directions or (destinations_only and include_config):
             raise ValidationError("Invalid search option")
         if type(page) is not int or not 1 <= page <= 1_000_000 or type(size) is not int or size not in (10, 20, 50, 100):
             raise ValidationError("Invalid IP search page")
@@ -849,7 +857,7 @@ class SnmpUseCases:
         now, minutes = self._ip_window()
         report = self.repo.search_ips(since=now-timedelta(minutes=minutes), now=now, query=parsed,
                                       page=page, size=size, suggest=suggest, kind=kind, minutes=minutes, direction=direction,
-                                      include_config=include_config or kind == "configured")
+                                      include_config=include_config or kind == "configured", destinations_only=destinations_only)
         return {**report, "minutes": minutes}
 
     def duplicate_ips(self, *, query="", tier="all", page=1, group=None, subnet="", size=10):

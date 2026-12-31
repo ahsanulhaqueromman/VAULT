@@ -195,7 +195,8 @@ def _port_evidence(items, since, now):
             item["port_state"], item["port_polled_at"] = port
 
 
-def search_ips(since, now, query, page, size, suggest, kind="all", minutes=35, direction="asc", include_config=False):
+def search_ips(since, now, query, page, size, suggest, kind="all", minutes=35, direction="asc",
+               include_config=False, destinations_only=False):
     # Counts, sorted keys and their details must describe the same publication.
     # In an existing transaction its caller owns the isolation level.
     standalone = connection.get_autocommit()
@@ -203,33 +204,13 @@ def search_ips(since, now, query, page, size, suggest, kind="all", minutes=35, d
         if standalone:
             with connection.cursor() as cursor:
                 cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        return _search(since, now, query, page, size, suggest, kind, minutes, direction, include_config)
+        return _search(since, now, query, page, size, suggest, kind, minutes, direction, include_config, destinations_only)
 
 
-def _search(since, now, query, page, size, suggest, kind, minutes, direction, include_config):
-    from infrastructure.snmp.models import RouteEntry
-    from infrastructure.snmp.route_report import BGP, REFERENCES, matching_routes, serialize_route
+def _evidence_filters(query):
+    """Detailed API searches retain the separate policy and default-route filters."""
+    from infrastructure.snmp.route_report import BGP, REFERENCES
 
-    rows = _current(since, now)
-    assignments = _latest_assignments(rows, query)
-    routes, live, backup = matching_routes(query, now, minutes)
-    # Preserve the SNMP-only interface contract for older API clients.
-    if not include_config and kind != "configured":
-        routes = routes.exclude(protocol="Interface IP")
-    if suggest:
-        ips = list(assignments.order_by("host_ip").values_list("address", flat=True).distinct()[:15])
-        if len(ips) < 15 and (query.network or query.suffix or include_config):
-            hosts = routes.filter(protocol__in=("Interface IP", "IP literal")).order_by("start").values_list(
-                "prefix", flat=True
-            ).distinct()[:15]
-            ips.extend(host for prefix in hosts if (host := prefix.split("/")[0]) not in ips)
-            if len(ips) < 15 and query.network:
-                prefixes = routes.exclude(protocol__in=("Interface IP", "IP literal")).filter(
-                    start__gte=int(query.network.network_address), end__lte=int(query.network.broadcast_address),
-                    family=query.network.version,
-                ).order_by("start").values_list("prefix", flat=True).distinct()[:15]
-                ips.extend(p for p in prefixes if p not in ips)
-        return {"ips": ips[:15]}
     filters = {
         "configured": Q(protocol="Interface IP"),
         "bgp": Q(protocol__in=BGP),
@@ -262,6 +243,62 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction, in
     filters["route"] &= ~defaults
     filters["bgp"] &= ~defaults
     filters["default"] = defaults
+    return filters
+
+
+def _destination_order(query):
+    """For two-ended partial queries, show prefix hits before suffix-only hits."""
+    from infrastructure.snmp.route_report import SUBNET
+
+    subnet = Case(When(protocol__in=SUBNET, then=1), When(protocol="Static", then=2), default=3)
+    if not (query.network and query.suffix):
+        return Value(0), subnet
+    net = query.network
+    hosts = Case(When(host_ip__range=(str(net.network_address), str(net.broadcast_address)), then=0), default=4)
+    destinations = Case(
+        When(start__lte=int(net.broadcast_address), end__gte=int(net.network_address), then=0), default=4
+    )
+    return hosts, destinations + subnet
+
+
+def _search(since, now, query, page, size, suggest, kind, minutes, direction, include_config, destinations_only):
+    from infrastructure.snmp.models import RouteEntry
+    from infrastructure.snmp.route_report import BGP, SUBNET, matching_routes, serialize_route
+
+    rows = _current(since, now)
+    assignments = _latest_assignments(rows, query)
+    routes, live, backup = matching_routes(query, now, minutes, destinations_only=destinations_only)
+    host_order, route_order = _destination_order(query) if destinations_only else (Value(0), Value(0))
+    # Preserve the SNMP-only interface contract for older API clients.
+    if not destinations_only and not include_config and kind != "configured":
+        routes = routes.exclude(protocol="Interface IP")
+    if suggest:
+        if destinations_only:
+            ips = list(assignments.annotate(priority=host_order).order_by("priority", "host_ip")
+                       .values_list("address", flat=True).distinct()[:15])
+            if len(ips) < 15 and (query.network or query.suffix):
+                if query.network:
+                    routes = routes.filter(prefix_length__gte=query.network.prefixlen)
+                prefixes = routes.order_by("start", "prefix").values_list("prefix", flat=True).distinct()[:15]
+                ips.extend(prefixes)
+            return {"ips": ips[:15]}
+        ips = list(assignments.order_by("host_ip").values_list("address", flat=True).distinct()[:15])
+        if len(ips) < 15 and (query.network or query.suffix or include_config):
+            hosts = routes.filter(protocol__in=("Interface IP", "IP literal")).order_by("start").values_list(
+                "prefix", flat=True
+            ).distinct()[:15]
+            ips.extend(host for prefix in hosts if (host := prefix.split("/")[0]) not in ips)
+            if len(ips) < 15 and query.network:
+                prefixes = routes.exclude(protocol__in=("Interface IP", "IP literal")).filter(
+                    start__gte=int(query.network.network_address), end__lte=int(query.network.broadcast_address),
+                    family=query.network.version,
+                ).order_by("start").values_list("prefix", flat=True).distinct()[:15]
+                ips.extend(p for p in prefixes if p not in ips)
+        return {"ips": ips[:15]}
+    if destinations_only:
+        filters = {"subnet": Q(protocol__in=SUBNET), "route": Q(protocol="Static"), "bgp": Q(protocol__in=BGP)}
+    else:
+        filters = _evidence_filters(query)
     route_counts = routes.aggregate(**{k: Count("pk", filter=v) for k, v in filters.items()})
     interface_key = Func(F("device_id"), F("if_index"), function="ROW", output_field=CharField())
     assignment_stats = assignments.aggregate(
@@ -274,10 +311,10 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction, in
         routes = routes.none()
     elif kind != "all":
         routes = routes.filter(filters[kind])
-    elif route_counts["default"] or route_counts["broad"]:
-        routes = routes.exclude(defaults | broad)
+    elif route_counts.get("default") or route_counts.get("broad"):
+        routes = routes.exclude(filters["default"] | filters["broad"])
     ic = assignment_stats["count"] if kind in ("all", "interface") else 0
-    regular_routes = sum(route_counts.values()) - route_counts["default"] - route_counts["broad"]
+    regular_routes = sum(route_counts.values()) - route_counts.get("default", 0) - route_counts.get("broad", 0)
     rc = regular_routes if kind == "all" else route_counts.get(kind, 0)
     total = ic + rc
     pages = max(1, (total + size - 1) // size)
@@ -286,7 +323,7 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction, in
     # Merge only page keys in PostgreSQL. A route prefix is ordered by the
     # numeric network address (host() removes its mask); the secondary keys
     # retain deterministic evidence priority for identical IP addresses.
-    keys = ("sort_ip", "sort_kind", "sort_rank", "sort_prefix", "sort_device", "row_id")
+    keys = ("sort_ip", "sort_kind", "sort_rank", "sort_prefix", "sort_device", "row_id", "priority")
     host = Cast(
         Func(Cast("prefix", GenericIPAddressField()), function="HOST", output_field=CharField()),
         GenericIPAddressField(),
@@ -300,18 +337,20 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction, in
             sort_prefix=Coalesce("prefix_length", Value(-1), output_field=IntegerField()),
             sort_device=F("device_id"),
             row_id=F("pk"),
+            priority=host_order,
         )
         .values(*keys)
     )
     route_keys = (
         routes.order_by()
         .annotate(
-            sort_ip=Coalesce(Cast(KeyTextTransform("first", "details"), GenericIPAddressField()), host),
+            sort_ip=host if destinations_only else Coalesce(Cast(KeyTextTransform("first", "details"), GenericIPAddressField()), host),
             sort_kind=Value(1),
             sort_rank=Case(When(snapshot__source="snmp", then=0), default=1),
             sort_prefix=F("prefix_length"),
             sort_device=F("snapshot__device_id"),
             row_id=F("pk"),
+            priority=route_order,
         )
         .values(*keys)
     )
@@ -322,6 +361,7 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction, in
         )
         page_keys = list(
             key_query.order_by(
+                *(("priority",) if direction == "relevance" else ()),
                 "-sort_ip" if direction == "desc" else "sort_ip",
                 "sort_kind",
                 "sort_rank",
@@ -357,7 +397,7 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction, in
             item["description"] = safe(item["description"])
             hydrated[(0, item.pop("id"))] = item
         for route in RouteEntry.objects.filter(pk__in=rid).select_related("snapshot__device"):
-            hydrated[(1, route.pk)] = serialize_route(route, query)
+            hydrated[(1, route.pk)] = serialize_route(route, query, destinations_only=destinations_only)
         results = [
             hydrated[(k["sort_kind"], k["row_id"])] for k in page_keys if (k["sort_kind"], k["row_id"]) in hydrated
         ]

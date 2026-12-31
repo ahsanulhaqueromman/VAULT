@@ -8,32 +8,29 @@ daemon or network writer is needed. The first pass builds the index incrementall
 ## Search scope
 
 Enter a host, CIDR or partial IP. The search reads indexed database evidence.
-**All** includes SNMP interface assignments, routes, BGP and references.
-**Interfaces** shows current IP-MIB readings only. Backup interface assignments
-are excluded from this search and its suggestions. To compare configured
-addresses across routers, use `GET /api/snmp/duplicate-ips?tier=backup`.
-API clients can still request configured assignments with `include_config: true`.
-Use `.30.9` for an IPv4 suffix, `10.20.` for a prefix or `10.20` for both.
-Suffixes match recorded hosts, route destinations, range endpoints and next hops.
-CIDR searches include overlapping prefixes, ranges and non-contiguous ACL wildcards.
-Use **References** for ACLs, firewall objects and rules, prefix lists, route
-policies and NAT. BGP includes configured networks and peers as well as
-observed forwarding entries. **Configuration** expands a masked source line
-where one is available. **IP literal** shows an address and source line number
-for otherwise unclassified commands such as NTP servers. These references
-do not establish ownership. Unknown command text is omitted. Comments,
-credential directives and private key blocks are skipped by the literal scan.
-Times are shown in Bangladesh time.
+**All** combines the following groups in order.
 
-For ordinary host and subnet searches, the result list excludes default
-routes and whole-address-space policies that would match every address.
-An explicit /0 query includes them. A route with a matching next hop also
-remains in the normal list. Restricted wildcard/range entries are not treated as
-catch-alls. Explicit IOS-style prefix-list rules distinguish queried-prefix
-matches and more-specific scope using ge/le bounds from the masked indexed
-line. Each result describes one rule. Upgrading marks older indexes for
-automatic rebuilding by the existing worker. Eligible previous results stay
-available during the rebuild. No backup file is modified.
+- **Interfaces** shows current SNMP IP-MIB addresses.
+- **Subnet** shows connected networks and aggregate prefixes.
+- **Static Router** shows static destinations from the forwarding table and indexed backups.
+- **BGP** covers configured networks, neighbors and installed BGP routes.
+
+The page uses `destinations_only: true` for both results and suggestions.
+It excludes default routes (even for a /0 search), policies, literals, backup
+interface assignments and matches based on next hops. A route is matched by
+its destination. Expand **Configuration** to inspect the masked source line
+where available. Times are shown in Bangladesh time.
+
+Use `.30.9` for an IPv4 suffix, `10.20.` for a prefix or `10.20` for both.
+The initial search uses `direction: "relevance"` to put prefix matches before
+suffix-only matches across all pages. Select **IP / Subnet** for numeric
+ascending or descending order. CIDR searches include overlapping destinations.
+
+For compatibility, API requests that omit `destinations_only` can still
+search next hops and references and request configured addresses with
+`include_config: true`. For a comparison of configured interface addresses
+across routers, use `GET /api/snmp/duplicate-ips?tier=backup`.
+
 Configured routes and installed entries are separate observations, even for
 identical destinations. The forwarding MIB cannot establish every BGP path or
 prove advertisement to a particular peer. A missing match never proves that

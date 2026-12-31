@@ -387,6 +387,55 @@ class SnmpReportTests(TestCase):
         self.assertIn("no-store", response["Cache-Control"])
         return response.json()
 
+    def test_destination_search_separates_subnets_static_and_bgp(self):
+        device = self.save(1, "100.100.0.18")
+        self.save(2, "10.10.100.100")
+        self.config(device, """ip prefix-list BOGON deny 100.64.0.0/10 le 32
+ip route 0.0.0.0 0.0.0.0 10.252.0.145
+ip route 192.0.2.0 255.255.255.0 100.100.0.1
+ip route 100.100.0.0 255.255.255.0 100.100.0.1
+ntp server 100.100.9.9""")
+        publish(device.pk, device.ip, "snmp", "ready", [
+            RouteFact("100.100.0.16/30", "Connected"),
+            RouteFact("100.100.0.0/16", "BGP"),
+            RouteFact("0.0.0.0/0", "Static", next_hop="10.252.0.145"),
+            RouteFact("0.0.0.0/0", "BGP"),
+            RouteFact("::/0", "Static", next_hop="2001:db8::1"),
+            RouteFact("2001:db8::/48", "Aggregate"),
+        ], timezone.now())
+        opts = dict(destinations_only=True, direction="relevance")
+        data = self.search("100.100", **opts)
+        self.assertEqual(data["counts"], dict(all=5, interface=2, subnet=1, route=1, bgp=1))
+        self.assertEqual([r["kind"] for r in data["rows"]], ["interface", "subnet", "route", "bgp", "interface"])
+        self.assertEqual(data["rows"][0]["address"], "100.100.0.18")
+        self.assertTrue(all("next_hop" not in r for r in data["rows"]))
+        for kind, protocol in (("route", "Static"), ("subnet", "Connected"), ("bgp", "BGP")):
+            result = self.search("100.100.", kind=kind, **opts)
+            self.assertEqual([r["protocol"] for r in result["rows"]], [protocol])
+            self.assertEqual(result["devices"], 1)
+        self.assertEqual(self.search("100.100.0.1", kind="route", **opts)["rows"][0]["relation"], "Covering route")
+        self.assertEqual(self.search(".0.1", **opts)["count"], 0)
+        self.assertEqual(self.search("10", **opts)["count"], 1)
+        self.assertEqual(self.search("2001:db8::1", **opts)["counts"]["subnet"], 1)
+        self.assertEqual(self.search("::/0", **opts)["count"], 1)
+        self.assertEqual(self.search("0.0.0.0/0", kind="route", **opts)["count"], 2)
+        self.assertEqual(self.search("10", suggest=True, **opts)["ips"], ["10.10.100.100"])
+        self.assertEqual(set(self.search("100.100.", suggest=True, **opts)["ips"]),
+                         {"100.100.0.18", "100.100.0.16/30", "100.100.0.0/24", "100.100.0.0/16"})
+
+    def test_destination_priority_precedes_pagination_and_allows_ip_sort(self):
+        device = self.save(1, "10.10.10.99")
+        publish(device.pk, device.ip, "snmp", "ready",
+                [RouteFact(f"10.10.10.{i}/32", "Static") for i in range(1, 13)], timezone.now())
+        options = dict(destinations_only=True, direction="relevance")
+        first = self.search("10", **options)
+        second = self.search("10", page=2, **options)
+        self.assertEqual((first["count"], first["pages"], first["devices"]), (13, 2, 1))
+        expected = ["10.10.10.99"] + [f"10.10.10.{i}" for i in range(1, 13)]
+        self.assertEqual([r["address"] for r in first["rows"] + second["rows"]], expected)
+        asc = self.search("10", destinations_only=True, direction="asc")
+        self.assertEqual(asc["rows"][0]["address"], "10.10.10.1")
+
     def test_search_single_address_cidr_and_partial_queries(self):
         first = self.save(1, "198.51.100.25", "down")
         second = self.save(2, "198.51.100.25")

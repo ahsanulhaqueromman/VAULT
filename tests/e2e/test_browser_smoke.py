@@ -2576,15 +2576,17 @@ class BrowserSmokeTests(unittest.TestCase):
               "address":"2001:db8::","prefix_length":64,"description":"","polled_at":"2026-12-29T06:43:00Z"}
         rows=[{**base,"state":"installed","interface":"BGP","protocol":"BGP","kind":"bgp","relation":"Covering route"},
               {**base,"state":"backup","interface":"Static · TenGigabitEthernet0/0/21.802","protocol":"Static","outgoing_interface":"TenGigabitEthernet0/0/21.802","kind":"route","relation":"Covering route",
-               "details":{"line":"ipv6 route 2001:db8::/64 <hidden>"},"backup_at":"2026-12-28T04:30:00Z"}]
+               "details":{"line":"ipv6 route 2001:db8::/64 <hidden>"},"backup_at":"2026-12-28T04:30:00Z"},
+              {**base,"state":"installed","protocol":"Connected","kind":"subnet","relation":"Covering route"}]
         scopes=[]
         def search(route):
             p=route.request.post_data_json
+            self.assertTrue(p["destinations_only"])
             if p.get("suggest"):return route.fulfill(json={"ips":[]})
             kind=p.get("kind","all")
             found=rows if kind=="all" else [r for r in rows if r["kind"]==kind]
             return route.fulfill(json={"query":p["q"],"kind":kind,"count":len(found),"devices":1,
-                "interfaces":0,"counts":{"all":2,"interface":0,"route":1,"bgp":1,"default":1,"broad":1},
+                "interfaces":0,"counts":{"all":3,"interface":0,"subnet":1,"route":1,"bgp":1},
                 "coverage":{"devices":1,"total":1,"route_devices":1,"backup_route_devices":1},
                 "minutes":35,"rows":found,"page":1,"pages":1,"size":10})
         def duplicates(route):
@@ -2597,13 +2599,13 @@ class BrowserSmokeTests(unittest.TestCase):
         self.page.locator("#ipSearchQ").fill("2001:db8::25")
         self.page.locator("#ipSearchGo").click()
         results=self.page.locator(".snmp-results")
-        expect(results.locator("tbody tr")).to_have_count(2)
+        expect(results.locator("tbody tr")).to_have_count(3)
         expect(results.locator(".pager[data-pager=ipSearch] select[data-ip-size]")).to_be_visible()
         expect(results.locator(".pager[data-pager=ipSearch] select[data-ip-size] option")).to_have_count(4)
         expect(results.locator("tbody tr").nth(1).locator(".ip-location")).to_contain_text("Backup")
         expect(results.locator("tbody tr").nth(1).locator(".ip-location")).to_contain_text("28 Dec 2026, 10:30 BDT")
         expect(results.locator("tbody tr").nth(1).locator(".ip-port-status")).to_have_text("N/A")
-        expect(results.locator("tbody tr").nth(1).locator(".ip-result-type")).to_have_text("Static route")
+        expect(results.locator("tbody tr").nth(1).locator(".ip-result-type")).to_have_text("Static Router")
         expect(results.locator("tbody tr").nth(1)).to_contain_text("Out: TenGigabitEthernet0/0/21.802")
         expect(results.locator("tbody tr").nth(1)).to_contain_text("Destination subnet")
         expect(results.locator("tbody tr").first.locator(".ip-port-status")).to_have_text("N/A")
@@ -2618,9 +2620,14 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(results.locator("tbody tr")).to_have_count(1)
         expect(results.locator(".ip-location")).not_to_contain_text("Backup")
         expect(results.locator("[data-ip-kind]")).to_have_text(
-            ["All 2", "Interfaces 0", "Route 1", "BGP 1", "References 0"])
-        results.get_by_role("button",name="All 2",exact=True).click()
-        expect(results.locator("tbody tr")).to_have_count(2)
+            ["All 3", "Interfaces 0", "Subnet 1", "Static Router 1", "BGP 1"])
+        results.locator('[data-ip-kind="subnet"]').click()
+        expect(results.locator(".ip-result-type")).to_have_text("Connected")
+        results.locator('[data-ip-kind="route"]').click()
+        expect(results.locator(".ip-result-type")).to_have_text("Static Router")
+        expect(results).not_to_contain_text("Next hop")
+        results.get_by_role("button",name="All 3",exact=True).click()
+        expect(results.locator("tbody tr")).to_have_count(3)
         expect(results.locator("tbody tr").filter(has_text="::/0")).to_have_count(0)
         self.page.set_viewport_size({"width":320,"height":840})
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),320)
@@ -2665,6 +2672,9 @@ class BrowserSmokeTests(unittest.TestCase):
         self.page.locator('[data-ip-nav="next"]').click()
         expect(self.page.locator(".snmp-results")).to_contain_text("Edge-2")
         header=self.page.locator('th[data-sort="address"]')
+        self.assertEqual(sort_requests[-1], (2, "relevance"))
+        expect(header).to_have_attribute("aria-sort","none")
+        header.locator("button").click()
         expect(header).to_have_attribute("aria-sort","ascending")
         header.locator("button").click()
         expect(header).to_have_attribute("aria-sort","descending")

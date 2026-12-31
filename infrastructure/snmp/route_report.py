@@ -367,36 +367,43 @@ class InetOverlap(Func):
 
 
 BGP = ("BGP", "BGP Neighbor")
+SUBNET = ("Connected", "Aggregate")
 REFERENCES = ("Access List", "Prefix List", "Route Policy", "Firewall Rule", "NAT", "IP literal")
 
 
-def matching_routes(query, now, minutes):
+def matching_routes(query, now, minutes, *, destinations_only=False):
     live, backup = _snapshots(now, minutes)
     eligible = RouteEntry.objects.filter(
         Q(snapshot_id__in=live.values("pk")) | Q(snapshot_id__in=backup.values("pk"))
     )
     net = query.target
-    eligible = eligible.alias(hop_ip=Cast(NullIf("next_hop", Value("")), GenericIPAddressField()))
+    if destinations_only:
+        eligible = eligible.filter(prefix_length__gt=0, protocol__in=(*SUBNET, "Static", *BGP))
+    else:
+        eligible = eligible.alias(hop_ip=Cast(NullIf("next_hop", Value("")), GenericIPAddressField()))
     match = Q()
     if net:
         overlap = InetOverlap(Cast("prefix", GenericIPAddressField()), Cast(Value(str(net)), GenericIPAddressField()))
         match = Q(overlap, family=net.version, start__lte=int(net.broadcast_address), end__gte=int(net.network_address))
         # For non-contiguous ACL wildcards, only bits fixed in BOTH masks must agree.
-        if net.version == 4:
+        if net.version == 4 and not destinations_only:
             bits = F("fixed_bits").bitand(int(net.netmask))
             eligible = eligible.alias(
                 fixed_start=Cast("start", BigIntegerField()).bitand(bits),
                 fixed_query=bits.bitand(int(net.network_address)),
             )
             match &= Q(fixed_bits__isnull=True) | Q(fixed_start=F("fixed_query"))
-        match |= Q(hop_ip__range=(str(net.network_address), str(net.broadcast_address)))
+        if not destinations_only:
+            match |= Q(hop_ip__range=(str(net.network_address), str(net.broadcast_address)))
     if query.suffix:
         suffix = query.suffix_text
         eligible = eligible.alias(
             destination=Func(Cast("prefix", GenericIPAddressField()), function="HOST", output_field=CharField())
         )
-        match |= Q(family=4, prefix_length__gt=0, destination__endswith=suffix) | Q(next_hop__endswith=suffix)
-        match |= Q(family=4, details__first__endswith=suffix) | Q(family=4, details__last__endswith=suffix)
+        match |= Q(family=4, prefix_length__gt=0, destination__endswith=suffix)
+        if not destinations_only:
+            match |= Q(next_hop__endswith=suffix)
+            match |= Q(family=4, details__first__endswith=suffix) | Q(family=4, details__last__endswith=suffix)
     return eligible.filter(match), live, backup
 
 
@@ -433,7 +440,7 @@ def _prefix_policy_relation(row, requested, net):
     return "Policy scope (queried prefix does not match rule)"
 
 
-def serialize_route(row, query):
+def serialize_route(row, query, *, destinations_only=False):
     snap = row.snapshot
     net = ipaddress.ip_network(row.prefix)
     requested = query.target
@@ -474,7 +481,7 @@ def serialize_route(row, query):
         match = _prefix_policy_relation(row, requested, net)
     elif row.protocol in REFERENCES and net.prefixlen == 0 and not details.get("last"):
         match = "Broad policy scope (not address ownership)"
-    if row.next_hop and (
+    if not destinations_only and row.next_hop and (
         (requested and ipaddress.ip_address(row.next_hop) in requested)
         or (query.suffix and row.next_hop.endswith(query.suffix_text))
     ):
@@ -494,10 +501,10 @@ def serialize_route(row, query):
         "description": row.description if backup else "",
         "context": row.context,
         "state": "backup" if backup else "installed",
-        "kind": kind,
+        "kind": "subnet" if destinations_only and row.protocol in SUBNET else kind,
         "polled_at": None if backup else snap.captured_at,
         "source": snap.source,
         "backup_at": snap.captured_at if backup else None,
-        "next_hop": row.next_hop,
+        **({} if destinations_only else {"next_hop": row.next_hop}),
         "relation": match,
     }

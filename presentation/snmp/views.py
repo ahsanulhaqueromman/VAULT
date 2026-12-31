@@ -31,7 +31,8 @@ def ip_search(request):
     data = parse_json(request)
     report = container.snmp().search_ips(query=data.get("q"), page=data.get("page", 1),
                                          size=data.get("size", 10), suggest=data.get("suggest", False), kind=data.get("kind", "all"),
-                                         direction=data.get("direction","asc"), include_config=data.get("include_config", False))
+                                         direction=data.get("direction","asc"), include_config=data.get("include_config", False),
+                                         destinations_only=data.get("destinations_only", False))
     return JsonResponse(report, headers={"Cache-Control": "private, no-store"})
 
 
