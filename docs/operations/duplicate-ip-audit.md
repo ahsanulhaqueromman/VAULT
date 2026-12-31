@@ -7,6 +7,11 @@ when you search. Changing the filter never sends a packet. The list shows
 context. IPv6 link-local device reports also include the agent and interface
 scope in the key.
 
+**All** shows current High Risk and Review findings. **Review** narrows
+the list to items that need investigation. **Ignored** lists router pairs
+you can restore. To see only High Risk findings, select **High Risk** on
+the dashboard DAD card. Select **All** to return to the full list.
+
 Each page reads the current database snapshot. When live or backup groups
 change rank or enter or leave the result between pages, the report warns
 that some rows may have moved. Use **Refresh** to review from page 1.
@@ -29,7 +34,7 @@ incomplete SNMP data can still hide a conflict.
 - **Review** includes mixed or inactive ports, uncertain context and possible
   static translation ownership. Interface bindings require current IP-MIB
   confirmation for live findings. A port being Up cannot confirm an IP.
-- **Backup review** compares explicit interface assignments from the latest
+- The API's `tier=backup` compares explicit interface assignments from the latest
   eligible backup of each device. It excludes shared and scoped addresses,
   policies and routes. A finding here has no effect on live alerts. Check
   dates and VRFs before acting. **Backup Only** denotes configuration
@@ -47,7 +52,7 @@ incomplete SNMP data can still hide a conflict.
 Use the **IP or CIDR** filter inside Duplicate Address Detection to narrow
 the selected report. **Reset** clears it independently of the main search.
 
-**History** keeps one observation per canonical IP, context and scope. The
+The history API (`tier=history`) keeps one observation per canonical IP, context and scope. The
 worker records live findings and the report records complete live groups
 seen between worker passes. Last seen is the time of comparison, in
 Bangladesh time. A later observation updates the earlier entry. Loss of
@@ -56,11 +61,11 @@ History includes active and past findings, with the previous router names,
 management addresses and ports. It has no automatic expiry and starts after
 upgrade. A past finding cannot itself generate an alert.
 
-Use **Ignore pair** on a current two-device candidate or backup review group
+Use **Ignore pair** on a current two-device candidate
 to acknowledge intentional sharing. Verify both routers and the context in
 the confirmation dialog. Operators and administrators can apply this
 fleet-wide rule. It affects active reports, alerts and backup review. IP
-search and History remain available. A third device, another VRF, a
+search and recorded history remain available. A third device, another VRF, a
 management address mismatch, a recorded device replacement or an explicit
 device-reported duplicate bypasses suppression. **Ignored → Restore**
 removes the rule. Both actions are audited.

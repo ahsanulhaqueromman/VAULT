@@ -1116,7 +1116,6 @@ body[data-page="backups"]{
 #sdSubnet{min-width:0;width:15em;max-width:100%;flex:1}
 .sd-controls>span,.sd-group header strong{margin-left:auto}
 .sd-filters button{font:600 12px var(--font);padding:6px 13px;border:1px solid transparent;border-radius:7px;background:var(--soft);color:var(--mute);cursor:pointer;min-height:34px}
-.sd-filters [data-sd-tier=risk]{background:var(--bad-bg);color:var(--bad-ink)}
 .sd-filters [aria-pressed=true]{border-color:currentColor;color:var(--blue);background:color-mix(in srgb,var(--blue) 9%,var(--panel))}
 .sd-filters button:hover{border-color:currentColor}
 .sd-group{overflow:hidden;border:1px solid var(--line);border-radius:10px;margin-bottom:10px}

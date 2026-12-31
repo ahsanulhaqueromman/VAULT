@@ -11,7 +11,7 @@ Enter a host, CIDR or partial IP. The search reads indexed database evidence.
 **All** includes SNMP interface assignments, routes, BGP and references.
 **Interfaces** shows current IP-MIB readings only. Backup interface assignments
 are excluded from this search and its suggestions. To compare configured
-addresses across routers, open **Backup review** in Duplicate Address Detection.
+addresses across routers, use `GET /api/snmp/duplicate-ips?tier=backup`.
 API clients can still request configured assignments with `include_config: true`.
 Use `.30.9` for an IPv4 suffix, `10.20.` for a prefix or `10.20` for both.
 Suffixes match recorded hosts, route destinations, range endpoints and next hops.

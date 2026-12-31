@@ -987,7 +987,11 @@ class BrowserSmokeTests(unittest.TestCase):
                 self.page.locator(link).click()
             self.assertEqual(urlparse(self.page.url).path, "/ip-search")
             self.assertEqual(parse_qs(urlparse(request.value.url).query)["tier"], [tier])
-            expect(self.page.locator(f'[data-sd-tier="{tier}"]')).to_have_attribute("aria-pressed", "true")
+            if tier == "risk":
+                expect(self.page.locator("#sdSummary")).to_contain_text("High Risk")
+                self.page.locator('[data-sd-tier="all"]').click()
+                self.assertNotIn("tier", parse_qs(urlparse(self.page.url).query))
+            expect(self.page.locator('[data-sd-tier="all"]')).to_have_attribute("aria-pressed", "true")
             expect(self.page.locator("#snmpDupTitle")).to_be_in_viewport()
         self.page.goto(f"{BASE_URL}/dashboard")
         self.page.locator("#dashDad .dad-label").click()
@@ -2137,7 +2141,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertFalse(self.page.locator("#repPdf").is_visible())
         self.assert_no_page_errors()
 
-    def test_dad_ignore_restore_history_and_snmp_interface_filter(self):
+    def test_dad_ignore_restore_and_snmp_interface_filter(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         ignored = []
         when = "2026-12-28T04:30:00Z"
@@ -2149,8 +2153,6 @@ class BrowserSmokeTests(unittest.TestCase):
             tier = args["tier"][0]
             if tier == "ignored":
                 groups = [{**group, "ignore_id": 9, "ignored_at": when}] if ignored else []
-            elif tier == "history":
-                groups = [{**group, "last_seen": when, "previous_risk": "high"}]
             else:
                 groups = [] if ignored else [group]
             route.fulfill(json=dict(groups=groups, total=len(groups), priority=len(groups), minutes=35,
@@ -2188,9 +2190,8 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(self.page.locator("#sdResults")).to_contain_text("No duplicate IPs")
         self.assertEqual(ignored[0], dict(action="ignore", address="10.1.1.1", devices=[1, 2],
                                           context="office", tier="all"))
-        self.page.locator('[data-sd-tier="history"]').click()
-        expect(self.page.locator("#sdResults")).to_contain_text("Last seen")
         self.page.locator('[data-sd-tier="ignored"]').click()
+        expect(self.page.locator("#sdResults")).to_contain_text("Ignored since")
         self.page.locator("#sdResults [data-sd-action]").click()
         self.page.locator("#cfmYes").click()
         expect(self.page.locator("#sdResults")).to_contain_text("No saved entries")
@@ -2318,7 +2319,9 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(panel.locator(".sd-state").first).not_to_contain_text("SNMP")
         expect(panel.locator("#snmpDupTitle")).to_have_text("Duplicate Address Detection")
         expect(panel.locator("#sdFind, [data-sd-tier=confirmed]")).to_have_count(0)
-        expect(panel.locator("[data-sd-tier=risk]")).to_have_text("High Risk  16")
+        expect(panel.locator("[data-sd-tier]")).to_have_text(["All 16", "Review 0", "Ignored"])
+        expect(panel).not_to_contain_text("Backup review")
+        expect(panel).not_to_contain_text("History")
         expect(panel.locator(".pager[data-pager=snmpDuplicates]")).to_contain_text("Page 1 of 2")
         pager=panel.locator(".pager[data-pager=snmpDuplicates]")
         expect(pager.locator(".pg-info")).to_have_text("Showing 1–10 of 16")
@@ -2442,14 +2445,14 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(self.page.get_by_role("button",name="Missing 1",exact=True)).to_have_count(0)
         expect(self.page.locator("#sdRefreshStatus")).to_be_hidden()
         self.assertEqual(requests,["POST","GET","GET"])
-        history = self.page.locator('[data-sd-tier="history"]')
+        ignored = self.page.locator('[data-sd-tier="ignored"]')
         self.page.route("**/api/snmp/duplicate-ips?*", lambda r: r.fulfill(
             status=503, json={"error": "Temporary outage"}), times=1)
-        history.click()
+        ignored.click()
         expect(self.page.locator("#sdSummary")).to_have_text("Readings unavailable")
-        expect(history).to_have_attribute("aria-pressed", "true")
-        history.click()
-        expect(self.page.locator("#sdSummary")).to_contain_text("recorded conflicts")
+        expect(ignored).to_have_attribute("aria-pressed", "true")
+        ignored.click()
+        expect(self.page.locator("#sdSummary")).to_contain_text("ignored pairs")
         self.assert_no_page_errors()
 
     def test_hybrid_ip_search_route_status_backup_date_and_type_filter(self):
