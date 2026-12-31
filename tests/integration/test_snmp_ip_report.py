@@ -980,6 +980,7 @@ access-list 10 permit host 198.51.100.10
         device = self.save(2, address="10.1.1.3")
         analysis_tick()
         container.snmp().record_poll_result(device.pk, error="timeout", expected_ip=device.ip)
+        self.assertFalse(self.report()["coverage"]["pending_possible"])
         self.assertEqual(self.report(tier="pending")["total"], 0)
 
     def test_history_keeps_evidence_when_a_poll_fails_and_after_recovery(self):
@@ -998,6 +999,7 @@ access-list 10 permit host 198.51.100.10
         self.assertEqual(self.report()["total"], 0)
         self.assertFalse(IpConflict.objects.exists())
         self.assertEqual(self.report(tier="history", subnet="10.1.1.0/24")["groups"], [observed])
+        self.assertTrue(self.report()["coverage"]["pending_possible"])
         self.assertEqual(self.report(tier="pending", subnet="10.1.1.0/24")["groups"], [observed])
         self.assertEqual(self.report(tier="pending", subnet="10.2.2.0/24")["total"], 0)
         self.save(1)

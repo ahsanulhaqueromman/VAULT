@@ -143,7 +143,7 @@ const loadIpDuplicates=(()=>{
     }
     results.innerHTML=(r.groups.length?`<div class="sd-row sd-columns"><span>Router</span><span>Port</span><span>Description</span><span>Port state</span></div>${r.groups.map(section).join("")}${pager}`:
       `<p class="sd-empty">${empty}</p>`);
-    if(tier==="all"&&missing){
+    if(tier==="all"&&missing&&c.pending_possible){
       const pending=document.createElement("div");
       pending.id="sdPending";
       pending.setAttribute("aria-live","polite");

@@ -2252,7 +2252,7 @@ class BrowserSmokeTests(unittest.TestCase):
     def test_dad_unverified_duplicate_is_separate_from_live_counts(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         report = dict(total=0, priority=0, minutes=20, page=1, pages=1, size=10,
-                      coverage=dict(devices=1, total=2, addresses=1), groups=[])
+                      coverage=dict(devices=1, total=2, addresses=1, pending_possible=True), groups=[])
 
         def respond(route):
             data = report

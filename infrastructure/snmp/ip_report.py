@@ -579,26 +579,34 @@ _DUPLICATE_PAGE = """, selected AS MATERIALIZED (
                                        r.device_id,r.live_id,r.backup_id) AS port_no
     FROM evidence r JOIN selected s USING (address,context,scope)
 )
-SELECT stats.*,p.* FROM stats LEFT JOIN peers p ON true
+SELECT stats.*,p.*, {check_pending} AS pending_possible FROM stats LEFT JOIN peers p ON true
 ORDER BY confirmed DESC,up_agents DESC,up DESC,assignments DESC,address::inet,context,scope,
          port_no,(status='duplicate') DESC NULLS LAST,(state='up') DESC,device_id,live_id,backup_id
 """
 
 
-# A missing poll is not evidence of resolution. Only retire a previous
-# observation once all original endpoints have readings, or leave inventory.
-# The worker always compares the whole fleet, so ranked is unfiltered here.
-_RESOLVE = """, resolved AS (
+_NOT_ACTIVE = """NOT EXISTS (SELECT FROM candidates c
+    WHERE (c.address,c.context,c.scope)=(h.address,h.context,h.scope))"""
+_MEMBER_MISSING = """EXISTS (
+    SELECT FROM jsonb_to_recordset(h.members) m(device_id bigint, device_ip text)
+    JOIN devices_device d ON d.id=m.device_id AND d.ip=m.device_ip
+    JOIN snmp_devicesnmp s ON s.device_id=d.id AND s.enabled
+    WHERE NOT EXISTS (SELECT FROM ranked r WHERE r.device_id=m.device_id)
+)"""
+
+# Avoid an extra request and fleet comparison when there is no relevant history.
+# The pending page rechecks eligibility, ignores and subnet before display.
+_CHECK_PENDING = f"""EXISTS (
+    SELECT FROM snmp_ipconflicthistory h
+    WHERE h.resolved_at IS NULL AND {_NOT_ACTIVE} AND {_MEMBER_MISSING}
+)"""
+
+# Only the whole-fleet worker may retire observations. A missing poll is
+# never evidence of resolution, and a scoped report cannot rule out an owner.
+_RESOLVE = f""", resolved AS (
     UPDATE snmp_ipconflicthistory h SET resolved_at=%s
     WHERE h.resolved_at IS NULL AND h.last_seen < %s
-      AND NOT EXISTS (SELECT FROM candidates c
-          WHERE (c.address,c.context,c.scope)=(h.address,h.context,h.scope))
-      AND NOT EXISTS (
-          SELECT FROM jsonb_to_recordset(h.members) m(device_id bigint, device_ip text)
-          JOIN devices_device d ON d.id=m.device_id AND d.ip=m.device_ip
-          JOIN snmp_devicesnmp s ON s.device_id=d.id AND s.enabled
-          WHERE NOT EXISTS (SELECT FROM ranked r WHERE r.device_id=m.device_id)
-      )
+      AND {_NOT_ACTIVE} AND NOT {_MEMBER_MISSING}
 )
 """
 
@@ -622,8 +630,7 @@ def _pending(cursor, statement, arguments, since, now, subnet, page, size, cover
             LEFT JOIN fresh f ON f.device_id=m.device_id
         ) p
         WHERE p.valid AND p.missing
-          AND NOT EXISTS (SELECT FROM candidates c
-              WHERE (c.address,c.context,c.scope)=(h.address,h.context,h.scope))
+          AND {_NOT_ACTIVE}
           AND NOT EXISTS (SELECT FROM devices_replacement x
               WHERE x.detected_at>h.last_seen AND h.members @> jsonb_build_array(jsonb_build_object('device_id',x.device_id)))
           AND (p.devices<>2 OR h.scope<>'' OR h.risk='reported' OR NOT EXISTS (
@@ -931,13 +938,15 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
         if publish:
             cursor.execute(statement + _HISTORY + _RESOLVE + _PUBLISH_FINDINGS, (*arguments, now, now, now))
             return dict(zip([f.name for f in cursor.description], cursor.fetchone()))
+        check_pending = tier == "all" and not group and coverage["devices"] < coverage["total"]
         cursor.execute(
-            statement + _DUPLICATE_PAGE.format(tier=predicate),
+            statement + _DUPLICATE_PAGE.format(tier=predicate, check_pending=_CHECK_PENDING if check_pending else "false"),
             (*arguments, not group, only_context is None, only_context, size, 0 if group else page - 1, size, size),
         )
         fields = [column.name for column in cursor.description]
         records = [dict(zip(fields, row)) for row in cursor.fetchall()]
     stats = records[0]
+    coverage["pending_possible"] = stats["pending_possible"]
     live_ids = {r["live_id"] for r in records if r["live_id"]}
     backup_ids = {r["backup_id"] for r in records if r["backup_id"]}
     live = SnmpAddress.objects.select_related("device").in_bulk(live_ids)
