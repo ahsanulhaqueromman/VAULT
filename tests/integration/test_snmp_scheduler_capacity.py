@@ -1,6 +1,11 @@
 """Scheduler capacity controls; no real SNMP network traffic."""
-from django.test import SimpleTestCase, TransactionTestCase
-from infrastructure.snmp.services import _bounded_batch, _scheduler_lease
+from datetime import timedelta
+
+from django.test import SimpleTestCase, TestCase, TransactionTestCase
+from django.utils import timezone
+from infrastructure.devices.models import Device
+from infrastructure.snmp.models import DeviceSnmp, SnmpProfile
+from infrastructure.snmp.services import _bounded_batch, _regular_due_ids, _scheduler_lease
 
 
 class BatchSelectionTests(SimpleTestCase):
@@ -37,3 +42,17 @@ class SharedLeaseTests(TransactionTestCase):
                 self.assertFalse(second)
         with _scheduler_lease() as next_batch:
             self.assertTrue(next_batch)
+
+
+class ScopePriorityTests(TestCase):
+    def test_recent_but_invalid_scope_is_immediately_due_before_other_attempts(self):
+        now = timezone.now()
+        SnmpProfile.objects.create(name="default-audit", is_default=True)
+        old = Device.objects.create(ip="192.0.2.21", name="old", device_type="cisco_ios")
+        changed = Device.objects.create(ip="192.0.2.22", name="changed", device_type="cisco_ios")
+        fresh = Device.objects.create(ip="192.0.2.23", name="fresh", device_type="cisco_ios")
+        DeviceSnmp.objects.create(device=old, last_status="OK", last_poll_at=now-timedelta(minutes=30))
+        DeviceSnmp.objects.create(device=changed, last_status="OK", last_poll_at=now,
+                                  poll_scope_valid=False)
+        DeviceSnmp.objects.create(device=fresh, last_status="OK", last_poll_at=now)
+        self.assertEqual(_regular_due_ids(now, 15), [changed.pk, old.pk])

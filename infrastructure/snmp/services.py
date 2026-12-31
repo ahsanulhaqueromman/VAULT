@@ -10,7 +10,7 @@ from itertools import islice
 
 from django.conf import settings
 from django.db import close_old_connections, connections
-from django.db.models import F, Q
+from django.db.models import Case, F, Q, Value, When
 from django.utils import timezone
 
 from application.snmp.use_cases import SnmpUseCases
@@ -124,13 +124,15 @@ def _regular_due_ids(now, interval_min):
             | (Q(snmp__username_override__isnull=False) & ~Q(snmp__username_override=""))
         )
     due = (
-        Q(snmp__last_poll_at__isnull=True)
+        Q(snmp__poll_scope_valid=False)
+        | Q(snmp__last_poll_at__isnull=True)
         | Q(snmp__last_poll_at__lte=now - interval)
         | Q(snmp__last_status="FAILED", snmp__failed_since=F("snmp__last_poll_at"),
             snmp__last_poll_at__lte=now - retry)
     )
-    return list(rows.filter(due).order_by(F("snmp__last_poll_at").asc(nulls_first=True), "pk")
-                .values_list("pk", flat=True))
+    return list(rows.filter(due).order_by(
+        Case(When(snmp__poll_scope_valid=False, then=Value(0)), default=Value(1)),
+        F("snmp__last_poll_at").asc(nulls_first=True), "pk").values_list("pk", flat=True))
 
 
 def snmp_poll_tick():
@@ -198,7 +200,10 @@ def _run_due_batch(interval_min):
         if any(device_id in resolved for device_id in due_ids):
             put_settings({"snmp_poll_last": str(int(now_ts))})
         client = _configured_client(policy=batch_policy(target.ip for _, target in targets))
-        workers = max(1, min(int(settings.SNMP_WORKERS), len(targets), 5 if claim else 64))
+        # A UI-only refresh remains limited to five workers. A regular due
+        # batch is not throttled merely because it also satisfies a refresh.
+        has_regular = any(device_id in resolved for device_id in due_ids)
+        workers = max(1, min(int(settings.SNMP_WORKERS), len(targets), 64 if has_regular else 5))
 
         def _poll_one(pair):
             device_id, scheduled_target = pair
@@ -233,6 +238,9 @@ def _run_due_batch(interval_min):
             if sys.is_finalizing():
                 break
             if token is None:
+                # A racing configuration change or unavailable attempt store
+                # must not cause a rapid retry loop while processing backlog.
+                _UNSAVED_RETRY_AT[device_id] = time.monotonic() + 30
                 continue
             attempted += 1
             if device_id in claimed_ids:

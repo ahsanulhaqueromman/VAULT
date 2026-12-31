@@ -1313,8 +1313,9 @@ class UdpSnmpClient:
         """Best-effort extension to the same inventory poll. No per-port requests."""
         if not ports or uptime is None:
             return None
-        budget_s = min(15.0, max(10.0, float(target.timeout_s) * 4.0))
-        bounded = _OptionalTableSocket(sock, 256, deadline=time.monotonic() + budget_s)
+        default_budget = min(15.0, max(10.0, float(target.timeout_s) * 4.0))
+        budget_s = default_budget if self.address_walk_seconds == 15 else self.address_walk_seconds
+        bounded = _OptionalTableSocket(sock, self.address_walk_packets, deadline=time.monotonic() + budget_s)
         bounded.allow_v3_resync = False
         target = replace(target, retries=min(1, max(0, int(target.retries))))
         args = (bounded, addr, pinned_ip, target)

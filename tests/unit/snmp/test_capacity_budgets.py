@@ -1,4 +1,5 @@
 """Validate configurable MIB budgets and bounded wire time without network I/O."""
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
@@ -34,6 +35,15 @@ class CapacityBudgets(unittest.TestCase):
         high._pdu_request = Mock(return_value=response)
         self.assertEqual(high._walk_columns(None, None, target.ip, target, (root,), repetitions=3),
                          {root: {"1": 6, "2": 6}})
+
+    def test_ip_inventory_uses_configured_address_budget(self):
+        client = UdpSnmpClient(address_walk_packets=512, address_walk_seconds=60)
+        client._walk_columns = Mock(side_effect=OperationFailed("synthetic timeout"))
+        target = SnmpTarget("192.0.2.8", 161)
+        self.assertIsNone(client._poll_addresses(Mock(), None, target.ip, target, (object(),), 100))
+        bounded = client._walk_columns.call_args.args[0]
+        self.assertEqual(bounded.remaining, 512)
+        self.assertGreater(bounded.deadline-time.monotonic(), 55)
 
     def test_budget_values_are_safety_clamped(self):
         client = UdpSnmpClient(max_walk_rows=1000000, address_walk_packets=1000000,
