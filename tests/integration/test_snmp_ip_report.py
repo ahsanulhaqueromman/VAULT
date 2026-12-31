@@ -999,23 +999,27 @@ access-list 10 permit host 198.51.100.10
         self.assertIsNotNone(IpConflictHistory.objects.get().resolved_at)
         self.assertEqual(self.report(tier="pending")["total"], 0)
 
-    def test_coverage_details_distinguish_timeout_partial_legacy_and_no_reading(self):
-        self.save(1, coverage={"ipv4":"full","ipv6":"timeout"}, source="ipAddrTable")
-        self.save(2, "2001:db8::2", coverage={"ipv4":"partial","ipv6":"full"})
+    def test_missing_report_keeps_family_diagnostics_internal(self):
+        first = self.save(1, coverage={"ipv4":"full","ipv6":"timeout"}, source="ipAddrTable")
+        second = self.save(2, "2001:db8::2", coverage={"ipv4":"partial","ipv6":"full"})
         device = self.save(3)
         container.snmp().record_poll_result(device.pk, snapshot=SnmpSnapshot(
             ip_coverage={"ipv4":"unsupported","ipv6":"empty"}), expected_ip=device.ip)
         result = self.report()["coverage"]
-        self.assertEqual((result["devices"], result["legacy"], result["partial"], result["full"]), (2,1,2,0))
+        self.assertEqual((result["devices"], result["total"]), (2, 3))
+        for key in ("legacy", "partial", "full"):
+            self.assertNotIn(key, result)
+        self.assertEqual(DeviceSnmp.objects.get(device=first).ipv6_coverage, "timeout")
+        self.assertEqual(DeviceSnmp.objects.get(device=second).ipv4_coverage, "partial")
         url = "/api/snmp/ip-coverage"
-        data = self.client.get(url, {"scope":"all"}, secure=True).json()
-        self.assertEqual((data["missing"], data["filtered"]), (1,3))
-        self.assertEqual([(r["ipv4"],r["ipv6"]) for r in data["rows"]],
-                         [("full","timeout"), ("partial","full"), ("unsupported","empty")])
-        legacy = self.client.get(url, {"scope":"legacy"}, secure=True).json()
-        self.assertEqual([r["name"] for r in legacy["rows"]], ["Router-1"])
-        self.assertTrue(legacy["rows"][0]["legacy4"])
-        self.assertEqual(self.client.get(url, {"scope":"bad"}, secure=True).status_code, 400)
+        data = self.client.get(url, secure=True).json()
+        self.assertEqual((data["missing"], data["filtered"]), (1,1))
+        self.assertEqual([row["name"] for row in data["rows"]], ["Router-3"])
+        self.assertEqual(data["rows"][0]["reason"], "SNMP poll OK; no current eligible IP-MIB addresses")
+        for key in ("ipv4", "ipv6", "legacy4", "legacy6"):
+            self.assertNotIn(key, data["rows"][0])
+        for scope in ("all", "legacy", "bad"):
+            self.assertEqual(self.client.get(url, {"scope":scope}, secure=True).status_code, 400)
 
     def test_verified_resolution_stays_closed_on_later_timeout(self):
         from infrastructure.snmp.ip_report import analysis_tick

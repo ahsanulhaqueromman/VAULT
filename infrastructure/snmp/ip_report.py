@@ -69,31 +69,20 @@ def _current(since, now):
 
 
 def _coverage(rows):
-    coverage = rows.aggregate(
-        devices=Count("device_id", distinct=True), addresses=Count("pk"),
-        legacy=Count("device_id", distinct=True, filter=Q(source="ipAddrTable")),
-        full=Count("device_id", distinct=True, filter=Q(device__snmp__ipv4_coverage="full",
-                                                        device__snmp__ipv6_coverage="full")),
-    )
-    coverage["partial"] = coverage["devices"] - coverage["full"]
+    coverage = rows.aggregate(devices=Count("device_id", distinct=True), addresses=Count("pk"))
     coverage["total"] = Device.objects.count()
     return coverage
 
 
 def missing_devices(since, now, page, size, scope="missing"):
-    """Explain exactly which inventory devices are absent from current IP evidence.
-
-    The same _current() predicate drives search and the missing complement;
-    no new SNMP traffic, no assumptions about why a table returned no IPs.
-    """
+    """Explain which inventory devices lack current IP evidence; no SNMP traffic."""
+    if scope != "missing":
+        raise ValueError("Invalid missing device scope")
     current = _current(since, now).filter(device_id=OuterRef("pk"))
     replaced = Replacement.objects.filter(device_id=OuterRef("pk"), detected_at__gt=OuterRef("snmp__last_poll_at"))
-    devices = Device.objects.annotate(
+    absent = Device.objects.annotate(
         has_reading=Exists(current),
-        legacy4=Exists(current.filter(source="ipAddrTable")),
-        legacy6=Exists(current.filter(source="ipv6AddrTable")),
         reason=Case(
-            When(has_reading=True, then=Value("Current readings")),
             When(snmp__isnull=True, then=Value("No SNMP poll recorded")),
             When(snmp__enabled=False, then=Value("SNMP polling disabled")),
             When(snmp__last_poll_at__isnull=True, then=Value("Not polled yet")),
@@ -109,34 +98,20 @@ def missing_devices(since, now, page, size, scope="missing"):
             default=Value("SNMP poll OK; no current eligible IP-MIB addresses"),
             output_field=CharField(),
         )
-    )
-    absent = devices.filter(has_reading=False)
-    selected = {"missing": absent, "legacy": devices.filter(legacy4=True), "all": devices}[scope]
-    total = selected.count()
+    ).filter(has_reading=False)
+    total = absent.count()
     pages = max(1, (total + size - 1) // size)
     page = min(page, pages)
     rows = list(
-        selected.order_by("name", "ip", "pk").values(
-            "id", "name", "ip", "reason", "snmp__last_poll_at", "has_reading", "legacy4", "legacy6",
-            "snmp__ipv4_coverage", "snmp__ipv6_coverage"
-        )[
-            (page - 1) * size : page * size
-        ]
+        absent.order_by("name", "ip", "pk").values(
+            "id", "name", "ip", "reason", "snmp__last_poll_at"
+        )[(page - 1) * size : page * size]
     )
     for row in rows:
         row["last_poll_at"] = row.pop("snmp__last_poll_at")
         row["name"] = row["name"] or row["ip"]
-        fresh = row["last_poll_at"] and since <= row["last_poll_at"] <= now
-        eligible = row["has_reading"] or row["reason"] in (
-            "SNMP poll OK; no current eligible IP-MIB addresses", "Latest SNMP poll unsuccessful"
-        )
-        for family in ("ipv4", "ipv6"):
-            status = row.pop(f"snmp__{family}_coverage")
-            row[family] = status if fresh and eligible else "unknown"
-        if row["has_reading"]:
-            row["reason"] = "Full" if row["ipv4"] == row["ipv6"] == "full" else "Partial"
     return {
-        "missing": total if scope == "missing" else absent.count(),
+        "missing": total,
         "filtered": total,
         "total": Device.objects.count(),
         "page": page,
@@ -945,7 +920,12 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
         if publish:
             cursor.execute(statement + _HISTORY + _RESOLVE + _PUBLISH_FINDINGS, (*arguments, now, now, now))
             return dict(zip([f.name for f in cursor.description], cursor.fetchone()))
-        check_pending = tier == "all" and not group and coverage["full"] < coverage["total"]
+        check_pending = tier == "all" and not group and (
+            coverage["devices"] < coverage["total"]
+            or _current(since, now).exclude(
+                device__snmp__ipv4_coverage="full", device__snmp__ipv6_coverage="full"
+            ).exists()
+        )
         cursor.execute(
             statement + _DUPLICATE_PAGE.format(tier=predicate, check_pending=_CHECK_PENDING if check_pending else "false"),
             (*arguments, not group, only_context is None, only_context, size, 0 if group else page - 1, size, size),

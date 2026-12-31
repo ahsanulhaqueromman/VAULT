@@ -4,8 +4,8 @@ const loadIpDuplicates=(()=>{
   const refresh=$("#sdRefresh"), results=$("#sdResults");
   const filters=root.querySelectorAll("[data-sd-tier]");
   const coverageDetails=$("#sdCoverageDetails"),coverageRows=$("#sdCoverageRows"),coverageSummary=$("#sdCoverage");
-  let coverageSeq=0,coverageSize=10,coverageMode="missing";
-  const coverageTrigger=()=>coverageSummary.querySelector(`[data-coverage-mode="${coverageMode}"]`);
+  let coverageSeq=0,coverageSize=10;
+  const coverageTrigger=()=>coverageSummary.querySelector('[data-coverage-mode="missing"]');
   let autoRequested=false, autoTimer=null, lastProgress=-1, retryDelay=5000;
   const autoStatus=$("#sdRefreshStatus");
   const labels={all:"All",other:"Review",ignored:"Ignored"};
@@ -129,21 +129,19 @@ const loadIpDuplicates=(()=>{
       ` · ${c.indexed||0} indexed backups`+
       (c.analysis_at?` · Last analysis ${stamp.format(new Date(c.analysis_at))} BDT`:"");
     if(missing&&!autoRequested){autoRequested=true;checkAutoRefresh(true)}
-    function addCoverageButton(label,mode){
+    function addMissingButton(label){
       const button=document.createElement("button");
       button.type="button";
       button.className="b sd-coverage-btn";
       button.textContent=label;
-      button.dataset.coverageMode=mode;
-      button.setAttribute("aria-expanded",String(coverageDetails.open&&coverageMode===mode));
+      button.dataset.coverageMode="missing";
+      button.setAttribute("aria-expanded",String(coverageDetails.open));
       button.setAttribute("aria-haspopup","dialog");
       button.setAttribute("aria-controls","sdCoverageDetails");
-      button.addEventListener("click",()=>{coverageMode=mode;openCoverage(1)});
+      button.addEventListener("click",()=>openCoverage(1));
       coverageSummary.append(" ",button);
     }
-    if(missing)addCoverageButton(`Missing ${missing}`,"missing");
-    if(c.legacy)addCoverageButton(`${c.legacy} legacy IPv4`,"legacy");
-    if(c.full!=null)addCoverageButton(`Coverage · ${c.full} full · ${c.partial} partial`,"all");
+    if(missing)addMissingButton(`Missing ${missing}`);
     if(coverageDetails.open&&!coverageTrigger())closeCoverage();
     const counts=ignored?{ignored:r.total}:{all:r.total,risk:highRisk,other:r.total-highRisk};
     filters.forEach(b=>{const key=b.dataset.sdTier;b.textContent=labels[key]+(counts[key]==null?"":"  "+counts[key]);b.setAttribute("aria-pressed",String(tier===key))});
@@ -233,14 +231,12 @@ const loadIpDuplicates=(()=>{
   });
   async function openCoverage(page){
     const id=++coverageSeq;
-    $("#sdCoverageTitle").textContent={all:"IP coverage",legacy:"Legacy IPv4",missing:"Missing devices"}[coverageMode];
-    $("#sdCoverageIntro").textContent=coverageMode==="missing"?"Devices without current IP address readings":
-      "Full means both address families returned usable readings without gaps detected. Missing addresses may still be in use.";
+
     if(!coverageDetails.open)coverageDetails.showModal();
     coverageTrigger()?.setAttribute("aria-expanded","true");
-    coverageRows.innerHTML='<div class="loading-block" role="status">Checking coverage…</div>';
+    coverageRows.innerHTML='<div class="loading-block" role="status">Checking missing devices…</div>';
     try{
-      const r=await api("/api/snmp/ip-coverage?"+new URLSearchParams({page,size:coverageSize,scope:coverageMode}));
+      const r=await api("/api/snmp/ip-coverage?"+new URLSearchParams({page,size:coverageSize,scope:"missing"}));
       if(id!==coverageSeq)return;
       const reasonLabels={
         "No SNMP poll recorded":"No poll recorded","SNMP polling disabled":"Polling disabled",
@@ -248,21 +244,17 @@ const loadIpDuplicates=(()=>{
         "Latest SNMP poll unsuccessful":"Poll unsuccessful","IP reading outside freshness window":"Stale reading",
         "SNMP poll OK; no current eligible IP-MIB addresses":"No IP data"
       };
-      const statuses={full:"Full",partial:"Partial",empty:"No rows returned",unknown:"Unknown",
-        unsupported:"Unsupported in SNMP view",timeout:"Timeout"};
       const rows=r.rows.map(m=>{
-        const family=(name,key,legacy)=>name+" · "+(statuses[m[key]]||"Unknown")+(legacy?" (legacy)":"");
-        const detail=m.ipv4?`<small>${esc(family("IPv4","ipv4",m.legacy4))}</small><small>${esc(family("IPv6","ipv6",m.legacy6))}</small>`:"";
         return `<tr><td data-coverage-label="Device"><a class="sd-link" href="/devices/${m.id}">${esc(m.name)}</a><small class="m sd-device-ip">${esc(m.ip)}</small></td>
           <td data-coverage-label="Last poll">${m.last_poll_at?stamp.format(new Date(m.last_poll_at))+" BDT":"Never"}</td>
-          <td data-coverage-label="Coverage"><span class="sd-coverage-reason">${esc(reasonLabels[m.reason]||m.reason)}</span>
-          ${m.has_reading?"":`<small class="sd-reason-detail">${esc(m.reason)}</small>`}${detail}</td></tr>`;
+          <td data-coverage-label="Reason"><span class="sd-coverage-reason">${esc(reasonLabels[m.reason]||m.reason)}</span>
+          <small class="sd-reason-detail">${esc(m.reason)}</small></td></tr>`;
       }).join("");
       coverageRows.innerHTML=`<div class="sd-coverage-overview"><div><b>${r.missing} missing</b><span>${Math.max(0,r.total-r.missing)} of ${r.total} devices with readings · Last ${r.minutes} min</span></div><button type="button" class="b" data-coverage-refresh>Refresh</button></div>`+
-        (rows?`<div class="sd-coverage-table"><table aria-label="IP address coverage"><thead><tr><th>Device / management IP</th><th>Last poll</th><th>Coverage</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="sd-empty">No devices match this filter.</p>')+
-        pagerBar("snmpCoverage",{page:r.page,pages:r.pages,total:r.filtered??r.missing,size:r.size||coverageSize})
+        (rows?`<div class="sd-coverage-table"><table aria-label="Missing IP readings"><thead><tr><th>Device / management IP</th><th>Last poll</th><th>Reason</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="sd-empty">No missing devices.</p>')+
+        pagerBar("snmpCoverage",{page:r.page,pages:r.pages,total:r.missing,size:r.size||coverageSize})
           .replaceAll("data-pg=","data-coverage-page=")
-          .replace('aria-label="Rows per page"','id="sdCoverageSize" aria-label="Coverage rows per page"');
+          .replace('aria-label="Rows per page"','id="sdCoverageSize" aria-label="Missing devices rows per page"');
     }catch(e){if(id===coverageSeq)coverageRows.innerHTML=errorState("Could not check missing IP readings",e)}
   }
   $("#sdCoverageClose").addEventListener("click",closeCoverage);

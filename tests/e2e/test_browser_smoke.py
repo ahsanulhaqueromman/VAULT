@@ -2272,7 +2272,7 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(self.page.locator("#sdPending")).to_have_count(0)
         self.assert_no_page_errors()
 
-    def test_dad_family_coverage_shows_pending_without_extra_polls(self):
+    def test_dad_family_coverage_kept_internal_without_extra_polls(self):
         self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
         polls = []
         report = dict(total=0, priority=0, minutes=20, page=1, pages=1, size=10, groups=[],
@@ -2282,22 +2282,19 @@ class BrowserSmokeTests(unittest.TestCase):
                 return route.fulfill(json={**report, "total":1, "groups":[dict(address="2001:db8::2",
                     context="",last_seen="2026-01-01T12:00:00Z",members=[])]})
             route.fulfill(json=report)
+        coverage_requests = []
         def details(route):
-            route.fulfill(json={"page":1,"pages":1,"minutes":20,"missing":0,"total":2,"filtered":1,
-                "rows":[{"id":1,"name":"Lab router","ip":"192.0.2.1","reason":"Partial","has_reading":True,
-                         "ipv4":"full","ipv6":"timeout","legacy4":True,"legacy6":False}]})
+            coverage_requests.append(route.request.url)
+            route.fulfill(json={"page":1,"pages":1,"minutes":20,"missing":0,"total":2,"filtered":0,"rows":[]})
         self.page.route("**/api/snmp/duplicate-ips?*", respond)
         self.page.route("**/api/snmp/ip-refresh", lambda r: (polls.append(1), r.fulfill(json={"status":"idle"})))
         self.page.route("**/api/snmp/ip-coverage?*", details)
         self.page.goto(f"{BASE_URL}/ip-search")
         expect(self.page.locator("#sdPending")).to_contain_text("2001:db8::2")
-        self.page.get_by_role("button",name="1 legacy IPv4",exact=True).click()
-        dialog = self.page.locator("#sdCoverageDetails")
-        expect(dialog).to_contain_text("IPv4 · Full (legacy)")
-        expect(dialog).to_contain_text("IPv6 · Timeout")
-        self.page.locator("#sdCoverageClose").click()
-        self.page.get_by_role("button",name="Coverage · 1 full · 1 partial",exact=True).click()
-        expect(dialog).to_contain_text("IP coverage")
+        expect(self.page.locator("#sdCoverage")).to_contain_text("2 of 2 devices")
+        expect(self.page.locator("#sdCoverage button")).to_have_count(0)
+        expect(self.page.locator("#sdCoverageDetails")).to_be_hidden()
+        self.assertEqual(coverage_requests, [])
         self.page.set_viewport_size({"width":320,"height":840})
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),320)
         self.assertEqual(polls, [])
@@ -2649,7 +2646,8 @@ class BrowserSmokeTests(unittest.TestCase):
         self.page.route("**/api/snmp/ip-coverage?*",lambda r:r.fulfill(json={
             "missing":1,"total":20,"page":1,"pages":1,"size":10,"minutes":35,
             "rows":[{"id":22,"name":"Fixture missing router","ip":"192.0.2.22",
-                     "last_poll_at":"2026-12-29T06:43:00Z","reason":"SNMP poll OK; no current eligible IP-MIB addresses"}]}))
+                     "last_poll_at":"2026-12-29T06:43:00Z","reason":"SNMP poll OK; no current eligible IP-MIB addresses",
+                     "ipv4":"partial","ipv6":"timeout","legacy4":True,"has_reading":False}]}))
         self.page.goto(f"{BASE_URL}/ip-search")
         expect(self.page.locator("#sdRefreshStatus")).to_contain_text("Refreshing missing readings")
         self.assertEqual(requests,["POST"])
@@ -2663,6 +2661,9 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(panel).to_contain_text("Fixture missing router")
         expect(panel).to_contain_text("192.0.2.22")
         expect(panel).to_contain_text("SNMP poll OK; no current eligible IP-MIB addresses")
+        expect(panel).not_to_contain_text("IPv4 ·")
+        expect(panel).not_to_contain_text("IPv6 ·")
+        expect(panel).not_to_contain_text("legacy")
         self.page.set_viewport_size({"width":320,"height":840})
         self.assertLessEqual(self.page.evaluate("document.documentElement.scrollWidth"),320)
         self.page.locator("#sdCoverageClose").click()

@@ -49,16 +49,12 @@ be filled with unverified addresses from its older table.
 - **Missing** shows devices without current IP readings and their last poll,
   including disabled, failed, stale and empty readings. Check the indexed
   backup count separately. Route and BGP search only use the latest valid indexed backup.
-- **Coverage** shows IPv4 and IPv6 separately. Full means that both families
-  returned address readings without detected gaps. Partial means that at least
-  one reading is available but one or both families are unverified. A router
-  with only IPv4 configured can therefore appear as Partial. A clean empty
-  walk is distinct from an explicit unsupported-object response in the SNMP
-  view, a timeout, or a malformed or incomplete table. Earlier polls have
-  unknown coverage until the next ordinary inventory poll.
-- **Legacy IPv4** lists devices with at least one fresh address from
-  `ipAddrTable`. They can also have verified IPv6. These dialogs read the
-  database without starting another SNMP poll.
+- Per-family IPv4 and IPv6 completeness and legacy source indicators remain
+  internal diagnostic evidence. They are not separate controls on the DAD page.
+  The Missing dialog lists only devices without current IP readings; it reads
+  the database without starting another SNMP poll. An incomplete family cannot
+  prove a last-known duplicate resolved; earlier polls have unknown coverage
+  until the next ordinary inventory poll.
 
 ## Missing and intentionally shared addresses
 

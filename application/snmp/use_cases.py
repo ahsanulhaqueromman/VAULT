@@ -904,7 +904,7 @@ class SnmpUseCases:
     def missing_ip_devices(self, *, page=1,size=10,scope="missing"):
         try:page,size=int(page),int(size)
         except (TypeError,ValueError):raise ValidationError("Invalid coverage page")
-        if not 1<=page<=1_000_000 or size not in (10,25,50,100) or scope not in ("missing","all","legacy"):
+        if not 1<=page<=1_000_000 or size not in (10,25,50,100) or scope != "missing":
             raise ValidationError("Invalid coverage page")
         now,minutes=self._ip_window()
         return {**self.repo.missing_ip_devices(since=now-timedelta(minutes=minutes),now=now,page=page,size=size,scope=scope),
