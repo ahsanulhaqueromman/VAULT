@@ -2561,7 +2561,7 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(results.locator("thead th").nth(5)).to_have_text("Location")
         loc=results.locator("tbody tr").first.locator(".ip-location")
         expect(loc).to_contain_text("SNMP")
-        expect(loc).to_contain_text("29 Dec 2026, 12:43 BDT")
+        expect(loc).to_contain_text("29 Dec 2026, 12:43 PM BDT")
         expect(self.page.locator("#snmpDuplicates")).to_be_visible()
         for width in (390, 320):
             self.page.set_viewport_size({"width":width, "height":840})
@@ -2686,7 +2686,7 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(results.locator(".pager[data-pager=ipSearch] select[data-ip-size]")).to_be_visible()
         expect(results.locator(".pager[data-pager=ipSearch] select[data-ip-size] option")).to_have_count(4)
         expect(results.locator("tbody tr").nth(1).locator(".ip-location")).to_contain_text("Backup")
-        expect(results.locator("tbody tr").nth(1).locator(".ip-location")).to_contain_text("28 Dec 2026, 10:30 BDT")
+        expect(results.locator("tbody tr").nth(1).locator(".ip-location")).to_contain_text("28 Dec 2026, 10:30 AM BDT")
         expect(results.locator("tbody tr").nth(1).locator(".ip-port-status")).to_have_text("N/A")
         expect(results.locator("tbody tr").nth(1).locator(".ip-result-type")).to_have_text("Static Router")
         expect(results.locator("tbody tr").nth(1)).to_contain_text("Out: TenGigabitEthernet0/0/21.802")
@@ -2704,7 +2704,7 @@ class BrowserSmokeTests(unittest.TestCase):
         results.locator('[data-ip-kind="bgp"]').click()
         expect(results.locator("tbody tr")).to_have_count(1)
         expect(results.locator(".ip-location")).to_contain_text("Backup")
-        expect(results.locator(".ip-location")).to_contain_text("28 Dec 2026, 10:30 BDT")
+        expect(results.locator(".ip-location")).to_contain_text("28 Dec 2026, 10:30 AM BDT")
         expect(results.locator("[data-ip-kind]")).to_have_text(
             ["All 2", "Interfaces 0", "Static Router 1", "BGP 1"])
         results.locator('[data-ip-kind="route"]').click()
