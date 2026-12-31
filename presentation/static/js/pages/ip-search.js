@@ -51,9 +51,10 @@ const loadIpSearch=(()=>{
       .replace('data-pg="'+(r.page+1)+'"','data-ip-page="'+(r.page+1)+'" data-ip-nav="next"');
     out.innerHTML=`<section class="snmp-results" aria-label="IP search results">
       <header><div><h2>Search results</h2><span>${num(r.count)} matching results · ${num(r.devices)} router${r.devices===1?"":"s"}</span></div>
-        <p class="ip-results-coverage" aria-label="Search data coverage">SNMP IPs: ${num(c.devices)}/${num(c.total)} devices · Backup routes: ${num(c.backup_route_devices)} devices · Indexed backups: ${num(c.indexed)} · Unreadable/unknown: ${num(c.unsupported)}</p>
       </header>
-      <div class="ip-results-toolbar">${tabs}<button type="button" class="b ip-mobile-sort" data-ip-sort aria-label="Change IP sort direction">${sortLabel[direction]}</button></div>
+      <div class="ip-results-toolbar">${tabs}<button type="button" class="b ip-mobile-sort" data-ip-sort aria-label="Change IP sort direction">${sortLabel[direction]}</button>
+        <p class="ip-results-coverage" aria-label="Search data coverage">SNMP IPs: ${num(c.devices)}/${num(c.total)} devices · Backup routes: ${num(c.backup_route_devices)} devices · Indexed backups: ${num(c.indexed)} · Unreadable/unknown: ${num(c.unsupported)}</p>
+      </div>
       ${rows?`<div class="snmp-result-table"><table aria-label="Matching IP and route evidence"><thead><tr>
       <th>Router Name</th><th>Interface / Protocol</th>${sortHeading(sort,"address","IP / Subnet")}<th>Description</th><th>Status</th><th>Location</th></tr></thead><tbody>${rows}</tbody></table></div>${pager}`:`<p class="sd-empty">${empty}</p>`}
     </section>`;

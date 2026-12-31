@@ -2699,12 +2699,20 @@ class BrowserSmokeTests(unittest.TestCase):
         self.page.locator("#ipSearchGo").click()
         results=self.page.locator(".snmp-results")
         expect(results.locator("tbody tr")).to_have_count(2)
-        coverage=results.locator("header .ip-results-coverage")
+        coverage=results.locator(".ip-results-toolbar .ip-results-coverage")
         expect(coverage).to_contain_text("SNMP IPs: 1/1 devices")
         expect(coverage).to_contain_text("Indexed backups: 1")
         expect(self.page.locator("#ipSearchHelp")).to_contain_text("Subnet overlap")
         expect(results.locator(".ip-results-coverage")).to_have_count(1)
         self.assertEqual(coverage.evaluate("el => getComputedStyle(el).textAlign"), "right")
+        self.assertTrue(coverage.evaluate("""el => {
+            const tabs = el.parentElement.querySelector(".ip-kind-filters").getBoundingClientRect();
+            const text = el.getBoundingClientRect();
+            const table = el.closest(".snmp-results").querySelector(".snmp-result-table").getBoundingClientRect();
+            return Math.abs((tabs.top + tabs.bottom) / 2 - (text.top + text.bottom) / 2) < 2
+                && text.left >= tabs.right && Math.abs(text.right - table.right) < 2;
+        }"""))
+        expect(results.locator("header .ip-results-coverage")).to_have_count(0)
         expect(results.locator(".pager[data-pager=ipSearch] select[data-ip-size]")).to_be_visible()
         expect(results.locator(".pager[data-pager=ipSearch] select[data-ip-size] option")).to_have_count(4)
         expect(results.locator("tbody tr").nth(1).locator(".ip-location")).to_contain_text("Backup")
