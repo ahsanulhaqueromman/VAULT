@@ -248,22 +248,20 @@ def _evidence_filters(query):
 
 def _destination_order(query):
     """For two-ended partial queries, show prefix hits before suffix-only hits."""
-    from infrastructure.snmp.route_report import SUBNET
-
-    subnet = Case(When(protocol__in=SUBNET, then=1), When(protocol="Static", then=2), default=3)
+    route_priority = Case(When(protocol="Static", then=1), default=2)
     if not (query.network and query.suffix):
-        return Value(0), subnet
+        return Value(0), route_priority
     net = query.network
-    hosts = Case(When(host_ip__range=(str(net.network_address), str(net.broadcast_address)), then=0), default=4)
+    hosts = Case(When(host_ip__range=(str(net.network_address), str(net.broadcast_address)), then=0), default=3)
     destinations = Case(
-        When(start__lte=int(net.broadcast_address), end__gte=int(net.network_address), then=0), default=4
+        When(start__lte=int(net.broadcast_address), end__gte=int(net.network_address), then=0), default=3
     )
-    return hosts, destinations + subnet
+    return hosts, destinations + route_priority
 
 
 def _search(since, now, query, page, size, suggest, kind, minutes, direction, include_config, destinations_only):
     from infrastructure.snmp.models import RouteEntry
-    from infrastructure.snmp.route_report import BGP, SUBNET, matching_routes, serialize_route
+    from infrastructure.snmp.route_report import BGP, matching_routes, serialize_route
 
     rows = _current(since, now)
     assignments = _latest_assignments(rows, query)
@@ -296,7 +294,7 @@ def _search(since, now, query, page, size, suggest, kind, minutes, direction, in
                 ips.extend(p for p in prefixes if p not in ips)
         return {"ips": ips[:15]}
     if destinations_only:
-        filters = {"subnet": Q(protocol__in=SUBNET), "route": Q(protocol="Static"), "bgp": Q(protocol__in=BGP)}
+        filters = {"route": Q(protocol="Static"), "bgp": Q(protocol__in=BGP)}
     else:
         filters = _evidence_filters(query)
     route_counts = routes.aggregate(**{k: Count("pk", filter=v) for k, v in filters.items()})

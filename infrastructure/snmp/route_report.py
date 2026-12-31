@@ -367,7 +367,6 @@ class InetOverlap(Func):
 
 
 BGP = ("BGP", "BGP Neighbor")
-SUBNET = ("Connected", "Aggregate")
 REFERENCES = ("Access List", "Prefix List", "Route Policy", "Firewall Rule", "NAT", "IP literal")
 
 
@@ -378,7 +377,7 @@ def matching_routes(query, now, minutes, *, destinations_only=False):
     )
     net = query.target
     if destinations_only:
-        eligible = eligible.filter(prefix_length__gt=0, protocol__in=(*SUBNET, "Static", *BGP))
+        eligible = eligible.filter(prefix_length__gt=0, protocol__in=("Static", *BGP))
     else:
         eligible = eligible.alias(hop_ip=Cast(NullIf("next_hop", Value("")), GenericIPAddressField()))
     match = Q()
@@ -501,7 +500,7 @@ def serialize_route(row, query, *, destinations_only=False):
         "description": row.description if backup else "",
         "context": row.context,
         "state": "backup" if backup else "installed",
-        "kind": "subnet" if destinations_only and row.protocol in SUBNET else kind,
+        "kind": kind,
         "polled_at": None if backup else snap.captured_at,
         "source": snap.source,
         "backup_at": snap.captured_at if backup else None,

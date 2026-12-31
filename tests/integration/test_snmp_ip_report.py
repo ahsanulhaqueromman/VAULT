@@ -387,7 +387,7 @@ class SnmpReportTests(TestCase):
         self.assertIn("no-store", response["Cache-Control"])
         return response.json()
 
-    def test_destination_search_separates_subnets_static_and_bgp(self):
+    def test_destination_search_only_includes_interfaces_static_and_bgp(self):
         device = self.save(1, "100.100.0.18")
         self.save(2, "10.10.100.100")
         self.config(device, """ip prefix-list BOGON deny 100.64.0.0/10 le 32
@@ -405,23 +405,23 @@ ntp server 100.100.9.9""")
         ], timezone.now())
         opts = dict(destinations_only=True, direction="relevance")
         data = self.search("100.100", **opts)
-        self.assertEqual(data["counts"], dict(all=5, interface=2, subnet=1, route=1, bgp=1))
-        self.assertEqual([r["kind"] for r in data["rows"]], ["interface", "subnet", "route", "bgp", "interface"])
+        self.assertEqual(data["counts"], dict(all=4, interface=2, route=1, bgp=1))
+        self.assertEqual([r["kind"] for r in data["rows"]], ["interface", "route", "bgp", "interface"])
         self.assertEqual(data["rows"][0]["address"], "100.100.0.18")
         self.assertTrue(all("next_hop" not in r for r in data["rows"]))
-        for kind, protocol in (("route", "Static"), ("subnet", "Connected"), ("bgp", "BGP")):
+        for kind, protocol in (("route", "Static"), ("bgp", "BGP")):
             result = self.search("100.100.", kind=kind, **opts)
             self.assertEqual([r["protocol"] for r in result["rows"]], [protocol])
             self.assertEqual(result["devices"], 1)
         self.assertEqual(self.search("100.100.0.1", kind="route", **opts)["rows"][0]["relation"], "Covering route")
         self.assertEqual(self.search(".0.1", **opts)["count"], 0)
         self.assertEqual(self.search("10", **opts)["count"], 1)
-        self.assertEqual(self.search("2001:db8::1", **opts)["counts"]["subnet"], 1)
-        self.assertEqual(self.search("::/0", **opts)["count"], 1)
+        self.assertEqual(self.search("2001:db8::1", **opts)["count"], 0)
+        self.assertEqual(self.search("::/0", **opts)["count"], 0)
         self.assertEqual(self.search("0.0.0.0/0", kind="route", **opts)["count"], 2)
         self.assertEqual(self.search("10", suggest=True, **opts)["ips"], ["10.10.100.100"])
         self.assertEqual(set(self.search("100.100.", suggest=True, **opts)["ips"]),
-                         {"100.100.0.18", "100.100.0.16/30", "100.100.0.0/24", "100.100.0.0/16"})
+                         {"100.100.0.18", "100.100.0.0/24", "100.100.0.0/16"})
 
     def test_destination_priority_precedes_pagination_and_allows_ip_sort(self):
         device = self.save(1, "10.10.10.99")

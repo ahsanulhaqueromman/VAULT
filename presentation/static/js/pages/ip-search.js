@@ -28,11 +28,11 @@ const loadIpSearch=(()=>{
       const captured=backup?m.backup_at:m.polled_at||m.stale_at;
       const location=source?`<b>${source}</b>${captured?`<small>${when(captured)}</small>`:""}`:"—";
       const address=m.address+(m.prefix_length==null?"":"/"+m.prefix_length);
-      const isRoute=m.kind==="route"||m.kind==="subnet"||m.protocol==="BGP";
+      const isRoute=m.kind==="route"||m.protocol==="BGP";
       const type=m.kind==="route"?"Static Router":m.protocol==="BGP"?(backup?"BGP Prefix":"BGP"):m.protocol;
       const info=[d.name,d.local_as?"Local AS "+d.local_as:"",d.remote_as?"Peer AS "+d.remote_as:"",d.family].filter(Boolean).join(" · ");
       const protocol=isInterface?`<span class="m ip-interface-name">${esc(m.interface||"—")}</span>`:
-        `<span class="ip-result-type route-type">${esc(type||"Subnet")}</span>${m.outgoing_interface?`<small>Out: <span class="m">${esc(m.outgoing_interface)}</span></small>`:""}`;
+        `<span class="ip-result-type route-type">${esc(type||"—")}</span>${m.outgoing_interface?`<small>Out: <span class="m">${esc(m.outgoing_interface)}</span></small>`:""}`;
       const detail=d.line?`<details class="ip-config"><summary>Configuration</summary><code><mark>${esc(d.line)}</mark></code></details>`:"";
       const context=m.context?.trim();
       const relation=[isRoute?"Destination subnet":"",m.relation].filter(Boolean).join(" · ");
@@ -47,7 +47,7 @@ const loadIpSearch=(()=>{
     }).join("");
     const empty="No matching evidence in the available readings. This does not establish that an IP is free.";
     const counts=r.counts||{all:r.count,interface:r.count};
-    const filters={all:"All",interface:"Interfaces",subnet:"Subnet",route:"Static Router",bgp:"BGP"};
+    const filters={all:"All",interface:"Interfaces",route:"Static Router",bgp:"BGP"};
     const tabs=`<div class="sd-filters ip-kind-filters" role="group" aria-label="Result type">${Object.entries(filters).map(([key,name])=>`<button type="button" class="b" data-ip-kind="${key}" aria-pressed="${kind===key}">${name} ${num(counts[key])}</button>`).join("")}</div>`;
     const pager=pagerBar("ipSearch",{page:r.page,pages:r.pages,total:r.count,size:r.size},{sizes:[10,20,50,100]})
       .replace('class="pager"','class="pager ip-results-pager" tabindex="-1"')

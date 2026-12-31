@@ -842,9 +842,8 @@ class SnmpUseCases:
                    include_config=False, destinations_only=False):
         if any(type(value) is not bool for value in (suggest, include_config, destinations_only)):
             raise ValidationError("Invalid search option")
-        destinations_only = destinations_only or kind == "subnet"
         if destinations_only:
-            kinds = ("all", "interface", "subnet", "route", "bgp")
+            kinds = ("all", "interface", "route", "bgp")
             directions = ("relevance", "asc", "desc")
         else:
             kinds = ("all", "interface", "configured", "route", "bgp", "reference", "default", "broad")

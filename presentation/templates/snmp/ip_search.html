@@ -2,7 +2,7 @@
 {% block content %}
 <section id="ip-search">
   <div class="title">
-    <div>{% include "components/_page_heading.html" with title=page.title subtitle="Find interfaces, subnets, static routes, BGP and address conflicts." %}</div>
+    <div>{% include "components/_page_heading.html" with title=page.title subtitle="Find interfaces, static routes, BGP and address conflicts." %}</div>
   </div>
   <form class="card ip-entry" id="ipSearchForm" role="search" autocomplete="off">
     <div class="ip-search-controls">
@@ -20,7 +20,7 @@
         <button class="b" id="ipSearchClear" type="button" hidden>Clear</button>
       </div>
     </div>
-    <p id="ipSearchHelp" class="ip-search-note">Search by IPv4, IPv6, partial IP or CIDR. Interfaces come from SNMP. Subnets, static routes and BGP also use indexed backups.</p>
+    <p id="ipSearchHelp" class="ip-search-note">Search by IPv4, IPv6, partial IP or CIDR. Interfaces come from SNMP. Static routes and BGP also use indexed backups.</p>
   </form>
   <div id="ipSearchOut" aria-live="polite"></div>
   <section class="card" id="snmpDuplicates" aria-labelledby="snmpDupTitle">

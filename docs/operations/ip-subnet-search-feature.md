@@ -11,12 +11,11 @@ Enter a host, CIDR or partial IP. The search reads indexed database evidence.
 **All** combines the following groups in order.
 
 - **Interfaces** shows current SNMP IP-MIB addresses.
-- **Subnet** shows connected networks and aggregate prefixes.
 - **Static Router** shows static destinations from the forwarding table and indexed backups.
 - **BGP** covers configured networks, neighbors and installed BGP routes.
 
 The page uses `destinations_only: true` for both results and suggestions.
-It excludes default routes (even for a /0 search), policies, literals, backup
+It excludes connected and aggregate routes, default routes (even for a /0 search), policies, literals, backup
 interface assignments and matches based on next hops. A route is matched by
 its destination. Expand **Configuration** to inspect the masked source line
 where available. Times are shown in Bangladesh time.
