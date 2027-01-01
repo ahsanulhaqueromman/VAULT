@@ -25,14 +25,16 @@ Enter a host, CIDR or partial IP. The search reads indexed database evidence.
 **All** combines the following groups in order.
 
 - **Interfaces** shows current SNMP IP-MIB addresses.
-- **Static Router** shows static destinations in the latest valid indexed backup per device.
+- **Static Routes** shows static destinations in the latest valid indexed backup per device.
 - **BGP** covers configured networks and neighbors from the same backups.
 
 The page uses `destinations_only: true` for both results and suggestions.
 It excludes connected and aggregate routes, default routes (even for a /0 search), policies, literals, backup
 interface assignments and matches based on next hops. A route is matched by
-its destination. Expand **Configuration** to inspect the masked source line
-where available. Times are shown in Bangladesh time.
+its destination. The location column gives the backup verification state and
+capture time in Bangladesh time. Legacy unverified backups and backups whose
+verification state is unknown remain identifiable. Missing or mismatched
+recovery points are excluded.
 
 Use `.30.9` for an IPv4 suffix, `10.20.` for a prefix or `10.20` for both.
 The initial search uses `direction: "relevance"` to put prefix matches before
@@ -85,7 +87,7 @@ Do not infer ownership from free text.
   polling stays disabled. The optional address walk has a three-second,
   96-datagram limit.
 - Every 60 seconds after the prior pass, a database-locked worker evaluates
-  all ownership evidence and publishes changed findings and summary counts
+  current SNMP address evidence and publishes changed findings and summary counts
   atomically. Operator notifications reuse recent summaries. The report
   evaluates the same rules against the current database snapshot so that
   refreshed details cannot cite obsolete members. The background comparison

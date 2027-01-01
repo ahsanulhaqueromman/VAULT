@@ -23,11 +23,12 @@ const loadIpSearch=(()=>{
       const isInterface=m.kind==="interface"||!m.kind;
       const statusCell=backup||!isInterface?'<span class="ip-na">N/A</span>':
         `<span class="sd-badge ${tone}">${label}</span>`;
-      const source=backup?"Backup":m.polled_at?"SNMP":m.stale_at?"SNMP (stale)":"";
+      const verification=m.verification==="verified"?"Verified":m.verification==="unverified"?"Unverified":"Verification unknown";
+      const source=backup?"Backup · "+verification:m.polled_at?"SNMP":m.stale_at?"SNMP (stale)":"";
       const captured=backup?m.backup_at:m.polled_at||m.stale_at;
       const location=source?`<b>${source}</b>${captured?`<small>${when(captured)}</small>`:""}`:"—";
       const address=m.address+(m.prefix_length==null?"":"/"+m.prefix_length);
-      const type=m.kind==="route"?"Static Router":m.protocol==="BGP"?"BGP Prefix":m.protocol;
+      const type=m.kind==="route"?"Static Route":m.protocol==="BGP"?"BGP Prefix":m.protocol;
       const protocol=isInterface?`<span class="m ip-interface-name">${esc(m.interface||"—")}</span>`:
         `<span class="ip-result-type route-type">${esc(type||"—")}</span>`;
       const subnetMatch=isInterface&&m.subnet_match? `<small>Subnet match · ${esc(m.subnet_match)}</small>`:"";
@@ -42,7 +43,7 @@ const loadIpSearch=(()=>{
     }).join("");
     const empty="No matching evidence in the available readings. This does not establish that an IP is free.";
     const counts=r.counts||{all:r.count,interface:r.count};
-    const filters={all:"All",interface:"Interfaces",route:"Static Router",bgp:"BGP"};
+    const filters={all:"All",interface:"Interfaces",route:"Static Routes",bgp:"BGP"};
     const tabs=`<div class="sd-filters ip-kind-filters" role="group" aria-label="Result type">${Object.entries(filters).map(([key,name])=>`<button type="button" class="b" data-ip-kind="${key}" aria-pressed="${kind===key}">${name} ${num(counts[key])}</button>`).join("")}</div>`;
     const pager=pagerBar("ipSearch",{page:r.page,pages:r.pages,total:r.count,size:r.size},{sizes:[10,20,50,100]})
       .replace('class="pager"','class="pager ip-results-pager" tabindex="-1"')

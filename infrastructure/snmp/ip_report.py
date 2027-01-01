@@ -473,7 +473,9 @@ def _search(since, now, query, page, size, suggest, kind, direction, include_con
             hydrated[(0, item.pop("id"))] = item
         route_page = RouteEntry.objects.filter(pk__in=rid).select_related("snapshot__device")
         if destinations_only:
-            route_page = route_page.defer("details")
+            route_page = route_page.defer("details").annotate(
+                verification=F("snapshot__device__recoverypoint__state")
+            )
         for route in route_page:
             hydrated[(1, route.pk)] = serialize_route(route, query, destinations_only=destinations_only)
         results = [
@@ -523,27 +525,13 @@ WITH fresh_authority AS MATERIALIZED ({fresh_authority}), ranked AS MATERIALIZED
            dense_rank() OVER (PARTITION BY agent, context, if_index ORDER BY polled_at DESC, device_id) AS rank,
            bool_or(device_match) OVER (PARTITION BY agent, context) AS alias_match
     FROM ({current}) r
-), bindings AS MATERIALIZED (
-    SELECT DISTINCT ON (dev, address, context, port_key) *
-    FROM ({configured}) c
-    ORDER BY dev, address, context, port_key, (ownership='shared') DESC, id
 ), evidence AS (
-    SELECT a.id AS live_id, b.id AS backup_id, coalesce(a.port_key,b.port_key) AS member_port, a.if_index, coalesce(a.device_id,b.dev) AS device_id,
-           coalesce(a.agent,b.pinned,b.management) AS agent, coalesce(b.context,a.context) AS context,
-           coalesce(a.address,b.address) AS address, coalesce(a.scope,'') AS scope,
-           CASE WHEN a.id IS NULL THEN 'backup' WHEN a.stale THEN 'stale' ELSE a.state END AS state,
-           CASE WHEN a.stale THEN 'unknown' ELSE a.address_status END AS status,
-           coalesce(a.matched OR a.alias_match,false) OR coalesce(b.matched,false) AS matched,
-           b.ownership, (a.uncertain OR lower(coalesce(b.context,a.context)) IN ('?', 'unknown') OR
-               (b.id IS NULL AND a.context='' AND coalesce(bool_or(b.context<>'' OR b.ownership='shared')
-                   OVER (PARTITION BY coalesce(a.device_id,b.dev),coalesce(a.address,b.address)),false))) AS uncertain
-    FROM (SELECT * FROM ranked WHERE rank=1) a
-    FULL JOIN bindings b ON b.dev=a.device_id AND b.address=a.address AND b.port_key=a.port_key
-        AND (a.context='' OR a.context=b.context) AND b.ownership!='nat'
-    -- A backup may supplement a matching live binding, never create an interface owner.
-    WHERE (a.id IS NOT NULL OR b.ownership='nat')
-      AND (coalesce(a.scope,'')='' OR (a.address_status='duplicate' AND NOT a.stale))
-      AND (coalesce(b.ownership,'')!='shared' OR (a.address_status='duplicate' AND NOT a.stale))
+    SELECT id AS live_id, NULL::bigint AS backup_id, port_key AS member_port,
+           if_index, device_id, agent, context, address, scope, state,
+           address_status AS status, (matched OR alias_match) AS matched,
+           NULL::text AS ownership, uncertain
+    FROM ranked
+    WHERE rank=1 AND (scope='' OR address_status='duplicate')
 )
 """
 
@@ -774,12 +762,6 @@ def _explanation(item):
         return "Distinct agents reported this address on Up ports in the same recorded context."
     reasons = []
     states = {m["state"] for m in item["members"]}
-    if "backup" in states:
-        reasons.append("unverified configured ownership")
-    if "stale" in states:
-        reasons.append("stale readings")
-    if any(m["ownership"] == "nat" for m in item["members"]):
-        reasons.append("a static NAT mapping")
     if states & {"admin-down", "down", "unknown"}:
         reasons.append("inactive or unknown ports")
     return (
@@ -837,7 +819,8 @@ def change_ignore(now, *, ignore_id=None, address=None, context="", device_ids=N
         members = list(Device.objects.select_for_update().filter(pk__in=device_ids).order_by("pk"))
         if len(members) != 2:
             raise Conflict("The devices changed. Refresh the report.")
-        report = _compare(since, now, "", tier, 1, None, parse_address_query(address), 1, only_context=context)
+        # An ignore can suppress live alerts. Always revalidate against SNMP.
+        report = _compare(since, now, "", "all", 1, None, parse_address_query(address), 1, only_context=context)
         if not any(
             g["context"] == context and not g["scope"] and not g["confirmed"]
             and {m["device_id"] for m in g["members"]} == set(device_ids)
@@ -898,60 +881,16 @@ def duplicate_counts(since, now):
     return _compare(since, now, "", "all", 1, None, None, GROUP_SIZE, counts_only=True)
 
 
-def _compare(since, now, query, tier, page, group, subnet, size, *, publish=False, only_context=None, counts_only=False):
+def _backup_bindings(backup, query, subnet, now):
+    """Configuration-only review has no role in live evidence or publication."""
     from infrastructure.snmp.models import RouteEntry
-    from infrastructure.snmp.route_report import backup_snapshots
 
-    backup = backup_snapshots(now)
-    if not publish and not counts_only:
-        coverage = _coverage(_current(since, now))
-        coverage["indexed"] = backup.count()
-        coverage["analysis_at"] = IpAnalysis.objects.filter(pk=1).values_list("analyzed_at", flat=True).first()
-        if tier in ("history", "ignored"):
-            return _saved_report(tier, subnet, page, size, coverage)
-    rows = _current(since, now)
-    matched, device_match = _duplicate_match(query)
-    if subnet:
-        # An older inventory alias may carry the searched name but a different
-        # address. Restrict evidence to current bindings, not alias discovery.
-        if isinstance(device_match, Q):
-            device_match = Exists(rows.filter(device_match, agent=OuterRef("agent"), context=OuterRef("context")))
-        rows = _latest_assignments(rows, subnet)
-    current = rows.alias(host_ip=Cast("address", GenericIPAddressField())).values(
-        "id",
-        "device_id",
-        "agent",
-        "context",
-        "address",
-        "if_index",
-        "state",
-        "polled_at",
-        "port_key",
-        "address_status",
-        matched=matched,
-        device_match=device_match,
-        stale=Q(polled_at__lt=since),
-        uncertain=Q(context__iexact="unknown") | Q(description__iregex=r"\manycast\M"),
-        scope=Case(
-            When(address__regex=r"^fe[89ab]", then=Concat("agent", Value(":"), Cast("if_index", CharField()))),
-            default=Value(""),
-            output_field=CharField(),
-        ),
-    )
     configs = RouteEntry.objects.filter(
-        snapshot_id__in=backup.values("pk"), ownership__in=("assigned", "shared", "nat")
+        snapshot_id__in=backup.values("pk"), protocol="Interface IP", ownership__in=("assigned", "shared")
     ).annotate(
         host_ip=Cast("prefix", GenericIPAddressField()),
         address=Func(Cast("prefix", GenericIPAddressField()), function="HOST", output_field=CharField()),
     )
-    live_binding = rows.filter(
-        device_id=OuterRef("snapshot__device_id"), port_key=OuterRef("port_key"),
-        address=OuterRef("address"),
-    ).filter(Q(context="") | Q(context=OuterRef("context")))
-    if tier == "backup":
-        configs = configs.filter(protocol="Interface IP", ownership__in=("assigned", "shared"))
-    else:
-        configs = configs.filter(Q(ownership="nat") | Exists(live_binding))
     if subnet:
         configs = configs.filter(_address_filter(subnet))
     match = Value(True)
@@ -989,6 +928,48 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
         matched=match,
         pinned=Subquery(pinned.values("agent")[:1]),
     )
+    return configs.query.sql_with_params()
+
+
+def _compare(since, now, query, tier, page, group, subnet, size, *, publish=False, only_context=None, counts_only=False):
+    from infrastructure.snmp.models import RouteEntry
+    from infrastructure.snmp.route_report import backup_snapshots
+
+    backup = backup_snapshots(now)
+    if not publish and not counts_only:
+        coverage = _coverage(_current(since, now))
+        coverage["indexed"] = backup.count()
+        coverage["analysis_at"] = IpAnalysis.objects.filter(pk=1).values_list("analyzed_at", flat=True).first()
+        if tier in ("history", "ignored"):
+            return _saved_report(tier, subnet, page, size, coverage)
+    rows = _current(since, now)
+    matched, device_match = _duplicate_match(query)
+    if subnet:
+        # An older inventory alias may carry the searched name but a different
+        # address. Restrict evidence to current bindings, not alias discovery.
+        if isinstance(device_match, Q):
+            device_match = Exists(rows.filter(device_match, agent=OuterRef("agent"), context=OuterRef("context")))
+        rows = _latest_assignments(rows, subnet)
+    current = rows.alias(host_ip=Cast("address", GenericIPAddressField())).values(
+        "id",
+        "device_id",
+        "agent",
+        "context",
+        "address",
+        "if_index",
+        "state",
+        "polled_at",
+        "port_key",
+        "address_status",
+        matched=matched,
+        device_match=device_match,
+        uncertain=Q(context="?") | Q(context__iexact="unknown") | Q(description__iregex=r"\manycast\M"),
+        scope=Case(
+            When(address__regex=r"^fe[89ab]", then=Concat("agent", Value(":"), Cast("if_index", CharField()))),
+            default=Value(""),
+            output_field=CharField(),
+        ),
+    )
     predicate = {
         "all": "true",
         "backup": "true",
@@ -1001,11 +982,12 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
     if tier == "backup":
         evidence, sql, params = _BACKUP_EVIDENCE, "", ()
         fresh_sql, fresh_params = "", ()
+        config_sql, config_params = _backup_bindings(backup, query, subnet, now)
     else:
         evidence = _LIVE_EVIDENCE
         sql, params = current.query.sql_with_params()
         fresh_sql, fresh_params = _fresh_authority(since, now).query.sql_with_params()
-    config_sql, config_params = configs.query.sql_with_params()
+        config_sql, config_params = "", ()
     ignores, ignore_params = _valid_ignores().values("address", "context", "first_id", "second_id").query.sql_with_params()
     arguments = (*fresh_params, *params, *config_params, group, *ignore_params)
     with connection.cursor() as cursor:

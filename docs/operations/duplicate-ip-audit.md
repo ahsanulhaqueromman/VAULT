@@ -12,7 +12,7 @@ the list to items that need investigation. **Ignored** lists router pairs
 you can restore. To see only High Risk findings, select **High Risk** on
 the dashboard DAD card. Select **All** to return to the full list.
 
-Each page reads the current database snapshot. When live or backup groups
+Each page reads the current database snapshot. When live groups
 change rank or enter or leave the result between pages, the report warns
 that some rows may have moved. Use **Refresh** to review from page 1.
 If a page request fails, check the warning before acting on any previous
@@ -31,18 +31,15 @@ incomplete SNMP data can still hide a conflict.
   address, or at least two distinct pinned agents report eligible bindings
   on Up ports in the same recorded context. Only the first case is a device
   declaration. The second is a candidate requiring investigation.
-- **Review** includes mixed or inactive ports, uncertain context and possible
-  static translation ownership. Interface bindings require current IP-MIB
-  confirmation for live findings. A port being Up cannot confirm an IP.
-- The API's `tier=backup` compares explicit interface assignments from the latest
-  eligible backup of each device. It excludes shared and scoped addresses,
-  policies and routes. A finding here has no effect on live alerts. Check
-  dates and VRFs before acting. **Backup Only** denotes configuration
-  evidence, including possible static NAT ownership in the live Review list.
-- A reading older than the configured inventory interval plus five minutes
-  is excluded from live interface search and active duplicate analysis. Failed or
-  incomplete replacement polls clear the prior inventory. Disabled, replaced
-  and repointed devices cannot supply current SNMP evidence.
+- **Review** includes mixed or inactive ports and uncertain context.
+  Only fresh SNMP bindings count. A port being Up cannot confirm an IP.
+  With no current evidence the report shows that status even if backups exist.
+- The separate API report `tier=backup` compares explicit interface assignments
+  from eligible backups. It excludes shared and scoped addresses, policies and
+  routes. Backup evidence cannot create an ignore rule or a live alert.
+- Readings expire after two inventory intervals. Disabled, replaced and
+  repointed devices cannot supply current SNMP evidence. Failed or partial
+  reads cannot prove a previously observed conflict is resolved.
 - **Missing** shows devices without current IP readings and their last poll,
   including disabled, failed, stale and empty readings. Check the indexed
   backup count and recent route coverage separately.
@@ -83,19 +80,12 @@ interface index, including secondary addresses. Multiple inventory aliases
 or ports on one agent cannot establish a conflict by themselves. A LAG
 member never inherits its parent's address. Static destinations, ordinary
 next hops, BGP advertisements and neighbors, ACLs, policy matches, firewall
-objects and NAT pools never establish ownership. Explicit one-to-one IOS
-inside-source static global addresses and FortiOS VIPs with ARP reply
-enabled can support Review. An installed route alone cannot establish who
-owns the destination.
+objects and static or pooled NAT addresses never establish live ownership.
 
-Named contexts compare exactly. Only a backup captured at or after the
-current matching SNMP observation may supplement its routing context or
-shared-address metadata. An older backup never adds or overrides an
-interface assignment. The unnamed default context is compared across
-devices. Equal names and unnamed contexts do not prove L2 connectivity.
-Recognized VRRP, HSRP, GLBP, virtual-router and anycast bindings are excluded
-unless the agent explicitly reports a duplicate. Unmarked intentional sharing
-and locally reused VRF names still need operator verification.
+SNMP contexts compare exactly, including the unnamed context. Backup VRFs,
+shared address declarations and other configuration metadata never change
+an observed group. Equal context names do not prove L2 connectivity.
+Verify intentional sharing and locally reused VRF names before acting.
 
 Before remediation compare the original backup date and polling times,
 check the interface and routing instance on each device, and verify any

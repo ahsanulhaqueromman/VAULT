@@ -137,6 +137,19 @@ class ManualBackupTests(unittest.TestCase):
         self.storage.discard_staged.assert_called_once()
         self.storage.protect_previous.assert_not_called()
 
+    def test_incomplete_or_oversized_read_preserves_last_good_snapshot(self):
+        ssh = self.service.ssh_client
+        ssh.failure_kind.return_value = "permanent"
+        ssh.explain_failure.side_effect = lambda error, device: str(error)
+        for message in ("Incomplete SSH response", "SSH command output limit exceeded"):
+            ssh.fetch_config.side_effect = ValueError(message)
+            result = self.collect("scheduled")
+            self.assertEqual(result["status"], "FAILED")
+            self.assertIn(message, result["message"])
+        self.storage.stage_backup.assert_not_called()
+        self.service.recovery.bind.assert_not_called()
+        self.storage.prune_versions.assert_not_called()
+
     def test_unverified_new_snapshot_cannot_trigger_pruning(self):
         self.service.recovery.check.return_value = "mismatch"
         self.collect("manual", text="interface Ethernet1\n" * 250)

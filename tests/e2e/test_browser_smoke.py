@@ -2669,13 +2669,28 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(self.page.locator("#sdSummary")).to_contain_text("ignored pairs")
         self.assert_no_page_errors()
 
+    def test_no_current_evidence_even_with_backup_index(self):
+        self.sign_in(ADMIN_USERNAME, ADMIN_PASSWORD)
+        self.page.set_viewport_size({"width":390,"height":844})
+        self.page.route("**/api/snmp/ip-refresh", lambda r:r.fulfill(json={"status":"idle"}))
+        self.page.route("**/api/snmp/duplicate-ips?*", lambda r:r.fulfill(json={
+            "total":0,"priority":0,"page":1,"pages":1,"minutes":60,"groups":[],
+            "coverage":{"total":1,"devices":0,"addresses":0,"indexed":1}}))
+        self.page.goto(f"{BASE_URL}/ip-search")
+        expect(self.page.locator("#sdSummary")).to_have_text("No current SNMP evidence")
+        expect(self.page.locator('[data-sd-tier="all"]')).to_have_text("All")
+        self.page.locator('[data-sd-tier="risk"]').click()
+        expect(self.page.locator("#sdSummary")).to_have_text("High Risk · No current SNMP evidence")
+        expect(self.page.locator("#sdCoverage")).to_contain_text("Missing 1")
+        expect(self.page.locator("#ipSearchQ")).to_have_attribute("placeholder", "IP or CIDR")
+
     def test_hybrid_ip_search_route_status_backup_date_and_type_filter(self):
         self.sign_in(ADMIN_USERNAME,ADMIN_PASSWORD)
         base={"device_id":1,"device":"Fixture router","device_ip":"192.0.2.1","context":"",
               "address":"2001:db8::","prefix_length":64,"description":"Fixture route description","vendor":"cisco_ios","backup_at":"2026-12-28T04:30:00Z"}
         rows=[{**base,"state":"backup","interface":"BGP","outgoing_interface":"Vlanif100","context":"SERVICE-DATA","protocol":"BGP Neighbor","kind":"bgp","relation":"More-specific prefix",
                "details":{"local_as":63961,"remote_as":63961,"family":"ipv6"}},
-              {**base,"state":"backup","interface":"Static · TenGigabitEthernet0/0/21.802","protocol":"Static","outgoing_interface":"TenGigabitEthernet0/0/21.802","kind":"route","relation":"Covering route",
+              {**base,"state":"backup","interface":"Static · TenGigabitEthernet0/0/21.802","verification":"unverified","protocol":"Static","outgoing_interface":"TenGigabitEthernet0/0/21.802","kind":"route","relation":"Covering route",
                "details":{"line":"ipv6 route 2001:db8::/64 <hidden>"},"backup_at":"2026-12-28T04:30:00Z"}]
         scopes=[]
         def search(route):
@@ -2715,10 +2730,10 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(results.locator("header .ip-results-coverage")).to_have_count(0)
         expect(results.locator(".pager[data-pager=ipSearch] select[data-ip-size]")).to_be_visible()
         expect(results.locator(".pager[data-pager=ipSearch] select[data-ip-size] option")).to_have_count(4)
-        expect(results.locator("tbody tr").nth(1).locator(".ip-location")).to_contain_text("Backup")
+        expect(results.locator("tbody tr").nth(1).locator(".ip-location")).to_contain_text("Backup · Unverified")
         expect(results.locator("tbody tr").nth(1).locator(".ip-location")).to_contain_text("28 Dec 2026, 10:30 AM BDT")
         expect(results.locator("tbody tr").nth(1).locator(".ip-port-status")).to_have_text("N/A")
-        expect(results.locator("tbody tr").nth(1).locator(".ip-result-type")).to_have_text("Static Router")
+        expect(results.locator("tbody tr").nth(1).locator(".ip-result-type")).to_have_text("Static Route")
         expect(results.locator("tbody tr").nth(1)).not_to_contain_text("TenGigabitEthernet0/0/21.802")
         expect(results.locator("tbody tr").first).not_to_contain_text("Vlanif100")
         expect(results.locator("tbody")).not_to_contain_text("SERVICE-DATA")
@@ -2741,9 +2756,9 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(results.locator(".ip-location")).to_contain_text("Backup")
         expect(results.locator(".ip-location")).to_contain_text("28 Dec 2026, 10:30 AM BDT")
         expect(results.locator("[data-ip-kind]")).to_have_text(
-            ["All 2", "Interfaces 0", "Static Router 1", "BGP 1"])
+            ["All 2", "Interfaces 0", "Static Routes 1", "BGP 1"])
         results.locator('[data-ip-kind="route"]').click()
-        expect(results.locator(".ip-result-type")).to_have_text("Static Router")
+        expect(results.locator(".ip-result-type")).to_have_text("Static Route")
         expect(results).not_to_contain_text("Next hop")
         results.get_by_role("button",name="All 2",exact=True).click()
         expect(results.locator("tbody tr")).to_have_count(2)

@@ -2,6 +2,7 @@
 SSH engine: log in to ONE device and read its configuration. It knows nothing about files or the
 database - saving the result is the job of services.py.
 """
+from io import StringIO
 import logging
 import os
 import re
@@ -49,16 +50,11 @@ MORE = re.compile(
     r"<?-{2,}\s*more\b[^\r\n]*?-{2,}>?|press\s+any\s+key\s+to\s+continue[^\r\n]*|more:\s*<space>[^\r\n]*",
     re.I,
 )
-# Strip Huawei/VT100 cursor-left erase sequences paired with a More marker BEFORE stripping ANSI codes,
-# so `---- More ----\x1b[16D                \x1b[16D` does not leave stray spaces on the next line.
-_ANSI_MORE_CLEAN = re.compile(
-    r"[ \t]*(?:" + MORE.pattern + r") *(?:\x1b\[\d+D[ ]+\x1b\[\d+D|\x1b\[2?K)",
-    re.I,
+# Consume one terminal erase only at a page boundary we actually advanced.
+# Keep banner text and all indentation on the next configuration line.
+_PAGE_ERASE = re.compile(
+    r"^(?:\x1b\[\d+D[ ]+\x1b\[\d+D|\x1b\[2?K|\x08+ *\x08+|[\r\n] *[\r\n]|\r\n|[\r\n])"
 )
-# The marker plus exactly ONE erase the device sends after the space key, never the next line's indentation:
-# backspaces-spaces-backspaces, or CR-spaces-CR (which Netmiko's read_channel has already turned into LF-spaces-LF),
-# or just a line break.
-MORE_CLEAN = re.compile(r"[ \t]*(?:" + MORE.pattern + r") *(?:\x08+ *\x08+|[\r\n] *[\r\n]|\r\n|[\r\n])?", re.I)
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -168,15 +164,97 @@ def probe_tcp(host, port, timeout=5):
 _TAIL = 4096                 # chars of the latest screen searched for --More-- and the prompt
 
 
+# Limit decoded SSH traffic before the driver or pager can retain it. This
+# budget covers active commands in this process, not all memory used by Python.
+COMMAND_BYTES = 128 * 1024 * 1024
+ACTIVE_BYTES = 512 * 1024 * 1024
+_active_bytes = 0
+_output_lock = threading.Lock()
+
+
+class OutputLimitExceeded(ValueError):
+    """The current SSH session cannot safely retain more response data."""
+
+
+@contextmanager
+def output_budget():
+    """Reserve decoded bytes until the active command returns or raises."""
+    global _active_bytes
+    held = 0
+
+    def reserve(data):
+        global _active_bytes
+        nonlocal held
+        amount = len(data.encode("utf-8"))
+        with _output_lock:
+            if held + amount > COMMAND_BYTES:
+                raise OutputLimitExceeded("SSH command output limit exceeded. Partial output discarded.")
+            if _active_bytes + amount > ACTIVE_BYTES:
+                raise OutputLimitExceeded("Concurrent SSH output limit exceeded. Retry with fewer workers.")
+            held += amount
+            _active_bytes += amount
+
+    try:
+        yield reserve
+    finally:
+        with _output_lock:
+            _active_bytes -= held
+
+
+@contextmanager
+def _bounded_reads(conn):
+    # Netmiko SSHChannel.read_channel drains multiple read_buffer calls.
+    # Charge each socket chunk before the drain loop concatenates it.
+    channel = getattr(conn, "channel", None)
+    if callable(getattr(channel, "read_buffer", None)):
+        target, method = channel, "read_buffer"
+    else:
+        target, method = conn, "read_channel"
+    original = getattr(target, method)
+    with output_budget() as reserve:
+        def bounded():
+            chunk = original()
+            if chunk:
+                reserve(chunk)
+            return chunk
+
+        setattr(target, method, bounded)
+        try:
+            yield
+        finally:
+            setattr(target, method, original)
+
+
 def read_paged(conn, cmd, timeout=120, idle=None):
-    """Run a command on a device that pages its output and return the whole text (presses space at --More--).
-    Keeps waiting while the device sends data; gives up after `idle` seconds of silence (DeviceSilent) or when
-    the whole command took longer than `timeout` (DeviceTooSlow)."""
+    """Read to the complete prompt observed in the current vendor/CLI mode."""
+    with _bounded_reads(conn):
+        return _read_pages(conn, cmd, timeout, idle)
+
+
+def _read_pages(conn, cmd, timeout, idle):
+    # Netmiko can shorten base_prompt and drop delimiters. Capture the
+    # complete prompt after privilege transitions, before sending the command.
+    discover = getattr(conn, "find_prompt", None)
+    if discover:
+        prompt = ANSI.sub("", discover()).rstrip(" \t")
+        if len(prompt) < 2 or not prompt.endswith(("#", ">", "$", "]", "%")) or "\n" in prompt or "\r" in prompt:
+            raise ValueError("Could not establish a complete SSH prompt.")
+        prompts = {prompt}
+    else:
+        base = conn.base_prompt.strip()
+        prompts = {base + suffix for suffix in ("#", " #", ">", "$")} if base else set()
     conn.clear_buffer()
     conn.write_channel(cmd + conn.RETURN)
-    # Only the screen since the last key press (`tail`, at most _TAIL chars) is searched for --More-- and the
-    # prompt: checking the whole output every time made large configurations slow and CPU-heavy.
-    prompt, chunks, tail, received = conn.base_prompt, [], "", 0
+    pages, chunks = StringIO(), StringIO()
+    tail, received = "", 0
+    candidate = False
+
+    def page_text():
+        raw = chunks.getvalue()
+        if pages.tell():
+            raw = _PAGE_ERASE.sub("", raw, count=1)
+        return ANSI.sub("", raw)
+
     start = last_data = time.monotonic()
     while True:
         now = time.monotonic()
@@ -187,29 +265,50 @@ def read_paged(conn, cmd, timeout=120, idle=None):
                                f"({received} characters received before that).")
         new = conn.read_channel()
         if not new:
+            if candidate:
+                break
             time.sleep(0.05)                                           # wait only when nothing arrived
             continue
-        chunks.append(new)
+        candidate = False
+        chunks.write(new)
         received += len(new)
         tail = (tail + new)[-_TAIL:]
         last_data = time.monotonic()
         clean_tail = ANSI.sub("", tail)
         hits = list(MORE.finditer(clean_tail))
         if hits and not clean_tail[hits[-1].end():].strip(" \r\n\x08"):     # marker is the last thing on screen
+            # Truncate only the marker that triggered the key press. A
+            # configuration banner may legitimately contain the same text.
+            marker = clean_tail[hits[-1].start():]
+            page = page_text()
+            if not page.endswith(marker):
+                raise ValueError("Ambiguous SSH pager. Partial output discarded.")
+            pages.write(page[:-len(marker)].rstrip(" \t"))
+            chunks = StringIO()
             conn.write_channel(" ")
             tail = ""
             continue
-        last = clean_tail.replace("\r", "").split("\n")[-1].strip()
-        if (
-            prompt
-            and last.startswith(prompt)
-            and last.endswith(("#", ">", "$"))
-            and len(last) <= len(prompt) + 12
-        ):
-            buf = "".join(chunks)
-            stripped = _ANSI_MORE_CLEAN.sub("", buf)
-            lines = MORE_CLEAN.sub("", ANSI.sub("", stripped)).replace("\r\n", "\n").replace("\r", "").split("\n")
-            return "\n".join(lines[1:-1]).strip("\n")                  # drop echoed command and final prompt
+        # A chunk boundary may fall just after a prompt-looking prefix.
+        # Require a complete final line and a quiet follow-up read.
+        normalized = clean_tail.replace("\r", "\n").rstrip("\n")
+        candidate = "\n" in normalized and normalized.rsplit("\n", 1)[1].rstrip(" \t") in prompts
+        if candidate:
+            time.sleep(min(0.05, idle / 2) if idle else 0.05)
+
+    last_page = page_text()
+    if pages.tell() and last_page.strip() in prompts:
+        raise ValueError("Incomplete SSH response after pager. Partial output discarded.")
+    pages.write(last_page)
+    buf = pages.getvalue()
+    body, sep, ending = buf.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n").rpartition("\n")
+    if not sep or ending.rstrip(" \t") not in prompts:
+        raise ValueError("Incomplete SSH response. No configuration saved.")
+    first, _, rest = body.lstrip("\n").partition("\n")
+    if first == cmd or any(first.startswith(p) and first[len(p):].strip() == cmd for p in prompts):
+        body = rest
+    if not body.strip():
+        raise ValueError("Empty SSH response. No configuration saved.")
+    return body.strip("\n")
 
 
 # ---- Which commands may be sent to a device: the allow-list is a domain rule ----------------------
@@ -601,7 +700,10 @@ def open_session(device, approved_ip=None, login_guard=None):
                                  "secret for this device, or give the SSH user privilege level 15")
         if driver == "cisco_ios":
             try:
-                conn.send_command("terminal length 0", read_timeout=min(timeout, 15))
+                with _bounded_reads(conn):
+                    conn.send_command("terminal length 0", read_timeout=min(timeout, 15))
+            except OutputLimitExceeded:
+                raise
             except Exception as exc:
                 # Paging-aware profiles can still read --More--; do not fail a backup
                 # solely because a platform variant rejects the optional terminal command.
@@ -620,7 +722,7 @@ def run_command(session, cmd, command_timeout=None, idle=None):
     idle = int(idle or settings.COMMAND_IDLE_SECONDS)
     if vendor.paged:
         return read_paged(conn, cmd, timeout=command_timeout, idle=idle)
-    with watch_silence(conn, idle, f"'{cmd}'"):
+    with _bounded_reads(conn), watch_silence(conn, idle, f"'{cmd}'"):
         try:
             return conn.send_command(cmd, read_timeout=command_timeout)
         except DeviceSilent:
@@ -662,7 +764,10 @@ def fetch_config(device, approved_ip=None, login_guard=None):
             # terminal width is narrow (for example A\n h\n s\n a\n n).
             # RouterOS :put [/system identity get name] returns the value directly.
             try:
-                identity_output = conn.send_command(vendor.name_cmd, read_timeout=15)
+                with _bounded_reads(conn):
+                    identity_output = conn.send_command(vendor.name_cmd, read_timeout=15)
+            except OutputLimitExceeded:
+                raise
             except Exception as exc:
                 logger.debug("Could not read hostname via %s on %s: %s", vendor.name_cmd, device.ip, exc)
                 identity_output = ""
@@ -716,7 +821,7 @@ def failure_kind(exc):
 
 def explain_failure(exc, device):
     """Turn any exception from fetch_config into one short, helpful sentence."""
-    if isinstance(exc, host_trust.TrustError):
+    if isinstance(exc, (host_trust.TrustError, OutputLimitExceeded)):
         return str(exc)
     if _is_host_key_mismatch(exc):
         return CHANGED_HOST_KEY

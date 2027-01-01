@@ -443,6 +443,7 @@ def serialize_route(row, query, *, destinations_only=False):
             "polled_at": None,
             "source": snap.source,
             "backup_at": snap.captured_at,
+            "verification": row.verification,
         }
     requested = query.target
     overlaps = requested is not None and net.version == requested.version and net.overlaps(requested)

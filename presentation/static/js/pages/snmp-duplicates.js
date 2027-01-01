@@ -121,8 +121,9 @@ const loadIpDuplicates=(()=>{
     const highRisk=r.priority+(r.confirmed_total||0);
     const ignored=tier==="ignored";
     const total=tier==="risk"?highRisk:r.total;
-    const summary=ignored?r.total+" ignored pairs":
-      (tier==="risk"?"High Risk · ":"")+total+" "+(total===1?"duplicate IP":"duplicate IPs");
+    const filter=tier==="risk"?"High Risk · ":"";
+    const summary=ignored?r.total+" ignored pairs":filter+(!c.devices?"No current SNMP evidence":
+      total+" "+(total===1?"duplicate IP":"duplicate IPs"));
     $("#sdSummary").textContent=summary+(subnet?" · "+subnet:"");
     const missing=Math.max(0,c.total-c.devices);
     coverageSummary.textContent=`${c.devices} of ${c.total} devices with IP readings · ${c.addresses} addresses · Last ${r.minutes} min`+
@@ -131,9 +132,9 @@ const loadIpDuplicates=(()=>{
     if(missing&&!autoRequested){autoRequested=true;checkAutoRefresh(true)}
     if(missing){const button=document.createElement("button");button.type="button";button.className="b sd-coverage-btn";button.textContent=`Missing ${missing}`;button.setAttribute("aria-expanded",String(coverageDetails.open));button.setAttribute("aria-haspopup","dialog");button.setAttribute("aria-controls","sdCoverageDetails");button.addEventListener("click",()=>openCoverage(1));coverageSummary.append(" ",button)}
     else closeCoverage();
-    const counts=ignored?{ignored:r.total}:{all:r.total,risk:highRisk,other:r.total-highRisk};
+    const counts=ignored?{ignored:r.total}:!c.devices?{}:{all:r.total,risk:highRisk,other:r.total-highRisk};
     filters.forEach(b=>{const key=b.dataset.sdTier;b.textContent=labels[key]+(counts[key]==null?"":"  "+counts[key]);b.setAttribute("aria-pressed",String(tier===key))});
-    const empty=ignored?"No saved entries match this filter.":r.changed?"Readings changed. Refresh the report.":!c.devices&&!c.indexed?
+    const empty=ignored?"No saved entries match this filter.":r.changed?"Readings changed. Refresh the report.":!c.devices?
       "No recent IP readings. Check device polling and address availability.":
       tier!=="all"?"No groups match this filter.":"No duplicate IPs in the available readings.";
     const pager=r.groups.length?pagerBar("snmpDuplicates",{page:r.page,pages:r.pages,total:r.filtered??counts[tier],size})

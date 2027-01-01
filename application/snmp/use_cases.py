@@ -906,7 +906,7 @@ class SnmpUseCases:
         devices = data.get("devices")
         context = data.get("context", "")
         tier = data.get("tier", "all")
-        if (data.get("action") != "ignore" or tier not in ("all", "backup")
+        if (data.get("action") != "ignore" or tier != "all"
                 or not isinstance(context, str) or len(context) > 128 or "\x00" in context
                 or not isinstance(devices, list) or len(devices) != 2
                 or any(type(d) is not int or not 1 <= d < 2**63 for d in devices)

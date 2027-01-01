@@ -838,11 +838,11 @@ router bgp 64512
         analysis_tick()
         self.assertFalse(IpConflict.objects.exists())
 
-    def test_port_and_vrf_correlation_excludes_virtual_assignments(self):
+    def test_live_groups_ignore_backup_vrf_and_shared_assignments(self):
         for number,context,state in [(1,"blue","up"),(2,"red","up")]:
             device = self.save(number,state=state)
             self.config(device, f"interface Po10\n vrf forwarding {context}\n ip address 10.1.1.1 255.255.255.0")
-        self.assertEqual(self.report()["total"],0)
+        self.assertEqual(self.report()["total"],1)
         result = self.search("10.1.1.1")
         self.assertEqual(result["count"],2)
         self.assertEqual({r["context"] for r in result["rows"]},{""})
@@ -853,7 +853,26 @@ router bgp 64512
         self.config(device, "interface Po10\n vrf forwarding blue\n ip address 10.1.1.1/24")
         self.assertEqual(self.report(tier="other")["groups"][0]["members"][1]["state"],"admin-down")
         self.config(device, "interface Po10\n vrf forwarding blue\n standby 1 ip 10.1.1.1")
+        self.assertEqual(self.report()["total"],1)
+        self.save(1,context="blue")
+        self.save(2,context="red")
         self.assertEqual(self.report()["total"],0)
+        self.save(2,context="blue")
+        self.assertEqual(self.report()["priority"],1)
+        SnmpAddress.objects.filter(device=device).update(address_status="duplicate")
+        result = self.report()
+        self.assertEqual((result["priority"], result["confirmed_total"]), (0,1))
+
+    def test_compact_route_verification_tracks_recovery_state(self):
+        point = self.config(self.save(1), "ip route 203.0.113.0 255.255.255.0 192.0.2.1")
+        for state in ("verified", "unverified", "unknown", "missing", "mismatch"):
+            point.state = state
+            point.save()
+            rows = self.search("203.0.113.8", destinations_only=True)["rows"]
+            if state in ("missing","mismatch"):
+                self.assertFalse(rows)
+            else:
+                self.assertEqual(rows[0]["verification"], state)
 
     def test_search_wildcard_range_bgp_policy_next_hop_and_nat(self):
         cfg = """ip access-list extended EDU
@@ -895,10 +914,8 @@ ip nat inside source static 192.0.2.1 198.51.100.200"""
         self.assertEqual(self.search("10.0.4.0/23")["rows"][0]["description"],"Lab computers")
         self.assertEqual(self.search("203.0.113.28")["count"],4)
         self.assertEqual(self.search("203.0.113.29")["count"],0)
-        self.assertEqual(self.report()["total"],1)
-        candidate, = self.report(tier="other")["groups"]
-        self.assertEqual(candidate["address"],"198.51.100.200")
-        self.assertIn("NAT",candidate["reason"])
+        SnmpAddress.objects.all().delete()
+        self.assertEqual(self.report()["total"], 0)
 
     def test_broad_policy_refs_do_not_displace_address_specific_hits(self):
         dev = self.save(1, "100.100.0.2")
@@ -1425,12 +1442,17 @@ access-list 10 permit host 198.51.100.10
         self.client.force_login(User.objects.create(username="ignore-viewer", role="viewer"))
         self.change_ignore(403, **pair)
 
-    def test_backup_ignore_invalidated_by_device_replacement(self):
+    def test_only_live_pairs_can_be_ignored_and_replacement_invalidates(self):
         from infrastructure.devices.models import Replacement
         devices = [self.save(i, f"10.88.0.{i}") for i in (1, 2)]
         for device in devices:
             self.config(device, "interface Vlan2\n ipv6 address 2001:db8::9/64")
-        self.change_ignore(action="ignore", tier="backup", address="2001:0db8::9", devices=[d.pk for d in devices])
+        pair = dict(action="ignore", address="2001:0db8::9", devices=[d.pk for d in devices])
+        self.change_ignore(400, tier="backup", **pair)
+        self.change_ignore(409, **pair)
+        for i in (1,2):
+            self.save(i, "2001:db8::9")
+        self.change_ignore(**pair)
         self.assertEqual(self.report(tier="backup")["total"], 0)
         Replacement.objects.create(device=device, ip=device.ip, previous="A", current="B")
         self.config(device, "interface Vlan2\n ipv6 address 2001:db8::9/64")

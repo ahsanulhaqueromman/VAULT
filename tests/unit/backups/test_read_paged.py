@@ -53,6 +53,100 @@ STYLES = {
 
 
 class ReadPagedTests(unittest.TestCase):
+    def stream(self, *chunks, base="LAB", prompt="LAB#"):
+        conn = FakeConn([""], ("", ""))
+        conn.base_prompt = base
+        conn.find_prompt = lambda: prompt
+        pending = iter(chunks)
+        conn.read_channel = lambda: next(pending, "")
+        return conn
+
+    def test_echo_and_no_echo_keep_first_line(self):
+        for echo in ("", "show\r\n", "LAB#show\n"):
+            conn = self.stream(echo + "hostname LAB\ninterface Gi1\nLAB#")
+            self.assertEqual(read_paged(conn, "show", idle=.2), "hostname LAB\ninterface Gi1")
+
+    def test_full_prompt_and_split_lookalikes(self):
+        for prompt in ("LAB#", "LAB (global) #", "<LAB>", "LAB(config)#"):
+            conn = self.stream("show\nfirst\nLAB2#", "\nsecond\nLAB#", "more\nlast\n",
+                               prompt[:-1], prompt[-1:], prompt=prompt)
+            self.assertEqual(read_paged(conn, "show", idle=.2), "first\nLAB2#\nsecond\nLAB#more\nlast")
+
+    def test_indented_prompt_lookalike_survives_a_quiet_read(self):
+        conn = self.stream("show\nbody\n  LAB#", "", "\nmore\nLAB#")
+        self.assertEqual(read_paged(conn, "show", idle=.5), "body\n  LAB#\nmore")
+
+    def test_incomplete_or_empty_output_is_refused(self):
+        for chunk in ("show\nLAB#", "show\nfirst\nLAB2#", "show\n--More--"):
+            with self.assertRaises((ValueError, DeviceSilent)):
+                read_paged(self.stream(chunk), "show", idle=.1)
+
+    def test_pager_without_continuation_cannot_publish_partial_data(self):
+        with self.assertRaisesRegex(ValueError, "after pager"):
+            read_paged(self.stream("show\nfirst\n--More--", "\nLAB#"), "show", idle=.2)
+
+    def test_output_limits_are_bytes_and_release_on_failure(self):
+        from unittest.mock import patch
+        from infrastructure.backups import ssh_client as ssh
+        with patch.object(ssh, "COMMAND_BYTES", 8), patch.object(ssh, "ACTIVE_BYTES", 12):
+            self.assertEqual(read_paged(self.stream("éa\nLAB#"), "show", idle=.2), "éa")
+            with self.assertRaisesRegex(ValueError, "output limit"):
+                read_paged(self.stream("ééé\nLAB#"), "show", idle=.2)
+            with ssh.output_budget() as reserve:
+                reserve("12345678")
+                with self.assertRaisesRegex(ValueError, "output limit"):
+                    read_paged(self.stream("x\nLAB#"), "show", idle=.2)
+            self.assertEqual(ssh._active_bytes, 0)
+
+    def test_concurrent_sessions_share_capacity_and_release_it(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from unittest.mock import patch
+        from infrastructure.backups import ssh_client as ssh
+
+        ready, finish = Event(), Event()
+
+        def hold():
+            with ssh.output_budget() as reserve:
+                reserve("12345678")
+                ready.set()
+                self.assertTrue(finish.wait(5))
+
+        with patch.object(ssh, "ACTIVE_BYTES", 12), ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(hold)
+            try:
+                self.assertTrue(ready.wait(5))
+                with self.assertRaisesRegex(ssh.OutputLimitExceeded, "Concurrent SSH"):
+                    read_paged(self.stream("x\nLAB#"), "show", idle=.5)
+            finally:
+                finish.set()
+            future.result()
+            self.assertEqual(read_paged(self.stream("x\nLAB#"), "show", idle=.5), "x")
+            self.assertEqual(ssh._active_bytes, 0)
+
+    def test_literal_pager_text_and_indented_first_line_are_preserved(self):
+        conn = self.stream("    show\nbanner --More-- literal\n--More--", "\n    next\nLAB#")
+        self.assertEqual(read_paged(conn, "show", idle=.2), "    show\nbanner --More-- literal\n    next")
+        self.assertEqual(conn.sent.count(" "), 1)
+
+    def test_nonpaged_driver_drain_is_bounded_before_assembly(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from infrastructure.backups import ssh_client as ssh
+
+        conn = self.stream()
+        def read():
+            return "1234"
+
+        conn.channel = SimpleNamespace(read_buffer=read)
+        conn.send_command = lambda *args, **kwargs: conn.channel.read_buffer() + conn.channel.read_buffer()
+        session = SimpleNamespace(conn=conn, vendor=SimpleNamespace(paged=False))
+        with patch.object(ssh, "COMMAND_BYTES", 7):
+            with self.assertRaisesRegex(ValueError, "output limit"):
+                ssh.run_command(session, "show version", command_timeout=2, idle=1)
+        self.assertIs(conn.channel.read_buffer, read)
+        self.assertEqual(ssh._active_bytes, 0)
+
     def test_saved_text_is_exactly_the_configuration(self):
         for style, page_break in STYLES.items():
             with self.subTest(style=style):

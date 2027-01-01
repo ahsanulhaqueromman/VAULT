@@ -33,6 +33,14 @@ With SNMP polling enabled, a change between two valid single-chassis serial numb
 
 If no reliable single chassis serial is available, use **Edit** and mark the hardware as replaced. Check the login, device type and SSH host key using the normal replacement procedure. Address, authentication and configuration-size safeguards still apply. Check Backup Jobs for the actual result.
 
-## Backup checksums
+## Backup collection and checksums
+
+Paged SSH reads require the complete prompt for the current session. The
+reader removes a matching command echo and refuses empty or interrupted
+responses. VAULT limits decoded SSH output to 128 MiB per command and
+512 MiB across active reads in one process. These limits cover input bytes.
+Allow extra memory for normalization, encryption and completed responses.
+After a limit failure check command scope and worker concurrency. A failed
+collection leaves the previous recovery point intact.
 
 The verification API compares the file with its stored SHA-256 checksum and flags empty files, binary content and a trailing paging prompt. A legacy file without a checksum is unverified. A match confirms consistency with the recorded snapshot. It cannot prove that every command was captured or that the device will accept a restore.
