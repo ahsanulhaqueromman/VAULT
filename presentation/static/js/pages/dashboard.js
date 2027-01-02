@@ -48,7 +48,8 @@ async function loadDashboardDad(request){
   try{
     const counts=await api("/api/snmp/duplicate-counts?coverage=1");
     if(request!==dashboardRequest)return;
-    const coverage=counts.coverage, available=coverage?.devices>0;
+    const updating=counts.state==="pending";
+    const coverage=counts.coverage, available=!updating&&coverage?.devices>0;
     const complete=available&&coverage.devices===coverage.total&&!coverage.pending_possible&&!coverage.authority_incomplete;
     risk.querySelector("strong").textContent=available?fmtNum(counts.risk):"—";
     $("#dashDadAll strong").textContent=available?fmtNum(counts.all):"—";
@@ -59,7 +60,7 @@ async function loadDashboardDad(request){
     const gauge=dad.querySelector(".stat-gauge");
     gauge.style.setProperty("--share",share+"%");
     gauge.textContent=!available?"—":share>0&&share<0.5?"<1%":dashboardPercent(share);
-    status.textContent=!available?(coverage?.total===0?"No devices":"No current IP readings"):
+    status.textContent=updating?"Updating counts":!available?(coverage?.total===0?"No devices":"No current IP readings"):
       (coverage.pending_possible||coverage.authority_incomplete)?"Verification pending":
       `${fmtNum(coverage.devices)} of ${fmtNum(coverage.total)} devices checked`;
     status.hidden=Boolean(complete);
@@ -68,7 +69,11 @@ async function loadDashboardDad(request){
     if(request!==dashboardRequest)return;
     dad.classList.remove("healthy","issue");
     dad.classList.add("pending");
-    status.textContent=risk.querySelector("strong").textContent==="—"?"Counts unavailable":"Showing previous counts";
+    risk.querySelector("strong").textContent=$("#dashDadAll strong").textContent="—";
+    const gauge=dad.querySelector(".stat-gauge");
+    gauge.style.setProperty("--share","0%");
+    gauge.textContent="—";
+    status.textContent="Counts unavailable";
     status.hidden=false;
   }finally{
     if(request===dashboardRequest)dad.removeAttribute("aria-busy");

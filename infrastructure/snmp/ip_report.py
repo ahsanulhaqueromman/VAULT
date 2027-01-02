@@ -93,8 +93,8 @@ def _coverage(rows):
 
 def device_coverage(since, now):
     """Count inventory devices with current IP readings, including zero coverage."""
-    current = _current(since, now).filter(device_id=OuterRef("pk"))
-    coverage = Device.objects.aggregate(total=Count("pk"), devices=Count("pk", filter=Exists(current)))
+    current = _current(since, now).order_by().values("device_id")
+    coverage = {"devices": current.distinct().count(), "total": Device.objects.count()}
     coverage["authority_incomplete"] = _fresh_authority(since, now).filter(ip_authority_incomplete=True).exists()
     return coverage
 
@@ -324,65 +324,7 @@ def _destination_order(query):
     return hosts, destinations
 
 
-def _search(since, now, query, page, size, suggest, kind, direction, include_config, destinations_only):
-    from infrastructure.snmp.models import RouteEntry
-    from infrastructure.snmp.route_report import BGP, matching_routes, serialize_route
-
-    rows = _current(since, now)
-    assignments = _latest_assignments(rows, query, include_subnets=destinations_only and not suggest)
-    routes, backup = matching_routes(query, now, destinations_only=destinations_only)
-    host_order, route_order = _destination_order(query) if destinations_only else (Value(0), Value(0))
-    # Preserve the SNMP-only interface contract for older API clients.
-    if not destinations_only and not include_config and kind != "configured":
-        routes = routes.exclude(protocol="Interface IP")
-    if suggest:
-        if destinations_only:
-            ips = list(assignments.annotate(priority=host_order).order_by("priority", "host_ip")
-                       .values_list("address", flat=True).distinct()[:15])
-            if len(ips) < 15 and (query.network or query.suffix):
-                if query.network:
-                    routes = routes.filter(prefix_length__gte=query.network.prefixlen)
-                prefixes = routes.order_by("start", "prefix").values_list("prefix", flat=True).distinct()[:15]
-                ips.extend(prefixes)
-            return {"ips": ips[:15]}
-        ips = list(assignments.order_by("host_ip").values_list("address", flat=True).distinct()[:15])
-        if len(ips) < 15 and (query.network or query.suffix or include_config):
-            hosts = routes.filter(protocol__in=("Interface IP", "IP literal")).order_by("start").values_list(
-                "prefix", flat=True
-            ).distinct()[:15]
-            ips.extend(host for prefix in hosts if (host := prefix.split("/")[0]) not in ips)
-            if len(ips) < 15 and query.network:
-                prefixes = routes.exclude(protocol__in=("Interface IP", "IP literal")).filter(
-                    start__gte=int(query.network.network_address), end__lte=int(query.network.broadcast_address),
-                    family=query.network.version,
-                ).order_by("start").values_list("prefix", flat=True).distinct()[:15]
-                ips.extend(p for p in prefixes if p not in ips)
-        return {"ips": ips[:15]}
-    if destinations_only:
-        filters = {"route": Q(protocol="Static"), "bgp": Q(protocol__in=BGP)}
-    else:
-        filters = _evidence_filters(query)
-    route_counts = routes.aggregate(**{k: Count("pk", filter=v) for k, v in filters.items()})
-    interface_key = Func(F("device_id"), F("if_index"), function="ROW", output_field=CharField())
-    assignment_stats = assignments.aggregate(
-        count=Count("id"),
-        devices=Count("device_id", distinct=True),
-        interfaces=Count(interface_key, distinct=True),
-    )
-    counts = {**route_counts, "interface": assignment_stats["count"]}
-    if kind == "interface":
-        routes = routes.none()
-    elif kind != "all":
-        routes = routes.filter(filters[kind])
-    elif route_counts.get("default") or route_counts.get("broad"):
-        routes = routes.exclude(filters["default"] | filters["broad"])
-    ic = assignment_stats["count"] if kind in ("all", "interface") else 0
-    regular_routes = sum(route_counts.values()) - route_counts.get("default", 0) - route_counts.get("broad", 0)
-    rc = regular_routes if kind == "all" else route_counts.get(kind, 0)
-    total = ic + rc
-    pages = max(1, (total + size - 1) // size)
-    page = min(page, pages)
-    offset = (page - 1) * size
+def _ordered_keys(assignments, routes, host_order, route_order, destinations_only):
     # Merge only page keys in PostgreSQL. A route prefix is ordered by the
     # numeric network address (host() removes its mask); the secondary keys
     # retain deterministic evidence priority for identical IP addresses.
@@ -411,28 +353,178 @@ def _search(since, now, query, page, size, suggest, kind, direction, include_con
             sort_kind=Value(1),
             sort_rank=Value(1),
             sort_prefix=F("prefix_length"),
-            sort_device=F("snapshot__device_id"),
+            sort_device=F("snapshot_id" if destinations_only else "snapshot__device_id"),
             row_id=F("pk"),
             priority=route_order,
         )
         .values(*keys)
     )
+    return assignment_keys, route_keys
+
+
+def _destination_page(assignments, query, now, kind, page, size, direction):
+    """Build one narrow set of eligible hits for totals, filters and ordered page keys.
+
+    The backup join mirrors _current_backup_snapshots. The same current points
+    also drive coverage, including invalid, absent and failed indexes. Match
+    facts before joining so a selective GiST lookup need not probe every device.
+    """
+    from infrastructure.snmp.models import RouteEntry
+    from infrastructure.snmp.route_report import (
+        BGP, UNUSABLE_RECOVERY_STATES, _valid_points, index_failures, matching_entries,
+    )
+
+    routes = matching_entries(RouteEntry.objects.all(), query, destinations_only=True)
+    hosts, facts = _ordered_keys(assignments, routes, *_destination_order(query), True)
+    points = _valid_points(include_unusable=True).filter(captured_at__lte=now).order_by().values(
+        "device_id", "ip", "folder", "file", "captured_at", "state")
+    point_sql, point_params = points.query.sql_with_params()
+    host_sql, host_params = hosts.annotate(port=F("if_index")).query.sql_with_params()
+    fact_sql, fact_params = facts.annotate(proto=F("protocol")).query.sql_with_params()
+    # Only fixed fragments and ORM-generated SQL are interpolated.
+    order = ("priority, " if direction == "relevance" else "") + (
+        "sort_ip DESC" if direction == "desc" else "sort_ip")
+    order += ",sort_kind,sort_rank,sort_prefix DESC,sort_device,row_id"
+    with connection.cursor() as cursor:
+        cursor.execute(f"""
+            WITH current_files AS MATERIALIZED (
+                SELECT p.device_id, p.state = ANY(%s) AS invalid, s.id, s.status
+                FROM ({point_sql}) p LEFT JOIN snmp_routesnapshot s
+                  ON s.source='backup' AND s.device_id=p.device_id AND s.device_ip=p.ip
+                  AND s.folder=p.folder AND s.file=p.file AND s.captured_at=p.captured_at
+            ), ready AS MATERIALIZED (
+                SELECT id, device_id FROM current_files WHERE NOT invalid AND status='ready'
+            ), facts AS MATERIALIZED ({fact_sql}), hits AS MATERIALIZED (
+                SELECT h.*, 'interface' AS category FROM ({host_sql}) h
+                UNION ALL
+                SELECT f.sort_ip, f.sort_kind, f.sort_rank, f.sort_prefix, r.device_id,
+                       f.row_id, f.priority, NULL, CASE WHEN f.proto='Static' THEN 'route' ELSE 'bgp' END
+                FROM facts f JOIN ready r ON r.id=f.sort_device
+            ), filtered AS NOT MATERIALIZED (
+                SELECT *, (%s='all' OR category=%s) AS selected FROM hits
+            ), totals AS (
+                SELECT count(*) FILTER (WHERE selected) AS n,
+                       count(DISTINCT sort_device) FILTER (WHERE selected) AS devices,
+                       count(DISTINCT (sort_device,port)) FILTER (WHERE selected AND sort_kind=0) AS interfaces,
+                       count(*) FILTER (WHERE category='interface') AS hosts,
+                       count(*) FILTER (WHERE category='route') AS routes,
+                       count(*) FILTER (WHERE category='bgp') AS bgp
+                FROM filtered
+            ), coverage AS (
+                SELECT count(*) FILTER (WHERE invalid) AS invalid, count(*) FILTER (WHERE NOT invalid) AS usable,
+                       (SELECT jsonb_object_agg(status,n)::text FROM (
+                           SELECT status,count(*) n FROM current_files
+                           WHERE NOT invalid AND status IS NOT NULL GROUP BY status
+                       ) statuses) AS statuses,
+                       (SELECT count(*) FROM ready) AS indexed,
+                       (SELECT count(*) FROM ready r WHERE EXISTS (
+                           SELECT FROM snmp_routeentry e WHERE e.snapshot_id=r.id AND e.protocol = ANY(%s)
+                       )) AS route_devices
+                FROM current_files
+            )
+            SELECT t.*, c.*, k.sort_kind, k.row_id FROM totals t CROSS JOIN coverage c
+            LEFT JOIN LATERAL (
+                SELECT * FROM filtered WHERE selected
+                ORDER BY {order}
+                LIMIT %s OFFSET least(%s,greatest(0,(t.n-1)/%s))*%s
+            ) k ON true
+            ORDER BY {order}
+        """, [list(UNUSABLE_RECOVERY_STATES), *point_params, *fact_params, *host_params, kind, kind,
+              ["Static", *BGP], size, page-1, size, size])
+        fields = [column.name for column in cursor.description]
+        records = [dict(zip(fields, row)) for row in cursor.fetchall()]
+    stats = records[0]
+    failures = index_failures(json.loads(stats["statuses"] or "{}"), stats)
+    coverage = dict(backup_index_statuses=failures, unsupported=sum(failures.values()),
+                    indexed=stats["indexed"], backup_route_devices=stats["route_devices"])
+    counts = dict(interface=stats["hosts"], route=stats["routes"], bgp=stats["bgp"])
+    return stats, counts, coverage, [r for r in records if r["row_id"] is not None]
+
+
+def _search(since, now, query, page, size, suggest, kind, direction, include_config, destinations_only):
+    from infrastructure.snmp.models import RouteEntry
+    from infrastructure.snmp.route_report import BGP, matching_routes, serialize_route
+
+    rows = _current(since, now)
+    assignments = _latest_assignments(rows, query, include_subnets=destinations_only and not suggest)
+    if suggest or not destinations_only:
+        routes, backup = matching_routes(query, now, destinations_only=destinations_only)
+    host_order, route_order = _destination_order(query) if destinations_only and suggest else (Value(0), Value(0))
+    # Preserve the SNMP-only interface contract for older API clients.
+    if not destinations_only and not include_config and kind != "configured":
+        routes = routes.exclude(protocol="Interface IP")
+    if suggest:
+        if destinations_only:
+            ips = list(assignments.annotate(priority=host_order).order_by("priority", "host_ip")
+                       .values_list("address", flat=True).distinct()[:15])
+            if len(ips) < 15 and (query.network or query.suffix):
+                if query.network:
+                    routes = routes.filter(prefix_length__gte=query.network.prefixlen)
+                prefixes = routes.order_by("start", "prefix").values_list("prefix", flat=True).distinct()[:15]
+                ips.extend(prefixes)
+            return {"ips": ips[:15]}
+        ips = list(assignments.order_by("host_ip").values_list("address", flat=True).distinct()[:15])
+        if len(ips) < 15 and (query.network or query.suffix or include_config):
+            hosts = routes.filter(protocol__in=("Interface IP", "IP literal")).order_by("start").values_list(
+                "prefix", flat=True
+            ).distinct()[:15]
+            ips.extend(host for prefix in hosts if (host := prefix.split("/")[0]) not in ips)
+            if len(ips) < 15 and query.network:
+                prefixes = routes.exclude(protocol__in=("Interface IP", "IP literal")).filter(
+                    start__gte=int(query.network.network_address), end__lte=int(query.network.broadcast_address),
+                    family=query.network.version,
+                ).order_by("start").values_list("prefix", flat=True).distinct()[:15]
+                ips.extend(p for p in prefixes if p not in ips)
+        return {"ips": ips[:15]}
+    if destinations_only:
+        stats, counts, backup_coverage, page_keys = _destination_page(
+            assignments, query, now, kind, page, size, direction)
+        total, devices = stats["n"], stats["devices"]
+        assignment_stats = {"interfaces": stats["interfaces"]}
+        regular_routes = counts["route"] + counts["bgp"]
+        pages = max(1, (total + size - 1) // size)
+        page = min(page, pages)
+    else:
+        filters = _evidence_filters(query)
+        route_counts = routes.aggregate(**{k: Count("pk", filter=v) for k, v in filters.items()})
+        interface_key = Func(F("device_id"), F("if_index"), function="ROW", output_field=CharField())
+        assignment_stats = assignments.aggregate(
+            count=Count("id"),
+            devices=Count("device_id", distinct=True),
+            interfaces=Count(interface_key, distinct=True),
+        )
+        counts = {**route_counts, "interface": assignment_stats["count"]}
+        if kind == "interface":
+            routes = routes.none()
+        elif kind != "all":
+            routes = routes.filter(filters[kind])
+        elif route_counts.get("default") or route_counts.get("broad"):
+            routes = routes.exclude(filters["default"] | filters["broad"])
+        ic = assignment_stats["count"] if kind in ("all", "interface") else 0
+        regular_routes = sum(route_counts.values()) - route_counts.get("default", 0) - route_counts.get("broad", 0)
+        rc = regular_routes if kind == "all" else route_counts.get(kind, 0)
+        total = ic + rc
+        pages = max(1, (total + size - 1) // size)
+        page = min(page, pages)
+        offset = (page - 1) * size
+        assignment_keys, route_keys = _ordered_keys(assignments, routes, host_order, route_order, destinations_only)
+        if total:
+            key_query = (
+                assignment_keys.union(route_keys, all=True) if ic and rc else assignment_keys if ic else route_keys
+            )
+            page_keys = list(
+                key_query.order_by(
+                    *(("priority",) if direction == "relevance" else ()),
+                    "-sort_ip" if direction == "desc" else "sort_ip",
+                    "sort_kind",
+                    "sort_rank",
+                    "-sort_prefix",
+                    "sort_device",
+                    "row_id",
+                )[offset : offset + size]
+            )
     results = []
     if total:
-        key_query = (
-            assignment_keys.union(route_keys, all=True) if ic and rc else assignment_keys if ic else route_keys
-        )
-        page_keys = list(
-            key_query.order_by(
-                *(("priority",) if direction == "relevance" else ()),
-                "-sort_ip" if direction == "desc" else "sort_ip",
-                "sort_kind",
-                "sort_rank",
-                "-sort_prefix",
-                "sort_device",
-                "row_id",
-            )[offset : offset + size]
-        )
         aid = [k["row_id"] for k in page_keys if k["sort_kind"] == 0]
         rid = [k["row_id"] for k in page_keys if k["sort_kind"] == 1]
         hydrated = {}
@@ -481,26 +573,29 @@ def _search(since, now, query, page, size, suggest, kind, direction, include_con
         results = [
             hydrated[(k["sort_kind"], k["row_id"])] for k in page_keys if (k["sort_kind"], k["row_id"]) in hydrated
         ]
-    if total <= size:
-        devices = len({item["device_id"] for item in results})
-    elif ic and rc:
-        devices = (
-            assignments.order_by()
-            .values_list("device_id", flat=True)
-            .union(routes.order_by().values_list("snapshot__device_id", flat=True))
-            .count()
-        )
-    elif rc:
-        devices = routes.order_by().values("snapshot__device_id").distinct().count()
-    else:
-        devices = assignment_stats["devices"] if ic else 0
     coverage = _coverage(rows)
-    from infrastructure.snmp.route_report import backup_index_status_counts
+    if destinations_only:
+        coverage.update(backup_coverage)
+    else:
+        if total <= size:
+            devices = len({item["device_id"] for item in results})
+        elif ic and rc:
+            devices = (
+                assignments.order_by()
+                .values_list("device_id", flat=True)
+                .union(routes.order_by().values_list("snapshot__device_id", flat=True))
+                .count()
+            )
+        elif rc:
+            devices = routes.order_by().values("snapshot__device_id").distinct().count()
+        else:
+            devices = assignment_stats["devices"] if ic else 0
+        from infrastructure.snmp.route_report import backup_index_status_counts
 
-    coverage["backup_index_statuses"] = backup_index_status_counts(now)
-    coverage["unsupported"] = sum(coverage["backup_index_statuses"].values())
-    route_entries = RouteEntry.objects.filter(snapshot_id=OuterRef("pk"), protocol__in=("Static", *BGP))
-    coverage.update(backup.aggregate(indexed=Count("pk"), backup_route_devices=Count("pk", filter=Exists(route_entries))))
+        coverage["backup_index_statuses"] = backup_index_status_counts(now)
+        coverage["unsupported"] = sum(coverage["backup_index_statuses"].values())
+        route_entries = RouteEntry.objects.filter(snapshot_id=OuterRef("pk"), protocol__in=("Static", *BGP))
+        coverage.update(backup.aggregate(indexed=Count("pk"), backup_route_devices=Count("pk", filter=Exists(route_entries))))
     return {
         "count": total,
         "devices": devices,
@@ -996,7 +1091,12 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
         if tier == "pending":
             return _pending(cursor, statement, arguments, subnet, page, size, coverage)
         if counts_only:
-            cursor.execute(statement + f" SELECT total, priority, confirmed_total, {_CHECK_PENDING} AS pending_possible FROM stats", arguments)
+            cursor.execute(statement + f"""
+                SELECT total, priority, confirmed_total, {_CHECK_PENDING} AS pending_possible,
+                       ARRAY(SELECT address FROM candidates WHERE confirmed>0 ORDER BY address LIMIT 2) reported,
+                       ARRAY(SELECT address FROM candidates WHERE confirmed=0 AND up_agents>=2
+                             ORDER BY address LIMIT 2) high
+                FROM stats""", arguments)
             return dict(zip([f.name for f in cursor.description], cursor.fetchone()))
         if publish:
             cursor.execute(statement + _HISTORY + _RESOLVE + _PUBLISH_FINDINGS.format(check_pending=_CHECK_PENDING),
@@ -1067,8 +1167,79 @@ def _compare(since, now, query, tier, page, group, subnet, size, *, publish=Fals
     }
 
 
-@transaction.atomic
+def _generation(since, now):
+    """Version the evidence, including window crossings without a new write.
+
+    Poll publication replaces the address rows atomically. Do not include
+    unrelated telemetry or poll starts, which change much more frequently.
+    The history and ignore tables also affect eligibility for pending status.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT bit_xor(hashtextextended(ROW(d.id,d.ip,d.created_at,s.enabled,s.last_status,
+                s.poll_scope_valid,s.last_poll_at,s.last_poll_at BETWEEN %s AND %s,
+                s.ip_v4_complete,s.ip_v6_complete,s.ip_snapshot_context,s.ip_authority_incomplete)::text,0)),
+                (SELECT bit_xor(hashtextextended(ROW(id,xmin)::text,1)) FROM snmp_snmpaddress),
+                (SELECT bit_xor(hashtextextended(ROW(id,xmin)::text,2)) FROM devices_replacement),
+                (SELECT bit_xor(hashtextextended(ROW(id,xmin)::text,3)) FROM snmp_ipconflictignore),
+                (SELECT bit_xor(hashtextextended(ROW(id,xmin)::text,4))
+                 FROM snmp_ipconflicthistory WHERE resolved_at IS NULL)
+            FROM devices_device d LEFT JOIN snmp_devicesnmp s ON s.device_id=d.id
+        """, [since, now])
+        return ":".join(str(v) for v in cursor.fetchone())
+
+
+def current_summary(since, now):
+    """Dashboard and operator bell share a snapshot, including any fallback.
+
+    Never cache reads from a caller-owned transaction (it may roll back).
+    Bound simultaneous rebuilds across workers, without serializing polls.
+    """
+    from django.core.cache import cache
+    from infrastructure.snmp.models import IpConflict
+
+    standalone = connection.get_autocommit()
+    with transaction.atomic(), connection.cursor() as cursor:
+        if standalone:
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        generation = _generation(since, now)
+        result = IpAnalysis.objects.filter(pk=1, generation=generation,
+                                           analyzed_at__range=(now-timedelta(minutes=3), now)).first()
+        if result:
+            examples = {}
+            for risk, count in (("reported", result.confirmed), ("high", result.priority)):
+                examples[risk] = list(IpConflict.objects.filter(risk=risk).order_by("address").values_list(
+                    "address", flat=True)[:2]) if count else []
+            return dict(total=result.total, priority=result.priority, confirmed_total=result.confirmed,
+                        examples=examples, coverage={**result.coverage, "analyzed_at": result.analyzed_at,
+                                                     "pending_possible": result.pending})
+
+        key = "vault:dad:" + generation
+        cached = cache.get(key) if standalone else None
+        if cached and since <= cached["coverage"]["analyzed_at"] <= now:
+            return cached
+        cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [ANALYSIS_LOCK])
+        if not cursor.fetchone()[0]:
+            return {"state": "pending"}
+        counts = duplicate_counts(since, now)
+        counts["examples"] = {k: counts.pop(k) for k in ("reported", "high")}
+        counts["coverage"] = {**device_coverage(since, now), "analyzed_at": now,
+                              "pending_possible": counts["pending_possible"]}
+        if standalone:
+            cache.set(key, counts, 30)
+        return counts
+
+
 def analysis_tick():
+    standalone = connection.get_autocommit()
+    with transaction.atomic():
+        if standalone:
+            with connection.cursor() as cursor:
+                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        _publish_analysis()
+
+
+def _publish_analysis():
     """Evaluate the entire fleet independently, even when no operator is signed in."""
     from infrastructure.snmp.services import _build_use_cases
 
@@ -1084,6 +1255,8 @@ def analysis_tick():
         pk=1,
         defaults=dict(
             analyzed_at=now,
+            generation=_generation(now - timedelta(minutes=minutes), now),
+            coverage=device_coverage(now - timedelta(minutes=minutes), now),
             total=report["total"],
             priority=report["priority"],
             confirmed=report["confirmed_total"],

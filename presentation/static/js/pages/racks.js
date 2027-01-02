@@ -193,6 +193,7 @@
 
   function rackMatchesGlobal(r, q) {
     if (!q) return true;
+    if (typeof r.matches === "boolean") return r.matches;
     if (rackMatchesMeta(r, q)) return true;
     return r.items.some(it => itemMatches(it, q));
   }
@@ -208,6 +209,7 @@
 
   function activeRack() {
     if (!rkState || !rkState.racks.length) return null;
+    if (PAGE === "racks") return rkState.racks.find(r => r.id === rkState.selected) || null;
     const pool = filteredRacks();
     if (!pool.length) return null;
     return pool.find(r => r.id === rkId) || pool[0];
@@ -1515,7 +1517,14 @@
     clearTimeout(rackTimer);
     const seq=++rackRequest;
     try {
-      const url=()=>PAGE==="racks"?"/api/racks":"/api/racks?"+rackParams();
+      const url=()=>{
+        if(PAGE!=="racks")return "/api/racks?"+rackParams();
+        const initial=new URLSearchParams(location.hash.slice(1)).get("rack") ||
+                      new URLSearchParams(location.search).get("rack");
+        const rack=rkInitDone ? rkId : Number(initial);
+        return "/api/racks?"+new URLSearchParams({view:"elevation",page:1,size:10,
+          rack:Number.isSafeInteger(rack)&&rack>0?rack:"",site:rkSite,q:rkSearch});
+      };
       const requested=url();
       const data=await api(requested);
       if(seq!==rackRequest)return;
@@ -1528,7 +1537,13 @@
         if(!data.racks.some(r=>String(r.id)===eqRack && (eqSite==="all"||r.site===eqSite)))eqRack="all";
         if(!data.groups[eqLayer])eqLayer="all";
       }
-      if(requested!==url())return loadRacks();
+      if(PAGE==="racks"){
+        if(rkSite!=="all" && !data.sites.some(s=>s.site===rkSite)){
+          rkSite="all";
+          return loadRacks();
+        }
+        rkId=data.selected;
+      }else if(requested!==url())return loadRacks();
       renderActiveView();
     } catch (e) {
       if(seq!==rackRequest)return;
@@ -1590,9 +1605,41 @@
     return 1;
   }
 
+  let directoryRequest=0, directoryTimer, slotRequest=0;
+  function directoryUrl(page, pin, q=""){
+    return "/api/racks?"+new URLSearchParams({view:"directory",page,size:50,q,pin:pin||""});
+  }
+  async function loadDirectory(page){
+    const state=editorState;
+    if(!state)return;
+    const seq=++directoryRequest, sel=$("#rkItemDev"), pin=Number(sel.value);
+    try{
+      const data=await api(directoryUrl(page,pin,$("#rkDeviceQ").value));
+      if(state!==editorState || seq!==directoryRequest)return;
+      // Keep a choice made while the page was in flight.
+      const current=Number(sel.value), keep=state.devices.find(d=>d.id===current);
+      if(keep&&!data.devices.some(d=>d.id===current))data.devices.push(keep);
+      state.devices=data.devices;
+      state.pagination=data.pagination;
+      populateItemDeviceSelect(state.linked);
+      sel.value=current?String(current):"";
+    }catch(e){if(state===editorState && seq===directoryRequest)toast(e.message,{type:"error"})}
+  }
+  $o("#rkDeviceQ").oninput=()=>{
+    directoryRequest++;
+    clearTimeout(directoryTimer);
+    directoryTimer=setTimeout(()=>loadDirectory(1),250);
+  };
+  $o("#rkDevicePrev").onclick=()=>loadDirectory(editorState.pagination.page-1);
+  $o("#rkDeviceNext").onclick=()=>loadDirectory(editorState.pagination.page+1);
+
   function populateItemDeviceSelect(linkedId = null) {
     const sel = $("#rkItemDev");
     if (!sel || !editorState) return;
+    const {page,pages,total}=editorState.pagination;
+    $("#rkDevicePage").textContent=total?page+" / "+pages:"No results";
+    $("#rkDevicePrev").disabled=page<=1;
+    $("#rkDeviceNext").disabled=page>=pages;
     sel.innerHTML = '<option value="">Manual / Rack-Only (enter details below &mdash; not added to Backup Inventory)</option>' +
       editorState.devices.map(d => {
         const tag = d.mounted && d.id !== linkedId ? " (already mounted)" : "";
@@ -1627,23 +1674,27 @@
   }
 
   async function openItemModal({ item = null, startU = null, face = null, rackId = null, deviceId = null } = {}) {
-    // Keep the editor's complete slot inventory separate from paged search results.
+    // Capture the picker independently of later equipment filter responses.
     const seq=++editorRequest;
+    const state=rkState;
+    const target=Number(rackId||item?.rack_id||(eqRack!=="all" ? eqRack : null)||
+                        (PAGE==="racks" ? activeRack()?.id : null)||rkState?.racks[0]?.id);
+    if(!target)return toast("Add a rack first before mounting equipment.",{type:"warning"});
+    let rack;
     try{
-      const full=rkState?.pagination ? await api("/api/racks") : rkState;
-      if(seq!==editorRequest || !full)return;
-      editorState=full;
+      rack=await api("/api/racks/"+target);
+      if(seq!==editorRequest)return;
       if(item){
-        item=full.racks.flatMap(r=>r.items).find(i=>i.id===item.id);
+        item=rack.items.find(i=>i.id===item.id);
         if(!item)return loadRacks();
       }
+      const linked=item?item.device_id:Number(deviceId);
+      const directory=await api(directoryUrl(1,linked));
+      if(seq!==editorRequest)return;
+      if(linked&&!directory.devices.some(d=>d.id===linked))return loadRacks();
+      editorState={...state,...directory,linked,racks:state.racks.map(r=>r.id===target?rack:r)};
+      $("#rkDeviceQ").value="";
     }catch(e){toast(e.message,{type:"error"});return}
-    const rack = (rackId ? editorState?.racks?.find(r => r.id === Number(rackId)) : null)
-      || (item ? editorState?.racks?.find(r => r.id === item.rack_id) : null)
-      || (eqRack !== "all" ? editorState?.racks?.find(r => String(r.id) === String(eqRack)) : null)
-      || (PAGE==="racks" ? activeRack() : null)
-      || editorState?.racks?.[0];
-    if (!rack) return toast("Add a rack first before mounting equipment.", { type: "warning" });
     rkEditItemId = item ? item.id : null;
     $("#rkItemDlgTitle").textContent = item ? `Edit ${item.label}` : `Mount equipment in ${rack.name}`;
 
@@ -1677,6 +1728,7 @@
 
     if (!item && linkedId) applyDeviceDefaultsToItemForm(linkedId, f, { overwrite: true });
     f.start_u.value = item ? item.start_u : (startU || nextFreeForForm(rack, Number(f.u_size.value || meta.default_u), useFace));
+    itemFrm.querySelector("[type=submit]").disabled=false;
     itemDlg.showModal();
     if (!item && linkedId) f.rack_id.focus();
     else f.label.focus();
@@ -1784,7 +1836,7 @@
     if (sibRack && PAGE === "racks") {
       rkId = Number(sibRack.dataset.rack);
       rkSelItemId = null;
-      renderActiveView();
+      loadRacks();
       return;
     }
     const addInSite = e.target.closest("[data-add-site-rack]");
@@ -1837,7 +1889,7 @@
     const csvBtn = e.target.closest("[data-csv-rack]");
     if (csvBtn) {
       let r;
-      try { r = (await api("/api/racks")).racks.find(x => x.id === Number(csvBtn.dataset.csvRack)); }
+      try { r = await api("/api/racks/"+Number(csvBtn.dataset.csvRack)); }
       catch (error) { toast(error.message, {type:"error"}); return; }
       if (r) exportCsvForRacks([r], `${r.site}_${r.name}_elevation.csv`.replace(/[^a-z0-9_.-]+/gi, "_"));
       return;
@@ -2017,7 +2069,7 @@
     if ($("#rkDirBtn")) renderActiveView();
   });
   $o("#rkDirBtn").onclick = () => { rkDirCollapsed = !rkDirCollapsed; renderActiveView(); };
-  $o("#rkQ").oninput = e => { rkSearch = e.target.value; renderActiveView(); };
+  $o("#rkQ").oninput = e => { rkSearch = e.target.value; searchRacks(); };
   $o("#rkDirQ").oninput = e => { rkDirSearch = e.target.value; renderDirectory(activeRack()); };
   $o("#rkDirToggleAll").onclick = () => {
     rkAllExpanded = !rkAllExpanded;
@@ -2043,14 +2095,14 @@
     rkSite = e.target.value;
     rkSelItemId = null;
     if (rkSite !== "all") rkExpandedSites.add(rkSite);
-    renderActiveView();
+    loadRacks();
   };
   $o("#rkRackPick").onchange = e => {
     const id = Number(e.target.value);
     if (!id) return;
     rkId = id;
     rkSelItemId = null;
-    renderActiveView();
+    loadRacks();
   };
   $o("#rkFaceSeg").addEventListener("click", e => {
     const b = e.target.closest("[data-face]");
@@ -2072,7 +2124,7 @@
       rkSelItemId = null;
       if (rkSite !== "all" && rkSite !== target.site) rkSite = target.site;
       rkExpandedSites.add(target.site);
-      renderActiveView();
+      loadRacks();
       return;
     }
     const siteBtn = e.target.closest("[data-toggle-site]");
@@ -2107,7 +2159,7 @@
   $o("#rkSitesCsv").onclick = async () => {
     if (!rkState || !rkState.racks.length) return;
     try {
-      const {matchedRacks} = filterSitesAndRacks(await api("/api/racks"));
+      const {matchedRacks} = filterSitesAndRacks(await api("/api/racks?view=export"));
       exportCsvForRacks(matchedRacks, "vault_sites_racks.csv");
     }catch(e){toast(e.message,{type:"error"})}
   };
@@ -2130,7 +2182,7 @@
   $o("#rkEqCsv").onclick = async () => {
     if (!rkState) return;
     let rows;
-    try{rows=filteredEquipmentRows((await api("/api/racks")).racks)}
+    try{rows=filteredEquipmentRows((await api("/api/racks?view=export")).racks)}
     catch(e){toast(e.message,{type:"error"});return}
     const lines = [CSV_ITEM_HDR.map(csvCell).join(",")];
     rows.forEach(({ rack, item: it }) => lines.push(itemCsvRow(rack, it)));
@@ -2151,7 +2203,7 @@
   $o("#rkCapCsv").onclick = async () => {
     if (!rkState) return;
     let pool;
-    try { pool = filteredCapacityRacks((await api("/api/racks")).racks); }
+    try { pool = filteredCapacityRacks((await api("/api/racks?view=export")).racks); }
     catch (e) { toast(e.message, {type:"error"}); return; }
     const hdr = ["Site", "Rack", "Room", "Height_U", "Occupied_U", "Free_U", "U_Utilization_Pct", "Power_W", "Power_Budget_W", "Power_Pct", "Mounted_Units", "Linked_Devices"];
     const lines = [hdr.map(csvCell).join(",")];
@@ -2313,17 +2365,32 @@
     }
   });
 
-  itemDlg?.addEventListener("close",()=>{editorState=null;});
+  itemDlg?.addEventListener("close",()=>{
+    clearTimeout(directoryTimer);
+    editorState=null;
+    editorRequest++;
+    slotRequest++;
+  });
   /* ---- Dialog form listeners ---- */
-  itemFrm?.elements.rack_id.addEventListener("change", e => {
+  itemFrm?.elements.rack_id.addEventListener("change", async e => {
     if (rkEditItemId != null || !editorState) return;
-    const target = editorState.racks.find(r => r.id === Number(e.target.value));
-    if (!target) return;
-    itemFrm.elements.start_u.value = nextFreeForForm(
-      target,
-      Number(itemFrm.elements.u_size.value || 1),
-      itemFrm.elements.face.value
-    );
+    const id=Number(e.target.value), seq=++slotRequest, state=editorState;
+    const submit=itemFrm.querySelector("[type=submit]");
+    submit.disabled=true;
+    try{
+      const target=await api("/api/racks/"+id);
+      if(seq!==slotRequest||editorState!==state)return;
+      state.racks=state.racks.map(r=>r.id===id?target:r);
+      itemFrm.elements.start_u.value=nextFreeForForm(target,Number(itemFrm.elements.u_size.value||1),
+                                                      itemFrm.elements.face.value);
+    }catch(error){
+      if(seq===slotRequest && editorState===state){
+        e.target.value="";
+        toast(error.message,{type:"error"});
+      }
+    }finally{
+      if(seq===slotRequest || !editorState)submit.disabled=false;
+    }
   });
 
   itemFrm?.elements.category.addEventListener("change", e => {

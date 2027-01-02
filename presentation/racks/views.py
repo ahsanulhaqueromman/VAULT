@@ -2,20 +2,20 @@
 from django.http import HttpResponse, JsonResponse
 
 from config import container
+from domain.shared.errors import PermissionDenied, ValidationError
 from domain.shared.pagination import PageRequest
 from core.api import actor_of, api
 from core.utils import fmt_dt, parse_json
 from presentation.shared.audit import record_audit
 
 
-def _format_overview(data):
-    for rack in data["racks"]:
-        rack["created_at"] = fmt_dt(rack.get("created_at"))
-        for item in rack["items"]:
-            dev = item.get("device")
-            if dev and dev.get("last_run"):
-                dev["last_run"] = fmt_dt(dev["last_run"])
-    return data
+def _format_rack(rack):
+    rack["created_at"] = fmt_dt(rack.get("created_at"))
+    for item in rack["items"]:
+        dev = item.get("device")
+        if dev and dev.get("last_run"):
+            dev["last_run"] = fmt_dt(dev["last_run"])
+    return rack
 
 
 @api(GET="viewer", POST="operator")
@@ -24,17 +24,30 @@ def racks(request):
     POST: create a new rack."""
     if request.method == "GET":
         paging = PageRequest.optional(request.GET)
-        data = container.racks().page(paging, request.GET) if paging else container.racks().overview()
-        return JsonResponse(_format_overview(data))
+        view = request.GET.get("view")
+        if view == "directory" and not request.user.has_role("operator"):
+            raise PermissionDenied("Mount directory requires operator access")
+        if view in {"directory", "elevation"} and not paging:
+            raise ValidationError("Page and size required")
+        if paging:
+            data = container.racks().page(paging, request.GET)
+        else:
+            data = container.racks().overview(export=view == "export")
+        for rack in data["racks"]:
+            _format_rack(rack)
+        return JsonResponse(data)
     data = parse_json(request)
     rack = container.racks().create_rack(data)
     record_audit(request, "rack.add", f"{rack.site} / {rack.name}", f"{rack.u_height}U")
     return JsonResponse({"ok": True, "id": rack.id})
 
 
-@api(PUT="operator", DELETE="admin")
+@api(GET="viewer", PUT="operator", DELETE="admin")
 def rack_detail(request, pk):
-    """PUT: edit rack dimensions/site/metadata. DELETE: remove rack and its mount records (devices stay)."""
+    """Read, edit or delete a cabinet. Removing mounts keeps inventory devices."""
+    if request.method == "GET":
+        detail = container.racks().rack_detail_payload(pk)
+        return JsonResponse(_format_rack(detail))
     if request.method == "DELETE":
         rack = container.racks().delete_rack(pk)
         record_audit(request, "rack.delete", f"{rack.site} / {rack.name}", "Rack removed")

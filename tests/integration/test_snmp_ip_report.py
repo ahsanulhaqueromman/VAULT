@@ -417,7 +417,9 @@ class SnmpReportTests(TestCase):
             return True
         with patch("infrastructure.snmp.repositories.operations.update_ports", side_effect=update):
             with self.assertRaises(ValueError):
-                DjangoSnmpRepository().save_live_ports(device.pk, device.ip, [], timezone.now(), ("bad", 1, 1))
+                repo = DjangoSnmpRepository()
+                scope = repo.live_scope(device.pk, device.ip)[0]
+                repo.save_live_ports(device.pk, device.ip, [], timezone.now(), ("bad", 1, 1), expected_scope=scope)
         self.assertNotEqual(DeviceSnmp.objects.get(device=device).sys_name, "intermediate")
 
     def test_auto_refresh_disabled_respects_global_setting(self):

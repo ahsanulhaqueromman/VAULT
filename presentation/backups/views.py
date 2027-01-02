@@ -164,14 +164,11 @@ def notifications(request):
     # the viewer/shared cache to avoid revealing addresses or device names.
     if request.user.has_role("operator"):
         try:
-            duplicate_key="vault:ip-duplicate-notices"
-            notices=None if request.GET.get("fresh")=="1" else cache.get(duplicate_key)
-            if notices is None:
-                notices=container.snmp().duplicate_notices()
-                cache.set(duplicate_key,notices,30)
-            data["items"]=rules.by_severity([*base["items"],*notices])
+            notices = container.snmp().duplicate_notices()
         except Exception:
             logging.getLogger("dbms").warning("Duplicate IP notifications could not be evaluated",exc_info=True)
+            notices = [container.snmp().dad_status_notice("Duplicate IP counts unavailable")]
+        data["items"] = rules.by_severity([*base["items"], *notices])
     return JsonResponse(data)
 
 

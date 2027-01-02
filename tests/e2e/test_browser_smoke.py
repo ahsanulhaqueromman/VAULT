@@ -1006,6 +1006,12 @@ class BrowserSmokeTests(unittest.TestCase):
         expect(self.page.locator("#dashDadAll strong")).to_have_text("4")
         expect(self.page.locator("#dashDad .stat-gauge")).to_have_text("0%")
         expect(self.page.locator("#dashDad")).to_have_class("network-stat dad healthy")
+        counts.update(state="pending", all=None, risk=None)
+        self.page.locator("#dashRefresh").click()
+        expect(self.page.locator("#dashDad small")).to_have_text("Updating counts")
+        expect(self.page.locator("#dashDadRisk strong")).to_have_text("—")
+        expect(self.page.locator("#dashDad")).to_have_class("network-stat dad pending")
+        counts.pop("state")
         counts.update(all=0, risk=0, coverage={"devices":0,"total":5})
         self.page.locator("#dashRefresh").click()
         expect(self.page.locator("#dashDadRisk strong")).to_have_text("—")
@@ -1345,7 +1351,7 @@ class BrowserSmokeTests(unittest.TestCase):
 
         def reply(route):
             args = parse_qs(urlparse(route.request.url).query)
-            if args:
+            if "site" in args:
                 sites.append(args["site"][0])
             site = "New" if len(sites) > 1 else "Old"
             racks = [dict(id=i, name=f"R{i}", site=site, u_height=42, items=[],
@@ -1357,15 +1363,16 @@ class BrowserSmokeTests(unittest.TestCase):
                 data["pagination"] = dict(page=1, pages=1, size=10, total=0)
             else:
                 racks[1]["items"] = [dict(id=9, face="both", start_u=42, u_size=1)]
+                data = racks[int(urlparse(route.request.url).path.split("/")[-1]) - 1]
             route.fulfill(json=data)
 
         self.page.route("**/api/racks**", reply)
         self.page.goto(f"{BASE_URL}/racks/equipment")
         expect(self.page.locator("#rkMountBtn")).to_be_enabled()
-        # Hold the filtered response until the full inventory has reached the editor.
+        # Hold the filtered response until the selected cabinet has reached the editor.
         self.page.evaluate("""() => {
             const original=api;
-            api=(path,...args)=>path.startsWith('/api/racks?')
+            api=(path,...args)=>path.startsWith('/api/racks?') && path.includes("site=")
                 ? new Promise(resolve=>{window.release=()=>resolve(original(path,...args))})
                 : original(path,...args);
             $("#rkEqSite").value="Old";
@@ -1377,6 +1384,8 @@ class BrowserSmokeTests(unittest.TestCase):
         self.page.evaluate("window.finishFilter()")
         expect(self.page.locator("#rkEqSite")).to_contain_text("New")
         self.assertEqual(sites, ["all", "Old", "all"])
+        self.page.set_viewport_size({"width": 360, "height": 800})
+        self.assertTrue(self.page.locator("#rackItemDlg").evaluate("el=>el.scrollWidth<=el.clientWidth"))
         self.page.locator("#rkItemRack").select_option("2")
         expect(self.page.locator('#rkItemFrm [name="start_u"]')).to_have_value("41")
         self.assert_no_page_errors()

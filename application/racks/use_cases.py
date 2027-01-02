@@ -151,12 +151,24 @@ class RackUseCases:
             raise ValidationError("Selected device no longer exists in Device Inventory", field="device_id")
         return found[0]
 
+    @staticmethod
+    def _optional_id(filters, key):
+        value = filters.get(key)
+        if not value:
+            return None
+        if not value.isdecimal() or len(value) > 18 or int(value) < 1:
+            raise ValidationError("Invalid selection")
+        return int(value)
+
     def page(self, paging, filters):
         """Keep chart totals independent of the visible rows."""
         view = filters.get("view")
-        if view not in ("sites", "racks", "capacity", "mounted", "unracked"):
-            raise ValidationError("Unknown rack view")
         term = filters.get("q", "").strip().lower()
+        if view == "directory":
+            devices, meta = self.devices.mount_page(paging, term, self._optional_id(filters, "pin"))
+            return {"racks": [], "devices": devices, "pagination": meta}
+        if view not in ("sites", "racks", "capacity", "mounted", "unracked", "elevation"):
+            raise ValidationError("Unknown rack view")
         layout = self.repo.layout()
         by_rack = {}
         for item in layout:
@@ -174,6 +186,24 @@ class RackUseCases:
         for r in racks:
             r["items"] = []
         devices = []
+        if view == "elevation":
+            # Keep the cabinet picker and capacity totals global, even when
+            # a search matches a mounted device in an unloaded cabinet.
+            wanted = self._optional_id(filters, "rack")
+            site = filters.get("site", "all")
+            matches = self.repo.matching_rack_ids(term, rules.CATEGORIES) if term else set()
+            choices = []
+            for row in racks:
+                row["matches"] = not term or row["id"] in matches or any(
+                    term in row[key].lower() for key in ("name", "room", "site", "notes"))
+                if row["matches"] and (site == "all" or row["site"] == site):
+                    choices.append(row["id"])
+            selected = wanted if wanted in choices else next(iter(choices), None)
+            if selected:
+                detail = self.rack_detail_payload(selected)
+                lookup[selected].update(items=detail["items"], stats=detail["stats"])
+            return {"summary": summary, "sites": sites, "racks": racks, "selected": selected,
+                    "categories": rules.CATEGORIES, "groups": rules.GROUP_LABELS, "faces": rules.FACE_LABELS}
         if view in ("mounted", "unracked"):
             summary["linked_units"] = sum(i.device_id is not None for i in layout)
             summary["network_compute"] = sum(rules.CATEGORIES.get(i.category, rules.CATEGORIES["other"])["group"]
@@ -208,12 +238,16 @@ class RackUseCases:
         return {"summary": summary, "sites": sites, "racks": racks, "devices": devices, "pagination": meta,
                 "categories": rules.CATEGORIES, "groups": rules.GROUP_LABELS, "faces": rules.FACE_LABELS}
 
-    def overview(self):
+    def overview(self, *, export=False):
         racks = self.repo.list_racks()
         items = self.repo.list_items()
-        all_devices = self.devices.devices_by_id()
+        if export:
+            linked = {item.device_id for item in items if item.device_id}
+            all_devices = self.devices.devices_with_pks(sorted(linked)) if linked else []
+        else:
+            all_devices = self.devices.devices_by_id()
         devices_by_id = {d.id: d for d in all_devices}
-        snmp_by_dev = self.snmp.summaries_for_devices([d.id for d in all_devices]) if self.snmp is not None else {}
+        snmp_by_dev = self.snmp.summaries_for_devices(list(devices_by_id)) if self.snmp and not export else {}
 
         by_rack = {}
         mounted_dev_ids = set()
@@ -231,7 +265,7 @@ class RackUseCases:
             "summary": rules.overview_summary(rack_rows),
             "sites": rules.site_summaries(rack_rows),
             "racks": rack_rows,
-            "devices": [
+            "devices": [] if export else [
                 {
                     "id": d.id,
                     "name": d.name,

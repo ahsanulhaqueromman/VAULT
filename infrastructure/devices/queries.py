@@ -21,6 +21,28 @@ def devices_by_id():
     return _entities(DeviceRow.objects.all())
 
 
+def mount_page(paging, term, pinned=None):
+    """Limit before projecting mount defaults. Multiple mounts still give one option."""
+    from django.db.models import Exists, OuterRef
+
+    rows = DeviceRow.objects.all()
+    if term:
+        rows = rows.filter(Q(name__icontains=term) | Q(ip__icontains=term) | Q(device_type__icontains=term))
+    window, meta = paging.window(rows.count())
+    ids = list(rows.order_by("pk").values_list("pk", flat=True)[window])
+    if pinned and pinned not in ids:
+        ids.append(pinned)
+    mounted = DeviceRow.objects.filter(pk=OuterRef("pk"), rack_mounts__isnull=False)
+    values = DeviceRow.objects.filter(pk__in=ids).annotate(mounted=Exists(mounted)).values(
+        "id", "ip", "name", "device_type", "mounted", "snmp__model_name", "snmp__serial_number",
+        "snmp__port_count").order_by("pk")
+    devices = []
+    for row in values:
+        row["snmp"] = {k: row.pop("snmp__" + k) for k in ("model_name", "serial_number", "port_count")}
+        devices.append(row)
+    return devices, meta
+
+
 def unracked_page(paging, query):
     from domain.devices.vendors import vendor_meta
 

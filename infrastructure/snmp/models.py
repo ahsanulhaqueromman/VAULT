@@ -6,6 +6,7 @@ from django.utils import timezone
 
 class SnmpProfile(models.Model):
     """Reusable SNMPv2c / SNMPv3 credential profile. Secrets hold Fernet-encrypted text."""
+    live_generation = models.BigIntegerField(default=0, editable=False)
     name = models.CharField(max_length=80, unique=True)
     version = models.CharField(max_length=8, default="v2c")
     community = models.TextField(blank=True, default="", help_text="Fernet-encrypted")
@@ -169,6 +170,8 @@ class RouteEntry(models.Model):
 
 class IpAnalysis(models.Model):
     """Last successful automatic fleet comparison, independent of HTTP sessions."""
+    generation = models.TextField(default="", editable=False)
+    coverage = models.JSONField(default=dict, editable=False)
     analyzed_at = models.DateTimeField()
     total = models.PositiveIntegerField()
     priority = models.PositiveIntegerField()

@@ -557,7 +557,9 @@ class DeviceToolsTests(TestCase):
         ports = parse_interfaces({"name": {"1": b"Gi0/0"}})
         self.poll("ABC123", tuple(ports))
         at = timezone.now()
-        self.snmp.repo.save_live_ports(self.pk, self.device.ip, [replace(ports[0], rx_power_dbm=-18.5)], at)
+        scope = self.snmp.repo.live_scope(self.pk, self.device.ip)[0]
+        self.snmp.repo.save_live_ports(self.pk, self.device.ip, [replace(ports[0], rx_power_dbm=-18.5)], at,
+                                       expected_scope=scope)
         self.poll("ABC123", tuple(ports))
         reading = PortReading.objects.get()
         self.assertEqual((reading.rx, reading.rx_at), (-18.5, at))

@@ -93,7 +93,15 @@ class FakeSnmpRepo:
         wanted = set(device_ids)
         return {k: copy.deepcopy(v) for k, v in self.dev_snmp.items() if k in wanted}
 
-    def save_live_ports(self, device_id, ip, ports, at, counts=None):
+    def live_scope(self, device_id, ip):
+        cfg = self.get_device_snmp(device_id)
+        if cfg and not cfg.enabled:
+            raise Conflict("SNMP disabled")
+        profile = self.get_profile(cfg.profile_id) if cfg and cfg.profile_id else self.get_default_profile()
+        settings = tuple(v for k, v in vars(cfg).items() if k.endswith("_override")) if cfg else ()
+        return (ip, settings, repr(profile)), cfg, profile
+
+    def save_live_ports(self, device_id, ip, ports, at, counts=None, *, expected_scope):
         self.indexed = ports
         if counts and device_id in self.dev_snmp:
             cfg = self.dev_snmp[device_id]

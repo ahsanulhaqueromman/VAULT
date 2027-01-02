@@ -22,6 +22,7 @@ class Device(models.Model):
     ports_polled_at = models.DateTimeField(null=True, blank=True)
     schedule_override = models.BooleanField(default=False)
     schedule_days = models.CharField(max_length=100, default="1,15")
+    live_generation = models.BigIntegerField(default=0, editable=False)
     schedule_time = models.CharField(max_length=5, default="02:00")
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,

@@ -1,7 +1,6 @@
 """SNMPv2c & SNMPv3 use cases: credential profiles, inventory/uptime polling, live interfaces and rack sync."""
 from datetime import timedelta
 import threading
-import hashlib
 import secrets
 import time
 
@@ -585,21 +584,7 @@ class SnmpUseCases:
             self._live_cache.clear()
 
     def _page_scope(self, device):
-        # Private internal digest over current credential configuration, not
-        # operational counters or decrypted credentials. Never returned/logged.
-        cfg = self.repo.get_device_snmp(device.id)
-        if cfg is not None and not cfg.enabled:
-            raise Conflict("SNMP configuration changed; refresh live inventory")
-        prof = self.repo.get_profile(cfg.profile_id) if cfg is not None and cfg.profile_id else None
-        default = self.repo.get_default_profile()
-        cfg_fields = ("enabled","profile_id","community_override","port_override","version_override","sec_level_override",
-                      "username_override","auth_protocol_override","auth_password_override","priv_protocol_override",
-                      "priv_password_override","context_override")
-        prof_fields = ("id","community","port","timeout_s","retries","version","sec_level","username","auth_protocol",
-                       "auth_password","priv_protocol","priv_password","context_name")
-        values = lambda obj, fields: tuple(getattr(obj, f, None) for f in fields)
-        return hashlib.sha256(repr((device.ip, values(cfg,cfg_fields),values(prof,prof_fields),
-                                    values(default,prof_fields))).encode()).hexdigest()
+        return self.repo.live_scope(device.id, device.ip)[0]
 
     def live_device_page(self, device_id, *, owner_id, snapshot=None, fresh=False, prefer_cached=False, page=1, size=10,
                          filter_key="all", query="", sort="", direction="asc", neighbor_page=1):
@@ -648,9 +633,7 @@ class SnmpUseCases:
                 old = self._live_cache.get(device_id)
                 if old and old.get("scope") != scope:
                     self._live_cache.pop(device_id,None)
-            result = self.live_device(device_id, fresh=fresh)
-            if self._page_scope(self.devices.get_device(device_id)) != scope:
-                raise Conflict("SNMP configuration changed; click Refresh live")
+            result = self.live_device(device_id, fresh=fresh, expected_scope=scope)
             data = {"interfaces":tuple(result["interfaces"]), "neighbors":tuple(result["neighbors"]),
                     "polled_at":result["polled_at"],
                     "port_count":result["port_count"],"ports_up":result["ports_up"]}
@@ -690,35 +673,33 @@ class SnmpUseCases:
                 self._live_inflight[device_id] = lock
             return lock
 
-    def _cached_live(self, device, fresh):
+    def _cached_live(self, device, fresh, scope):
         now_mono = time.monotonic()
         with self._live_lock:
             entry = self._live_cache.get(device.id)
-            if not entry or entry["ip"] != device.ip:
+            if not entry or entry["ip"] != device.ip or entry["scope"] != scope:
                 return None
             if not fresh and (now_mono - entry["ts"]) < LIVE_CACHE_TTL_S:
                 return {**entry["data"], "cached": True}
             if fresh and entry.get("fresh_ts") and (now_mono - entry["fresh_ts"]) < LIVE_REFRESH_COOLDOWN_S:
                 return {**entry["data"], "cached": True}
 
-    def live_device(self, device_id, fresh=False):
+    def live_device(self, device_id, fresh=False, *, expected_scope=None):
         device = self.devices.get_device(device_id)
-        cached = self._cached_live(device, fresh)
-        if cached:
-            return cached
         with self._lock_for_live(device_id):
-            cached = self._cached_live(device, fresh)
+            with self._live_lock:
+                epoch = self._live_epoch
+            scope, cfg, effective = self.repo.live_scope(device.id, device.ip)
+            if expected_scope is not None and expected_scope != scope:
+                raise Conflict("SNMP configuration changed; click Refresh live")
+            cached = self._cached_live(device, fresh, scope)
             if cached:
                 return cached
-
-            cfg, target = self._target_for_device(device)
-            if cfg is not None and not cfg.enabled:
-                raise ValidationError("SNMP polling is disabled on this device")
+            target = self._resolve_target(device, cfg, effective, effective)
             if target is None:
                 raise ValidationError(
                     "Configure an SNMP profile (or set a default profile / device credential override) first"
                 )
-            scope = self._page_scope(device)
             if not _LIVE_GLOBAL_SEM.acquire(timeout=2):
                 raise OperationFailed("Too many live SNMP requests running right now; try again in a few seconds")
             try:
@@ -729,7 +710,9 @@ class SnmpUseCases:
 
             port_count, ports_up, ports_other = physical_counts(interfaces)
             counts = (port_count, ports_up, ports_other) if fresh and cfg is not None and port_count > 0 else None
-            self.repo.save_live_ports(device_id, target.ip, interfaces, polled_at, counts)
+            self.repo.save_live_ports(device_id, target.ip, interfaces, polled_at, counts, expected_scope=scope)
+            if self._page_scope(device) != scope:
+                raise Conflict("SNMP configuration changed; click Refresh live")
 
             data = {
                 "interfaces": interfaces,
@@ -742,6 +725,11 @@ class SnmpUseCases:
             }
             now_store = time.monotonic()
             with self._live_lock:
+                # Invalidation can land between commit and local publication.
+                # A changed epoch precludes cache insertion. Other processes
+                # check the persisted generation on every read, even cooldowns.
+                if self._live_epoch != epoch:
+                    return {**data, "cached": False}
                 expired = [k for k, v in self._live_cache.items() if (now_store - v["ts"]) >= LIVE_CACHE_TTL_S]
                 for k in expired:
                     self._live_cache.pop(k, None)
@@ -930,14 +918,24 @@ class SnmpUseCases:
     def duplicate_counts(self, *, coverage=False):
         now, minutes = self._ip_window()
         counts = self.repo.duplicate_counts(since=now - timedelta(minutes=minutes), now=now, coverage=coverage)
+        if counts.get("state") == "pending":
+            return {"state": "pending", "all": None, "risk": None}
         result = {"all": counts["total"], "risk": counts["priority"] + counts["confirmed_total"]}
         if coverage:
             result["coverage"] = counts["coverage"]
         return result
 
+    @staticmethod
+    def dad_status_notice(title):
+        return {"key": "ip-duplicate-status", "count": 1, "severity": "info", "icon": "shield",
+                "title": title, "detail": "Open Duplicate IP for current readings", "page": "ip-search"}
+
     def duplicate_notices(self):
         """Operator-only bell summaries, derived from the current readings."""
-        report = self.repo.analysis_summary(self.clock()) or self.duplicate_ips()
+        now, minutes = self._ip_window()
+        report = self.repo.duplicate_counts(since=now - timedelta(minutes=minutes), now=now)
+        if report.get("state") == "pending":
+            return [self.dad_status_notice("Updating duplicate IP counts")]
         notices = []
         for key,count,severity,label in (
             ("confirmed",report["confirmed_total"],"critical","Confirmed duplicate IP"),
@@ -945,12 +943,7 @@ class SnmpUseCases:
         ):
             if not count:
                 continue
-            groups=[g for g in report["groups"] if (g["confirmed"]>0 if key=="confirmed" else
-                    g["confirmed"]==0 and g["up_agents"]>=2)]
-            detail=report.get("examples",{}).get("reported" if key=="confirmed" else "high",[])
-            for group in groups[:2]:
-                devices=list(dict.fromkeys(m["device"] for m in group["members"]))
-                detail.append(group["address"]+" · "+", ".join(devices[:3]))
+            detail = report["examples"]["reported" if key == "confirmed" else "high"]
             notices.append({"key":"ip-duplicate-"+key,"count":count,"severity":severity,"icon":"shield",
                 "title":f"{count} {label}{'s' if count!=1 else ''}","detail":"; ".join(detail) or "Open Duplicate IP",
                 "page":"ip-search"})

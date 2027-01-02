@@ -55,7 +55,7 @@ class DjangoRackRepository:
             """, [keys, paging.size, window.start])
             return [key for key, in cursor.fetchall()], meta
 
-    def equipment_page(self, paging, filters, categories):
+    def _equipment(self, filters, categories):
         from django.db.models import CharField, F, Q, Value
         from django.db.models.functions import Concat
 
@@ -81,6 +81,13 @@ class DjangoRackRepository:
                           "rack__room", "rack__notes"):
                 match |= Q(**{field + "__icontains": term})
             rows = rows.filter(match)
+        return rows
+
+    def matching_rack_ids(self, term, categories):
+        return set(self._equipment({"q": term}, categories).order_by().values_list("rack_id", flat=True).distinct())
+
+    def equipment_page(self, paging, filters, categories):
+        rows = self._equipment(filters, categories)
         window, meta = paging.window(rows.count())
         rows = rows.order_by("rack__site", "rack__name", "rack_id", "-start_u", "face", "pk")[window]
         return [_to_item(row) for row in rows], meta

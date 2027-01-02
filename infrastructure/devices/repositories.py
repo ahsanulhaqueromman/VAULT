@@ -5,6 +5,7 @@ The only place that turns Device rows into domain entities and back. Use cases n
 from contextlib import contextmanager
 
 from django.db import IntegrityError, transaction
+from django.db.models import F
 from django.utils import timezone
 
 from domain.devices.entities import Device, SavedLogin
@@ -96,7 +97,7 @@ class DjangoDeviceRepository:
                     from infrastructure.monitoring.ping_state import forget_device
                     forget_device(device.id)
                     RecoveryPoint.objects.filter(device_id=device.id).delete()
-                    fields.update(last_status="", last_run=None, maintenance_until=None, ports_polled_at=None)
+                    fields.update(live_generation=F("live_generation") + 1, last_status="", last_run=None, maintenance_until=None, ports_polled_at=None)
                     PortReading.objects.filter(device_id=device.id).delete()
                     Replacement.objects.filter(device_id=device.id, acknowledged_at=None).update(
                         acknowledged_at=timezone.now())

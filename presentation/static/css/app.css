@@ -2054,6 +2054,8 @@ input.is-invalid:focus,select.is-invalid:focus,textarea.is-invalid:focus,input.i
 /* =============================================================================
    14. Data Center Racks (/racks): Swiss Enterprise Operations Console (ui-ux-pro-max)
    ============================================================================= */
+.rk-device-pages{display:flex;align-items:center;justify-content:center;gap:8px;align-self:end;flex-wrap:wrap}
+#rkItemFrm label,#rkItemDev{min-width:0;max-width:100%}
 .rk-kpis{grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:12px}
 .rk-kpis>.kpi{padding:12px 14px 11px}
 .rk-kpis>.kpi>small:first-child{min-height:26px}

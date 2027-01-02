@@ -1,4 +1,5 @@
 """SNMPv2c Django ORM repositories and Rack hardware sync adapter."""
+from hashlib import sha256
 from secrets import token_hex
 
 from django.core.paginator import Paginator
@@ -168,7 +169,7 @@ class DjangoSnmpRepository:
                     qs = SnmpProfileRow.objects.filter(is_default=True)
                     if profile.id is not None:
                         qs = qs.exclude(pk=profile.id)
-                    qs.update(is_default=False)
+                    qs.update(is_default=False, live_generation=F("live_generation") + 1)
                 if profile.id is None:
                     row = SnmpProfileRow.objects.create(**fields)
                     profile.id = row.pk
@@ -183,6 +184,8 @@ class DjangoSnmpRepository:
                 )
                 new_default = SnmpProfileRow.objects.filter(is_default=True).order_by("id").first()
                 default_changed = getattr(old_default, "pk", None) != getattr(new_default, "pk", None)
+                if changed or default_changed:
+                    SnmpProfileRow.objects.filter(pk=profile.id).update(live_generation=F("live_generation") + 1)
                 affected = Q(profile_id=profile.id) if changed else Q(pk__in=[])
                 if default_changed or (changed and new_default and new_default.pk == profile.id):
                     affected |= Q(profile__isnull=True)
@@ -251,40 +254,41 @@ class DjangoSnmpRepository:
             return cursor.fetchone()
 
     @transaction.atomic
-    def save_live_ports(self, device_id, ip, ports, at, counts=None):
+    def live_scope(self, device_id, ip):
+        # Resolve the target and its version together. Profile writers take the
+        # exclusive advisory lock, settings and replacement writers lock Device.
+        _profile_scope_lock(shared=True)
+        device = DeviceRow.objects.select_for_update().filter(pk=device_id, ip=ip).first()
+        if not device:
+            raise Conflict("Device address changed; refresh live inventory")
+        row = DeviceSnmpRow.objects.select_related("profile").filter(device_id=device_id).first()
+        if row and not row.enabled:
+            raise Conflict("SNMP configuration changed; refresh live inventory")
+        profile = row.profile if row and row.profile_id else SnmpProfileRow.objects.filter(
+            is_default=True).order_by("id").first()
+        # Keep raw secrets out of cache keys. Include effective settings as
+        # well as revisions so out-of-band edits also invalidate a live read.
+        overrides = tuple(getattr(row, field.name) for field in DeviceSnmpRow._meta.fields
+                          if field.name.endswith("_override")) if row else ()
+        settings = tuple(getattr(profile, key) for key in _PROFILE_SCOPE_FIELDS) if profile else ()
+        generation = (ip, device.live_generation, getattr(profile, "pk", None),
+                      getattr(profile, "live_generation", None),
+                      sha256(repr((overrides, settings)).encode()).digest())
+        return (generation, _to_device_entity(row) if row else None,
+                _to_profile_entity(profile, 0) if profile else None)
+
+    @transaction.atomic
+    def save_live_ports(self, device_id, ip, ports, at, counts=None, *, expected_scope):
+        if self.live_scope(device_id, ip)[0] != expected_scope:
+            raise Conflict("SNMP configuration changed; refresh live inventory")
         if operations.update_ports(device_id, ip, ports, at, live=True) and counts:
             DeviceSnmpRow.objects.filter(device_id=device_id).update(port_count=counts[0], ports_up=counts[1], ports_other=counts[2])
 
     def search_ips(self, **options):
         return ip_report.search_ips(**options)
 
-    def _recent_analysis(self, now):
-        from datetime import timedelta
-        from infrastructure.snmp.models import IpAnalysis
-
-        return IpAnalysis.objects.filter(pk=1, analyzed_at__range=(now-timedelta(minutes=3), now)).first()
-
     def duplicate_counts(self, since, now, *, coverage=False):
-        result = self._recent_analysis(now)
-        if result:
-            counts = {"total": result.total, "priority": result.priority, "confirmed_total": result.confirmed,
-                      "pending_possible": result.pending}
-        else:
-            counts = ip_report.duplicate_counts(since, now)
-        if coverage:
-            counts["coverage"] = {**ip_report.device_coverage(since, now),
-                                  "pending_possible": counts["pending_possible"],
-                                  "analyzed_at": result.analyzed_at if result else now}
-        return counts
-
-    def analysis_summary(self, now):
-        from infrastructure.snmp.models import IpConflict
-
-        result = self._recent_analysis(now)
-        if result:
-            examples = {risk: list(IpConflict.objects.filter(risk=risk).order_by("address").values_list(
-                "address",flat=True)[:2]) for risk in ("reported","high")}
-            return {"priority": result.priority, "confirmed_total": result.confirmed, "groups": [], "examples": examples}
+        return ip_report.current_summary(since, now)
 
     def duplicate_ips(self, **options):
         return ip_report.duplicate_ips(**options)
@@ -382,9 +386,10 @@ class DjangoSnmpRepository:
             else:
                 # A poll or acknowledgement may have committed since the settings were read.
                 defaults = settings
-                if prev and any(getattr(prev, key) != value for key, value in settings.items()):
-                    # Relevant settings edits invalidate old evidence immediately.
-                    _invalidate_ip_reads(DeviceSnmpRow.objects.filter(pk=prev.pk))
+                if not prev or any(getattr(prev, key) != value for key, value in settings.items()):
+                    DeviceRow.objects.filter(pk=device.pk).update(live_generation=F("live_generation") + 1)
+                    if prev:
+                        _invalidate_ip_reads(DeviceSnmpRow.objects.filter(pk=prev.pk))
                 if not cfg.enabled:
                     defaults.update(failed_since=None, psu_alert_open=False, slot_alert_open=False,
                                     cpu_alert_open=False, temp_alert_open=False)
@@ -398,7 +403,8 @@ class DjangoSnmpRepository:
                     event = Replacement.objects.create(device=device, ip=device.ip, previous=prev.serial_number,
                                                        current=cfg.serial_number, detected_at=cfg.last_poll_at)
                     PortReading.objects.filter(device=device).delete()
-                    DeviceRow.objects.filter(pk=device.pk).update(last_status="", last_run=None, ports_polled_at=None)
+                    DeviceRow.objects.filter(pk=device.pk).update(
+                        last_status="", last_run=None, ports_polled_at=None, live_generation=F("live_generation") + 1)
                     transaction.on_commit(lambda: operations.dispatch_replacement(event.pk), robust=True)
                 operations.update_ports(device.pk, device.ip, snapshot.interfaces, cfg.last_poll_at)
             row, _ = DeviceSnmpRow.objects.update_or_create(device_id=cfg.device_id, defaults=defaults)

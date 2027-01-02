@@ -16,7 +16,13 @@
 <dialog id="rackItemDlg" aria-labelledby="rkItemDlgTitle">
   <div class="dh"><h2 id="rkItemDlgTitle">Mount equipment</h2><button class="x" type="button" data-close-dlg="rackItemDlg" aria-label="Close">&times;</button></div>
   <form method="dialog" id="rkItemFrm" data-validate>
-    <label class="w">Select existing Backup Inventory device (optional &mdash; leave blank to enter manually)
+    <label>Find inventory device<input type="search" id="rkDeviceQ" maxlength="120" placeholder="Name, IP or type" autocomplete="off"></label>
+    <div class="rk-device-pages">
+      <button class="b" type="button" id="rkDevicePrev" aria-label="Previous devices">&lsaquo;</button>
+      <small id="rkDevicePage" aria-live="polite"></small>
+      <button class="b" type="button" id="rkDeviceNext" aria-label="Next devices">&rsaquo;</button>
+    </div>
+    <label class="w">Backup Inventory device (optional)
       <select name="device_id" id="rkItemDev"><option value="">Manual / Rack-Only (enter details below &mdash; not added to Backup Inventory)</option></select>
     </label>
     <label>Target rack<select name="rack_id" id="rkItemRack" required></select></label>

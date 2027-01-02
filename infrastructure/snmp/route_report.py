@@ -337,6 +337,10 @@ def backup_index_status_counts(now):
         usable=Count("pk", filter=~Q(state__in=UNUSABLE_RECOVERY_STATES)),
         invalid=Count("pk", filter=Q(state__in=UNUSABLE_RECOVERY_STATES)),
     )
+    return index_failures(counts, totals)
+
+
+def index_failures(counts, totals):
     not_indexed = totals["usable"] - sum(counts.values())
     counts.pop("ready", None)
     if not_indexed > 0:
@@ -359,6 +363,11 @@ REFERENCES = ("Access List", "Prefix List", "Route Policy", "Firewall Rule", "NA
 def matching_routes(query, now, *, destinations_only=False):
     backup = backup_snapshots(now)
     eligible = RouteEntry.objects.filter(snapshot_id__in=backup.values("pk"))
+    return matching_entries(eligible, query, destinations_only=destinations_only), backup
+
+
+def matching_entries(eligible, query, *, destinations_only):
+    """Apply fact predicates. Callers must also enforce current snapshot identity."""
     net = query.target
     if destinations_only:
         eligible = eligible.filter(prefix_length__gt=0, protocol__in=("Static", *BGP))
@@ -387,7 +396,7 @@ def matching_routes(query, now, *, destinations_only=False):
         if not destinations_only:
             match |= Q(next_hop__endswith=suffix)
             match |= Q(family=4, details__first__endswith=suffix) | Q(family=4, details__last__endswith=suffix)
-    return eligible.filter(match), backup
+    return eligible.filter(match)
 
 
 def _prefix_policy_relation(row, requested, net):
